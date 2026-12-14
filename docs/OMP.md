@@ -330,7 +330,7 @@ overhead.
 
 ### Storage-admin set and optimisation arms
 
-`--set storage` runs 19 storage tasks (alert triage, lookups across 12 offline MCP servers in `scripts/ab/mcp/`,
+`--set storage` runs 21 storage tasks (alert triage, lookups across 12 offline MCP servers in `scripts/ab/mcp/`,
 team-docs questions, a long log, guard-hooked destructive commands, a two-turn context task); `--set all` adds the 15
 coding tasks. `--arms` compares variants (`--list-arms`): Headroom on/off, hashline vs replace edits, trimmed tools,
 lazy MCP off, context-prune, lint-on-edit, rtk off. Any arm with a lower pass rate than its baseline ships off.
@@ -338,3 +338,36 @@ On the VM, as the person, with the real model (5-15 hours):
 
     python3 scripts/ab-engines.py --set storage --repeat 3 --timeout 900 --out ~/ab-storage \
       --arms claude,claude:trimmed,omp,omp:hashline,omp:headroom,omp:headroom-full,omp:no-lazy-mcp,omp:trimmed,omp:context-prune,omp:no-paas-lint-on-edit
+
+### Grafana: what 170 MCP tools cost
+
+`scripts/ab/mcp/grafana.py` stands in for mcp-grafana with every category on (174 tools; names, descriptions and
+schemas modelled on mcp-grafana's; it takes mcp-grafana's `--enabled-tools`, `--disable-<category>` and `--disable-write`).
+s20 (a Prometheus query) and s21 (firing alert rules) need it. The arms: `grafana-categories` (mcp-grafana's own flags:
+7 categories, no write tools, 36 tools), `grafana-trimmed` (`paas-mcp-tools --allow`, 10 tools: docs/BRAINS.md "Fewer
+MCP tools"), `grafana-trimmed-no-lazy` (the same with every schema top-level). Mock model, 21 storage tasks, one run,
+the mock's token estimate (request bytes / 4), omp 19.6.1, Claude Code 2.1.346:
+
+| Arm | 1st request tokens | Input tokens, 21 tasks | Passed |
+|---|---|---|---|
+| claude (tool search on: deferred tool names only) | 16,596 | 1,491,680 | 21/21 |
+| claude:grafana-categories | 15,378 | 1,391,753 (-7%) | 21/21 |
+| claude:grafana-trimmed | 15,136 | 1,371,939 (-8%) | 21/21 |
+| claude:no-lazy-mcp (every schema) | 47,630 | 3,310,462 | 21/21 |
+| claude:grafana-trimmed-no-lazy | 28,940 | 2,058,196 | 21/21 |
+| omp (tools.commands: one catalog line per tool) | 14,242 | 1,302,400 | 21/21 |
+| omp:grafana-categories | 10,447 | 991,428 (-24%) | 21/21 |
+| omp:grafana-trimmed | 9,288 | 895,901 (-31%) | 21/21 |
+| omp:no-lazy-mcp (`tools.commands=false`, every schema) | 36,800 | 2,585,835 | 21/21 |
+| omp:grafana-trimmed-no-lazy | 15,411 | 1,152,795 | 21/21 |
+
+Claude's tool search keeps an untrimmed Grafana cheap (~1.5k tokens of names); omp's catalog line per tool costs ~5k
+tokens per request for 164 unused tools, so trimming matters more there. Time to first output does not move with the
+mock (it answers at once; Claude ~0.65 s, omp ~3 s of start-up either way); with the real model the prompt is
+prefilled on every request, so the time follows the tokens, mostly the first request's (LiteLLM / DeepSeek prompt
+caching softens the later ones). omp has no per-server tool filter of its own (`mcp.json`: `enabled`,
+`disabledServers`), so the trim lives in the brain's `.mcp.json` entry, which both engines start.
+
+    python3 scripts/ab-engines.py --mock --set storage --out /tmp/ab-graf --arms claude,claude:grafana-categories,\
+      claude:grafana-trimmed,claude:no-lazy-mcp,claude:grafana-trimmed-no-lazy,omp,omp:grafana-categories,\
+      omp:grafana-trimmed,omp:no-lazy-mcp,omp:grafana-trimmed-no-lazy

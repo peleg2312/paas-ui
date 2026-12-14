@@ -77,6 +77,47 @@ rules) stays on beside it; every other brain is a team brain, and switching to o
 - Someone who leaves all of a brain's groups has it switched off at their next sync.
 - Personal extras (Marketplace items, their own MCP servers) stay theirs on top of the team brain.
 
+## Fewer MCP tools
+
+Every tool of an MCP server costs prompt tokens in every request, in both engines: Claude Code (tool search on, as
+paas-kit sets it) lists each tool's name, omp lists one catalog line per tool (`tools.commands`), and with lazy loading
+off both send every tool's full schema. A Grafana MCP server with every category on has about 170 tools; a storage team
+needs about ten. A brain trims a server in its `.mcp.json`, so the trim applies in both engines and to everyone who has
+the brain on:
+
+1. **The server's own switches**, when it has them (best: the server does not even load the rest). mcp-grafana:
+   `--enabled-tools` (the exact list of categories), `--disable-<category>` (`--disable-oncall`, `--disable-sift`,
+   `--disable-incident` ...), `--disable-write`, and in recent versions `--config <file>` with `tools: {deny: [...]}`
+   for single tools (`mcp-grafana --help` shows what your version has):
+
+   ```json
+   {"mcpServers": {"grafana": {"command": "mcp-grafana",
+     "args": ["--enabled-tools", "search,datasource,prometheus,loki,alerting,dashboard,navigation", "--disable-write"],
+     "env": {"GRAFANA_URL": "https://grafana.corp.example"}}}}
+   ```
+
+2. **Any stdio server, tool by tool: `paas-mcp-tools`.** Put it in front of the server's command. `--allow` keeps only
+   the tools it names, `--deny` drops tools; both take comma-separated names or shell patterns (`alerting_*`). A hidden
+   tool is also refused if called by name.
+
+   ```json
+   {"mcpServers": {"grafana": {"command": "paas-mcp-tools",
+     "args": ["--name", "grafana", "--allow", "query_prometheus,list_prometheus_*,list_datasources,alerting_rules_read,alerting_silences_read,search_dashboards,get_dashboard_summary,query_loki_logs,generate_deeplink",
+              "--", "mcp-grafana", "--enabled-tools", "search,datasource,prometheus,loki,alerting,dashboard,navigation"],
+     "env": {"GRAFANA_URL": "https://grafana.corp.example"}}}}
+   ```
+
+   **Per person:** `~/.claude/paas-mcp-tools.json` replaces the brain's lists for a server by its `--name`:
+   `{"grafana": {"allow": ["query_prometheus", "alerting_*"]}}`, or `{"grafana": {}}` for every tool again. It is read
+   when the server starts (the next new chat). A person's own servers (`~/.claude.json`) can use the wrapper the same way.
+
+Claude Code alone can also hide a tool with a deny rule (`"permissions": {"deny": ["mcp__grafana__create_incident"]}` in
+settings): the tool leaves the model's list, also in bypass sessions, since deny rules hold in every mode. That is fine
+for trimming, but it is a denylist only (170 names to keep ten) and omp's hooks extension only blocks such a call, it
+does not take the tool out of omp's list - so a brain uses 1 or 2. omp itself has no per-server tool filter (19.6:
+`mcp.json` knows `enabled`, `disabledServers`, not tools). For an http MCP server, use the server's own options.
+Measured with the mock model: docs/OMP.md, "Compare", Grafana.
+
 ## Updates
 
 `paas-brain update` pulls every brain (a folder brain is copied again). People get the change at their next sign-in,

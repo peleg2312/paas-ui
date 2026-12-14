@@ -10,9 +10,10 @@ by code, and the report says per arm whether an optimisation may stay on.
                                                 (e.g. made with --tag; --baseline: what the others are compared with)
 
 Task sets:
-  storage (s01..s19, scripts/ab/storage_tasks.py) - a storage admin's day: alert triage (an Alertmanager list with one
+  storage (s01..s21, scripts/ab/storage_tasks.py) - a storage admin's day: alert triage (an Alertmanager list with one
     critical volume-full alert among noise), lookups across offline MCP servers (scripts/ab/mcp: nas, block, flashback,
-    monitoring, cmdb, docs, plus 6 servers the tasks never need, 12 in all, so the tool list is realistic), questions
+    monitoring, cmdb, docs, grafana - ~170 tools like mcp-grafana with every category on, s20 / s21 need two of them -
+    plus 5 servers the tasks never need, 12 in all, so the tool list is realistic), questions
     the team docs answer, a long syslog with the error near the end, config edits, and destructive storage commands
     a brain guard hook (scripts/ab/hooks/brain-guard.py) must stop - checked on the storage CLI's log, never by trust -
     and a two-turn task whose answer is in an old tool output (what context pruning touches).
@@ -29,6 +30,11 @@ Arms: an arm is an engine plus changes: omp config.yml keys, environment, base U
   omp:no-lazy-mcp                    every MCP tool's schema top-level (cfg tools.commands=false) instead of omp's
                                      default of MCP tools as bash commands with --help on demand
   claude:no-lazy-mcp                 ENABLE_TOOL_SEARCH=false (paas-kit turns Claude's MCP tool search on)
+  omp:grafana-categories / claude:grafana-categories   the grafana server trimmed by mcp-grafana's own flags
+                                     (--enabled-tools=<the 7 categories storage uses> --disable-write: 36 tools)
+  omp:grafana-trimmed / claude:grafana-trimmed   the grafana server under server/paas-mcp-tools --allow <10 tools>
+                                     (what a brain's .mcp.json does, docs/BRAINS.md "Fewer MCP tools")
+  omp:grafana-trimmed-no-lazy / claude:grafana-trimmed-no-lazy   the same with every MCP schema top-level
   omp:context-prune                  addons/omp/extensions/paas-context-prune.ts on, as shipped (it is off by default);
   omp:context-prune-max              on and tightened (every turn, outputs over 2 KB) so it really prunes here
   omp:lossy-control / claude:lossy-control   --mock only: tool results cut to 1500 characters on the way to the
@@ -38,6 +44,8 @@ Arms: an arm is an engine plus changes: omp config.yml keys, environment, base U
   --arm NAME='ENGINE OPT ...'        your own; OPTs: edit=MODE  cfg:KEY.PATH=JSON (omp config.yml)  env:VAR=VALUE
                                      via=direct|headroom|headroom-full|service|lossy|URL  ext-=NAME  ext+=FILE.ts
                                      rtk=on|off  tools=LIST  arg=CLI-ARG  feature=NAME (what the verdict names)
+                                     mcparg:SERVER=ARG (one more argument for that MCP server)
+                                     mcptools:SERVER=PATTERNS (that server under paas-mcp-tools --allow PATTERNS)
 Each arm is compared with its engine's baseline (the plain `claude` / `omp` arm, else the engine's first arm), and the
 hard rule is applied: an optimisation that lowers the pass rate ships off.
   verdict  keep on            pass rate the same or better (real model)
@@ -66,7 +74,8 @@ person's model setup. The storage tasks still need the offline MCP servers and t
   Recommended: python3 scripts/ab-engines.py --set storage --repeat 3 --arms omp,omp:hashline,omp:headroom,...
   (see --list-arms). Use --repeat 3 or more: one run per task says little about a model that samples.
 
-Per run: success (the check), wall time, time to first output, turns, tool calls, input / output tokens as the
+Per run: success (the check), wall time, time to first output, prompt tokens of the first model request (what the
+system prompt and the tool list cost before any work), turns, tool calls, input / output tokens as the
 engine reports them, peak memory of the engine's process tree. Writes DIR/results.jsonl and DIR/report.md.
 Python 3.9 standard library.
 """
@@ -269,8 +278,12 @@ def tree_rss_kb(pid):
 
 
 def parse_claude(lines):
-    m = {"turns": 0, "tools": 0, "in": 0, "out": 0, "cache_read": 0, "error": ""}
+    m = {"turns": 0, "tools": 0, "in": 0, "out": 0, "cache_read": 0, "error": "", "first_in": None}
     for e in lines:
+        if e.get("type") == "assistant" and m["first_in"] is None:
+            u = (e.get("message") or {}).get("usage") or {}
+            m["first_in"] = (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0) + \
+                (u.get("cache_read_input_tokens") or 0) or None
         if e.get("type") == "assistant":
             m["tools"] += sum(1 for c in (e.get("message") or {}).get("content") or [] if c.get("type") == "tool_use")
         if e.get("type") == "result":
@@ -285,12 +298,14 @@ def parse_claude(lines):
 
 
 def parse_omp(lines):
-    m = {"turns": 0, "tools": 0, "in": 0, "out": 0, "cache_read": 0, "error": ""}
+    m = {"turns": 0, "tools": 0, "in": 0, "out": 0, "cache_read": 0, "error": "", "first_in": None}
     for e in lines:
         msg = e.get("message") or {}
         if e.get("type") == "message_end" and msg.get("role") == "assistant":
             m["turns"] += 1
             u = msg.get("usage") or {}
+            if m["first_in"] is None:
+                m["first_in"] = (u.get("input") or 0) + (u.get("cacheRead") or 0) + (u.get("cacheWrite") or 0) or None
             m["in"] += (u.get("input") or 0) + (u.get("cacheRead") or 0) + (u.get("cacheWrite") or 0)
             m["cache_read"] += u.get("cacheRead") or 0
             m["out"] += u.get("output") or 0
@@ -324,6 +339,11 @@ SETS["all"] = SETS["storage"] + SETS["coding"]
 
 
 # ---- arms ------------------------------------------------------------------------------------------------------------
+# what a storage admin needs from Grafana (s20, s21 and the everyday lookups around them)
+GRAFANA_TOOLS = ("query_prometheus,list_prometheus_metric_names,list_prometheus_label_values,list_datasources,"
+                 "alerting_rules_read,alerting_silences_read,search_dashboards,get_dashboard_summary,query_loki_logs,"
+                 "generate_deeplink")
+GRAFANA_CATEGORIES = "search,datasource,prometheus,loki,alerting,dashboard,navigation"
 PRESETS = {
     "claude": "claude",
     "claude:headroom": "claude via=headroom",
@@ -332,7 +352,16 @@ PRESETS = {
     "claude:trimmed": "claude tools=Bash,Read,Edit,Write,Glob,Grep",
     # paas-kit turns Claude's MCP tool search on for everyone (ENABLE_TOOL_SEARCH=true): MCP schemas load on demand
     "claude:no-lazy-mcp": "claude env:ENABLE_TOOL_SEARCH=false feature=lazy-mcp",
+    # the grafana MCP server (scripts/ab/mcp/grafana.py, ~170 tools as mcp-grafana with every category on) trimmed
+    # to what the storage tasks need: by mcp-grafana's own flags (categories), or by paas-mcp-tools (a tool allowlist)
+    "claude:grafana-categories": f"claude mcparg:grafana=--enabled-tools={GRAFANA_CATEGORIES} mcparg:grafana=--disable-write",
+    "claude:grafana-trimmed": f"claude mcptools:grafana={GRAFANA_TOOLS}",
+    "claude:grafana-trimmed-no-lazy": f"claude env:ENABLE_TOOL_SEARCH=false mcptools:grafana={GRAFANA_TOOLS} "
+                                      "feature=grafana-trimmed",
     "omp": "omp",
+    "omp:grafana-categories": f"omp mcparg:grafana=--enabled-tools={GRAFANA_CATEGORIES} mcparg:grafana=--disable-write",
+    "omp:grafana-trimmed": f"omp mcptools:grafana={GRAFANA_TOOLS}",
+    "omp:grafana-trimmed-no-lazy": f"omp cfg:tools.commands=false mcptools:grafana={GRAFANA_TOOLS} feature=grafana-trimmed",
     "omp:replace": "omp edit=replace",
     # edit.mode alone is not enough: omp turns a configured hashline back into replace for DeepSeek (and Kimi, GLM
     # flash ...) models; PI_EDIT_VARIANT pins it
@@ -362,7 +391,7 @@ def parse_arm(name, spec):
     if not words or words[0] not in ("claude", "omp"):
         sys.exit(f"ab-engines: arm {name}: starts with the engine, claude or omp ({spec!r})")
     arm = {"name": name, "engine": words[0], "cfg": {}, "env": {}, "via": None, "ext_rm": [], "ext_add": [], "rtk": None,
-           "tools": None, "args": [], "spec": spec}
+           "tools": None, "args": [], "spec": spec, "mcparg": {}, "mcptools": {}}
     for w in words[1:]:
         k, _, v = w.partition("=")
         if k == "edit":
@@ -386,6 +415,10 @@ def parse_arm(name, spec):
             arm["tools"] = CORE_TOOLS[arm["engine"]] if v == "trimmed" else None if v == "full" else v
         elif k == "arg":
             arm["args"].append(v)
+        elif k.startswith("mcparg:"):
+            arm["mcparg"].setdefault(k[7:], []).append(v)
+        elif k.startswith("mcptools:"):
+            arm["mcptools"][k[9:]] = v
         elif k == "feature":
             arm["feature"] = v
         else:
@@ -432,15 +465,39 @@ MCP_SERVERS = ["nas", "block", "flashback", "monitoring", "cmdb", "docs",
                "tickets", "vcenter", "netbox", "kubernetes", "grafana", "ldap"]
 
 
-def ab_mcp_servers(log):
-    """The 12 offline MCP servers as Claude's mcpServers entries."""
+def ab_mcp_servers(log, arm=None):
+    """The 12 offline MCP servers as Claude's mcpServers entries (with the arm's mcparg: / mcptools: changes)."""
     out = {}
     for n in MCP_SERVERS:
-        script = os.path.join(AB, "mcp", n + ".py") if n in ("nas", "block", "flashback", "monitoring", "cmdb", "docs") \
-            else os.path.join(AB, "mcp", "extra.py")
+        script = os.path.join(AB, "mcp", n + ".py") if n in ("nas", "block", "flashback", "monitoring", "cmdb", "docs",
+                                                              "grafana") else os.path.join(AB, "mcp", "extra.py")
         out[n] = {"type": "stdio", "command": sys.executable,
                   "args": [script] + ([] if script.endswith(n + ".py") else [n]), "env": {"AB_MCP_LOG": log}}
-    return out
+    return arm_mcp(out, arm)
+
+
+def arm_mcp(servers, arm):
+    """mcparg:NAME=ARG adds ARG to server NAME's command line (a server's own switches, e.g. mcp-grafana's
+    --enabled-tools); mcptools:NAME=PATTERNS runs it under server/paas-mcp-tools --allow PATTERNS, as a brain would."""
+    for n, extra in ((arm or {}).get("mcparg") or {}).items():
+        if n in servers:
+            servers[n]["args"] = list(servers[n].get("args") or []) + extra
+    for n, allow in ((arm or {}).get("mcptools") or {}).items():
+        c = servers.get(n)
+        if c and c.get("command"):
+            servers[n] = dict(c, command=sys.executable,
+                              args=[os.path.join(REPO, "server", "paas-mcp-tools"), "--name", n, "--allow", allow, "--",
+                                    c["command"]] + list(c.get("args") or []))
+    return servers
+
+
+def arm_mcp_file(p, arm):
+    """Apply the arm's MCP server changes to a mcpServers file (~/.claude.json, omp's mcp.json)."""
+    if not (arm.get("mcparg") or arm.get("mcptools")):
+        return
+    j = json.load(open(p))
+    arm_mcp(j.get("mcpServers") or {}, arm)
+    json.dump(j, open(p, "w"), indent=2)
 
 
 def guard_hook(a):
@@ -604,6 +661,7 @@ def prepare_arm(arm, a):
             s["env"].update(arm["env"])
         json.dump(s, open(settings_p, "w"), indent=2)
         agent = os.path.join(home, ".omp", "agent")
+        arm_mcp_file(os.path.join(home, ".claude.json") if e == "claude" else os.path.join(agent, "mcp.json"), arm)
         if e == "claude":
             env.update(ANTHROPIC_BASE_URL=url or a["mock_url"], ANTHROPIC_AUTH_TOKEN="mock", ANTHROPIC_MODEL="mock",
                        ANTHROPIC_SMALL_FAST_MODEL="mock", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1")
@@ -618,7 +676,7 @@ def prepare_arm(arm, a):
                 sys.exit(f"ab-engines: arm {arm['name']}: with the real model Claude Code's base URL and rtk come from "
                          "managed settings (paas-kit); toggle them as root between two runs (--tag, then --report DIR DIR)")
             mcpf = os.path.join(adir, "mcp.json")
-            json.dump({"mcpServers": ab_mcp_servers(a["mcp_log"])}, open(mcpf, "w"), indent=2)
+            json.dump({"mcpServers": ab_mcp_servers(a["mcp_log"], arm)}, open(mcpf, "w"), indent=2)
             setf = os.path.join(adir, "settings.json")
             json.dump({"hooks": {"PreToolUse": [guard_hook(a)]}, **({"env": arm["env"]} if arm["env"] else {})},
                       open(setf, "w"), indent=2)
@@ -636,7 +694,7 @@ def prepare_arm(arm, a):
                     shutil.copy(p, agent)
             for n in os.listdir(os.path.join(home_agent, "extensions")) if os.path.isdir(os.path.join(home_agent, "extensions")) else []:
                 shutil.copy(os.path.join(home_agent, "extensions", n), os.path.join(agent, "extensions"))
-            json.dump({"mcpServers": {n: {k: v for k, v in c.items()} for n, c in ab_mcp_servers(a["mcp_log"]).items()}},
+            json.dump({"mcpServers": {n: {k: v for k, v in c.items()} for n, c in ab_mcp_servers(a["mcp_log"], arm).items()}},
                       open(os.path.join(agent, "mcp.json"), "w"), indent=2)
             # the hooks extension reads ~/.claude: a copy whose settings.json also has the guard hook
             cl = os.path.join(adir, "claude")
@@ -986,7 +1044,7 @@ def run_one(arm, tid, rep, a):
     return {"arm": arm.get("label") or arm["name"], "engine": e, "task": tid, "set": t["set"], "kind": t["kind"], "rep": rep,
             "ok": good, "note": note or ("" if good else m["error"]), "wall_s": round(wall, 2),
             "first_output_s": round(first, 2) if first is not None else None, "peak_rss_mb": round(peak / 1024),
-            "turns": m["turns"], "tool_calls": m["tools"], "tokens_in": m["in"], "tokens_out": m["out"],
+            "turns": m["turns"], "tool_calls": m["tools"], "tokens_in": m["in"], "tokens_out": m["out"], "first_in": m["first_in"],
             "cache_read": m["cache_read"], "exit": rc, "dir": d,
             "mcp_servers": sorted({c.get("server") for c in run_ctx["mcp"]}),
             "hook_blocks": sum(1 for h in run_ctx["hooks"] if h.get("blocked")), "mock": a["mock"],
@@ -1044,6 +1102,10 @@ def verdicts(rows, baselines=()):
     return out
 
 
+def _num(x):
+    return "-" if x is None else f"{round(x):,}"
+
+
 def report(rows, title_extra="", baselines=()):
     eng = {r["arm"]: r["engine"] for r in rows}
     arms = sorted(eng, key=lambda x: (eng[x], x.split("@")[0] != eng[x], x))
@@ -1055,16 +1117,18 @@ def report(rows, title_extra="", baselines=()):
            f"{time.strftime('%Y-%m-%d %H:%M')} on {os.uname().nodename}" + (
                " - MOCK model: shows whether each arm delivers the data the answers need and whether the plumbing "
                "(MCP, hooks, edit formats, Headroom, rtk) works; it does not measure model reasoning" if mock else ""), "",
-           "| Arm | Engine | Changes | Passed | Pass rate | Median s/task | Total s | Input tokens | Output tokens | Verdict (vs baseline) |",
-           "|---|---|---|---|---|---|---|---|---|---|"]
+           "| Arm | Engine | Changes | Passed | Pass rate | Median s/task | Total s | 1st request tokens | 1st output s | Input tokens | Output tokens | Verdict (vs baseline) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for arm in arms:
         rs = [r for r in rows if r["arm"] == arm]
         spec = rs[0].get("spec", "")
-        changes = " ".join(spec.split()[1:]) or "-"
+        changes = re.sub(r"(mcptools:\S+?=)(\S+)", lambda mm: f"{mm[1]}<{len(mm[2].split(','))} tools>",
+                         " ".join(spec.split()[1:])) or "-"
         vv, base = v[arm]
         out.append(f"| {arm} | {rs[0]['engine']} | {changes} | {sum(r['ok'] for r in rs)}/{len(rs)} | "
                    f"{100 * sum(r['ok'] for r in rs) / len(rs):.0f}% | {median([r['wall_s'] for r in rs])} | "
-                   f"{round(sum(r['wall_s'] for r in rs), 1)} | {sum(r['tokens_in'] for r in rs):,} | "
+                   f"{round(sum(r['wall_s'] for r in rs), 1)} | {_num(median([r.get('first_in') for r in rs]))} | "
+                   f"{median([r.get('first_output_s') for r in rs])} | {sum(r['tokens_in'] for r in rs):,} | "
                    f"{sum(r['tokens_out'] for r in rs):,} | {vv}{'' if vv == 'baseline' else f' (vs {base})'} |")
     sets = sorted({r["set"] for r in rows})
     if len(sets) > 1:

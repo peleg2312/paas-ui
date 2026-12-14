@@ -140,7 +140,7 @@ getent group paas-users >/dev/null || groupadd paas-users
 mkdir -p "$P/bin" "$P/brains" "$P/teams" "$ETC/users" "$ETC/tls" "$ETC/brains" "$ETC/git" /etc/claude-code
 chmod 755 "$P" "$P/bin" "$P/brains" "$ETC/brains" "$ETC/git"; chmod 700 "$ETC/users"
 chgrp paas-users "$P/teams"; chmod 750 "$P/teams"            # team repositories (Brain tab, Team section; paas-team)
-for t in paas-user paas-brain paas-omp paas-open paas-git-credential paas-model; do install -m 755 "$HERE/server/$t" "$P/bin/$t"; done
+for t in paas-user paas-brain paas-omp paas-open paas-git-credential paas-model paas-mcp-tools; do install -m 755 "$HERE/server/$t" "$P/bin/$t"; done
 install -d -m 750 -o root -g paas-users "$ETC/models"     # model profiles (paas-model): <name>.env, <name>.key, default
 install -m 755 "$HERE/tools/claude-tools/paas-team" "$P/bin/paas-team"; ln -sfn "$P/bin/paas-team" /usr/local/bin/paas-team
 install -m 755 "$HERE/tools/claude-tools/paas-library" "$P/bin/paas-library"
@@ -151,6 +151,7 @@ ln -sfn "$HERE" "$P/source"                                   # where paas apply
 ln -sfn "$P/bin/paas-brain" /usr/local/bin/paas-brain
 ln -sfn "$P/bin/paas-omp" /usr/local/bin/paas-omp
 ln -sfn "$P/bin/paas-open" /usr/local/bin/paas-open
+ln -sfn "$P/bin/paas-mcp-tools" /usr/local/bin/paas-mcp-tools        # MCP tool allowlist for brains (docs/BRAINS.md)
 printf '#!/bin/sh\n# apiKeyHelper for everyone'"'"'s Claude Code (managed settings): the key root keeps in /etc/paas/api-key\nexec head -n1 /etc/paas/api-key\n' > "$P/bin/paas-api-key"
 chmod 755 "$P/bin/paas-api-key"
 note "tools in $P/bin"

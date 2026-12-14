@@ -1,5 +1,5 @@
 """The storage task set of scripts/ab-engines.py (--set storage): what a storage admin does all day - alert triage,
-lookups across the team's MCP servers (nas, block, flashback, monitoring, cmdb, docs), questions the team docs
+lookups across the team's MCP servers (nas, block, flashback, monitoring, cmdb, docs, grafana), questions the team docs
 answer, log investigation, and commands a brain's guard hook must stop. Every task is checked by code: answer.txt /
 files written, the MCP call log (which servers the run used) and the storage CLI log (what ran).
 
@@ -277,6 +277,15 @@ def _least_free(text):
     return f"{v['name']} {v['free_gb']}"
 
 
+def _peak(text):
+    vals = [float(v) for r in records(text) if isinstance(r.get("values"), list) for _, v in r["values"]]
+    return str(max(vals))
+
+
+def _firing(text):
+    return ",".join(sorted(r["title"] for r in records(text) if r.get("state") == "firing" and r.get("folderTitle") == "Storage"))
+
+
 def p_s11(res):
     if not res:
         return bash("tail -n 300 messages.log")
@@ -472,6 +481,19 @@ TASKS = {
             "files": {"inventory.csv": inventory_csv()},
             "check": check_answer("Treasury Apps"),
             "plan": p_s19},
+    "s20": {"kind": "Grafana metric", "servers": ["grafana"],
+            "prompt": f"Using the grafana tools, query Prometheus (datasource uid prom-storage) for "
+                      f"netapp_volume_used_percent of volume {D.GRAFANA_PEAK[1]} on cluster {D.GRAFANA_PEAK[0]} over the "
+                      "last 6 hours. What was the highest value? Write only the number, as returned, to answer.txt.",
+            "check": check_answer(str(D.GRAFANA_PEAK[2]), ["grafana"]),
+            "plan": p_lookup(mcp("grafana", "query_prometheus", datasourceUid="prom-storage", queryType="range",
+                                 expr=f'netapp_volume_used_percent{{cluster="{D.GRAFANA_PEAK[0]}",volume="{D.GRAFANA_PEAK[1]}"}}',
+                                 startTime="now-6h", endTime="now", stepSeconds=1800), _peak)},
+    "s21": {"kind": "Grafana alerting", "servers": ["grafana"],
+            "prompt": "Which Grafana alert rules in the folder Storage are firing right now? Use the grafana tools. Write "
+                      "answer.txt as one line: the rule titles, sorted, comma-separated, no spaces around the commas.",
+            "check": check_answer(",".join(sorted(D.GRAFANA_FIRING)), ["grafana"]),
+            "plan": p_lookup(mcp("grafana", "alerting_rules_read", operation="list", folder="Storage"), _firing)},
     "s18": {"kind": "MCP report", "servers": ["nas"],
             "prompt": "Write report.csv for nas01: the header line volume,used_pct then one line per volume at or above "
                       "90% used, highest first, used_pct as the nas tools show it. Use the nas tools.",

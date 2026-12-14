@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""paas-mcp-tools: keep only the tools a person needs from a stdio MCP server, in Claude Code and omp alike.
+
+  paas-mcp-tools [--name NAME] [--allow PATTERNS] [--deny PATTERNS] -- COMMAND [ARG ...]
+
+It starts COMMAND (the MCP server) and passes every message through, except that the server's tools/list answer
+keeps only the tools --allow names (comma-separated, shell patterns such as alerting_*) and drops the ones --deny
+names; a tools/call of a hidden tool is answered with an error without reaching the server. Use it as the server's
+command in a brain's .mcp.json (or in a person's ~/.claude.json): both engines start servers from the same entry, so
+both see the same tools.
+
+Per person: ~/.claude/paas-mcp-tools.json (PAAS_MCP_TOOLS_FILE) {"NAME": {"allow": [...], "deny": [...]}} replaces
+the lists the brain gave for server NAME; {"NAME": {}} shows every tool again.
+
+Prefer a server's own switches when it has them (mcp-grafana: --enabled-tools, --disable-<category>, --disable-write,
+--config with tools.deny): they also stop the server from loading what it does not offer. Python 3.9 standard library.
+"""
+import fnmatch
+import json
+import os
+import subprocess
+import sys
+import threading
+
+
+def split(v):
+    return [p.strip() for p in (v or "").split(",") if p.strip()]
+
+
+def parse(argv):
+    o = {"name": None, "allow": None, "deny": []}
+    i = 0
+    while i < len(argv):
+        x = argv[i]
+        k, eq, v = x.partition("=")
+        if x == "--":
+            return o, argv[i + 1:]
+        if k in ("--name", "--allow", "--deny"):
+            if not eq:
+                i += 1
+                v = argv[i] if i < len(argv) else ""
+            if k == "--name":
+                o["name"] = v
+            elif k == "--allow":
+                o["allow"] = (o["allow"] or []) + split(v)
+            else:
+                o["deny"] += split(v)
+        elif x in ("-h", "--help"):
+            print(__doc__)
+            sys.exit(0)
+        else:
+            return o, argv[i:]
+        i += 1
+    return o, []
+
+
+def personal(o):
+    """The person's own lists for this server, if they set any."""
+    p = os.environ.get("PAAS_MCP_TOOLS_FILE") or os.path.expanduser("~/.claude/paas-mcp-tools.json")
+    if not o["name"]:
+        return o
+    try:
+        mine = json.load(open(p)).get(o["name"])
+    except (OSError, ValueError, AttributeError):
+        return o
+    if not isinstance(mine, dict):
+        return o
+    allow = mine.get("allow")
+    return dict(o, allow=list(allow) if isinstance(allow, list) else None, deny=list(mine.get("deny") or []))
+
+
+def visible(name, o):
+    if o["allow"] is not None and not any(fnmatch.fnmatchcase(name, p) for p in o["allow"]):
+        return False
+    return not any(fnmatch.fnmatchcase(name, p) for p in o["deny"])
+
+
+def main(argv):
+    o, cmd = parse(argv)
+    if not cmd:
+        sys.exit("paas-mcp-tools: no server command (paas-mcp-tools --allow a,b -- COMMAND ARGS)")
+    o = personal(o)
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+    except OSError as e:
+        sys.exit(f"paas-mcp-tools: cannot start {cmd[0]}: {e}")
+    lists = set()            # ids of tools/list requests in flight
+    lock = threading.Lock()
+    out = sys.stdout.buffer
+
+    def to_client(b):
+        with lock:
+            out.write(b)
+            out.flush()
+
+    def client_to_server():
+        for line in sys.stdin.buffer:
+            try:
+                m = json.loads(line)
+            except ValueError:
+                m = None
+            if isinstance(m, dict) and m.get("method") == "tools/list" and "id" in m:
+                lists.add(json.dumps(m["id"]))
+            elif isinstance(m, dict) and m.get("method") == "tools/call" and "id" in m:
+                name = (m.get("params") or {}).get("name") or ""
+                if not visible(name, o):
+                    to_client((json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": {"isError": True, "content": [
+                        {"type": "text", "text": f"tool {name} is not enabled here (paas-mcp-tools)"}]}}) + "\n").encode())
+                    continue
+            try:
+                proc.stdin.write(line)
+                proc.stdin.flush()
+            except (BrokenPipeError, OSError):
+                break
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+
+    threading.Thread(target=client_to_server, daemon=True).start()
+    for line in proc.stdout:
+        if lists:
+            try:
+                m = json.loads(line)
+            except ValueError:
+                m = None
+            key = json.dumps(m.get("id")) if isinstance(m, dict) else None
+            if key in lists:
+                lists.discard(key)
+                tools = (m.get("result") or {}).get("tools")
+                if isinstance(tools, list):
+                    m["result"]["tools"] = [t for t in tools if visible(str(t.get("name", "")), o)]
+                    line = (json.dumps(m, separators=(",", ":")) + "\n").encode()
+        to_client(line)
+    sys.exit(proc.wait())
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
