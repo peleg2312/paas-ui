@@ -146,7 +146,10 @@ class Settings(unittest.TestCase):
 
     def test_brain_layer(self):
         # a required brain that is not on, and an update waiting for the one that is
-        shutil.copytree(os.path.join(self.brains, "teamx"), os.path.join(self.brains, "guard"))
+        # copy the brain's own files only: the generated marketplace.json would name it paas-teamx
+        # (root re-derives it, a person does not), and two brains would fight over one marketplace
+        shutil.copytree(os.path.join(self.brains, "teamx"), os.path.join(self.brains, "guard"),
+                        ignore=shutil.ignore_patterns(".claude-plugin"))
         reg = rj(os.path.join(self.etc, "brains.json"))
         reg["guard"] = {"url": "x", "required": True}
         wj(os.path.join(self.etc, "brains.json"), reg)

@@ -3,7 +3,8 @@ python3 tests/test_market_feedback.py"""
 import json, os, pwd, shutil, subprocess, sys, tempfile, time
 
 if os.geteuid() != 0:
-    sys.exit("skip: needs root (makes test users)")
+    print("skipped: needs root (makes test users)")
+    sys.exit(77)
 here = os.path.dirname(os.path.abspath(__file__))
 tool = os.path.join(here, "..", "market", "paas_market.py")
 base = tempfile.mkdtemp(prefix="mkfb-")
