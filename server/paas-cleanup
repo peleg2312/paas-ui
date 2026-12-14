@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""paas-cleanup: keep the VM's disk from filling up (root, daily by paas-cleanup.timer).
+
+  paas-cleanup [--dry-run]     delete, and print what (--dry-run: only print)
+
+What goes, each after its own number of days (/etc/paas/cleanup.env; 0 keeps them for ever):
+  REPORT_DAYS=90         the Schedule tab's run reports, ~/reports/scheduled/*.md and *.event.json, of every person
+  SHARED_CHAT_DAYS=180   shared chats in /opt/paas/shared-chats (an expired share goes at once, whatever its age)
+  TMP_DAYS=7             files /tmp/paas-* (not folders, not links)
+Chats themselves (~/.claude/projects) are never touched: managed settings keep them (cleanupPeriodDays). docs/ADMIN.md
+"""
+import json
+import os
+import pwd
+import sys
+import time
+
+ETC = os.environ.get("PAAS_ETC", "/etc/paas")
+P = os.environ.get("PAAS_DIR", "/opt/paas")
+SHARED = os.environ.get("PAAS_SHARED_CHATS", os.path.join(P, "shared-chats"))
+TMP = os.environ.get("PAAS_TMP", "/tmp")
+DAY = 86400
+
+
+def settings():
+    c = {"REPORT_DAYS": 90, "SHARED_CHAT_DAYS": 180, "TMP_DAYS": 7}
+    try:
+        for line in open(os.path.join(ETC, "cleanup.env")):
+            k, _, v = line.split("#", 1)[0].strip().partition("=")
+            v = v.strip().strip("\"'")
+            if k in c and v.isdigit():
+                c[k] = int(v)
+    except OSError:
+        pass
+    return c
+
+
+def homes():
+    """Each person's home: the accounts paas-user knows (an <name>.env with SERVER_PORT in /etc/paas)."""
+    if os.environ.get("PAAS_CLEANUP_HOMES"):                 # tests
+        return os.environ["PAAS_CLEANUP_HOMES"].split(":")
+    out = []
+    try:
+        names = sorted(f[:-4] for f in os.listdir(ETC) if f.endswith(".env"))
+    except OSError:
+        names = []
+    for n in names:
+        try:
+            if "SERVER_PORT=" not in open(os.path.join(ETC, n + ".env")).read():
+                continue
+            out.append(pwd.getpwnam(n).pw_dir)
+        except (OSError, KeyError):
+            continue
+    return out
+
+
+def old(st, days, now):
+    return days > 0 and now - st.st_mtime > days * DAY
+
+
+def gone(p, why, dry):
+    print(f"{'would delete' if dry else 'deleted'} {p} ({why})")
+    if not dry:
+        try:
+            os.unlink(p)
+        except OSError as e:
+            print(f"  not deleted: {e}", file=sys.stderr)
+            return 0
+    return 1
+
+
+def main(a):
+    dry = "--dry-run" in a
+    c, now, n = settings(), time.time(), 0
+    for h in homes():                                   # the Schedule tab writes ~/reports/scheduled/<job>-<time>.md
+        d = os.path.join(h, "reports", "scheduled")
+        try:
+            files = os.listdir(d)
+        except OSError:
+            continue
+        for f in files:
+            p = os.path.join(d, f)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if f.endswith((".md", ".event.json")) and os.path.isfile(p) and not os.path.islink(p) \
+                    and old(st, c["REPORT_DAYS"], now):
+                n += gone(p, f"scheduled report older than {c['REPORT_DAYS']} days", dry)
+    try:
+        shares = os.listdir(SHARED)
+    except OSError:
+        shares = []
+    for f in shares:                                    # <id>.json, written by the Chats tab (docs/CHATS.md)
+        p = os.path.join(SHARED, f)
+        try:
+            st = os.lstat(p)
+        except OSError:
+            continue
+        if not f.endswith(".json") or not os.path.isfile(p) or os.path.islink(p):
+            continue
+        why = f"shared chat older than {c['SHARED_CHAT_DAYS']} days" if old(st, c["SHARED_CHAT_DAYS"], now) else None
+        if not why:
+            try:
+                exp = json.load(open(p)).get("expires")
+                if isinstance(exp, (int, float)) and exp < now * 1000:
+                    why = "shared chat expired"
+            except (OSError, ValueError, AttributeError):
+                pass
+        if why:
+            n += gone(p, why, dry)
+    try:
+        tmp = [f for f in os.listdir(TMP) if f.startswith("paas-")]
+    except OSError:
+        tmp = []
+    for f in tmp:
+        p = os.path.join(TMP, f)
+        try:
+            st = os.lstat(p)
+        except OSError:
+            continue
+        if os.path.isfile(p) and not os.path.islink(p) and old(st, c["TMP_DAYS"], now):
+            n += gone(p, f"temporary file older than {c['TMP_DAYS']} days", dry)
+    print(f"paas-cleanup: {n} file(s) {'to delete' if dry else 'deleted'}")
+    return 0
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        sys.exit(0)
+    sys.exit(main(sys.argv[1:]))

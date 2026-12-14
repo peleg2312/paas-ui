@@ -46,3 +46,17 @@ systemctl disable --now paas-docs paas-market-serve paas-brain-docs.timer   # on
 ```
 
 Each person: Brain tab → switch on their team's brain, start a new chat. Their chats, projects and files stay.
+
+## Restore a backup on a new VM
+
+From `paas backup --homes` (the nightly one in `/var/backups/paas`). In this order:
+
+1. Install the same version of this repository: `git clone ...; git checkout <the old VM's commit>; sudo server/paas install`.
+2. Make the accounts: directory (AD) accounts exist already (join the VM to the directory); local ones:
+   `paas user add <name>` for each (same names). The restore needs the accounts to give the files back to them.
+3. `paas restore /path/paas-backup-<date>.tar.gz`: puts back `/etc/paas` (paas.yaml, secrets, everyone's port and
+   settings), `/etc/paas-kit`, `/etc/claude-code`, shared chats, the Marketplace state, each person's schedules, choices,
+   chats and reports, and the brains' clones; then runs `paas apply --full`.
+4. Local accounts get new uids on a new VM and the files keep the old ones:
+   `chown -R <name>: ~<name>/.claude ~<name>/chats ~<name>/reports/` for each (the slash: `~/reports` may be a link).
+5. `paas doctor`, then sign in as one person and open an old chat.

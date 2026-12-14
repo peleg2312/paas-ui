@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly backup of the PaaS web UI VM (paas-backup.service)
+
+[Timer]
+OnCalendar=*-*-* 02:37
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
