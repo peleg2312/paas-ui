@@ -27,8 +27,10 @@ function brain() {
     const pct = 100 - (d.free / d.total) * 100;
     add('Machine', `Disk ${d.path}`, pct > 95 ? 'fail' : pct > 85 ? 'warn' : 'ok', `${gb(d.free)} free of ${gb(d.total)} (${pct.toFixed(0)}% used)`, 'Free up space on this disk: delete old files, or ask your admin to add disk.');
   }
-  const claude = process.env.CLAUDE_CLI_PATH && fs.existsSync(process.env.CLAUDE_CLI_PATH);
-  add('Claude Code', 'Installed', claude ? 'ok' : 'fail', claude ? process.env.CLAUDE_CLI_PATH : 'claude not found', ADMIN);
+  // the UI's own setting, else where installers put it, else anywhere on the PATH
+  const found = [process.env.CLAUDE_CLI_PATH, path.join(HOME, '.local', 'bin', 'claude'), '/usr/local/bin/claude', '/usr/bin/claude',
+    ...String(process.env.PATH || '').split(':').filter(Boolean).map((d) => path.join(d, 'claude'))].find((p) => p && fs.existsSync(p));
+  add('Claude Code', 'Installed', found ? 'ok' : 'fail', found || 'claude not found', ADMIN);
   const key = read('/etc/paas/api-key');
   add('Claude Code', 'API key', key && key.trim() ? 'ok' : 'fail', key && key.trim() ? 'set by your admin' : (key === null ? 'cannot read /etc/paas/api-key' : 'empty'), 'Ask your admin to put the API key into /etc/paas/api-key.');
   let settings = {};

@@ -221,7 +221,7 @@ const NAME_RULE = 'Lower-case letters, digits, . _ - ; up to 32 (a local account
 const STATE = { Locked: ['fail', 'Cannot sign in'], Active: ['ok', 'Their chat is running now'], Idle: ['warn', 'Idle; starts at their next sign-in'] };
 
 export function mount(container, api) {
-  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Users', 'Each person signs in with their own VM account and gets their own chats, files, notes and marketplace items. You (root) can see everything.', '<span class="slot"></span>')}
+  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Users', 'Each person signs in with their own VM account and gets their own chats, files and brains. You (root) can see everything.', '<span class="slot"></span>')}
     <div class="form-slot"></div><div class="card"><div class="list">${skeleton('table')}</div></div>
     <form class="card ctx" novalidate><h3>Chat context window</h3>
       <p class="sub" style="margin:4px 0 12px">How many tokens a chat on the regular model (Opus) holds before Claude summarises it (auto-compact runs at about 80-85% of this). For everyone, web UI and terminal, from their next session. Opus (1M context) in the model picker keeps its 1M window. Set it no higher than the model behind your gateway really accepts.</p>
