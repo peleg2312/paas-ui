@@ -1,0 +1,361 @@
+// omp-host: several omp chat sessions in ONE Bun process (one per person), instead of one `omp --mode rpc`
+// process per chat. Every omp process loads the same 21 MB of JavaScript and builds the same model catalog,
+// settings and tool registry; here that is paid once and each further chat costs only its own state.
+//
+//   bun /opt/paas/omp/app/omp-host.ts [omp flags, e.g. --offline --no-title]
+//
+// It boots omp exactly as `omp acp` does (omp's own multi-session mode, so settings, model scope, extensions
+// and per-workspace rules are resolved by omp itself) but speaks a small JSON-lines protocol carrying omp's
+// native session events, the same events `omp --mode rpc` prints, each tagged with the chat it belongs to.
+//
+// stdin, one JSON object per line ("sid" names a chat; for a new chat it becomes omp's session id, a lowercase
+// UUID as for `--session-id`):
+//   {"type":"open","sid":S,"cwd":"/abs","model":"provider/id"?,"thinking":"high"?,"approval":"write"?}
+//   {"type":"prompt","sid":S,"id":"msg-1","message":"..."}
+//   {"type":"abort","sid":S}
+//   {"type":"set_thinking_level","sid":S,"level":"high"}
+//   {"type":"close","sid":S}
+//   {"type":"extension_ui_response","sid":S,"id":..,...}   the answer to a dialog, as in `omp --mode rpc`
+// "open" may also carry "events" (event types to forward, null: all), "messageUpdates" ("delta"|"full") and
+// "askDialog" (bool); the defaults are what the web UI asks `omp --mode rpc` for (see DEFAULT_EVENTS).
+// stdout: {"type":"ready"} once, then per chat
+//   {"type":"opened","sid":S,"sessionId":..,"sessionFile":..,"resumed":bool} or {"type":"open_error","sid":S,"error":..}
+//   {"sid":S, ...event}  omp's session events exactly as `omp --mode rpc` prints them after `set_event_filter`
+//                        (omp's own forwarder: message ids, delta projection of message_update), so thinking,
+//                        tool calls as they are written, a tool's live output and its result details all stream
+//   {"sid":S,"type":"extension_ui_request",...}  omp's dialogs (tool approvals, select, confirm, ask, ...) and
+//                        notices, as in `omp --mode rpc`; dialogs wait for the chat's extension_ui_response
+//   {"type":"prompt_result","sid":S,"id":..,"status":"completed"|"error","error":{"message":..}?}
+//   {"type":"closed","sid":S}
+// Prompts of different chats run concurrently; a chat's own prompts run one after another. Each chat has its own
+// UI context, so a dialog of one chat never blocks another; closing or aborting a chat cancels its open dialogs.
+// stdin closing ends the process after every session is flushed.
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
+import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
+import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
+import { resolveResumeTarget } from "@oh-my-pi/pi-coding-agent/session/session-listing";
+import { cfgToolsApprovalMode } from "@oh-my-pi/pi-coding-agent/tools/settings";
+import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-init";
+import { RpcSessionEventForwarder } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-session-events";
+import {
+	RpcPendingExtensionRequests,
+	requestRpcAskDialog,
+	requestRpcDialog,
+	requestRpcEditor,
+	requestRpcFormDialog,
+	requestRpcInput,
+	requestRpcSelect,
+} from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
+
+type Json = Record<string, any>;
+type Factory = (cwd: string, options?: { interactivePrompts?: boolean }) => Promise<any>;
+type Output = (frame: Json) => void;
+
+const APPROVAL_MODES = new Set(["always-ask", "always-ask-cached", "write", "yolo"]);
+const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+/** What the web UI draws, as it asks `omp --mode rpc` with set_event_filter. */
+const DEFAULT_EVENTS = ["message_update", "message_end", "tool_execution_start", "tool_execution_update", "tool_execution_end", "auto_compaction_start", "auto_compaction_end", "auto_retry_start", "auto_retry_end"];
+/** The largest dialog frame (an `ask` tool HTML form) the host sends whole. */
+const MAX_DIALOG_FRAME_BYTES = 8 * 1024 * 1024;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// stdout is the protocol channel: anything else omp or an extension prints goes to stderr
+const protocolOut = process.stdout;
+const write = (frame: Json) => {
+	protocolOut.write(`${JSON.stringify(frame)}\n`);
+};
+console.log = (...args: unknown[]) => process.stderr.write(`${args.map(String).join(" ")}\n`);
+
+/** One chat: its omp session and its queue of prompts. */
+interface Chat {
+	sid: string;
+	session: any;
+	queue: Promise<unknown>;
+	unsubscribe: () => void;
+	closing: boolean;
+	/** Its dialogs waiting for an extension_ui_response. */
+	dialogs: RpcPendingExtensionRequests;
+	ui: { askDialogEnabled: boolean };
+}
+const chats = new Map<string, Chat>();
+/** Opens in flight, so a prompt sent right after `open` waits for it. */
+const opening = new Map<string, Promise<Chat | undefined>>();
+/** Closes in flight: reopening a chat waits until its session file is released. */
+const closing = new Map<string, Promise<void>>();
+
+/**
+ * One chat's UI context, as `omp --mode rpc` builds it (RpcExtensionUIContext in modes/rpc/rpc-mode.ts) with omp's
+ * own request helpers, but every frame tagged with the chat. Tool approvals arrive as `select` with `approval: true`.
+ */
+function createChatUIContext(dialogs: RpcPendingExtensionRequests, output: Output, askDialog: boolean): any {
+	const fireAndForget = (fields: Json) => output({ type: "extension_ui_request", id: crypto.randomUUID(), ...fields });
+	const ui: any = {
+		supportsEditor: true,
+		askDialogEnabled: askDialog,
+		get askDialog() {
+			if (!ui.askDialogEnabled) return undefined;
+			return (questions: any, options: any) => requestRpcAskDialog(dialogs, output, questions, options);
+		},
+		get formDialog() {
+			return (html: string, options: any) => requestRpcFormDialog(dialogs, output, MAX_DIALOG_FRAME_BYTES, html, options);
+		},
+		select: (title: string, options: any[], dialogOptions?: any) => requestRpcSelect(dialogs, output, title, options, dialogOptions),
+		confirm: (title: string, message: string, dialogOptions?: any) =>
+			requestRpcDialog(
+				dialogs,
+				output,
+				dialogOptions,
+				false,
+				{ method: "confirm", title, message, timeout: dialogOptions?.timeout },
+				(response: any) => {
+					if (response?.cancelled) {
+						if (response.timedOut) dialogOptions?.onTimeout?.();
+						return false;
+					}
+					return "confirmed" in response ? Boolean(response.confirmed) : false;
+				},
+			),
+		input: (title: string, placeholder?: string, dialogOptions?: any) => requestRpcInput(dialogs, output, title, placeholder, dialogOptions),
+		editor: (title: string, prefill?: string, dialogOptions?: any, editorOptions?: any) =>
+			requestRpcEditor(dialogs, output, title, prefill, dialogOptions, editorOptions),
+		notify: (message: string, type?: string) => fireAndForget({ method: "notify", message, notifyType: type }),
+		setStatus: (key: string, text: string | undefined) => fireAndForget({ method: "setStatus", statusKey: key, statusText: text }),
+		setWidget: (key: string, content: unknown, options?: any) => {
+			if (content === undefined || Array.isArray(content)) {
+				fireAndForget({ method: "setWidget", widgetKey: key, widgetLines: content, widgetPlacement: options?.placement });
+			}
+		},
+		setEditorText: (text: string) => fireAndForget({ method: "set_editor_text", text }),
+		pasteToEditor: (text: string) => ui.setEditorText(text),
+		getEditorText: () => "",
+		onTerminalInput: () => () => {},
+		rerenderMessage: () => {},
+		refreshTranscript: () => {},
+		getLinkClicksAvailable: () => false,
+		setWorkingMessage: () => {},
+		setFooter: () => {},
+		setHeader: () => {},
+		setTitle: () => {},
+		custom: async () => undefined,
+		addAutocompleteProvider: () => {},
+		getAllThemes: async () => [],
+		getTheme: async () => undefined,
+		setTheme: async () => ({ success: false, error: "Theme switching is not supported in omp-host" }),
+		getToolsExpanded: () => false,
+		setToolsExpanded: () => {},
+	};
+	return ui;
+}
+
+async function findSessionFile(session: any, sid: string): Promise<string | undefined> {
+	try {
+		const sm = session.sessionManager;
+		const target = await resolveResumeTarget(sid, sm.getCwd(), sm.getSessionDir() || undefined, {
+			allowGlobalFallback: true,
+		});
+		return target?.session?.path;
+	} catch {
+		return undefined;
+	}
+}
+
+async function applyModel(session: any, spec: string | undefined) {
+	if (!spec || spec === "default") return;
+	const slash = spec.indexOf("/");
+	const provider = slash > 0 ? spec.slice(0, slash) : undefined;
+	const id = slash > 0 ? spec.slice(slash + 1) : spec;
+	const find = () =>
+		session.getAvailableModels().find((m: any) => m.id === id && (provider === undefined || m.provider === provider));
+	let model = find();
+	if (!model) {
+		await session.modelRegistry.awaitBackgroundRefresh();
+		model = find();
+	}
+	if (!model) throw new Error(`Model not found: ${spec}`);
+	await session.setModel(model);
+}
+
+async function openChat(factory: Factory, cmd: Json): Promise<Chat | undefined> {
+	const { sid } = cmd;
+	const cwd = path.resolve(typeof cmd.cwd === "string" && cmd.cwd ? cmd.cwd : process.cwd());
+	let session: any;
+	try {
+		if (!fs.statSync(cwd).isDirectory()) throw new Error(`not a folder: ${cwd}`);
+		// interactivePrompts: the chat has a UI (below), so tools may ask, as with `omp --mode rpc`
+		const created = await factory(cwd, { interactivePrompts: true });
+		session = created.session ?? created;
+		if (typeof cmd.approval === "string" && APPROVAL_MODES.has(cmd.approval)) {
+			cfgToolsApprovalMode.override(session.settings, cmd.approval);
+		}
+		// The chat's own transcript: resumed when omp has it, else started under the chat's id
+		let resumed = false;
+		const existing = await findSessionFile(session, sid);
+		if (existing) {
+			resumed = await session.switchSession(existing);
+			if (!resumed) throw new Error(`could not open session ${sid}`);
+		} else if (UUID.test(sid)) {
+			await session.newSession({ sessionId: sid, drop: true });
+		}
+		await applyModel(session, cmd.model);
+		if (typeof cmd.thinking === "string" && THINKING_LEVELS.has(cmd.thinking)) session.setThinkingLevel(cmd.thinking);
+		const output: Output = (frame) => write({ sid, ...frame });
+		const dialogs = new RpcPendingExtensionRequests();
+		const ui = createChatUIContext(dialogs, output, cmd.askDialog !== false);
+		created.setToolUIContext?.(ui, true);
+		// Extensions get the chat's UI as in rpc mode (omp's ACP factory leaves them to the ACP client)
+		await initializeExtensions(session, {
+			mode: "rpc",
+			uiContext: ui,
+			reportSendError: (action, err) => output({ type: "extension_error", event: action, error: err.message }),
+			reportRuntimeError: (err) => output({ type: "extension_error", extensionPath: err.extensionPath, event: err.event, error: err.error }),
+		});
+		// omp's rpc forwarder: the same frames `omp --mode rpc` prints after set_event_filter
+		const forwarder = new RpcSessionEventForwarder(output as any);
+		const events = cmd.events === null ? null : Array.isArray(cmd.events) ? cmd.events.map(String) : DEFAULT_EVENTS;
+		forwarder.setFilter(events, cmd.messageUpdates === "full" ? "full" : "delta");
+		const chat: Chat = { sid, session, queue: Promise.resolve(), unsubscribe: () => {}, closing: false, dialogs, ui };
+		chat.unsubscribe = session.subscribe((event: Json) => forwarder.forward(event as any));
+		chats.set(sid, chat);
+		write({ type: "opened", sid, sessionId: session.sessionId, sessionFile: session.sessionFile, resumed });
+		return chat;
+	} catch (error) {
+		write({ type: "open_error", sid, error: error instanceof Error ? error.message : String(error) });
+		await session?.dispose?.().catch(() => {});
+		return undefined;
+	}
+}
+
+async function runPrompt(chat: Chat, id: string, message: string) {
+	try {
+		await chat.session.prompt(message);
+		await chat.session.waitForIdle();
+		write({ type: "prompt_result", sid: chat.sid, id, status: "completed" });
+	} catch (error) {
+		write({
+			type: "prompt_result",
+			sid: chat.sid,
+			id,
+			status: "error",
+			error: { message: error instanceof Error ? error.message : String(error) },
+		});
+	}
+}
+
+async function closeChat(sid: string) {
+	const chat = chats.get(sid) ?? (await opening.get(sid));
+	if (!chat || chat.closing) return;
+	chat.closing = true;
+	chats.delete(sid);
+	chat.dialogs.rejectAll("chat closed");
+	const done = (async () => {
+		try {
+			await chat.session.abort().catch(() => {});
+			chat.unsubscribe();
+			await chat.session.dispose();
+		} catch (error) {
+			process.stderr.write(`omp-host: closing ${sid}: ${error}\n`);
+		}
+	})();
+	closing.set(sid, done);
+	await done;
+	if (closing.get(sid) === done) closing.delete(sid);
+	write({ type: "closed", sid });
+}
+
+async function handle(factory: Factory, cmd: Json) {
+	const sid = typeof cmd.sid === "string" ? cmd.sid : "";
+	if (!sid) return write({ type: "error", error: "sid is required", command: cmd.type });
+	switch (cmd.type) {
+		case "open": {
+			if (chats.has(sid) || opening.has(sid)) {
+				const chat = chats.get(sid) ?? (await opening.get(sid));
+				if (chat) write({ type: "opened", sid, sessionId: chat.session.sessionId, sessionFile: chat.session.sessionFile, resumed: true });
+				return;
+			}
+			const pending = (closing.get(sid) ?? Promise.resolve()).then(() => openChat(factory, cmd));
+			opening.set(sid, pending);
+			await pending.finally(() => opening.delete(sid));
+			return;
+		}
+		case "prompt": {
+			const chat = chats.get(sid) ?? (await opening.get(sid));
+			const id = typeof cmd.id === "string" ? cmd.id : `p-${Date.now()}`;
+			if (!chat) {
+				write({ type: "prompt_result", sid, id, status: "error", error: { message: `chat ${sid} is not open` } });
+				return;
+			}
+			const run = chat.queue.then(() => runPrompt(chat, id, String(cmd.message ?? "")));
+			chat.queue = run.catch(() => {});
+			return;
+		}
+		case "abort": {
+			const chat = chats.get(sid);
+			await chat?.session.abort().catch(() => {});
+			return;
+		}
+		case "set_thinking_level": {
+			const chat = chats.get(sid);
+			if (chat && THINKING_LEVELS.has(cmd.level)) chat.session.setThinkingLevel(cmd.level);
+			return;
+		}
+		case "extension_ui_response": {
+			const chat = chats.get(sid);
+			const { sid: _sid, ...response } = cmd;
+			chat?.dialogs.get(String(cmd.id))?.resolve(response as any);
+			return;
+		}
+		case "set_ask_dialog": {
+			// per chat, unlike rpc mode where it is per process
+			const chat = chats.get(sid);
+			if (chat) chat.ui.askDialogEnabled = cmd.enabled === true;
+			return;
+		}
+		case "close":
+			return closeChat(sid);
+		default:
+			write({ type: "error", sid, error: `unknown command ${cmd.type}` });
+	}
+}
+
+/** Takes the place of omp's ACP server: same session factory, this protocol. */
+async function serve(factory: Factory): Promise<void> {
+	write({ type: "ready", pid: process.pid });
+	const decoder = new TextDecoder();
+	let buffer = "";
+	for await (const chunk of process.stdin as any) {
+		buffer += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
+		let nl = buffer.indexOf("\n");
+		while (nl >= 0) {
+			const line = buffer.slice(0, nl).trim();
+			buffer = buffer.slice(nl + 1);
+			nl = buffer.indexOf("\n");
+			if (!line) continue;
+			let cmd: Json;
+			try {
+				cmd = JSON.parse(line);
+			} catch {
+				write({ type: "error", error: "malformed command line" });
+				continue;
+			}
+			// commands of different chats are independent: none waits for another chat's prompt or open
+			void handle(factory, cmd).catch((error) =>
+				write({ type: "error", sid: cmd.sid, error: error instanceof Error ? error.message : String(error) }),
+			);
+		}
+	}
+	// stdin closed: the web UI's server went away. Flush every chat, then leave.
+	await Promise.allSettled([...chats.keys()].map(closeChat));
+	process.exit(0);
+}
+
+const rawArgs = process.argv.slice(2);
+const parsed = parseArgs(rawArgs);
+parsed.mode = "acp";
+await runRootCommand(parsed, rawArgs, {
+	runAcpMode: serve as any,
+	// omp's ACP factory leaves MCP servers to the ACP client (`enableMCP: false`); here there is no such client, so
+	// each chat loads the person's ~/.omp/agent/mcp.json servers as `omp --mode rpc` does
+	createAgentSession: ((options: any) => createAgentSession({ ...options, enableMCP: true })) as any,
+});

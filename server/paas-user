@@ -198,6 +198,9 @@ EOS
     echo "note: paas-brain sync failed for $u (run: runuser -u $u -- $P/bin/paas-brain sync)" >&2
     return 1             # no marker yet: the gate provisions again at the next sign-in (one already set up keeps theirs)
   fi
+  # omp (addons/omp), when installed: the team's model, their rules and the brains' rules, their Claude MCP servers
+  [ ! -x "$P/bin/paas-omp" ] || as_user "$u" "$P/bin/paas-omp" sync -q \
+    || echo "note: paas-omp sync failed for $u (run: runuser -u $u -- $P/bin/paas-omp sync)" >&2
   runuser -u "$u" -- touch "$h/.claude/.paas-provisioned"   # the gate's "set up" marker: only after the brains synced
 }
 

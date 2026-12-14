@@ -1,8 +1,10 @@
-# The quick tests on every pull request and push to main, and the Rocky 9 container tests (install, gate, upgrade).
+# The quick tests gate every pull request. The Rocky 9 container tests (install, gate, upgrade) are slow, so they run
+# only on main after a merge, or by hand (Actions > test > Run workflow); a red run on main is fixed in a small follow-up PR.
 # The container tests follow docs/HANDOFF.md "How to test in a cloud session": git and python 3.12 from conda-forge
 # (micromamba, cached), Claude Code from addons/claude-code.
 name: test
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main]
@@ -35,6 +37,7 @@ jobs:
         run: PY=python sh scripts/run_tests.sh
 
   install:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps: &container
@@ -68,6 +71,7 @@ jobs:
           fi
 
   upgrade:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps: *container
