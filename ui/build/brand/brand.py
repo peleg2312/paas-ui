@@ -699,4 +699,10 @@ import subprocess as _sp  # noqa: E402
 _cc = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "chatcore.patch")], cwd=SRC, capture_output=True, text=True)
 if _cc.returncode:
     sys.exit(f"brand: chatcore.patch does not apply (upstream or brand.py changed: rebuild it)\n{_cc.stderr}")
+# lean UI process (after chatcore.patch): only the providers this install runs are scanned and watched (PAAS_DISABLED_PROVIDERS
+# in paas-ui@.service; omp is not in it), one inotify watch per chat folder instead of one per file, rarely used modules
+# (GitHub client, web push, Bedrock models, ...) loaded on first use. One patch against the branded files, applied last.
+_ln = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "lean.patch")], cwd=SRC, capture_output=True, text=True)
+if _ln.returncode:
+    sys.exit(f"brand: lean.patch does not apply (upstream, brand.py or chatcore.patch changed: rebuild it)\n{_ln.stderr}")
 print(f"branded {SRC} as {NAME}")

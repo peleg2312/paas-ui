@@ -1,0 +1,933 @@
+diff --git a/server/index.ts b/server/index.ts
+index f80fcf4a..abcefabf 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -16,6 +16,7 @@ import { AppError, findApplicationRoot, getModuleDirectory, IS_PLATFORM, termina
+ import {
+     closeSessionsWatcher,
+     initializeSessionsWatcher,
++    isProviderEnabled,
+     providerRuntimeService,
+     reapOrphanedOpenCodeServers,
+     setRunHostConnector,
+@@ -427,7 +428,7 @@ async function startServer() {
+ 
+             // OpenCode turn servers a killed CloudCLI process left behind keep
+             // running until stopped; this is the first chance to do so.
+-            void reapOrphanedOpenCodeServers()
++            if (isProviderEnabled('opencode')) void reapOrphanedOpenCodeServers()
+                 .then((count) => {
+                     if (count > 0) {
+                         console.log(`${terminalTextStyles.info('[INFO]')} Stopped ${count} OpenCode server(s) left running by an earlier CloudCLI process`);
+diff --git a/server/load-env.ts b/server/load-env.ts
+index f85c29e1..df1f3c26 100644
+--- a/server/load-env.ts
++++ b/server/load-env.ts
+@@ -45,3 +45,19 @@ const DEFAULT_DATABASE_PATH = path.join(os.homedir(), '.cloudcli', 'auth.db');
+ if (!process.env.DATABASE_PATH) {
+   process.env.DATABASE_PATH = DEFAULT_DATABASE_PATH;
+ }
++
++// Runtime tuning that systemd sets for this process and the run host only
++// (deploy: paas-ui@.service): taken out of process.env here, before anything
++// is spawned, so the engine, terminals and the commands they run never
++// inherit it. Node and glibc read them once at process start, so dropping
++// them now changes nothing for this process. The run host gets them back
++// (run-host-client.service.ts, the runner module's spawnHost, is the only
++// consumer of processTuningEnv).
++export const processTuningEnv: Record<string, string> = {};
++for (const key of ['NODE_COMPILE_CACHE', 'MALLOC_ARENA_MAX']) {
++  const value = process.env[key];
++  if (value !== undefined) {
++    processTuningEnv[key] = value;
++    delete process.env[key];
++  }
++}
+diff --git a/server/modules/agent/agent.module.ts b/server/modules/agent/agent.module.ts
+index bb32cc81..377603cf 100644
+--- a/server/modules/agent/agent.module.ts
++++ b/server/modules/agent/agent.module.ts
+@@ -2,7 +2,6 @@ import * as crypto from 'node:crypto';
+ import * as fs from 'node:fs/promises';
+ import os from 'node:os';
+ 
+-import { Octokit } from '@octokit/rest';
+ import spawn from 'cross-spawn';
+ 
+ import {
+@@ -56,7 +55,6 @@ export function createAgentModule(externalDependencies: AgentExternalDependencie
+         sessionsService.createAppSession(provider as LLMProvider, projectPath, initialMessage),
+     },
+     runs: chatRunRegistry,
+-    GithubClient: Octokit,
+     ...externalDependencies,
+   });
+ }
+diff --git a/server/modules/agent/agent.routes.ts b/server/modules/agent/agent.routes.ts
+index d645f890..ac43aa75 100644
+--- a/server/modules/agent/agent.routes.ts
++++ b/server/modules/agent/agent.routes.ts
+@@ -62,7 +62,8 @@ type AgentRouterDependencies = {
+   queryCodex: ProviderRunFunction;
+   queryOpenCode: ProviderRunFunction;
+   queryOmp: ProviderRunFunction;
+-  GithubClient: typeof import('@octokit/rest').Octokit;
++  /** Defaults to @octokit/rest's Octokit, loaded on the first branch/PR request. */
++  GithubClient?: typeof import('@octokit/rest').Octokit;
+ };
+ 
+ /**
+@@ -1203,7 +1204,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
+           }
+ 
+           // Initialize Octokit
+-          const octokit = new Octokit({ auth: tokenToUse });
++          const octokit = new (Octokit ?? (await import('@octokit/rest')).Octokit)({ auth: tokenToUse });
+ 
+           // Get GitHub URL - either from parameter or from git remote
+           let repoUrl = githubUrl;
+diff --git a/server/modules/commands/commands.routes.ts b/server/modules/commands/commands.routes.ts
+index 33240cfe..53e844fe 100644
+--- a/server/modules/commands/commands.routes.ts
++++ b/server/modules/commands/commands.routes.ts
+@@ -2,7 +2,6 @@
+ import path from "path";
+ 
+ import express from "express";
+-import { query as claudeQuery } from "@anthropic-ai/claude-agent-sdk";
+ 
+ import { resolveClaudeCodeExecutablePath } from "../../shared/claude-cli-path.js";
+ 
+@@ -196,6 +195,8 @@ function claudeCliCommands(cwd, refresh = false) {
+   claudeCommandCache.set(cwd, entry);
+   void (async () => {
+     const idle = { async *[Symbol.asyncIterator]() { await new Promise(() => {}); } };
++    // loaded here, on the first command list, not with the server
++    const { query: claudeQuery } = await import('@anthropic-ai/claude-agent-sdk');
+     const q = claudeQuery({ prompt: idle, options: { cwd, env: { ...globalThis.process.env }, strictMcpConfig: true, mcpServers: {},
+       pathToClaudeCodeExecutable: resolveClaudeCodeExecutablePath(globalThis.process.env.CLAUDE_CLI_PATH) } });
+     try {
+diff --git a/server/modules/notifications/services/notification-orchestrator.service.js b/server/modules/notifications/services/notification-orchestrator.service.js
+index 70e0f173..ede28ceb 100644
+--- a/server/modules/notifications/services/notification-orchestrator.service.js
++++ b/server/modules/notifications/services/notification-orchestrator.service.js
+@@ -1,8 +1,7 @@
+-import webPush from 'web-push';
+-
+ import { notificationPreferencesDb, pushSubscriptionsDb, sessionsDb } from '@/modules/database/index.js';
+ import { sendDesktopNotification as sendDesktopNotificationToClients } from '@/modules/notifications/services/desktop-notification-clients.service.js';
+ import { webhookNotificationsService } from '@/modules/notifications/services/webhook-notifications.service.js';
++import { loadWebPush } from '@/modules/notifications/vapid-keys.service.js';
+ 
+ const KIND_TO_PREF_KEY = {
+   action_required: 'actionRequired',
+@@ -183,7 +182,7 @@ function sendWebPushPayload(userId, payload) {
+   if (!subscriptions.length) return Promise.resolve();
+ 
+   const serializedPayload = JSON.stringify(payload);
+-  return Promise.allSettled(
++  return loadWebPush().then((webPush) => Promise.allSettled(
+     subscriptions.map((sub) =>
+       webPush.sendNotification(
+         {
+@@ -196,7 +195,7 @@ function sendWebPushPayload(userId, payload) {
+         serializedPayload
+       )
+     )
+-  ).then((results) => {
++  )).then((results) => {
+     results.forEach((result, index) => {
+       if (result.status === 'rejected') {
+         const statusCode = result.reason?.statusCode;
+diff --git a/server/modules/notifications/vapid-keys.service.ts b/server/modules/notifications/vapid-keys.service.ts
+index 15d7fdd6..61946afa 100644
+--- a/server/modules/notifications/vapid-keys.service.ts
++++ b/server/modules/notifications/vapid-keys.service.ts
+@@ -1,5 +1,5 @@
+ // @ts-nocheck -- web-push does not provide declarations in this project.
+-import webPush from 'web-push';
++import crypto from 'node:crypto';
+ 
+ import { getConnection } from '../database/index.js';
+ 
+@@ -15,7 +15,14 @@ function ensureVapidKeys() {
+     return cachedKeys;
+   }
+ 
+-  const keys = webPush.generateVAPIDKeys();
++  // what web-push's generateVAPIDKeys() makes (a P-256 pair, base64url), without loading web-push for it
++  const ecdh = crypto.createECDH('prime256v1');
++  ecdh.generateKeys();
++  const privateKey = ecdh.getPrivateKey();
++  const keys = {
++    publicKey: ecdh.getPublicKey().toString('base64url'),
++    privateKey: Buffer.concat([Buffer.alloc(32 - privateKey.length), privateKey]).toString('base64url'),
++  };
+   db.prepare('INSERT INTO vapid_keys (public_key, private_key) VALUES (?, ?)').run(keys.publicKey, keys.privateKey);
+   cachedKeys = keys;
+   return cachedKeys;
+@@ -25,14 +32,23 @@ function getPublicKey() {
+   return ensureVapidKeys().publicKey;
+ }
+ 
++let webPushModule = null;
++/**
++ * web-push, loaded and given the VAPID keys on the first push sent instead of at startup.
++ * Used by this module's notification orchestrator (sendWebPushPayload).
++ */
++function loadWebPush() {
++  webPushModule ??= import('web-push').then(({ default: webPush }) => {
++    const keys = ensureVapidKeys();
++    webPush.setVapidDetails('mailto:noreply@claudecodeui.local', keys.publicKey, keys.privateKey);
++    return webPush;
++  });
++  return webPushModule;
++}
++
+ function configureWebPush() {
+-  const keys = ensureVapidKeys();
+-  webPush.setVapidDetails(
+-    'mailto:noreply@claudecodeui.local',
+-    keys.publicKey,
+-    keys.privateKey
+-  );
++  ensureVapidKeys();
+   console.log('Web Push notifications configured');
+ }
+ 
+-export { ensureVapidKeys, getPublicKey, configureWebPush };
++export { ensureVapidKeys, getPublicKey, configureWebPush, loadWebPush };
+diff --git a/server/modules/providers/index.ts b/server/modules/providers/index.ts
+index 17a6d48d..0f2003b1 100644
+--- a/server/modules/providers/index.ts
++++ b/server/modules/providers/index.ts
+@@ -44,4 +44,4 @@ export {
+   RunHostUnavailableError,
+   setRunHostConnector,
+ } from './shared/run-host/run-host-runtime.js';
+-export { providerRegistry } from './provider.registry.js';
++export { isProviderEnabled, providerRegistry } from './provider.registry.js';
+diff --git a/server/modules/providers/list/claude/claude-fork.provider.ts b/server/modules/providers/list/claude/claude-fork.provider.ts
+index 4bd59c36..58319185 100644
+--- a/server/modules/providers/list/claude/claude-fork.provider.ts
++++ b/server/modules/providers/list/claude/claude-fork.provider.ts
+@@ -1,7 +1,6 @@
+ import { stat } from 'node:fs/promises';
+ import path from 'node:path';
+ 
+-import { forkSession as forkClaudeSession } from '@anthropic-ai/claude-agent-sdk';
+ 
+ import type { IProviderFork } from '@/shared/interfaces.js';
+ import { AppError } from '@/shared/utils.js';
+@@ -25,6 +24,7 @@ export class ClaudeForkProvider implements IProviderFork {
+     // `dir` is the session's working directory, which the SDK encodes into the
+     // `~/.claude/projects/<encoded>` folder name itself — passing that folder
+     // makes it encode an already-encoded path and find nothing.
++    const { forkSession: forkClaudeSession } = await import('@anthropic-ai/claude-agent-sdk');
+     const { sessionId } = await forkClaudeSession(input.providerSessionId, {
+       dir: input.projectPath,
+       upToMessageId: input.upToAnchorId,
+diff --git a/server/modules/providers/list/claude/claude-runtime.provider.ts b/server/modules/providers/list/claude/claude-runtime.provider.ts
+index 57e3f853..8f37a0c4 100644
+--- a/server/modules/providers/list/claude/claude-runtime.provider.ts
++++ b/server/modules/providers/list/claude/claude-runtime.provider.ts
+@@ -17,7 +17,6 @@ import { promises as fs } from 'fs';
+ import os from 'os';
+ import path from 'path';
+ 
+-import { query } from '@anthropic-ai/claude-agent-sdk';
+ import type { ElicitationRequest, ElicitationResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+ 
+ import {
+@@ -1551,7 +1550,9 @@ async function queryClaudeSDK(
+ 
+     // The SDK's own `query`, unless the caller supplies one (tests script the
+     // stream to drive the hold logic below without a CLI process).
+-    const createQuery = context.createQuery ?? query;
++    // The SDK (several MB of JS) is loaded on the first run, not at startup:
++    // the UI server hands runs to the run host and never needs it there.
++    const createQuery = context.createQuery ?? (await import('@anthropic-ai/claude-agent-sdk')).query;
+     let heldPrompt = createHeldPromptStream(promptMessages);
+     releasePromptStream = heldPrompt.release;
+     pushPromptMessage = heldPrompt.push;
+@@ -2264,6 +2265,9 @@ export const claudeRuntime = {
+     listPending: getPendingApprovalsForSession,
+   },
+   listBackgroundWork: listClaudeSDKBackgroundWork,
++  async preload() {
++    await import('@anthropic-ai/claude-agent-sdk');
++  },
+   stopBackgroundTask: stopClaudeSDKTask,
+   askSideQuestion,
+   steer: steerClaudeSDKSession,
+diff --git a/server/modules/providers/list/claude/claude-session-synchronizer.provider.ts b/server/modules/providers/list/claude/claude-session-synchronizer.provider.ts
+index 6f743f5e..5c884736 100644
+--- a/server/modules/providers/list/claude/claude-session-synchronizer.provider.ts
++++ b/server/modules/providers/list/claude/claude-session-synchronizer.provider.ts
+@@ -1,6 +1,7 @@
+ import os from 'node:os';
+ import path from 'node:path';
+-import { readFile } from 'node:fs/promises';
++import { createReadStream } from 'node:fs';
++import { stat } from 'node:fs/promises';
+ 
+ import { sessionsDb } from '@/modules/database/index.js';
+ import {
+@@ -12,6 +13,28 @@ import {
+ } from '@/shared/utils.js';
+ import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
+ 
++/** history.jsonl's sessionId -> display map, reused while the file's size and mtime stay the same. */
++let historyNameCache: { key: string; map: Map<string, string> } | null = null;
++
++async function readHistoryNames(historyPath: string): Promise<Map<string, string>> {
++  let key = 'missing';
++  try {
++    const info = await stat(historyPath);
++    key = `${info.size}:${info.mtimeMs}`;
++  } catch {
++    // no history yet: an empty map, cached like any other state
++  }
++  if (historyNameCache?.key === key) {
++    return historyNameCache.map;
++  }
++  const map = key === 'missing' ? new Map<string, string>() : await buildLookupMap(historyPath, 'sessionId', 'display');
++  historyNameCache = { key, map };
++  return map;
++}
++
++/** The transcript row types a title comes from; any other row is not parsed at all. */
++const TITLE_ROW_MARKERS = ['"custom-title"', '"ai-title"', '"last-prompt"'];
++
+ type ParsedSession = {
+   sessionId: string;
+   projectPath: string;
+@@ -46,7 +69,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
+    * Scans ~/.claude/projects and upserts discovered sessions into DB.
+    */
+   async synchronize(since?: Date): Promise<number> {
+-    const nameMap = await buildLookupMap(path.join(this.claudeHome, 'history.jsonl'), 'sessionId', 'display');
++    const nameMap = await readHistoryNames(path.join(this.claudeHome, 'history.jsonl'));
+     const files = await findFilesRecursivelyCreatedAfter(
+       path.join(this.claudeHome, 'projects'),
+       '.jsonl',
+@@ -91,7 +114,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
+       return null;
+     }
+ 
+-    const nameMap = await buildLookupMap(path.join(this.claudeHome, 'history.jsonl'), 'sessionId', 'display');
++    const nameMap = await readHistoryNames(path.join(this.claudeHome, 'history.jsonl'));
+     const parsed = await this.processSessionFile(filePath, nameMap);
+     if (!parsed) {
+       return null;
+@@ -185,25 +208,30 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
+     sessionId: string
+   ): Promise<string | undefined> {
+     try {
+-      const content = await readFile(filePath, 'utf8');
+-      const lines = content.split(/\r?\n/);
+-
+       let foundCustomTitle: string | undefined;
+       let foundAiTitle: string | undefined;
+       let foundLastPrompt: string | undefined;
+       let foundFirstMessage: string | undefined;
+ 
+-      for (let index = 0; index < lines.length; index += 1) {
+-        const line = lines[index]?.trim();
++      // Read in chunks and parse only the rows a title can come from (a big
++      // transcript is mostly tool and assistant rows): memory stays at one
++      // chunk instead of the whole file plus every parsed row, which matters
++      // because this runs on each change of a chat file while it streams.
++      const visit = (rawLine: string) => {
++        const line = rawLine.trim();
+         if (!line) {
+-          continue;
++          return;
++        }
++        const isTitleRow = TITLE_ROW_MARKERS.some((marker) => line.includes(marker));
++        if (!isTitleRow && (foundFirstMessage || !line.includes('"user"'))) {
++          return;
+         }
+ 
+         let parsed: unknown;
+         try {
+           parsed = JSON.parse(line);
+         } catch {
+-          continue;
++          return;
+         }
+ 
+         const data = parsed as Record<string, unknown>;
+@@ -211,7 +239,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
+         const eventSessionId = typeof data.sessionId === 'string' ? data.sessionId : undefined;
+ 
+         if (eventSessionId !== sessionId) {
+-          continue;
++          return;
+         }
+ 
+         if (eventType === 'custom-title') {
+@@ -238,7 +266,17 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
+             foundLastPrompt = prompt;
+           }
+         }
++      };
++
++      let pending = '';
++      for await (const chunk of createReadStream(filePath, { encoding: 'utf8', highWaterMark: 256 * 1024 })) {
++        const lines = (pending + chunk).split(/\r?\n/);
++        pending = lines.pop() ?? '';
++        for (const line of lines) {
++          visit(line);
++        }
+       }
++      visit(pending);
+ 
+       return foundCustomTitle || foundAiTitle || foundLastPrompt || foundFirstMessage;
+     } catch {
+diff --git a/server/modules/providers/list/claude/claude-side-question.provider.ts b/server/modules/providers/list/claude/claude-side-question.provider.ts
+index 1425be3e..4b57a029 100644
+--- a/server/modules/providers/list/claude/claude-side-question.provider.ts
++++ b/server/modules/providers/list/claude/claude-side-question.provider.ts
+@@ -1,4 +1,3 @@
+-import { query } from '@anthropic-ai/claude-agent-sdk';
+ 
+ import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
+ import { errorMessage, SIDE_QUESTION_ANSWER_SEPARATOR } from '@/shared/utils.js';
+@@ -212,7 +211,7 @@ export async function askClaudeSideQuestion(
+   },
+ ): Promise<SideQuestionOutcome> {
+   const createQueryFn = deps.createQuery
+-    ?? (query as unknown as NonNullable<ProviderRuntimeContext['createQuery']>);
++    ?? ((await import('@anthropic-ai/claude-agent-sdk')).query as unknown as NonNullable<ProviderRuntimeContext['createQuery']>);
+   const now = deps.now ?? Date.now;
+   const promptText = buildForkPromptText(request.question, deps.liveTasks, now);
+ 
+diff --git a/server/modules/providers/list/codex/codex-auth.provider.ts b/server/modules/providers/list/codex/codex-auth.provider.ts
+index a0d37eed..d7bcedbc 100644
+--- a/server/modules/providers/list/codex/codex-auth.provider.ts
++++ b/server/modules/providers/list/codex/codex-auth.provider.ts
+@@ -2,7 +2,6 @@ import { readFile } from 'node:fs/promises';
+ import os from 'node:os';
+ import path from 'node:path';
+ 
+-import TOML from '@iarna/toml';
+ 
+ import { resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
+ import type { IProviderAuth } from '@/shared/interfaces.js';
+@@ -64,7 +63,7 @@ export class CodexProviderAuth implements IProviderAuth {
+   private async loadConfig(): Promise<Record<string, unknown>> {
+     try {
+       const configPath = path.join(this.resolveCodexHome(), 'config.toml');
+-      return readObjectRecord(TOML.parse(await readFile(configPath, 'utf8'))) ?? {};
++      return readObjectRecord((await import('@iarna/toml')).default.parse(await readFile(configPath, 'utf8'))) ?? {};
+     } catch {
+       return {};
+     }
+diff --git a/server/modules/providers/list/codex/codex-mcp.provider.ts b/server/modules/providers/list/codex/codex-mcp.provider.ts
+index 1aeef5d1..f3545007 100644
+--- a/server/modules/providers/list/codex/codex-mcp.provider.ts
++++ b/server/modules/providers/list/codex/codex-mcp.provider.ts
+@@ -2,8 +2,6 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
+ import os from 'node:os';
+ import path from 'node:path';
+ 
+-import TOML from '@iarna/toml';
+-
+ import { McpProvider } from '@/modules/providers/shared/mcp/mcp.provider.js';
+ import type { McpScope, ProviderMcpServer, UpsertProviderMcpServerInput } from '@/shared/types.js';
+ import {
+@@ -17,7 +15,7 @@ import {
+ const readTomlConfig = async (filePath: string): Promise<Record<string, unknown>> => {
+   try {
+     const content = await readFile(filePath, 'utf8');
+-    const parsed = TOML.parse(content) as Record<string, unknown>;
++    const parsed = (await import('@iarna/toml')).default.parse(content) as Record<string, unknown>;
+     return readObjectRecord(parsed) ?? {};
+   } catch (error) {
+     const code = (error as NodeJS.ErrnoException).code;
+@@ -30,7 +28,7 @@ const readTomlConfig = async (filePath: string): Promise<Record<string, unknown>
+ 
+ const writeTomlConfig = async (filePath: string, data: Record<string, unknown>): Promise<void> => {
+   await mkdir(path.dirname(filePath), { recursive: true });
+-  const toml = TOML.stringify(data as never);
++  const toml = (await import('@iarna/toml')).default.stringify(data as never);
+   await writeFile(filePath, toml, 'utf8');
+ };
+ 
+diff --git a/server/modules/providers/list/codex/codex-models.provider.ts b/server/modules/providers/list/codex/codex-models.provider.ts
+index bb9608f5..ca484608 100644
+--- a/server/modules/providers/list/codex/codex-models.provider.ts
++++ b/server/modules/providers/list/codex/codex-models.provider.ts
+@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises';
+ import os from 'node:os';
+ import path from 'node:path';
+ 
+-import TOML from '@iarna/toml';
+ 
+ import { CodexProviderAuth } from '@/modules/providers/list/codex/codex-auth.provider.js';
+ import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
+@@ -276,7 +275,7 @@ type CodexProviderModelsDependencies = {
+ const readCodexConfiguredModel = async (): Promise<string | undefined> => {
+   try {
+     const raw = await readFile(CODEX_CONFIG_PATH, 'utf8');
+-    return readOptionalString(readObjectRecord(TOML.parse(raw))?.model);
++    return readOptionalString(readObjectRecord((await import('@iarna/toml')).default.parse(raw))?.model);
+   } catch {
+     return undefined;
+   }
+diff --git a/server/modules/providers/list/codex/codex-runtime.provider.ts b/server/modules/providers/list/codex/codex-runtime.provider.ts
+index 2fcf0d4b..c5750d96 100644
+--- a/server/modules/providers/list/codex/codex-runtime.provider.ts
++++ b/server/modules/providers/list/codex/codex-runtime.provider.ts
+@@ -11,7 +11,7 @@
+  * - codexRuntime.abort(sessionId) - Cancel an active session
+  */
+ 
+-import { Codex } from '@openai/codex-sdk';
++import type { Codex } from '@openai/codex-sdk';
+ import type { ModelReasoningEffort, Thread, ThreadOptions } from '@openai/codex-sdk';
+ 
+ import {
+@@ -328,6 +328,8 @@ async function queryCodex(
+     // The SDK finds the bundled CLI by itself; the user's own Codex is handed
+     // over with the PATH helpers the SDK would otherwise add for the bundle.
+     const cli = resolveCodexCli();
++    // loaded on the first Codex turn, not with the server
++    const { Codex } = await import('@openai/codex-sdk');
+     codex = cli?.source === 'user'
+       ? new Codex({ codexPathOverride: cli.executablePath, env: createCodexProcessEnv(cli) })
+       : new Codex();
+diff --git a/server/modules/providers/list/opencode/opencode-runtime.provider.ts b/server/modules/providers/list/opencode/opencode-runtime.provider.ts
+index 6c723a70..398bb96d 100644
+--- a/server/modules/providers/list/opencode/opencode-runtime.provider.ts
++++ b/server/modules/providers/list/opencode/opencode-runtime.provider.ts
+@@ -39,7 +39,6 @@ import net from 'node:net';
+ import path from 'node:path';
+ 
+ import Database from 'better-sqlite3';
+-import { createOpencodeClient, createOpencodeServer } from '@opencode-ai/sdk/v2';
+ import type {
+   Config as OpenCodeConfig,
+   Event as OpenCodeEvent,
+@@ -50,6 +49,14 @@ import type {
+   QuestionRequest as OpenCodeQuestionRequest,
+ } from '@opencode-ai/sdk/v2';
+ 
++type OpenCodeSdk = typeof import('@opencode-ai/sdk/v2');
++let openCodeSdk: Promise<OpenCodeSdk> | null = null;
++/** The OpenCode SDK, loaded on the first OpenCode turn instead of with the server. */
++function loadOpenCodeSdk(): Promise<OpenCodeSdk> {
++  openCodeSdk ??= import('@opencode-ai/sdk/v2');
++  return openCodeSdk;
++}
++
+ import {
+   appendFilesInputTag,
+   appendImagesInputTag,
+@@ -671,6 +678,7 @@ async function startOpenCodeServer(
+   signal: AbortSignal,
+   options: { config?: OpenCodeConfig; unsetPermissionEnv?: boolean } = {},
+ ): Promise<{ server: OpenCodeServer; password: string }> {
++  const { createOpencodeServer } = await loadOpenCodeSdk();
+   const port = await reserveFreePort();
+   const password = crypto.randomBytes(24).toString('base64url');
+   const childEnv: Record<string, string | undefined> = {
+@@ -1225,6 +1233,7 @@ async function runOpenCodeTurn(
+       throw new Error('aborted');
+     }
+ 
++    const { createOpencodeClient } = await loadOpenCodeSdk();
+     const client = createOpencodeClient({
+       baseUrl: started.server.url,
+       directory: workingDir,
+@@ -1583,6 +1592,7 @@ async function askOpenCodeSideQuestion(
+       // below in the `finally`, the same instant it is removed from the set.
+       installExitHook();
+ 
++      const { createOpencodeClient } = await loadOpenCodeSdk();
+       client = createOpencodeClient({
+         baseUrl: server.url,
+         directory: workingDir,
+diff --git a/server/modules/providers/provider.registry.ts b/server/modules/providers/provider.registry.ts
+index 2910abf5..4c6a653d 100644
+--- a/server/modules/providers/provider.registry.ts
++++ b/server/modules/providers/provider.registry.ts
+@@ -15,12 +15,33 @@ const providers: Record<LLMProvider, IProvider> = {
+   omp: new OmpProvider(),
+ };
+ 
++/**
++ * Providers this install does not run, from PAAS_DISABLED_PROVIDERS (comma or
++ * space separated ids; unset or empty: every provider runs, as upstream). A
++ * disabled provider is left out of listProviders(), so its sessions are not
++ * scanned or watched and nothing of it starts; resolveProvider() still
++ * answers for it, so a direct request for it keeps working.
++ */
++const disabledProviders = new Set(
++  (process.env.PAAS_DISABLED_PROVIDERS || '').split(/[\s,]+/).map((id) => id.trim().toLowerCase()).filter(Boolean),
++);
++
++/**
++ * False for a provider PAAS_DISABLED_PROVIDERS names. Used by this module's
++ * sessions watcher and, through the barrel, by server/index.ts (the OpenCode
++ * leftover-server sweep at startup).
++ */
++export function isProviderEnabled(provider: string): boolean {
++  return !disabledProviders.has(provider);
++}
++
+ /**
+  * Central registry for resolving concrete provider implementations by id.
+  */
+ export const providerRegistry = {
++  /** The providers this install runs (see PAAS_DISABLED_PROVIDERS). */
+   listProviders(): IProvider[] {
+-    return Object.values(providers);
++    return Object.values(providers).filter((provider) => isProviderEnabled(provider.id));
+   },
+ 
+   resolveProvider(provider: string): IProvider {
+diff --git a/server/modules/providers/services/bedrock-models.service.ts b/server/modules/providers/services/bedrock-models.service.ts
+index f5e9e81d..5e6f3515 100644
+--- a/server/modules/providers/services/bedrock-models.service.ts
++++ b/server/modules/providers/services/bedrock-models.service.ts
+@@ -3,8 +3,6 @@ import { readFile } from 'node:fs/promises';
+ import os from 'node:os';
+ import path from 'node:path';
+ 
+-import { defaultProvider } from '@aws-sdk/credential-provider-node';
+-
+ import { appConfigDb } from '@/modules/database/index.js';
+ import type {
+   BedrockFoundationModel,
+@@ -194,6 +192,8 @@ export const createBedrockModelsService = (dependencies: BedrockModelsServiceDep
+   ) => {
+     const credentialsPath = readOptionalString(awsEnv.AWS_SHARED_CREDENTIALS_FILE);
+     const configPath = readOptionalString(awsEnv.AWS_CONFIG_FILE);
++    // the AWS SDK loads only when a Bedrock profile is actually resolved
++    const { defaultProvider } = await import('@aws-sdk/credential-provider-node');
+     const { accessKeyId, secretAccessKey, sessionToken } = await defaultProvider({
+       profile,
+       ...(credentialsPath ? { filepath: credentialsPath } : {}),
+diff --git a/server/modules/providers/services/sessions-watcher.service.ts b/server/modules/providers/services/sessions-watcher.service.ts
+index 7fe11410..5ac89cd7 100644
+--- a/server/modules/providers/services/sessions-watcher.service.ts
++++ b/server/modules/providers/services/sessions-watcher.service.ts
+@@ -1,9 +1,10 @@
+ import os from 'node:os';
+ import path from 'node:path';
+-import { promises as fsPromises } from 'node:fs';
++import fs, { promises as fsPromises } from 'node:fs';
+ 
+-import chokidar, { type FSWatcher } from 'chokidar';
++import type { FSWatcher } from 'chokidar';
+ 
++import { isProviderEnabled } from '@/modules/providers/provider.registry.js';
+ import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
+ import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
+ import type { LLMProvider } from '@/shared/types.js';
+@@ -87,7 +88,124 @@ export function createWatcherIgnoredMatcher(rootPath: string): (filePath: string
+ const PROJECTS_UPDATE_DEBOUNCE_MS = 500;
+ const PROJECTS_UPDATE_MAX_WAIT_MS = 2_000;
+ 
+-const watchers: FSWatcher[] = [];
++/** What closeSessionsWatcher() stops: a chokidar watcher or a directory watcher tree. */
++type ClosableWatcher = Pick<FSWatcher, 'close'> | { close(): Promise<void> };
++
++const watchers: ClosableWatcher[] = [];
++
++const WATCH_DEPTH = 6;
++
++/**
++ * Native file events requested (CHOKIDAR_USEPOLLING=false, as paas-ui's unit
++ * sets): one inotify watch per directory, set up without walking the files.
++ * chokidar keeps a watch, a stat and several objects per file (a person with
++ * 300 chats: ~380 watches and ~11 MB more), which this does not need: an
++ * event for a file arrives on its directory's watch.
++ */
++function nativeEventsRequested(): boolean {
++  const value = (process.env.CHOKIDAR_USEPOLLING || '').trim().toLowerCase();
++  return value === 'false' || value === '0';
++}
++
++/**
++ * Watches `rootPath` and its directories (to WATCH_DEPTH, `ignored` left out)
++ * with fs.watch, reporting files created ('add') or written ('change') after
++ * it started, like chokidar with ignoreInitial. Directories created later are
++ * watched as they appear; a removed one drops its watch.
++ *
++ * Used by initializeSessionsWatcher below; exported for the providers
++ * module's tests (tests/sessions-watcher-tree.test.ts).
++ */
++export function watchDirectoryTree(
++  rootPath: string,
++  ignored: (filePath: string) => boolean,
++  onEvent: (eventType: WatcherEventType, filePath: string) => void,
++  onError: (error: unknown) => void,
++): { close(): Promise<void> } {
++  const dirWatchers = new Map<string, fs.FSWatcher>();
++  let closed = false;
++
++  const depthOf = (dir: string) => (dir === rootPath ? 0 : path.relative(rootPath, dir).split(path.sep).length);
++
++  const unwatch = (dir: string) => {
++    for (const [watched, watcher] of dirWatchers) {
++      if (watched === dir || watched.startsWith(dir + path.sep)) {
++        watcher.close();
++        dirWatchers.delete(watched);
++      }
++    }
++  };
++
++  const watchDir = (dir: string, announceFiles: boolean) => {
++    if (closed || dirWatchers.has(dir) || depthOf(dir) > WATCH_DEPTH || (dir !== rootPath && ignored(dir))) {
++      return;
++    }
++    let watcher: fs.FSWatcher;
++    try {
++      watcher = fs.watch(dir, { persistent: true }, (kind, name) => {
++        if (!name) {
++          return;
++        }
++        const target = path.join(dir, name.toString());
++        if (ignored(target)) {
++          return;
++        }
++        if (kind === 'change') {
++          onEvent('change', target);
++          return;
++        }
++        // 'rename': created, moved in or removed
++        fs.stat(target, (error, info) => {
++          if (closed) {
++            return;
++          }
++          if (error) {
++            unwatch(target);
++          } else if (info.isDirectory()) {
++            // a new folder (a new project): its files written before this watch was set are reported too
++            watchDir(target, true);
++          } else if (info.isFile()) {
++            onEvent('add', target);
++          }
++        });
++      });
++    } catch (error) {
++      // vanished meanwhile, or no permission: nothing to watch there
++      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
++        onError(error);
++      }
++      return;
++    }
++    watcher.on('error', () => unwatch(dir));
++    dirWatchers.set(dir, watcher);
++
++    fs.readdir(dir, { withFileTypes: true }, (error, entries) => {
++      if (error || closed) {
++        return;
++      }
++      for (const entry of entries) {
++        const target = path.join(dir, entry.name);
++        if (entry.isDirectory()) {
++          watchDir(target, announceFiles);
++        } else if (announceFiles && entry.isFile() && !ignored(target)) {
++          onEvent('add', target);
++        }
++      }
++    });
++  };
++
++  watchDir(rootPath, false);
++
++  return {
++    async close() {
++      closed = true;
++      for (const watcher of dirWatchers.values()) {
++        watcher.close();
++      }
++      dirWatchers.clear();
++    },
++  };
++}
+ 
+ type PendingWatcherUpdate = {
+   providers: Set<LLMProvider>;
+@@ -248,9 +366,29 @@ export async function initializeSessionsWatcher(): Promise<void> {
+   });
+ 
+   for (const { provider, rootPath } of PROVIDER_WATCH_PATHS) {
++    if (!isProviderEnabled(provider)) {
++      continue;
++    }
+     try {
+       await fsPromises.mkdir(rootPath, { recursive: true });
+ 
++      if (nativeEventsRequested()) {
++        watchers.push(watchDirectoryTree(
++          rootPath,
++          createWatcherIgnoredMatcher(rootPath),
++          (eventType, filePath) => {
++            void onUpdate(eventType, filePath, provider);
++          },
++          (error) => {
++            const message = error instanceof Error ? error.message : String(error);
++            console.error(`Session watcher error for provider "${provider}"`, { error: message });
++          },
++        ));
++        continue;
++      }
++
++      // Polling (the default): chokidar, loaded only for it
++      const { default: chokidar } = await import('chokidar');
+       const watcher = chokidar.watch(rootPath, {
+         ignored: createWatcherIgnoredMatcher(rootPath),
+         persistent: true,
+diff --git a/server/modules/providers/tests/sessions-watcher-tree.test.ts b/server/modules/providers/tests/sessions-watcher-tree.test.ts
+new file mode 100644
+index 00000000..3d2c7b50
+--- /dev/null
++++ b/server/modules/providers/tests/sessions-watcher-tree.test.ts
+@@ -0,0 +1,49 @@
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { test } from 'node:test';
++
++import { createWatcherIgnoredMatcher, watchDirectoryTree } from '../services/sessions-watcher.service.js';
++
++const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
++
++test('watchDirectoryTree reports new and written files, in new folders too, and skips ignored ones', async () => {
++  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'paas-watch-'));
++  fs.mkdirSync(path.join(root, 'p1'));
++  fs.writeFileSync(path.join(root, 'p1', 'old.jsonl'), 'a\n');
++
++  const events = new Set<string>();
++  const watcher = watchDirectoryTree(
++    root,
++    createWatcherIgnoredMatcher(root),
++    (kind, filePath) => events.add(`${kind} ${path.relative(root, filePath)}`),
++    (error) => assert.fail(String(error)),
++  );
++  try {
++    await sleep(100);
++    assert.equal(events.size, 0, 'files there before the watch are not reported');
++
++    fs.appendFileSync(path.join(root, 'p1', 'old.jsonl'), 'b\n');
++    fs.writeFileSync(path.join(root, 'p1', 'new.jsonl'), 'c\n');
++    fs.mkdirSync(path.join(root, 'p2'));
++    fs.writeFileSync(path.join(root, 'p2', 'first.jsonl'), 'd\n');
++    await sleep(150);
++    fs.appendFileSync(path.join(root, 'p2', 'first.jsonl'), 'e\n');
++    fs.mkdirSync(path.join(root, 'p1', 'sid', 'subagents'), { recursive: true });
++    fs.writeFileSync(path.join(root, 'p1', 'sid', 'subagents', 'agent.jsonl'), 'f\n');
++    fs.writeFileSync(path.join(root, 'p1', 'draft.tmp'), 'g\n');
++    fs.renameSync(path.join(root, 'p1', 'draft.tmp'), path.join(root, 'p1', 'moved.jsonl'));
++    await sleep(150);
++
++    assert.ok(events.has('change p1/old.jsonl'));
++    assert.ok(events.has('add p1/new.jsonl'));
++    assert.ok(events.has('add p2/first.jsonl'), 'a file in a folder created after the watch started');
++    assert.ok(events.has('change p2/first.jsonl'), 'that folder is watched from then on');
++    assert.ok(events.has('add p1/moved.jsonl'), 'a file renamed into place');
++    assert.ok(![...events].some((event) => event.includes('subagents') || event.endsWith('.tmp')), [...events].join(', '));
++  } finally {
++    await watcher.close();
++    fs.rmSync(root, { recursive: true, force: true });
++  }
++});
+diff --git a/server/modules/runner/services/run-host-client.service.ts b/server/modules/runner/services/run-host-client.service.ts
+index 406bc7b5..6468003f 100644
+--- a/server/modules/runner/services/run-host-client.service.ts
++++ b/server/modules/runner/services/run-host-client.service.ts
+@@ -14,6 +14,7 @@ import net from 'node:net';
+ import path from 'node:path';
+ import { fileURLToPath } from 'node:url';
+ 
++import { processTuningEnv } from '@/load-env.js';
+ import { sessionsDb } from '@/modules/database/index.js';
+ import { sendDesktopNotification } from '@/modules/notifications/index.js';
+ import { getRunHostHooks, RunHostUnavailableError } from '@/modules/providers/index.js';
+@@ -222,7 +223,7 @@ class RunHostClient implements RunHostConnector {
+     const child = spawn(process.execPath, [...process.execArgv, hostEntryPath()], {
+       detached: true,
+       stdio: ['ignore', logFd, logFd],
+-      env: { ...process.env, PAAS_RUNNER_ROLE: 'host' },
++      env: { ...process.env, ...processTuningEnv, PAAS_RUNNER_ROLE: 'host' },
+       cwd: process.cwd(),
+     });
+     child.unref();
+diff --git a/server/modules/runner/services/run-host.service.ts b/server/modules/runner/services/run-host.service.ts
+index a6275f17..64f35e8b 100644
+--- a/server/modules/runner/services/run-host.service.ts
++++ b/server/modules/runner/services/run-host.service.ts
+@@ -22,6 +22,7 @@ import path from 'node:path';
+ import { setDesktopNotificationRelay } from '@/modules/notifications/index.js';
+ import {
+   getRunHostHooks,
++  inProcessRuntime,
+   listRunHostProviders,
+   providerRegistry,
+   providerRuntimeService,
+@@ -503,5 +504,17 @@ export async function startRunHost(): Promise<void> {
+   process.on('unhandledRejection', (reason) => {
+     console.error('[RunHost] unhandled rejection', reason);
+   });
++  // The engines' SDKs load now, while nothing runs: the UI prewarms this host
++  // when a chat page connects, so the first send finds them loaded.
++  setImmediate(() => {
++    for (const providerId of listRunHostProviders()) {
++      try {
++        void inProcessRuntime(providerRegistry.resolveProvider(providerId).runtime).preload?.()
++          .catch((error: unknown) => console.warn(`[RunHost] could not preload ${providerId}:`, error instanceof Error ? error.message : error));
++      } catch {
++        // not a provider this install has
++      }
++    }
++  });
+   console.log(`[RunHost] pid ${process.pid} listening (${activated ? 'socket-activated' : runHostSocketPath()})`);
+ }
+diff --git a/server/shared/frontmatter.ts b/server/shared/frontmatter.ts
+index 9eb7ddd8..0e2c6491 100644
+--- a/server/shared/frontmatter.ts
++++ b/server/shared/frontmatter.ts
+@@ -1,4 +1,10 @@
+-import matter from 'gray-matter';
++import { createRequire } from 'node:module';
++
++import type matterType from 'gray-matter';
++
++// gray-matter (with js-yaml) is required on the first parse, not when the server starts
++const requireModule = createRequire(import.meta.url);
++let matter: typeof matterType | null = null;
+ 
+ const disabledFrontmatterEngine = () => ({});
+ 
+@@ -14,5 +20,6 @@ const frontmatterOptions = {
+ };
+ 
+ export function parseFrontMatter(content: string) {
++  matter ??= requireModule('gray-matter') as typeof matterType;
+   return matter(content, frontmatterOptions);
+ }
+diff --git a/server/shared/interfaces.ts b/server/shared/interfaces.ts
+index 3bdaab9c..017e059c 100644
+--- a/server/shared/interfaces.ts
++++ b/server/shared/interfaces.ts
+@@ -49,6 +49,14 @@ export interface IProviderRuntime {
+    * running-sessions list falls back to chat runs alone.
+    */
+   listBackgroundWork?(): Array<{ sessionId: string; tasks: BackgroundTaskSummary[] }>;
++  /**
++   * Loads what the first run needs (an engine SDK) ahead of it. The run host
++   * calls it once it listens, so the first send after a prewarm does not wait
++   * for a module load; the UI process never does, so it never loads the SDK
++   * it hands every run to the host for. Optional and best-effort: a runtime
++   * without it, or one whose preload fails, loads on its first run instead.
++   */
++  preload?(): Promise<void>;
+   /**
+    * Stops one outstanding background task. Resolves false when the session has
+    * no live process or that process is not tracking the task — it already

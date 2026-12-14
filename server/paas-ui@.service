@@ -15,6 +15,18 @@ Environment=HOST=127.0.0.1 NODE_ENV=production
 Environment=CLAUDE_CODE_ENTRYPOINT=paas-ui
 # chat files change -> UI at once (inotify), not on a 6 s poll of every file under ~/.claude/projects
 Environment=CHOKIDAR_USEPOLLING=false
+# only Claude runs here (omp plugs in as its own provider): the Codex / Cursor / OpenCode session scans, watchers and
+# their leftover-server sweep of /proc stay off (the pickers are hidden by brand.py already)
+Environment=PAAS_DISABLED_PROVIDERS=codex,cursor,opencode
+# a woken instance answers sooner: each module's compiled code is kept per person (/var/cache/paas-ui/<name>, ~2-5 MB)
+# and reused on the next start (about 30 ms off the UI's start and more off the run host's). Neither this nor MALLOC_ARENA_MAX
+# reaches the engine, terminals or anything they run (load-env.ts drops them after start)
+CacheDirectory=paas-ui/%i
+CacheDirectoryMode=0700
+Environment=NODE_COMPILE_CACHE=/var/cache/paas-ui/%i
+# two malloc arenas instead of up to 8 per core: a few MB less private memory in the UI and the run host, no cost
+# to a streaming reply (fewer V8 helper threads, --v8-pool-size, was tried too: the heap then grows 2x in bursts)
+Environment=MALLOC_ARENA_MAX=2
 WorkingDirectory=/opt/paas/ui/app
 ExecStart=/opt/paas/ui/node/bin/node /opt/paas/ui/app/dist-server/server/index.js
 Restart=on-failure
