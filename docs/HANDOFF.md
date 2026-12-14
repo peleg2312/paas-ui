@@ -37,7 +37,7 @@ server/               gate.js (sign-in on :3001, provisioning via systemd-run), 
                       paas-ui@.service, paas-user (people), paas-brain (brains), paas-open, paas-git-credential,
                       managed_settings.py (API key helper, model, status line/theme/tips, deny /etc/paas),
                       paas-market-serve.py/.service (Marketplace for other VMs on :3443)
-ui/bundle             CloudCLI 1.37.5-paas, rebuilt from fresh-main's brand sources + generic wording
+ui/bundle             CloudCLI 1.37.13-paas (upstream 5223ff3), brand sources ported from 1.37.5
 ui/branding.json      name, tagline, example prompts, notice, plain-chat prompt (brand.py and the gate read it)
 ui/build/             build-bundle.sh (+ fixes: npmmirror -> npmjs, ripgrep cache from github.com,
                       node:22-bullseye build container, proxy passthrough), brand/ (brand.py, chat.py, overlay)
