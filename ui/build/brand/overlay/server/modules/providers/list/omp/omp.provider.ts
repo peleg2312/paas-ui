@@ -15,7 +15,7 @@ import type {
   IProviderSkills,
 } from '@/shared/interfaces.js';
 
-/** omp (Oh My Pi coding agent CLI), run headless one process per turn. */
+/** omp (Oh My Pi coding agent CLI), run headless: one long-lived `omp --mode rpc` process per chat. */
 export class OmpProvider extends AbstractProvider {
   readonly runtime: IProviderRuntime = ompRuntime;
   readonly models: IProviderModels = new OmpProviderModels();

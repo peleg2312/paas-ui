@@ -32,8 +32,35 @@ WHAT IS IN IT
                      in testing it saved 2-11%, cost ~0.8 GB RAM and seconds of CPU, and damaged answers.
                      Runs in token mode: every tool result is compressed, also when Claude makes many tool calls in
                      a row (Headroom's cache mode does not then); the compressed form is the same on every request,
-                     so the model server's prompt cache keeps working.
+                     so the model server's prompt cache (vLLM / SGLang prefix caching) keeps working. Checked over
+                     15-request omp sessions with 1, 2 and 4 workers: every request Headroom forwards starts with the
+                     previous one byte for byte, tool definitions unchanged. For that the kit turns off two Headroom
+                     features that rewrite earlier messages: the "stale read" marker that replaced an older file read
+                     after an edit (5 cache misses in 15 requests, and the model lost the file), and the "age" rule
+                     that compressed protected results (file reads, omp's ast_grep / ast_edit / lsp) once they were
+                     older than the newest 30% of messages. No reply cache, HTTP/1.1 to LiteLLM.
+                     Workers: half the CPU cores, at least 2, at most 4 ("workers" in /etc/paas-kit/kit.json), about
+                     0.4 GB each. Measured on 4 cores, extra time per request with 20 sessions at once: 1 worker
+                     +183 ms, 2 workers +74 ms, 4 workers +87 ms, 8 workers +103 ms (more workers than half the cores
+                     only take CPU from the sessions). Above 6 workers raise MemoryMax in paas-headroom.service.
+                     Offline: Headroom's air-gap switch (HEADROOM_OFFLINE) and the telemetry, beacon, update-check and
+                     download switches are set; strace shows no connection but the one to the model address. DeepSeek
+                     and GLM token counts are estimated (their tokenizers are not shipped; nothing is downloaded).
                      If Headroom stops, a check every minute sends new sessions straight to the model again.
+                     omp (the other coding agent, OpenAI chat/completions to LiteLLM) goes through the same Headroom:
+                     /etc/paas-kit/route.json (or: paas-kit route --engine omp) names the base URL a new omp session
+                     uses now - http://127.0.0.1:8787/v1 while Headroom answers, else LiteLLM's own /v1 - and paas-omp
+                     writes it into each person's ~/.omp/agent/models.yml. Only when the person's LiteLLM is the one
+                     Headroom forwards to (route.json "omp.upstream"); a personal model profile elsewhere goes direct.
+                     Tested with omp: streaming, reasoning_content (sent back on every later turn), thinking and tool
+                     calls pass through unchanged; a 150-row JSON tool result 33.6k -> 8.1k characters (every row
+                     kept), the same on every later request. omp's read results are never touched; grep / glob /
+                     edit / write only get Headroom's lossless folds, which omp's output shapes do not match. JSON
+                     from bash, eval and MCP tools becomes a compact table. What Headroom cannot see whole: a line omp
+                     itself cut (over 768 bytes: one-line JSON, omp setting tools.outputMaxColumns) or an output omp
+                     shortened in the middle (over 50 KB: tools.artifactSpillThreshold). Headroom sends max_tokens on
+                     as max_completion_tokens (no switch in Headroom 0.45.0; LiteLLM, vLLM and SGLang accept it).
+                     Root: paas-kit headroom omp off (omp straight to the model, Claude still through it).
 OPTIONAL: plugins of the paas Market (each user adds them; root can force one on for everyone)
   code-graph         for large code bases: a graph of the git repository (functions, classes, imports, callers,
                      tests) the model asks instead of reading many files - what a change breaks, who calls what,
@@ -59,7 +86,8 @@ OPTIONAL: plugins of the paas Market (each user adds them; root can force one on
 
 NEEDS
   RHEL 9 (or similar) with python3.12:  dnf install -y python3.12      About 1.5 GB free in /opt. Headroom: about
-  0.9 GB of memory (2 workers), a few percent of one CPU core for 5 users at once ("workers" in /etc/paas-kit/kit.json).
+  0.4 GB of memory a worker (2 workers on 4 cores, 4 on 8 or more), a few percent of one CPU core for 5 users at once
+  ("workers" in /etc/paas-kit/kit.json).
 
 INSTALL (root)
   unzip paas-kit-<version>.zip
@@ -75,11 +103,15 @@ UPDATE
 USE
   everyone:   paas-kit status          paas-kit venv .          paas-kit graph build | update | status
               paas-kit gain            your rtk savings
+              paas-kit route --engine omp [--json]   the model base URL a new omp session uses now
   in Claude:  /code-graph:build        /fastapi-api:new my-api  (after adding those plugins in the paas Market)
   root:       paas-kit headroom off | on               all sessions straight to the model / through Headroom
               paas-kit headroom profile safe | full    safe (default): JSON tables only / full: every compressor
               paas-kit rtk exclude oc kubectl grep     commands rtk leaves as typed (none / default)
               paas-kit headroom upstream <url>         another model address
+              paas-kit headroom omp off | on           omp straight to the model / through Headroom (default on)
+              paas-kit headroom openai-upstream <url>  where Headroom sends omp's OpenAI requests ("same": the
+                                                       model address above, the default; LiteLLM serves both)
               paas-kit plugin off | on rtk             rtk off / on for everyone
               paas-kit plugin on | off code-graph      a Market plugin forced on for everyone / back to each user's choice
                                                        (also fastapi-api, ponytail)
@@ -94,5 +126,8 @@ LICENSES
 
 FILES
   /opt/paas-kit/{kit,bin,venv,tiktoken}   /etc/paas-kit/kit.json   /etc/claude-code/managed-settings.d/60-paas-kit.json
+  /etc/paas-kit/route.json (for omp and other tools: the base URL each engine uses now)
+  /opt/paas-kit/kit/headroom-site/sitecustomize.py (a fix for Headroom 0.45.0 with several workers; only the
+  Headroom service loads it)
   /etc/systemd/system/paas-headroom.service, paas-kit-watch.{service,timer}
   /usr/local/bin/{paas-kit,ast-grep,rtk}   /opt/paas/plugin-venvs (code-graph's shared environment)

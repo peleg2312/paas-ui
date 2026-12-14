@@ -10,7 +10,8 @@
 # What it touches (nothing of the brain, no team repository, no user's own settings):
 #   /opt/paas-kit/                 the kit, a Python 3.12 venv (Headroom), rtk, wheels, tiktoken
 #                                  data
-#   /etc/paas-kit/kit.json         its settings
+#   /etc/paas-kit/kit.json         its settings; route.json: the base URL Claude / omp sessions use now (paas-omp
+#                                  reads it; Headroom also takes omp's OpenAI requests, --openai-api-url)
 #   /etc/claude-code/managed-settings.d/60-paas-kit.json   Claude settings for everyone, above anyone's own: rtk on
 #                                  and, with Headroom on,
 #                                  ANTHROPIC_BASE_URL=http://127.0.0.1:8787; never managed-settings.json
@@ -71,6 +72,7 @@ elif not c.get("upstream"):
 if fresh or not hr:
     c["headroom"] = hr and bool(c.get("upstream"))
 c.setdefault("profile", "safe")
+c.setdefault("omp", True)           # omp's OpenAI requests through Headroom too (paas-kit headroom omp off)
 c.pop("rtk_rewrite", None)
 if c.get("rtk_exclude") in (None, ["oc", "kubectl", "grep", "egrep", "rg"],                 # unset, or an earlier
                             ["oc logs", "kubectl logs", "oc describe", "kubectl describe"]):  # kit's default list

@@ -11,7 +11,7 @@ Flash) through the LiteLLM proxy, next to Claude Code, with the same brains, ski
    Versions are pinned in the script (`OMP_VERSION`, `BUN_VERSION`); `OMP_PREBUILT=<dir with node_modules>` reuses a
    ready install, `BUN_BIN=<linux-x64 bun>` is used when the Bun release cannot be downloaded.
 2. On the VM, as root: `sh install.sh --omp-url http://litellm:4000/v1 --omp-model deepseek-flash
-   [--omp-name "DeepSeek V4.1 Flash"] [--omp-context 262144]` (remembered in `/etc/paas/install.conf`; `--no-omp`
+   [--omp-name "DeepSeek V4.1 Flash"] [--omp-context 262144] [--omp-compat auto|deepseek|none]` (remembered in `/etc/paas/install.conf`; `--no-omp`
    leaves it out). It runs `addons/omp/install.sh`, which can also be run alone (`--help`).
 
 What lands on the VM:
@@ -19,10 +19,12 @@ What lands on the VM:
 | Path | What |
 |---|---|
 | `/opt/paas/omp/` | `bun`, `app/node_modules` (unpacked again only when the bundle's checksum changes) |
-| `/usr/local/bin/omp` | the command (`exec /opt/paas/omp/bun .../dist/cli.js "$@"`) |
-| `/etc/paas/omp/models.yml` | provider `litellm` (`type: litellm`), base URL, the model (reasoning, context, max output); key from `!/opt/paas/bin/paas-api-key` (the same `/etc/paas/api-key` Claude Code uses; `addons/omp/install.sh --api-key-cmd` for another) |
-| `/etc/paas/omp/config.yml` | `modelRoles.default: litellm/<model>`, `skills.customDirectories: [~/.claude/skills]` |
+| `/usr/local/bin/omp` | the command: `paas-omp route -q` (Headroom, below), then `exec /opt/paas/omp/bun .../pi-coding-agent/src/cli.ts "$@"` (omp's sources, not its 21 MB `dist/cli.js`, see "Memory"; `PAAS_OMP_ENTRY=dist` at install keeps the bundle) |
+| `/usr/local/bin/omp-host`, `/opt/paas/omp/app/omp-host.ts` | all of one person's web-UI chats in one process (`addons/omp/host/omp-host.ts`, "Memory"); also runs `paas-omp route -q` first |
+| `/etc/paas/omp/models.yml` | provider `litellm` (`type: litellm`, `discovery: {type: litellm}`), base URL, the model (reasoning, context, max output, DeepSeek `compat` block, see "Tuning"); key from `!/opt/paas/bin/paas-api-key` (the same `/etc/paas/api-key` Claude Code uses; `addons/omp/install.sh --api-key-cmd` for another) |
+| `/etc/paas/omp/config.yml` | `modelRoles.default: litellm/<model>`, `skills.customDirectories: [~/.claude/skills]`, and the tuned settings below ("Tuning"), one `#` comment per setting |
 | `/opt/paas/bin/paas-omp` | per-person sync (below) |
+| `/etc/paas/omp/extensions/` | omp extensions `paas-omp sync` gives each person: a copy of `addons/omp/extensions/*.ts`; paas files no longer there are removed at install |
 
 ## Per person: `paas-omp sync`
 
@@ -33,20 +35,27 @@ Run as the person by `paas-user provision` (every sign-in) and by `paas-brain on
 - `~/.omp/agent/AGENTS.md`: a marked block `# >>> paas` … `# <<< paas` with `@~/.claude/CLAUDE.md` (absolute path), so the
   person's own Claude rules and the rules of every brain they have on (paas-brain imports them there) reach omp.
   Text outside the block is theirs.
+- `~/.omp/agent/extensions/*.ts`: paas's omp extensions, copied from `/etc/paas/omp/extensions/` with the marker line
+  `// managed by paas ...` first (delete it to keep your own copy); one paas put there that is gone from
+  `/etc/paas/omp/extensions/` is removed. Today that is `paas-claude-hooks.ts` (below).
 - `~/.omp/agent/mcp.json`: their Claude user MCP servers (`~/.claude.json` → `mcpServers`, stdio / http / sse).
   The mirrored names are kept in `~/.omp/agent/paas-mirror.json`: a server removed in Claude is removed here, and a
   server the person added in omp (even with the same name) is never touched.
 
-`paas-omp status [--json]` shows what is installed and mirrored. Nothing happens when omp is not installed.
+`paas-omp status [--json]` shows what is installed and mirrored. `paas-omp sync --check [--json]` lists what sync
+would create, update or remove, writes nothing, and exits 1 when something would change (for drift checks; the JSON has
+`in_sync` and `changes: [{path, action}]`). Nothing happens when omp is not installed.
 
 ### Model profiles
 
 When `paas-model` is installed (model profiles), `paas-omp sync` writes `models.yml` and `config.yml` from
-`paas-model env --engine omp --json` instead of copying `/etc/paas/omp`: the profile's LiteLLM address (with `/v1`
-added), its model and context, and `paas-model api-key` as the key command. Without paas-model, or with no profile in
-force, the files in `/etc/paas/omp` are used. After `paas-model use <name>` run `paas-omp sync` so omp follows.
+`paas-model env --engine omp --json` instead of copying `/etc/paas/omp`: the provider and model entry of
+`/etc/paas/omp/models.yml` (discovery, compat, reasoning, max output) with the profile's LiteLLM address (with `/v1`
+added), model id, label and context, and `paas-model api-key` as the key command. A DeepSeek compat block is
+dropped when the profile switches from a DeepSeek id to one that does not say deepseek. Without paas-model, or with
+no profile in force, the files in `/etc/paas/omp` are used. After `paas-model use <name>` run `paas-omp sync`.
 
-## Brains
+### Brains
 
 `paas-brain on <brain>` adds the brain's marketplace to omp too (`omp plugin marketplace add <dir>`,
 `omp plugin install <plugin>@<marketplace> --scope user`); `off` uninstalls and removes it. omp reads Claude plugin
@@ -54,22 +63,187 @@ marketplaces natively, so the brain's skills, commands and plugin MCP servers (`
 best-effort: a failure is a `note:`, the Claude side is never affected. The state is in `~/.claude/paas-brains.json`
 (`"omp"` per brain), so a brain switched on before omp was installed is added at the next `paas-brain sync`.
 
-## What carries over, and what does not
+## Headroom
+
+When paas-kit routes omp through Headroom it writes `/etc/paas-kit/route.json`:
+`{"omp": {"via_headroom": true|false, "base_url": "http://127.0.0.1:8787/v1", "upstream": "<LiteLLM>/v1"}}`.
+omp takes its address only from `models.yml` (not from the environment), so `paas-omp` sets `baseUrl` there:
+Headroom's `base_url` when `via_headroom` is true and `upstream` is the LiteLLM address this person's file is for
+(compared without a trailing `/` or `/v1`), otherwise that LiteLLM address. A person on a model profile with another
+LiteLLM therefore goes straight there. `paas-omp sync` applies it, and `paas-omp route -q` (file reads only, ~25 ms)
+runs before every `omp` and `omp-host` start, so turning Headroom on or off reaches the next omp start without a sync.
+Only a `models.yml` that still starts with the marker line is changed. The LiteLLM address is kept in
+`~/.omp/agent/paas-mirror.json` (`litellm_base_url`). `PAAS_KIT_ROUTE` overrides the route file's path (tests).
+
+## Hooks: Claude Code hooks and deny rules in omp
+
+`addons/omp/extensions/paas-claude-hooks.ts` (installed per person by `paas-omp sync`) makes omp run the same hooks and
+permission rules Claude Code runs for that person, read the way Claude reads them, managed first:
+`/etc/claude-code/managed-settings.json` + `managed-settings.d/*.json`, `~/.claude/settings.json`, and every enabled
+plugin's `hooks/hooks.json` (`enabledPlugins`; the plugin found through `~/.claude/plugins/installed_plugins.json` or
+its marketplace, e.g. paas-kit's `rtk@paas-kit`; `${CLAUDE_PLUGIN_ROOT}` set). So rtk rewrites omp's shell commands,
+brain guard hooks can block, code-graph's PostToolUse runs after edits, SessionStart notes reach the model.
+
+| Claude | omp |
+|---|---|
+| PreToolUse (exit 2, `decision: block`, `permissionDecision` deny/ask/allow, `updatedInput`, `additionalContext`) | before each tool call; ask = a confirm dialog, blocked in `-p` |
+| PostToolUse / PostToolUseFailure (exit 2, `decision: block`, `additionalContext`) | after each tool call; the text goes to the model |
+| SessionStart (startup, resume, clear, compact) | its context is added to the system prompt |
+| UserPromptSubmit (block, context) | before each prompt |
+| Stop (`decision: block` continues), PreCompact, SessionEnd | `session_stop`, before compaction, at exit |
+| `permissions.deny` / `ask`: `Bash(git push:*)`, `Bash(rm *)`, `Read(//etc/paas/**)`, `Edit(~/x/**)`, `WebFetch(domain:x)`, `WebSearch`, `mcp__server` | checked on every call, before and after hook rewrites; `Bash` rules per sub-command (`&&`, `;`, pipes, `$( )`); paths resolved through symlinks; a denied directory denies what is under it |
+
+Tool names are given to hooks as Claude's (`bash`→`Bash {command}`, `read`→`Read {file_path}` or `WebFetch {url}`
+for a URL, `write`→`Write`, `edit`→`Edit {file_path, ...}` (the file read out of omp's edit input), `grep`, `glob`,
+`web_search`→`WebSearch`, `task`→`Task`, `todo`→`TodoWrite`, `mcp__srv_tool`→`mcp__srv__tool`). Settings `env` is set
+for omp's own commands too (not `ANTHROPIC_*`). A hook that crashes or times out is ignored (Claude does the same);
+deny rules fail closed (an unreadable managed settings file blocks every tool). `disableAllHooks` and
+`allowManagedHooksOnly` are honoured. Cost: ~0.1 ms per tool call without a matching hook, otherwise the hook's own
+run time (rtk: ~15-20 ms per shell command). `PAAS_CLAUDE_HOOKS=0 omp ...` turns it off for one run;
+`PAAS_CLAUDE_HOOKS_LOG=/tmp/h.jsonl` logs every hook run and decision.
+
+Not mapped: `prompt` / `agent` / `http` hook types; Notification, PermissionRequest, SubagentStart/SubagentStop,
+PreCompact's manual/auto distinction; `permissions.allow` and `defaultMode` (omp has its own approval modes); project
+`.claude/settings*.json` hooks; omp-only tools (`eval`, `browser`, `ast_edit`, `lsp`, ...) reach hooks under their omp
+names, and deny rules only apply to them by bare name (e.g. `"eval"`); `transcript_path` is omp's session file, not a
+Claude transcript; hooks have at most ~25 s per tool call (omp's handler limit is 30 s).
+
+## Tuning
+
+`addons/omp/install.sh` writes these defaults into `/etc/paas/omp/config.yml` (each with a comment). Measured against
+a stand-in model that answers at once (so only omp's own cost shows), omp 19.6.1, warm `~/.omp`:
+
+| | omp defaults | tuned |
+|---|---|---|
+| `omp -p` per message, wall time / peak memory | 2.4-2.7 s / 490 MB | 2.2-2.4 s / 426 MB |
+| public hosts contacted per start | 7 (catalog.stencil.so, hyper.charm.land, api.kilo.ai, api.venice.ai, zenmux.ai, api.commandcode.ai, coding-intl.dashscope.aliyuncs.com) + 4 local ports | none (checked with `strace -f -e trace=connect`) |
+| request to the model, first turn | 35.7 KB (11 tools) | 27.6 KB (9 tools) |
+
+In the web UI a chat pays omp's start (~1.3 s) once: the second and later messages add ~25-35 ms. How the chats are
+hosted, and what that costs in memory, is in "Memory" below.
+
+Why each setting:
+
+- **No network at start.** `disabledProviders` lists every built-in provider that fetches a public catalog, probes a
+  local port (ollama 11434, lm-studio 1234, llama.cpp 8080/9931) or switches itself on from environment credentials
+  (amazon-bedrock, azure, ...): on a dark site those only cost DNS failures and timeouts, and a cloud provider must
+  never be a silent fallback. `models.yml`'s own `discovery: {type: litellm}` replaces omp's built-in litellm
+  discovery, which downloads catalog.stencil.so at every start. `models.offline/noJudge/noSpotlight` (what
+  `--offline` sets) keep side models on the team model. `startup.checkUpdate`, `marketplace.autoUpdate`,
+  `usage.refreshInterval`, `telemetry.otlpExportEnabled`, `dev.autoqa` (reports to qa.omp.sh) are off.
+- **Tools.** `web_search`, URL `fetch` and `browser` need the internet. `eval` (Python/JS cells) duplicates bash, adds
+  ~4 KB of schema plus prompt sections, and a Python kernel per chat. Left: bash, read, edit, write, grep, glob, todo,
+  task, wait (and lsp when a language server is installed; started lazily). Fewer, familiar tools help a mid-size model
+  pick the right one.
+- **Edit format: `replace`** (`old_string`/`new_string`, as in Claude Code). omp's default `sloppy` is its own patch
+  language and `hashline` addresses lines by hash; omp itself switches DeepSeek (and Kimi, MiniMax, ...) from hashline to
+  replace, and open models are trained on str_replace-style edits.
+- **Prefix caching.** `provider.appendOnlyContext: on` keeps the system prompt, tools and history byte-identical
+  between requests, so vLLM/SGLang behind LiteLLM reuse the cached prefix every turn (omp only turns this on by itself
+  for loopback addresses). `providers.cacheWarming: off`: vLLM's cache does not expire, so omp's one-token keep-alive
+  requests are pure load.
+- **Context (262K).** `compaction.thresholdPercent: 80` compacts at ~210K, leaving room for a long answer and keeping
+  the model out of the range where long-context recall degrades. `methodOrder: [handoff, shake, soft]` drops methods
+  that need another service (`remote`, `spotlight`) or image input (`snapcompact`); `idleEnabled: false` stops
+  surprise summaries of a chat nobody is reading.
+- **DeepSeek wire settings.** `models.yml`'s model gets a `compat` block when its id contains `deepseek`
+  (`--compat deepseek` forces it for a LiteLLM alias, `--compat none` leaves it out): `maxTokensField: max_tokens`,
+  `supportsToolChoice: false`, `reasoningContentField: reasoning_content`, `requiresReasoningContentForToolCalls`,
+  `allowsSyntheticReasoningContentForToolCalls: false`, `requiresAssistantContentForToolCalls`,
+  `supportsDeveloperRole: false`, `supportsStore: false`, `supportsReasoningEffort` and `reasoningEffortMap`
+  (minimal/low → low, medium/high/xhigh → high, max → max). omp lays a model's `compat` over its own guess field by
+  field. omp 19.6.1 already guesses these for the id `deepseek-flash` (its rules know that id), but for any other id
+  behind LiteLLM it sends `max_completion_tokens`, `store` and no `reasoning_content` on tool-call turns, which DeepSeek
+  answers with 400 in thinking mode (checked against a mock LiteLLM: with the block, every id sends `max_tokens`, no
+  `tool_choice`, and the reasoning back with each tool call).
+- **Thinking.** `defaultThinkingLevel: high` = `reasoning_effort: high` + `thinking: enabled` on DeepSeek; `off`
+  really turns reasoning off. The UI's effort selector sets it per chat.
+- **Parallel tool calls** need nothing: omp runs the tool calls of one answer concurrently, and does not send
+  `parallel_tool_calls` (LiteLLM/vLLM default to allowing them).
+- **Load on the shared model.** `task.maxConcurrency: 4` (omp's default 32 subagents at once would queue on one GPU
+  server). Already off by default and left off: advisor, memory backends, autolearn, speech/STT/TTS, prewalk, goal
+  auto-continue in the UI.
+- **Server, not laptop.** `recap`, `completion.notify`, `power.sleepPrevention`, `startup.quiet/setupWizard`.
+
+## Memory
+
+Measured on the VM image (omp 19.6.1, Bun 1.4.4, tuned config, `scripts/ab-engines-mock.py` answering after 1 s, one
+small coding task with one shell call per chat, all chats at once). Peak RSS summed over every process the engine
+started, omp's per-person daemon included:
+
+| chats running at once | 1 | 3 | 5 |
+|---|---|---|---|
+| omp, one `omp --mode rpc` per chat from `dist/cli.js` (before) | 755 MB | 1529 MB | 2321 MB |
+| omp, one `omp --mode rpc` per chat from `src/cli.ts` | 401 MB | 981 MB | 1564 MB |
+| omp, one `omp-host` for all chats (now) | 424 MB | 435 MB | 433 MB |
+| Claude Code, one `claude -p` per chat | 110 MB | 331 MB | 554 MB |
+
+Where an omp process's ~420 MB went (`/proc/<pid>/smaps_rollup`, `bun:jsc` `heapStats()`, process started from
+`dist/cli.js`, after one message):
+
+- ~57 MB code mapped from files: the `bun` binary (41 MB) and omp's native addon `pi_natives.linux-x64.node` (16 MB).
+- ~155 MB a second JavaScript engine: omp starts a session-lease Worker thread (`__omp_worker_session_lease`) as soon as
+  its per-person daemon runs, and a Worker re-enters the CLI entry. With `dist/cli.js` that is the whole 21 MB bundle
+  parsed again (measured alone: 157 MB; from `src/cli.ts`: 45 MB).
+- ~150 MB the main thread's copy of the bundle: parsing 21.5 MB of JavaScript (72,700 function executables;
+  `omp --version` alone peaks at 160 MB and takes 0.8 s).
+- ~65 MB live JS heap (+~20 MB buffers): settings, model catalog, tool registry, the session.
+- Not in that number: the daemon (`__omp_worker_daemon`, one per person, shared by all their omp processes; it runs
+  bash sessions, MCP/LSP hosting, file-change tracking) is another ~200 MB idle and ~350 MB after shell calls from
+  `dist/cli.js`, ~130 MB from `src/cli.ts`. It exits a few seconds after its last client.
+
+Not the cause: Bun/JSC options (`--smol`, `BUN_JSC_forceRAMSize`, `BUN_JSC_useDFGJIT=0`), mimalloc
+(`MIMALLOC_PURGE_DELAY=0`, `MIMALLOC_ARENA_EAGER_COMMIT=0`) and `MALLOC_ARENA_MAX=2` each moved it by under 10 MB.
+An idle process gives memory back slowly (420 MB -> ~275 MB after a few idle minutes).
+
+What changed:
+
+1. **`omp` runs `src/cli.ts`.** omp's TypeScript sources ship in the npm package and are one of its supported
+   distributions; Bun transpiles and loads only the modules a run uses, and Workers load only their own module.
+   Per process ~280 instead of ~420 MB, daemon ~130 instead of ~350 MB, `omp --version` 50 ms instead of 0.8 s, time
+   to ready the same (~1.3 s). Same omp, same behaviour; `PAAS_OMP_ENTRY=dist` at install goes back.
+2. **One `omp-host` per person** (`addons/omp/host/omp-host.ts`). It starts omp exactly as `omp acp` does (omp's own
+   multi-session mode: settings, model scope, extensions and rules resolved per folder by omp) and keeps one omp
+   session per chat, each with its own folder, session file, model, thinking level and approval mode, but speaks a
+   small JSON-lines protocol that carries omp's native events (the ones `omp --mode rpc` prints) tagged with the chat.
+   The web UI starts it on a person's first omp message (`omp-runtime.provider.js`). Each further chat adds ~5-35 MB,
+   not ~420 MB. Prompts of different chats run concurrently (5 chats with a 2 s shell call each finish in 2.9 s),
+   each tool runs in its chat's folder, `abort` stops one chat only, a resumed chat reopens its transcript.
+   Idle chats close after `OMP_RPC_IDLE_MINUTES` (10), at most `OMP_HOST_MAX_CHATS` (8) idle ones stay open, and
+   the host exits 10 minutes after its last chat closed. `OMP_HOST=0` in the server's environment goes back to one
+   `omp --mode rpc` per chat (`OMP_RPC_IDLE_MINUTES`, `OMP_RPC_MAX_PROCESSES`; `OMP_RPC=0`: one process per message);
+   a host that cannot start does the same by itself for 10 minutes.
+
+Limits of the host: all of a person's chats share one JavaScript thread (the model's streaming and tool I/O are
+asynchronous, but a CPU-heavy step in one chat, e.g. a very large grep result, delays the others' events for that
+long), and a crash of the host ends the running message of each of that person's chats (the transcripts are on disk;
+the next message starts the host again). Each chat has its own UI context, so omp's approval prompts, selects,
+confirms and ask dialogs show as the chat's permission prompt, as with `omp --mode rpc`, and the host sends the same
+live frames (omp's rpc forwarder with the web UI's event filter). MCP: omp's ACP factory leaves MCP servers to the ACP client, so
+the host passes `enableMCP: true` back in; each chat gets the person's `~/.omp/agent/mcp.json` servers as with
+`omp --mode rpc` (checked: the MCP tool is offered to the model in both), shared through omp's daemon (`mcp.shared`).
+
+## Gaps: what carries over, and what does not
 
 Carries over: brains' plugins, skills and rules; `~/.claude/skills`; the person's `~/.claude/CLAUDE.md`; their Claude
 user MCP servers; the team model via LiteLLM.
 
 Gaps:
 
-- Claude Code hooks (rtk, paas-kit's hooks, brain hooks) do not run in omp; Headroom is not in omp's path either.
-- `/etc/claude-code/managed-settings.json` (deny rules, required brains, apiKeyHelper) does not apply to omp. Required
-  brains still reach omp through `paas-brain sync`, but nothing stops a person from removing them in omp.
+- Claude Code hooks and deny rules run in omp through `paas-claude-hooks.ts` (above), with the gaps listed there.
+- Headroom: omp's model discovery (`/model/info`, `/v1/models`) also goes through Headroom when omp is routed there;
+  if Headroom does not pass those through, omp still uses the model named in `models.yml`.
+- Turning DeepSeek thinking on or off on vLLM (`chat_template_kwargs`) is LiteLLM's model config; omp sends
+  `reasoning_effort` (low/high/max).
+- Of `/etc/claude-code/managed-settings.json`, omp follows the hooks, deny/ask rules, env and enabled plugins' hooks;
+  apiKeyHelper does not apply. Required brains reach omp through `paas-brain sync`, but nothing stops a person from
+  removing them in omp, or deleting the extension's marker line.
 - Claude agents (`~/.claude/agents`, brain agents) are not used by omp's task subagents.
 - Per-project Claude MCP servers (`~/.claude.json` → `projects.<dir>.mcpServers`) are not mirrored; a project's
   `.mcp.json` / `.claude/mcp.json` is read by omp itself.
-- omp tries a few public hosts at start (model catalog refresh, some providers' discovery); on a dark site these fail
-  and omp falls back to its bundled catalog. `--offline` keeps its side features (titles, memories, subagents) on the
-  team model.
+- With omp's own defaults it tries public hosts at every start (model catalogs, some providers' discovery, local model
+  ports); the installed `config.yml`/`models.yml` turn all of them off (see "Tuning"). A person who owns their
+  `config.yml` (marker line deleted) gets them back.
 
 ## Try it
 

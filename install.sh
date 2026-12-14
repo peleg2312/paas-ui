@@ -4,7 +4,7 @@
 #   sh install.sh [--brain <name>=<git url>]... [--default-brain <name>]... [--required-brain <name>]...
 #                 [--groups "grp1,grp2"] [--people N] [--api-key-file F] [--git-host H --git-token-file F]
 #                 [--library <folder with docs-library-*.part-*>] [--kit-upstream <model url>] [--no-kit]
-#                 [--omp-url <LiteLLM url> --omp-model <id> [--omp-name L] [--omp-context N]] [--no-omp]
+#                 [--omp-url <LiteLLM url> --omp-model <id> [--omp-name L] [--omp-context N] [--omp-compat auto|deepseek|none]] [--no-omp]
 #                 [--docs-port N] [--plain-http | --https] [--login-banner | --no-login-banner] [--claude] [--dry-run]
 #
 # What it sets up (nothing about any particular brain):
@@ -39,6 +39,7 @@
 # omp (addons/omp: the Oh My Pi coding agent, a second engine beside Claude Code) with a self-hosted model behind LiteLLM:
 # --omp-url URL       LiteLLM's OpenAI-compatible address, e.g. http://litellm:4000/v1 (key: /etc/paas/api-key)
 # --omp-model ID      the model id LiteLLM serves, e.g. deepseek-flash; --omp-name LABEL, --omp-context TOKENS (262144)
+# --omp-compat MODE   DeepSeek wire settings in omp's models.yml: auto (when the model id says deepseek), deepseek, none
 # --no-omp            leave it out (--omp brings it back). Needs addons/omp/bundle (sh addons/omp/build-bundle.sh). docs/OMP.md
 # Flags are remembered in /etc/paas/install.conf, so later runs need none. Secrets are asked once when missing (with a
 # terminal) or read from the --*-file flags; they are never printed.
@@ -48,7 +49,7 @@ P=/opt/paas
 ETC=/etc/paas
 CONF=$ETC/install.conf
 DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""; DOCS_PORT=""; SCHEME=""; LOGIN_BANNER=""
-OMP_URL=""; OMP_MODEL=""; OMP_NAME=""; OMP_CONTEXT=""; NO_OMP=""
+OMP_URL=""; OMP_MODEL=""; OMP_NAME=""; OMP_CONTEXT=""; OMP_COMPAT=""; NO_OMP=""
 [ -f "$CONF" ] && . "$CONF"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -75,6 +76,7 @@ while [ $# -gt 0 ]; do
     --omp-model) OMP_MODEL=$2; shift 2 ;;
     --omp-name) OMP_NAME=$2; shift 2 ;;
     --omp-context) case "$2" in ''|*[!0-9]*) echo "install: --omp-context wants a number"; exit 1 ;; esac; OMP_CONTEXT=$2; shift 2 ;;
+    --omp-compat) case "$2" in auto|deepseek|none) OMP_COMPAT=$2 ;; *) echo "install: --omp-compat wants auto, deepseek or none"; exit 1 ;; esac; shift 2 ;;
     --no-omp) NO_OMP=1; shift ;;
     --omp) NO_OMP=""; shift ;;
     --library) LIBRARY=$(cd "$2" && pwd) || { echo "install: --library: no folder $2"; exit 1; }; shift 2 ;;
@@ -109,7 +111,7 @@ if [ -n "$CLAUDE" ]; then note "claude: $CLAUDE ($("$CLAUDE" --version 2>/dev/nu
 else todo "Claude Code is missing: sh addons/claude-code/install.sh"; fi
 mkdir -p "$ETC"; chmod 755 "$ETC"
 { echo "# written by install.sh; run it again without flags to reuse these"
-  for v in BRAINS DEFAULTS REQUIRED GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT SCHEME LOGIN_BANNER OMP_URL OMP_MODEL OMP_NAME OMP_CONTEXT NO_OMP; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
+  for v in BRAINS DEFAULTS REQUIRED GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT SCHEME LOGIN_BANNER OMP_URL OMP_MODEL OMP_NAME OMP_CONTEXT OMP_COMPAT NO_OMP; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
 chmod 644 "$CONF"
 
 say "[2/11] accounts group, folders, tools"
@@ -328,6 +330,7 @@ elif [ -z "$OMP_URL" ] || [ -z "$OMP_MODEL" ]; then note "not set up"; todo "omp
 else
   set -- --url "$OMP_URL" --model "$OMP_MODEL"
   [ -z "$OMP_NAME" ] || set -- "$@" --name "$OMP_NAME"; [ -z "$OMP_CONTEXT" ] || set -- "$@" --context "$OMP_CONTEXT"
+  [ -z "$OMP_COMPAT" ] || set -- "$@" --compat "$OMP_COMPAT"
   if sh "$HERE/addons/omp/install.sh" "$@" > /tmp/paas-omp-install.log 2>&1; then sed 's/^/   /' /tmp/paas-omp-install.log
   else tail -6 /tmp/paas-omp-install.log | sed 's/^/   /'; todo "omp: see /tmp/paas-omp-install.log"; fi
 fi

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import { findOmpSessionFile } from '@/modules/providers/list/omp/omp-paths.js';
+import { mapOmpToolCall, readOmpContentText, refineOmpToolInput } from '@/modules/providers/list/omp/omp-tool-mapping.js';
 import { parseFilesInputTag, parseImagesInputTag } from '@/shared/image-attachments.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type {
@@ -89,19 +90,7 @@ export function selectOmpBranchMessages(entries: AnyRecord[]): AnyRecord[] {
 
 /** Joins the text parts of an omp content array (or returns a plain string as is). */
 export function readOmpText(content: unknown): string {
-  if (typeof content === 'string') {
-    return content;
-  }
-  if (!Array.isArray(content)) {
-    return '';
-  }
-  return content
-    .map((part) => {
-      const record = readObjectRecord(part);
-      return record?.type === 'text' && typeof record.text === 'string' ? record.text : '';
-    })
-    .filter(Boolean)
-    .join('\n');
+  return readOmpContentText(content);
 }
 
 /** First user prompt of a branch, without attachment tags; used for session names. */
@@ -119,11 +108,32 @@ export function readFirstOmpUserText(entries: AnyRecord[]): string {
   return '';
 }
 
+/**
+ * The context the conversation fills now: the newest assistant reply's prompt (input plus cache) and output, as
+ * the live run reports it on every reply. Used by history pages and the token-usage route, so the context meter
+ * reads the same after a reload as during the run. Null when no reply carries usage.
+ */
+export function readOmpTokenUsage(branch: AnyRecord[]): AnyRecord | null {
+  for (let index = branch.length - 1; index >= 0; index -= 1) {
+    const message = readObjectRecord(branch[index].message);
+    const usage = message?.role === 'assistant' ? readObjectRecord(message.usage) : null;
+    if (!usage) {
+      continue;
+    }
+    const input = Number(usage.input || 0) + Number(usage.cacheRead || 0) + Number(usage.cacheWrite || 0);
+    const output = Number(usage.output || 0);
+    if (input + output > 0) {
+      return { used: input + output, inputTokens: input, outputTokens: output, breakdown: { input, output } };
+    }
+  }
+  return null;
+}
+
 export class OmpSessionsProvider implements IProviderSessions {
   /**
-   * Normalizes one event of `omp -p --mode json`. Only completed parts are surfaced, plus text
-   * deltas for streaming; lifecycle events (agent_*, turn_*, message_start, tool updates) and the
-   * echo of the user's own prompt produce nothing.
+   * Normalizes one event of `omp -p --mode json` (one process per message, OMP_RPC=0). Only completed parts are
+   * surfaced, plus text deltas; the long-lived runtimes draw their live rows with OmpLiveStream instead
+   * (growing reasoning, tool cards while the call is written, running output).
    */
   normalizeMessage(rawMessage: unknown, sessionId: string | null): NormalizedMessage[] {
     const raw = readObjectRecord(rawMessage);
@@ -160,12 +170,13 @@ export class OmpSessionsProvider implements IProviderSessions {
           return [];
         }
         const toolId = readOptionalString(toolCall.id) ?? generateMessageId('omp_tool');
+        const { toolName, toolInput } = mapOmpToolCall(readOptionalString(toolCall.name), toolCall.arguments);
         return [createNormalizedMessage({
           ...base,
           id: generateMessageId('omp_tool_use'),
           kind: 'tool_use',
-          toolName: readOptionalString(toolCall.name) ?? 'Tool',
-          toolInput: toolCall.arguments ?? {},
+          toolName,
+          toolInput,
           toolId,
         })];
       }
@@ -184,7 +195,7 @@ export class OmpSessionsProvider implements IProviderSessions {
         id: generateMessageId('omp_tool_result'),
         kind: 'tool_result',
         toolId,
-        toolName: readOptionalString(raw.toolName),
+        toolName: mapOmpToolCall(readOptionalString(raw.toolName), {}).toolName,
         content: readOmpText(result?.content),
         isError: raw.isError === true || result?.isError === true,
       })];
@@ -216,7 +227,9 @@ export class OmpSessionsProvider implements IProviderSessions {
       }
 
       const parsed = parseOmpSessionContent(await readFile(filePath, 'utf8'));
-      const normalized = this.normalizeHistoryEntries(selectOmpBranchMessages(parsed.entries), sessionId);
+      const branch = selectOmpBranchMessages(parsed.entries);
+      const normalized = this.normalizeHistoryEntries(branch, sessionId);
+      const tokenUsage = readOmpTokenUsage(branch);
       const normalizedOffset = Math.max(0, offset);
       const normalizedLimit = limit === null ? null : Math.max(0, limit);
       const { page, hasMore } = sliceTailPage(normalized, normalizedLimit, normalizedOffset);
@@ -227,6 +240,7 @@ export class OmpSessionsProvider implements IProviderSessions {
         hasMore,
         offset: normalizedOffset,
         limit: normalizedLimit,
+        ...(tokenUsage ? { tokenUsage } : {}),
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -239,6 +253,8 @@ export class OmpSessionsProvider implements IProviderSessions {
   normalizeHistoryEntries(entries: AnyRecord[], sessionId: string): NormalizedMessage[] {
     const normalized: NormalizedMessage[] = [];
     const toolUses = new Map<string, NormalizedMessage>();
+    /** omp's own tool name per call: the result refines the card by it (todo state, absolute paths). */
+    const ompToolNames = new Map<string, string>();
 
     for (const entry of entries) {
       const message = readObjectRecord(entry.message);
@@ -286,15 +302,18 @@ export class OmpSessionsProvider implements IProviderSessions {
             }));
           } else if (part?.type === 'toolCall') {
             const toolId = readOptionalString(part.id) ?? id;
+            const ompName = readOptionalString(part.name) ?? 'Tool';
+            const { toolName, toolInput } = mapOmpToolCall(ompName, part.arguments);
             const toolUse = createNormalizedMessage({
               ...base,
               id,
               kind: 'tool_use',
-              toolName: readOptionalString(part.name) ?? 'Tool',
-              toolInput: part.arguments ?? {},
+              toolName,
+              toolInput,
               toolId,
             });
             toolUses.set(toolId, toolUse);
+            ompToolNames.set(toolId, ompName);
             normalized.push(toolUse);
           }
         });
@@ -318,13 +337,18 @@ export class OmpSessionsProvider implements IProviderSessions {
         const toolUse = toolUses.get(toolId);
         if (toolUse) {
           toolUse.toolResult = { content, isError };
+          // As live: the card takes what the result knows (the checklist after a todo call, the absolute path)
+          const refined = refineOmpToolInput(ompToolNames.get(toolId), toolUse.toolInput, message);
+          if (refined) {
+            toolUse.toolInput = refined;
+          }
         }
         normalized.push(createNormalizedMessage({
           ...base,
           id: `${entryId}_0`,
           kind: 'tool_result',
           toolId,
-          toolName: readOptionalString(message.toolName),
+          toolName: toolUse?.toolName ?? readOptionalString(message.toolName),
           content,
           isError,
         }));

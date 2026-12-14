@@ -302,6 +302,39 @@ index 5f7559b1..6b733a03 100644
  };
  
  /**
+diff --git a/server/modules/providers/services/provider-token-usage.service.ts b/server/modules/providers/services/provider-token-usage.service.ts
+index d5ce5832..60689154 100644
+--- a/server/modules/providers/services/provider-token-usage.service.ts
++++ b/server/modules/providers/services/provider-token-usage.service.ts
+@@ -6,6 +6,12 @@ import path from 'node:path';
+ import Database from 'better-sqlite3';
+ 
+ import { sessionsDb } from '@/modules/database/index.js';
++import { findOmpSessionFile } from '@/modules/providers/list/omp/omp-paths.js';
++import {
++  parseOmpSessionContent,
++  readOmpTokenUsage,
++  selectOmpBranchMessages,
++} from '@/modules/providers/list/omp/omp-sessions.provider.js';
+ import type { AnyRecord } from '@/shared/types.js';
+ import { AppError, getOpenCodeDatabasePath } from '@/shared/utils.js';
+ 
+@@ -460,6 +466,15 @@ export function createProviderTokenUsageService(
+         return readOpenCodeTokenUsage(databasePath, providerSessionId);
+       }
+ 
++      if (session.provider === 'omp') {
++        const sessionFilePath = await findOmpSessionFile(providerSessionId);
++        const branch = sessionFilePath
++          ? selectOmpBranchMessages(parseOmpSessionContent(await dependencies.readTextFile(sessionFilePath)).entries)
++          : [];
++        return (readOmpTokenUsage(branch) as TokenUsageResult | null)
++          ?? { used: 0, inputTokens: 0, outputTokens: 0, breakdown: { input: 0, output: 0 } };
++      }
++
+       if (session.provider === 'codex') {
+         const indexedFilePath = session.jsonl_path && dependencies.fileExists(session.jsonl_path)
+           ? session.jsonl_path
 diff --git a/server/modules/providers/services/session-synchronizer.service.ts b/server/modules/providers/services/session-synchronizer.service.ts
 index 4e0af82a..85ae6c7b 100644
 --- a/server/modules/providers/services/session-synchronizer.service.ts
@@ -329,6 +362,19 @@ index 2f9e5a9e..7fe11410 100644
  ];
  
  /**
+diff --git a/server/modules/websocket/services/chat-run-registry.service.ts b/server/modules/websocket/services/chat-run-registry.service.ts
+index e906e07f..d1d4d78f 100644
+--- a/server/modules/websocket/services/chat-run-registry.service.ts
++++ b/server/modules/websocket/services/chat-run-registry.service.ts
+@@ -127,6 +127,8 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
+   }
+ 
+   if (message.kind === 'stream_end') run.events = run.events.filter((event) => event.kind !== 'stream_delta');
++  // A row re-sent as it grows replaces its earlier copies: a replay needs only the newest one.
++  if (message.upsert === true) run.events = run.events.filter((event) => event.id !== message.id);
+   run.events.push(outbound);
+   if (run.events.length > MAX_BUFFERED_EVENTS_PER_RUN) {
+     run.events.splice(0, run.events.length - MAX_BUFFERED_EVENTS_PER_RUN);
 diff --git a/server/modules/websocket/services/shell-websocket.service.ts b/server/modules/websocket/services/shell-websocket.service.ts
 index 84db54c9..a877eeaf 100644
 --- a/server/modules/websocket/services/shell-websocket.service.ts
@@ -359,7 +405,7 @@ index 84db54c9..a877eeaf 100644
              ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`
              : `\x1b[36mStarting new ${providerName} session in: ${projectPath}\x1b[0m\r\n`;
 diff --git a/server/shared/types.ts b/server/shared/types.ts
-index e4720a6c..e18bd736 100644
+index e4720a6c..cbb38d99 100644
 --- a/server/shared/types.ts
 +++ b/server/shared/types.ts
 @@ -66,7 +66,7 @@ export type AuthenticatedWebSocketRequest = IncomingMessage & {
@@ -371,6 +417,22 @@ index e4720a6c..e18bd736 100644
  
  /**
   * One selectable model row in a provider model catalog.
+@@ -383,6 +383,15 @@ export type NormalizedMessage = {
+   reason?: string;
+   newSessionId?: string;
+   status?: string;
++  /**
++   * Live rows that grow while a run streams (omp's reasoning, a tool card whose
++   * arguments are still being written, a command's output so far) are re-sent
++   * under the same `id` with `upsert: true`; the client replaces the earlier
++   * copy in place instead of appending another row. Absent on every other row.
++   */
++  upsert?: boolean;
++  /** A live `thinking` row that is still growing; the reasoning block shows as in progress. */
++  isStreaming?: boolean;
+   summary?: string;
+   tokenBudget?: unknown;
+   /**
 diff --git a/src/modules/chat/ChatInterface.tsx b/src/modules/chat/ChatInterface.tsx
 index 22c0d26e..eda0fb05 100644
 --- a/src/modules/chat/ChatInterface.tsx
@@ -386,6 +448,74 @@ index 22c0d26e..eda0fb05 100644
  
    if (!selectedProject) {
      return (
+diff --git a/src/modules/chat/composer/PermissionRequestsBanner.tsx b/src/modules/chat/composer/PermissionRequestsBanner.tsx
+index fe7b55d8..78b45f50 100644
+--- a/src/modules/chat/composer/PermissionRequestsBanner.tsx
++++ b/src/modules/chat/composer/PermissionRequestsBanner.tsx
+@@ -17,6 +17,18 @@ import {
+ 
+ registerPermissionPanel('AskUserQuestion', AskUserQuestionPanel);
+ 
++/** What omp sent with a dialog it opened (see the omp runtime on the server); null for any other request. */
++function readOmpDialogContext(context: unknown): { title?: string; options?: string[] } | null {
++  if (!context || typeof context !== 'object' || (context as { engine?: unknown }).engine !== 'omp') {
++    return null;
++  }
++  const { title, options } = context as { title?: unknown; options?: unknown };
++  return {
++    title: typeof title === 'string' ? title : undefined,
++    options: Array.isArray(options) ? options.map(String) : undefined,
++  };
++}
++
+ type PermissionRequestsBannerProps = {
+   pendingPermissionRequests: PendingPermissionRequest[];
+   handlePermissionDecision: (
+@@ -60,11 +72,17 @@ export default function PermissionRequestsBanner({
+         }
+ 
+         const rawInput = formatToolInputForDisplay(request.input);
+-        const permissionEntry = buildClaudeToolPermissionEntry(request.toolName, rawInput);
++        // omp asks through its own dialog: "remember" is omp's approval for the rest of the session, kept by
++        // omp, not a rule in Claude's settings. A confirm dialog has no such option.
++        const ompContext = readOmpDialogContext(request.context);
++        const ompSessionOption = ompContext?.options?.find((option) => /session|always/i.test(option));
++        const permissionEntry = ompContext
++          ? (ompSessionOption ?? null)
++          : buildClaudeToolPermissionEntry(request.toolName, rawInput);
+         const settings = getClaudeSettings();
+-        const alreadyAllowed = permissionEntry ? settings.allowedTools.includes(permissionEntry) : false;
+-        const rememberLabel = alreadyAllowed ? 'Allow (saved)' : 'Allow & remember';
+-        const matchingRequestIds = permissionEntry
++        const alreadyAllowed = permissionEntry && !ompContext ? settings.allowedTools.includes(permissionEntry) : false;
++        const rememberLabel = ompContext ? 'Allow for this session' : alreadyAllowed ? 'Allow (saved)' : 'Allow & remember';
++        const matchingRequestIds = permissionEntry && !ompContext
+           ? pendingPermissionRequests
+               .filter(
+                 (item) =>
+@@ -84,7 +102,12 @@ export default function PermissionRequestsBanner({
+                     Tool: <code className="rounded bg-muted px-1.5 py-0.5 text-xs">{request.toolName}</code>
+                   </span>
+                 </div>
+-                {permissionEntry && (
++                {ompContext?.title && (
++                  <div className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground line-clamp-4">
++                    {ompContext.title}
++                  </div>
++                )}
++                {permissionEntry && !ompContext && (
+                   <div className="mt-1 text-xs text-muted-foreground">
+                     Allow rule: <code className="rounded bg-muted px-1 py-0.5 text-xs">{permissionEntry}</code>
+                   </div>
+@@ -113,7 +136,7 @@ export default function PermissionRequestsBanner({
+               <ConfirmationAction
+                 variant="outline"
+                 onClick={() => {
+-                  if (permissionEntry && !alreadyAllowed) {
++                  if (permissionEntry && !alreadyAllowed && !ompContext) {
+                     handleGrantToolPermission({ entry: permissionEntry, toolName: request.toolName });
+                   }
+                   handlePermissionDecision(matchingRequestIds, { allow: true, rememberEntry: permissionEntry });
 diff --git a/src/modules/chat/export/buildTranscriptMarkdown.ts b/src/modules/chat/export/buildTranscriptMarkdown.ts
 index 5e4d651d..05be153e 100644
 --- a/src/modules/chat/export/buildTranscriptMarkdown.ts
@@ -398,6 +528,19 @@ index 5e4d651d..05be153e 100644
  };
  
  /** Fenced blocks need a longer fence than anything they contain. */
+diff --git a/src/modules/chat/hooks/useChatMessages.ts b/src/modules/chat/hooks/useChatMessages.ts
+index c218b96a..e2dda19f 100644
+--- a/src/modules/chat/hooks/useChatMessages.ts
++++ b/src/modules/chat/hooks/useChatMessages.ts
+@@ -503,6 +503,8 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
+             content: msg.content,
+             timestamp: msg.timestamp,
+             isThinking: true,
++            // A live reasoning row that is still growing (omp streams it as it comes)
++            isStreaming: msg.isStreaming === true ? true : undefined,
+             ...sharedMetadata,
+           });
+         }
 diff --git a/src/modules/chat/hooks/useChatProviderState.ts b/src/modules/chat/hooks/useChatProviderState.ts
 index 8a9b5345..9798ff5a 100644
 --- a/src/modules/chat/hooks/useChatProviderState.ts
@@ -432,7 +575,7 @@ index 8a9b5345..9798ff5a 100644
  
  type ProviderCapabilities = {
 diff --git a/src/modules/chat/hooks/useSessionStore.ts b/src/modules/chat/hooks/useSessionStore.ts
-index 92a14230..24be19d9 100644
+index 92a14230..2ea34caa 100644
 --- a/src/modules/chat/hooks/useSessionStore.ts
 +++ b/src/modules/chat/hooks/useSessionStore.ts
 @@ -250,6 +250,24 @@ function isAssistantTextEchoedInSameTurnOnServer(
@@ -460,19 +603,72 @@ index 92a14230..24be19d9 100644
  /**
   * After `finalizeStreaming`, the client holds a synthetic assistant `text` row
   * while the sessions API soon returns the same reply with a different id.
-@@ -327,6 +345,12 @@ function pruneRealtimeSupersededByServer(
+@@ -304,20 +322,23 @@ function pruneRealtimeSupersededByServer(
+   const serverIds = new Set(serverMessages.map((message) => message.id));
+   const reconciledRealtimeMessages = removeOptimisticUserEchoes(serverMessages, realtimeMessages);
+ 
++  // Turns are counted on the reconciled rows: an optimistic copy of the user's message that the transcript
++  // already holds would otherwise count as a second user turn, and every live row after it would be matched
++  // against a turn the transcript does not have (and kept, beside its persisted copy).
+   return reconciledRealtimeMessages.filter((message) => {
+     if (serverIds.has(message.id)) {
+       return false;
+     }
+ 
+     if (message.kind === 'stream_delta' || message.id === `__streaming_${message.sessionId}`) {
+-      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages)) {
++      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, reconciledRealtimeMessages)) {
+         return false;
+       }
+       return true;
+     }
+ 
+     if (message.kind === 'text' && message.role === 'assistant') {
+-      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages)) {
++      if (isAssistantTextEchoedInSameTurnOnServer(message, serverMessages, reconciledRealtimeMessages)) {
+         return false;
+       }
+       return true;
+@@ -327,6 +348,12 @@ function pruneRealtimeSupersededByServer(
        return true;
      }
  
 +    // Live reasoning rows have no id the transcript shares (omp streams none), so
 +    // the persisted copy is matched by its text within the same turn.
-+    if (message.kind === 'thinking' && isThinkingEchoedInSameTurnOnServer(message, serverMessages, realtimeMessages)) {
++    if (message.kind === 'thinking' && isThinkingEchoedInSameTurnOnServer(message, serverMessages, reconciledRealtimeMessages)) {
 +      return false;
 +    }
 +
      if (message.kind === 'tool_use' && message.toolId) {
        if (serverMessages.some((serverMessage) => serverMessage.kind === 'tool_use' && serverMessage.toolId === message.toolId)) {
          return false;
+@@ -754,6 +781,26 @@ export function useSessionStore() {
+       msg.sessionId === sessionId
+         ? msg
+         : { ...msg, sessionId };
++    // A growing live row (`upsert`) replaces its earlier copy where it stands.
++    if (normalizedMessage.upsert === true) {
++      const index = slot.realtimeMessages.findIndex((message) => message.id === normalizedMessage.id);
++      if (index >= 0) {
++        const replaced = [...slot.realtimeMessages];
++        replaced[index] = normalizedMessage;
++        slot.realtimeMessages = replaced;
++        recomputeMergedIfNeeded(slot);
++        notify(sessionId);
++        return;
++      }
++      // The transcript already holds this call (a refresh ran mid-turn): its card is drawn from there.
++      if (
++        normalizedMessage.kind === 'tool_use'
++        && normalizedMessage.toolId
++        && slot.serverMessages.some((message) => message.kind === 'tool_use' && message.toolId === normalizedMessage.toolId)
++      ) {
++        return;
++      }
++    }
+     let updated = [...slot.realtimeMessages, normalizedMessage];
+     if (updated.length > MAX_REALTIME_MESSAGES) {
+       updated = updated.slice(-MAX_REALTIME_MESSAGES);
 diff --git a/src/modules/chat/modals/CommandResultModal.tsx b/src/modules/chat/modals/CommandResultModal.tsx
 index 5af4afa6..185f1a14 100644
 --- a/src/modules/chat/modals/CommandResultModal.tsx
@@ -497,8 +693,49 @@ index b944204e..2f5deabc 100644
  ];
  
  type ModelLibraryPanelProps = {
+diff --git a/src/modules/chat/tools/BashCommandDisplay.tsx b/src/modules/chat/tools/BashCommandDisplay.tsx
+index d3ce9199..2835ac36 100644
+--- a/src/modules/chat/tools/BashCommandDisplay.tsx
++++ b/src/modules/chat/tools/BashCommandDisplay.tsx
+@@ -7,6 +7,9 @@ import { ToolStatusBadge } from '@/modules/chat/tools/ToolStatusBadge';
+ import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
+ import type { ToolStatus } from '@/shared/types';
+ 
++/** How many of a running command's newest output lines show under its collapsed row. */
++const LIVE_TAIL_LINES = 8;
++
+ type BashCommandDisplayProps = {
+   command: string;
+   description?: string;
+@@ -148,6 +151,13 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
+         </div>
+       )}
+ 
++      {/* A running command's newest output lines, for providers that stream it (omp, Codex) */}
++      {isRunning && hasOutput && !open && (
++        <pre className="max-h-40 overflow-hidden whitespace-pre-wrap break-all border-t border-border/50 bg-background/50 px-3 py-1.5 font-mono text-[11px] leading-relaxed text-muted-foreground">
++          {trimmedOutput.split('\n').slice(-LIVE_TAIL_LINES).join('\n')}
++        </pre>
++      )}
++
+       {/* Expanded output */}
+       {open && hasOutput && (
+         <div className="settings-content-enter border-t border-border/50 bg-background/50">
+diff --git a/src/modules/chat/tools/ToolRenderer.tsx b/src/modules/chat/tools/ToolRenderer.tsx
+index a7a35a16..477e55b0 100644
+--- a/src/modules/chat/tools/ToolRenderer.tsx
++++ b/src/modules/chat/tools/ToolRenderer.tsx
+@@ -51,6 +51,8 @@ const CLAUDE_DENIAL_MESSAGES = [
+   'tool disallowed by settings',
+   'permission request timed out',
+   'permission request cancelled',
++  // omp, when the person denies its approval prompt
++  'tool call denied by user',
+ ];
+ 
+ function deriveToolStatus(toolResult: any, reportedStatus?: string): ToolStatus {
 diff --git a/src/modules/chat/transcript/MessageComponent.tsx b/src/modules/chat/transcript/MessageComponent.tsx
-index 17245bd7..4b727f3e 100644
+index 17245bd7..be2dd730 100644
 --- a/src/modules/chat/transcript/MessageComponent.tsx
 +++ b/src/modules/chat/transcript/MessageComponent.tsx
 @@ -234,7 +234,9 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
@@ -512,6 +749,21 @@ index 17245bd7..4b727f3e 100644
                </div>
              </div>
            )}
+@@ -329,8 +331,12 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+                 )}
+               </>
+             ) : message.isThinking ? (
+-              /* Thinking messages — Reasoning component (ai-elements pattern) */
+-              <Reasoning defaultOpen={false}>
++              /* Thinking messages — Reasoning component (ai-elements pattern). Reasoning that is still
++                 streaming in opens while it grows and folds away once it is done. */
++              <Reasoning
++                defaultOpen={message.isStreaming ? undefined : false}
++                isStreaming={Boolean(message.isStreaming)}
++              >
+                 <ReasoningTrigger />
+                 <ReasoningContent>
+                   <Markdown className="prose prose-sm prose-gray max-w-none paas-msg dark:prose-invert">
 diff --git a/src/modules/chat/transcript/ProviderSelectionEmptyState.tsx b/src/modules/chat/transcript/ProviderSelectionEmptyState.tsx
 index 9a36e117..42cae163 100644
 --- a/src/modules/chat/transcript/ProviderSelectionEmptyState.tsx
@@ -570,6 +822,19 @@ index 9a36e117..42cae163 100644
                }[provider]
              }
            </p>
+diff --git a/src/modules/chat/transcript/Reasoning.tsx b/src/modules/chat/transcript/Reasoning.tsx
+index ebf761b7..17452fed 100644
+--- a/src/modules/chat/transcript/Reasoning.tsx
++++ b/src/modules/chat/transcript/Reasoning.tsx
+@@ -139,7 +139,7 @@ const defaultGetThinkingMessage = (isStreaming: boolean, duration?: number): Rea
+   if (duration === undefined) {
+     return <p>Thought for a few seconds</p>;
+   }
+-  return <p>Thought for {duration} seconds</p>;
++  return <p>Thought for {duration} {duration === 1 ? 'second' : 'seconds'}</p>;
+ };
+ 
+ /** Toggle of Reasoning, used by MessageComponent. */
 diff --git a/src/modules/i18n/locales/en/chat.json b/src/modules/i18n/locales/en/chat.json
 index ec37cdd1..aa0906ea 100644
 --- a/src/modules/i18n/locales/en/chat.json
@@ -858,7 +1123,7 @@ index c09fda2f..82131652 100644
  const DEFAULT_PROVIDER: LLMProvider = 'claude';
  
 diff --git a/src/shared/types.ts b/src/shared/types.ts
-index 78571f60..b92a7025 100644
+index 78571f60..a6d7d0a2 100644
 --- a/src/shared/types.ts
 +++ b/src/shared/types.ts
 @@ -5,7 +5,7 @@ import type { NavigateFunction } from 'react-router-dom';
@@ -870,6 +1135,22 @@ index 78571f60..b92a7025 100644
  
  /** One selectable model in a provider's model menu, including its optional reasoning-effort choices. */
  export type ProviderModelOption = {
+@@ -580,6 +580,15 @@ export type NormalizedMessage = {
+   context?: unknown;
+   newSessionId?: string;
+   status?: string;
++  /**
++   * Live rows that grow while a run streams (omp's reasoning, a tool card whose
++   * arguments are still being written, a command's output so far) are re-sent
++   * under the same `id` with `upsert: true`; the client replaces the earlier
++   * copy in place instead of appending another row. Absent on every other row.
++   */
++  upsert?: boolean;
++  /** A live `thinking` row that is still growing; the reasoning block shows as in progress. */
++  isStreaming?: boolean;
+   summary?: string;
+   exitCode?: number;
+   actualSessionId?: string;
 diff --git a/src/shared/ui/LLMProviderLogo.tsx b/src/shared/ui/LLMProviderLogo.tsx
 index 16bbc489..865195f3 100644
 --- a/src/shared/ui/LLMProviderLogo.tsx
