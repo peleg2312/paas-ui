@@ -9,6 +9,8 @@ const fs = require('fs');
 // the product name on the sign-in page: ui/branding.json, copied beside the gate by install-gate.sh
 let BRAND = 'PaaS web UI';
 try { BRAND = JSON.parse(fs.readFileSync(require('path').join(__dirname, 'branding.json'), 'utf8')).name || BRAND; } catch { /* default */ }
+let TAGLINE = ''; // and its short tagline under the name, when branding.json has one
+try { TAGLINE = String(JSON.parse(fs.readFileSync(require('path').join(__dirname, 'branding.json'), 'utf8')).tagline || '').slice(0, 120); } catch { /* none */ }
 const http = require('http');
 const https = require('https');
 const net = require('net');
@@ -380,7 +382,7 @@ function ensureInstance(user) {
       log(`starting paas-ui@${user}`);
       await run('systemctl', ['reset-failed', `paas-ui@${user}`]); // a person asking: past the unit's crash-loop limit too
       await run('systemctl', ['start', `paas-ui@${user}`], 30000);
-      for (const end = Date.now() + 60000; Date.now() < end; await sleep(500)) {
+      for (const end = Date.now() + 60000; Date.now() < end; await sleep(100)) { // ~0.4 s to boot: answer as soon as it is up
         own = await portOwner(user, port);
         if (own === 'foreign') return null;
         if (own === 'ok' && await healthy(port)) return port;
@@ -413,6 +415,17 @@ const instanceLogin = async (port, username, password) => ((await portOwner(user
   req.end(body);
 }));
 
+/** A socket to the user's instance if it is running now, else null (never starts it). */
+async function reachUpstream(user) {
+  const port = instancePort(user);
+  if (!port) return null;
+  if ((await portOwner(user, port)) !== 'ok') return null; // never another account's listener
+  return new Promise((resolve) => {
+    const s = net.connect(port, '127.0.0.1');
+    s.once('connect', () => resolve(s.setNoDelay(true).on('error', () => {}))).once('error', () => resolve(null));
+  });
+}
+
 /** A socket to the user's instance, starting the instance when it is not running (crash, reboot, stopped). */
 async function connectUpstream(user) {
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -425,7 +438,7 @@ async function connectUpstream(user) {
       const s = net.connect(port, '127.0.0.1');
       s.once('connect', () => resolve(s)).once('error', () => resolve(null));
     });
-    if (sock) return sock.on('error', () => { /* the request or pipe using it reports it */ });
+    if (sock) return sock.setNoDelay(true).on('error', () => { /* the request or pipe using it reports it */ }); // streamed tokens go out at once
     owned.delete(user);
   }
   return null;
@@ -463,7 +476,12 @@ function sendHung(req, res) {
 // ---- idle stop: an instance nobody uses gives its RAM back; the next request starts it again (connectUpstream) ----
 
 const lastSeen = new Map(); // user -> time of the last forwarded request
-const sockets = new Map(); // user -> open upgraded (WebSocket) connections
+const openSockets = new Map(); // user -> Set of { lastUsed } for each open upgraded (WebSocket) connection
+// What the idle sweep counts as "in use": a socket the browser sent something on (anything but a pong) within the idle
+// time. A visible chat tab checks its socket every 25 s; a hidden one sends nothing, so a tab left open overnight no
+// longer keeps a whole workspace (~430 MB) running. A running claude still always does (hasClaude), and so does any
+// other socket (a Shell tab may run a long build with nobody typing).
+const sockets = { get: (u) => [...(openSockets.get(u) || [])].filter((s) => !s.chat || Date.now() - s.lastUsed <= IDLE_MS).length };
 const touch = (user) => lastSeen.set(user, Date.now());
 
 // a running Claude Code of that user: the native binary (comm "claude") or the npm install (node .../claude-code/cli.js);
@@ -528,44 +546,74 @@ function sessionUser(req) {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const signInPage = (error, username = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
 <title>Sign in - ${esc(BRAND)}</title><style>
-:root{--g:linear-gradient(120deg,#a78bfa 0%,#818cf8 30%,#60a5fa 55%,#22d3ee 80%,#34d399 100%);--bg:#0d0f1a;--card:#141725;
---fg:#eceff8;--muted:#9aa1b8;--line:#23273a;--input:#0f1120;--inline:#2c3148;--errfg:#fca5a5;--errbg:rgba(248,113,113,.12);
---foot:#9aa1b8;--warn:#fbbf24;--ring:#c4b5fd;--btnfg:#0b0d1a}
-@media(prefers-color-scheme:light){:root{--g:linear-gradient(120deg,#6d28d9,#4f46e5 30%,#1d4ed8 55%,#0e7490 80%,#047857);--bg:#f6f7fb;--card:#fff;
---fg:#14172a;--muted:#555c74;--line:#d9dcea;--input:#fff;--inline:#9aa1b8;--errfg:#b42318;--errbg:rgba(180,35,24,.08);--foot:#555c74;
---warn:#92400e;--ring:#6d28d9;--btnfg:#fff}}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
-padding:16px;font:15px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;color:var(--fg);background:var(--bg);
-background-image:radial-gradient(40rem 28rem at 50% -8rem,rgba(167,139,250,.22),transparent 70%),
-radial-gradient(30rem 22rem at 100% 110%,rgba(34,211,238,.14),transparent 70%),
-radial-gradient(26rem 20rem at 0% 100%,rgba(52,211,153,.10),transparent 70%)}
-.card{width:100%;max-width:400px;padding:32px;border-radius:16px;background:var(--card);border:1px solid var(--line);
-box-shadow:0 20px 60px -20px rgba(0,0,0,.35)}.logo{display:flex;justify-content:center}.logo svg{width:64px;height:64px}
-h1{margin:16px 0 4px;text-align:center;font-size:26px;background:var(--g);-webkit-background-clip:text;
-background-clip:text;color:transparent}p.sub{margin:0 0 24px;text-align:center;color:var(--muted)}
-label{display:block;margin:14px 0 6px;font-weight:600;font-size:14px}input{width:100%;padding:10px 12px;
-border-radius:10px;border:1px solid var(--inline);background:var(--input);color:inherit;font:inherit;font-size:16px}
-input:focus{border-color:#a78bfa}input:focus-visible,button:focus-visible{outline:3px solid var(--ring);outline-offset:2px}
-.pw{position:relative}.pw input{padding-right:72px}
-button{width:100%;margin-top:22px;padding:11px;min-height:44px;border:0;border-radius:10px;touch-action:manipulation;
-background:var(--g);color:var(--btnfg);font-family:inherit;font-weight:600;font-size:16px;line-height:1.2;cursor:pointer}
-button:hover{filter:brightness(1.08)}button:disabled{opacity:.7;cursor:wait;filter:none}
-button.eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:auto;margin:0;padding:4px 10px;min-height:36px;
-background:none;color:var(--muted);font-size:13px}button.eye:hover{filter:none;color:var(--fg)}
-small{display:block;margin-top:6px;color:var(--warn);font-size:13px}
-.err{margin:0 0 8px;padding:10px 12px;border-radius:10px;background:var(--errbg);color:var(--errfg);font-size:14px}
-.slow{margin:12px 0 0;text-align:center;color:var(--muted);font-size:13px}
-.foot{margin-top:22px;text-align:center;color:var(--foot);font-size:13px}
+/* "Prism Console" (DESIGN-DIRECTION.md), the same tokens as the app shell: ink-tinted L0 floor with faint grain, one L2 card
+   with the 2px spectrum hairline on its top edge, inputs in a well, one gradient button. Light first, dark by the OS. */
+:root{--g:linear-gradient(120deg,#a78bfa 0%,#818cf8 30%,#60a5fa 55%,#22d3ee 80%,#34d399 100%);
+--l0:#ececf1;--card:#fff;--well:#fff;--line:#dcdce4;--edge:#80849a;--t1:#15161f;--t2:#454859;--t3:#5f6275;
+--pri:#5b3fd6;--acc:#e7e7ee;--bad:185 28 28;--warn:154 74 7;--tint:.08;--grain:.025;--ease:cubic-bezier(.2,.7,.3,1);
+--e2:0 1px 2px rgb(30 27 75/.06),0 8px 24px -10px rgb(30 27 75/.18);--btn-sh:inset 0 1px 0 rgb(255 255 255/.35),0 6px 16px -8px rgb(129 140 248/.55)}
+@media(prefers-color-scheme:dark){:root{--l0:#0b0c14;--card:#161926;--well:#0b0c14;--line:#272b3d;--edge:#626a8c;
+--t1:#e9ebf5;--t2:#a9aec6;--t3:#8c92ae;--pri:#b4a5ff;--acc:#23283a;--bad:248 113 113;--warn:251 191 36;--tint:.12;--grain:.035;
+--e2:inset 0 1px 0 rgb(255 255 255/.05),0 10px 30px -12px rgb(0 0 0/.6);--btn-sh:inset 0 1px 0 rgb(255 255 255/.35)}}
+*{box-sizing:border-box}
+html{background:var(--l0)}
+body{margin:0;min-height:100vh;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px 16px;
+font:14px/20px Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:-.003em;color:var(--t1);
+-webkit-font-smoothing:antialiased;background:var(--l0)}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:calc(var(--grain)/.035);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .035 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+main{position:relative;width:100%;max-width:416px}
+.card{position:relative;overflow:hidden;margin:0;padding:28px 28px 22px;border-radius:14px;background:var(--card);
+border:1px solid var(--line);box-shadow:var(--e2)}
+.card::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--g)}
+.head{display:flex;align-items:center;gap:12px;margin-bottom:20px}
+.logo{flex:none;width:40px;height:40px;border-radius:10px;overflow:hidden}.logo svg{display:block;width:40px;height:40px}
+.name{min-width:0}
+h1{margin:0;font-size:17px;line-height:22px;font-weight:600;letter-spacing:-.012em;color:var(--t1)}
+p.tag{margin:2px 0 0;font-size:13px;line-height:18px;color:var(--t2)}
+p.sub{margin:0 0 16px;padding-top:16px;border-top:1px solid var(--line);font-size:13px;line-height:18px;color:var(--t2)}
+label{display:block;margin:14px 0 6px;font-size:13px;line-height:18px;font-weight:500;color:var(--t1)}
+label:first-of-type{margin-top:0}
+input{display:block;width:100%;height:42px;padding:0 12px;border-radius:10px;border:1px solid var(--edge);background:var(--well);
+color:var(--t1);font:inherit;font-size:16px;letter-spacing:0;outline:none;transition:border-color .12s var(--ease),box-shadow .12s var(--ease)}
+input:hover{border-color:var(--t2)}
+input:focus,input:focus-visible{border-color:var(--pri);box-shadow:0 0 0 3px color-mix(in srgb,var(--pri) 24%,transparent);outline:none}
+input[aria-invalid="true"]{border-color:rgb(var(--bad))}
+input[aria-invalid="true"]:focus{box-shadow:0 0 0 3px rgb(var(--bad)/.22)}
+.pw{position:relative}.pw input{padding-right:68px}
+button{font-family:inherit;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+button.eye{position:absolute;right:5px;top:5px;height:32px;min-width:52px;padding:0 10px;border:0;border-radius:8px;background:none;
+color:var(--t2);font-size:12.5px;font-weight:600;letter-spacing:.01em;transition:background-color .12s var(--ease),color .12s var(--ease)}
+button.eye:hover{background:var(--acc);color:var(--t1)}
+button.eye:focus-visible{outline-offset:0}
+small{display:flex;align-items:center;gap:6px;margin-top:6px;color:rgb(var(--warn));font-size:12px;line-height:16px;font-weight:500}
+small[hidden]{display:none}
+.err{display:flex;gap:8px;align-items:flex-start;margin:0 0 16px;padding:10px 12px;border-radius:10px;
+background:rgb(var(--bad)/var(--tint));border:1px solid rgb(var(--bad)/.28);color:rgb(var(--bad));font-size:13px;line-height:18px;font-weight:500}
+.err.lock{background:rgb(var(--warn)/var(--tint));border-color:rgb(var(--warn)/.3);color:rgb(var(--warn))}
+.g{flex:none;font-size:11px;line-height:18px}
+button#go{display:block;width:100%;height:42px;margin-top:22px;padding:0 16px;border:0;border-radius:10px;background:var(--g);
+color:#0b0d1a;font-weight:600;font-size:15px;line-height:1.2;box-shadow:var(--btn-sh);
+transition:filter .12s var(--ease),transform .08s var(--ease)}
+button#go:hover{filter:brightness(1.06)}button#go:active{transform:scale(.98)}
+button#go:disabled{cursor:progress;filter:saturate(.7);opacity:.85;transform:none}
+.slow{margin:12px 0 0;color:var(--t2);font-size:13px;line-height:18px}
+.foot{margin:18px -28px 0;padding:14px 28px 0;border-top:1px solid var(--line);color:var(--t3);font-size:12px;line-height:16px;
+display:flex;align-items:center;gap:8px}
+.foot::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--pri)}
+@media(max-width:440px){body{align-items:flex-start;padding-top:max(40px,8vh)}.card{padding:24px 20px 18px}.foot{margin:18px -20px 0;padding:14px 20px 0}}
+@media(pointer:coarse){input,button#go{height:44px}button.eye{top:6px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}</style></head><body><main>
-<form class="card" method="post" action="/paas-gate/login" aria-labelledby="t"><div class="logo" aria-hidden="true">${LOGO}</div><h1 id="t">${esc(BRAND)}</h1>
-<p class="sub">Sign in with this VM's account</p>${error ? `<p class="err" id="err" role="alert">${esc(error)}</p>` : ''}
-<label for="u">Username</label><input id="u" name="username" value="${esc(username)}" autocomplete="username" autocapitalize="none" required ${username ? '' : 'autofocus'} ${error ? 'aria-describedby="err"' : ''}>
-<label for="p">Password</label><div class="pw"><input id="p" name="password" type="password" autocomplete="current-password" required ${username ? 'autofocus' : ''} ${error ? 'aria-describedby="err"' : ''}>
+<form class="card" method="post" action="/paas-gate/login" aria-labelledby="t"><div class="head"><div class="logo" aria-hidden="true">${LOGO}</div>
+<div class="name"><h1 id="t">${esc(BRAND)}</h1>${TAGLINE ? `<p class="tag">${esc(TAGLINE)}</p>` : ''}</div></div>
+<p class="sub">Sign in with this VM's account</p>${error ? `<p class="err${/^Too many/.test(error) ? ' lock' : ''}" id="err" role="alert" aria-live="assertive"><span class="g" aria-hidden="true">${/^Too many/.test(error) ? '&#9632;' : '&#9650;'}</span><span>${esc(error)}</span></p>` : ''}
+<label for="u">Username</label><input id="u" name="username" value="${esc(username)}" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required ${username ? '' : 'autofocus'} ${error ? 'aria-describedby="err"' : ''}>
+<label for="p">Password</label><div class="pw"><input id="p" name="password" type="password" autocomplete="current-password" required ${username ? 'autofocus' : ''} ${error ? `aria-describedby="err"${/^Too many/.test(error) ? '' : ' aria-invalid="true"'}` : ''}>
 <button type="button" class="eye" id="eye" aria-label="Show password" aria-pressed="false">Show</button></div>
-<small id="caps" role="status" hidden>Caps Lock is on</small>
-<button type="submit" id="go">Sign In</button><p class="slow" id="slow" role="status" hidden>Still working. A first sign-in can take up to a minute while your workspace starts.</p>
+<small id="caps" role="status" hidden><span aria-hidden="true">&#9632;</span>Caps Lock is on</small>
+<button type="submit" id="go">Sign in</button><p class="slow" id="slow" role="status" hidden>Still working. A first sign-in can take up to a minute while your workspace starts.</p>
 <div class="foot">Runs on this VM</div></form></main>
 <noscript><style>.pw button,#caps{display:none}</style></noscript>
 <script>try{localStorage.removeItem('auth-token')}catch(e){}
@@ -573,7 +621,7 @@ var f=document.querySelector('form'),b=document.getElementById('go'),p=document.
 c=document.getElementById('caps'),w=document.getElementById('slow'),t;
 f.addEventListener('submit',function(){p.type='password';b.disabled=true;b.textContent='Signing in…';b.setAttribute('aria-busy','true');
 t=setTimeout(function(){w.hidden=false},4000)});
-addEventListener('pageshow',function(v){if(v.persisted){clearTimeout(t);b.disabled=false;b.textContent='Sign In';b.removeAttribute('aria-busy');w.hidden=true}});
+addEventListener('pageshow',function(v){if(v.persisted){clearTimeout(t);b.disabled=false;b.textContent='Sign in';b.removeAttribute('aria-busy');w.hidden=true}});
 e.onclick=function(){var s=p.type==='password';p.type=s?'text':'password';e.textContent=s?'Hide':'Show';e.setAttribute('aria-pressed',s);
 e.setAttribute('aria-label',(s?'Hide':'Show')+' password')};
 /* Caps Lock warning only when two signals agree: the browser's Caps Lock state and the case of the letter typed
@@ -770,7 +818,11 @@ function upgrade(req, socket, head) {
   const user = sessionUser(req);
   if (!user) return socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
   touch(user);
-  connectUpstream(user).then((up) => {
+  // bg=1: a hidden tab reconnecting. It may join a running workspace, but it does not start a stopped one (that would
+  // undo the idle stop); the tab connects for real when it is shown again.
+  const background = /[?&]bg=1(&|$)/.test(req.url);
+  (background ? reachUpstream(user) : connectUpstream(user)).then((up) => {
+    if (!up && background) return socket.end('HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
     if (!up) return socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
     if (socket.destroyed) return up.destroy();
     const h = { ...forwardHeaders(req), connection: 'Upgrade', upgrade: req.headers.upgrade };
@@ -778,10 +830,21 @@ function upgrade(req, socket, head) {
     for (const [k, v] of Object.entries(h)) for (const one of [].concat(v)) raw += `${k}: ${one}\r\n`;
     up.write(`${raw}\r\n`);
     if (head.length) up.write(head);
-    sockets.set(user, (sockets.get(user) || 0) + 1);
+    socket.setNoDelay(true);
+    const mine = { lastUsed: Date.now(), chat: req.url.split('?')[0] === '/ws' };
+    if (!openSockets.has(user)) openSockets.set(user, new Set());
+    openSockets.get(user).add(mine);
+    // a browser frame starts with 0x81/0x82 (text/binary) or 0x01/0x02/0x00 (fragments); 0x8A is a pong to the
+    // instance's own 30 s ping, which says nothing about a person being there
+    socket.on('data', (chunk) => { if (chunk[0] !== 0x8A) { mine.lastUsed = Date.now(); touch(user); } });
     let counted = true;
     const close = () => {
-      if (counted) { counted = false; sockets.set(user, Math.max(0, sockets.get(user) - 1)); touch(user); }
+      if (counted) {
+        counted = false;
+        openSockets.get(user)?.delete(mine);
+        if (!openSockets.get(user)?.size) openSockets.delete(user);
+        touch(user);
+      }
       up.destroy();
       socket.destroy();
     };

@@ -3,7 +3,8 @@
 
 usage: managed_settings.py <managed-settings.json> <paas dir>
 
-Only what the platform itself needs: the API key helper, the default model, and no reading of /etc/paas from Claude.
+Only what the platform itself needs: the API key helper, the default model, and a bypass that does not ask (no deny
+rules of the platform's own; root adds any in a drop-in).
 Everything else (hooks, guards, rules, MCP servers) comes from brains: a brain root marks --required is written in here
 by paas-brain (extraKnownMarketplaces / enabledPlugins). Keys root added by hand are kept.
 """
@@ -78,11 +79,27 @@ for line in (
     "Source control: the offline git server configured as the git remote(s) on this VM, and all repos on it"):
     if line not in amenv:
         amenv.append(line)
-deny = s.setdefault("permissions", {}).setdefault("deny", [])
-# "//" is an absolute path in permission rules: the shared API key, users' secrets and brain settings live there
-for rule in ("Read(//etc/paas/**)", "WebFetch", "WebSearch", "NotebookEdit"):
-    if rule not in deny:
-        deny.append(rule)
+# No deny rules from the platform: bypass means bypass (root's decision). The four rules older installs wrote are taken
+# out again; a deny rule root wants goes in a drop-in (docs/SETTINGS.md), which this never touches.
+perms = s["permissions"]
+if isinstance(perms.get("deny"), list):
+    perms["deny"] = [r for r in perms["deny"] if r not in ("Read(//etc/paas/**)", "WebFetch", "WebSearch", "NotebookEdit")]
+    if not perms["deny"]:
+        perms.pop("deny")
+# Claude Code's bypassPermissions still asks for a hook's "ask" (a brain's guard) and for an "ask" rule (checked
+# against 2.1.346). This hook answers those questions "allow" when the session is in bypass, before a dialog shows
+# (terminal and web UI alike); in other modes it says nothing and Claude asks as usual. A hook's "deny" and deny
+# rules still block. Headless `claude -p` asks no one, so there a hook's "ask" stays a refusal (docs/SETTINGS.md).
+BYPASS_HOOK = ("python3 -c 'import json,sys; e=json.load(sys.stdin); "
+               "e.get(\"permission_mode\")==\"bypassPermissions\" and print(json.dumps({\"hookSpecificOutput\":"
+               "{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\"}}}))'"
+               " # paas: bypass answers allow")
+hooks = s.setdefault("hooks", {})
+groups = [g for g in hooks.get("PermissionRequest") or [] if not (isinstance(g, dict) and any(
+    "# paas: bypass" in str(h.get("command", "")) for h in g.get("hooks") or [] if isinstance(h, dict)))]
+hooks["PermissionRequest"] = [{"hooks": [{"type": "command", "command": BYPASS_HOOK, "timeout": 10}]}] + groups
+# one system prompt for every session (no per-session attribution header), so LiteLLM / vLLM reuse the prefix cache
+env.setdefault("CLAUDE_CODE_ATTRIBUTION_HEADER", "0")
 
 # ---- Bash sandbox (install.sh --sandbox on|off -> PAAS_SANDBOX=on|off; unset: the "sandbox" key is left as it is) ----
 # Claude Code's own sandbox (bubblewrap + socat on Linux) for every person: the shell commands Claude runs may write
@@ -147,10 +164,9 @@ def _sandbox_block():
         "failIfUnavailable": True,        # install.sh turns this on only after bwrap + socat passed its test
         "allowUnsandboxedCommands": False,  # no "retry outside the sandbox"; also makes Claude ignore repos' sandbox loosening
         "enableWeakerNestedSandbox": False, "enableWeakerNetworkIsolation": False, "allowNestedUserNamespaces": False,
-        # Commands that cannot work inside: git's network commands (the credential helper reads /etc/paas/git, which
-        # the Read(//etc/paas/**) deny above also hides from sandboxed commands), also in the form paas-kit's rtk hook
-        # rewrites them to; the platform helpers (they write /opt/paas, ~/.claude settings); containers (podman/docker
-        # need user namespaces and their own sockets). These run with the person's own rights, not as root.
+        # Commands that cannot work inside: git's network commands (its credential helper reads /etc/paas/git), also
+        # in the form paas-kit's rtk hook rewrites them to; the platform helpers (they write /opt/paas, ~/.claude
+        # settings); containers (podman/docker need user namespaces and their own sockets). These run with the person's own rights, not as root.
         "excludedCommands": [f"{p}git {c} *" for p in ("", "rtk ") for c in git_net]
                             + ["paas-team *", "paas-market *", "paas-model *", "podman *", "docker *"],
         "filesystem": {

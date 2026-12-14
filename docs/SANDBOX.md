@@ -15,9 +15,8 @@ A command Claude runs can:
 - **write** only in the person's home (`~`), `/tmp`, `$TMPDIR` and the folder the chat works in. It cannot write
   `~/.bashrc`, `~/.bash_profile` or `~/.gitconfig`, because they run or configure things later outside the sandbox.
   Claude Code itself also protects most of `~/.claude`, `.git/config`, `.git/hooks` and `.claude/` settings in projects.
-  Other people's homes, `/opt/paas` and `/etc` are read-only (Linux permissions still decide what can be read).
-  `/etc/paas` (API key, git tokens) cannot be read: the managed rule `Read(//etc/paas/**)` applies to sandboxed
-  commands too.
+  Other people's homes, `/opt/paas` and `/etc` are read-only (Linux permissions decide what can be read: the
+  platform has no deny rules of its own, see docs/SETTINGS.md "Bypass").
 - **connect** only to the hosts listed below, through Claude Code's proxy. Every other host is refused without a prompt
   (`allowManagedDomainsOnly`), and people cannot add hosts.
 - **not** ask to "retry outside the sandbox" (`allowUnsandboxedCommands: false`). This setting also makes Claude Code
@@ -27,7 +26,7 @@ If the sandbox cannot start (bwrap missing, namespaces turned off), Claude Code 
 (`failIfUnavailable: true`) rather than run commands without it. The installer turns the sandbox on only after a real
 bwrap test passes, and the Status tab shows the same test for each person.
 
-Not sandboxed (Claude Code's design): Claude's own file tools (Read, Edit, Write; the managed `permissions.deny` rules
+Not sandboxed (Claude Code's design): Claude's own file tools (Read, Edit, Write; deny rules root adds in a drop-in
 cover them), hooks, MCP servers, the status line, `apiKeyHelper`, and commands the person types after `!`.
 
 ## The settings it writes

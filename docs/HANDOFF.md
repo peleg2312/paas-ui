@@ -35,7 +35,7 @@ install.sh            one installer, as root, idempotent; flags remembered in /e
                       --api-key-file  --git-host/--git-token-file  --library <dir with docs-library parts>  --dry-run
 server/               gate.js (sign-in on :3001, provisioning via systemd-run), install-gate.sh, paas-gate.service,
                       paas-ui@.service, paas-user (people), paas-brain (brains), paas-open, paas-git-credential,
-                      managed_settings.py (API key helper, model, status line/theme/tips, deny /etc/paas),
+                      managed_settings.py (API key helper, model, status line/theme/tips, bypass answers allow),
                       paas-settings + .service/.timer (settings drift check and fix every 15 min, docs/SETTINGS.md),
                       paas-market-serve.py/.service (Marketplace for other VMs on :3443)
 ui/bundle             CloudCLI 1.37.13-paas (upstream 5223ff3), brand sources ported from 1.37.5

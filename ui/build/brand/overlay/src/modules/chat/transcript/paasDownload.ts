@@ -48,10 +48,10 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: s
 }
 
 function region(): HTMLElement {
-  let r = document.getElementById('paas-toasts');
+  let r = document.getElementById('paas-dl-toasts');
   if (!r) {
-    r = el('section', 'paas-toasts');
-    r.id = 'paas-toasts';
+    r = el('section', 'paas-dl-toasts');
+    r.id = 'paas-dl-toasts';
     r.setAttribute('aria-label', 'Downloads');
     r.setAttribute('aria-live', 'polite');
     document.body.appendChild(r);

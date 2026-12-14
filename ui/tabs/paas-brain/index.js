@@ -2,82 +2,115 @@
 // Shared UI helpers for the tab plugins. Tabs are loaded through a Blob URL and cannot import siblings,
 // so sync-shared.py pastes this block at the top of every index.js. Use: root element gets class "paas".
 const PAAS_CSS = `
-.paas{font:14px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;color:hsl(var(--foreground));padding:16px 28px 40px;max-width:1120px;margin:0 auto;box-sizing:border-box}
+.paas{--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:20px;--s6:24px;--s8:32px;--s10:40px;--s12:48px;
+--r-sm:6px;--r-md:8px;--r:10px;--r-lg:12px;--r-full:999px;
+--fs-xs:12px;--fs-sm:13px;--fs-md:14px;--fs-lg:16px;--fs-xl:18px;--fs-2xl:24px;--fs-3xl:28px;
+--font:Inter,ui-sans-serif,system-ui,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+--c-ok:rgb(var(--ok,19 116 54));--c-warn:rgb(var(--warn,154 74 7));--c-bad:rgb(var(--bad,185 28 28));--c-info:rgb(var(--info,109 40 217));--c-off:rgb(var(--off,75 85 99));
+--t-ok:rgb(var(--ok,19 116 54)/.12);--t-warn:rgb(var(--warn,154 74 7)/.12);--t-bad:rgb(var(--bad,185 28 28)/.12);--t-info:rgb(var(--info,109 40 217)/.12);--t-off:rgb(var(--off,75 85 99)/.12);
+--measure:72ch;--ease:cubic-bezier(.2,.7,.3,1);
+font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4) var(--s8) var(--s10);max-width:1120px;margin:0 auto;box-sizing:border-box}
 .paas *,.paas *::before,.paas *::after{box-sizing:border-box}
-.paas h2{font-size:18px;font-weight:600;line-height:1.3;margin:0}
-.paas h3{font-size:14px;font-weight:600;margin:0}
-.paas .sub{color:hsl(var(--muted-foreground));font-size:13px}
+.paas,.paas-modal,.paas-toasts{--e1:0 1px 2px rgb(30 27 75/.06);--e2:0 1px 2px rgb(30 27 75/.06),0 8px 24px -10px rgb(30 27 75/.18);--e3:0 2px 4px rgb(30 27 75/.06),0 24px 56px -16px rgb(30 27 75/.28);--shadow-sm:var(--e1);--shadow-md:var(--e2);
+--tonal:color-mix(in srgb,hsl(var(--primary)) 12%,hsl(var(--card)));--tonal-h:color-mix(in srgb,hsl(var(--primary)) 18%,hsl(var(--card)));--tonal-fg:color-mix(in srgb,hsl(var(--primary)) 80%,hsl(var(--foreground)));
+--tx2:color-mix(in srgb,hsl(var(--foreground)) 45%,hsl(var(--muted-foreground)));--border-strong:color-mix(in srgb,hsl(var(--foreground)) 14%,hsl(var(--border)));--well:hsl(var(--card));--spectrum:var(--paas-gradient,hsl(var(--primary)))}
+.dark .paas,.dark .paas-modal,.dark .paas-toasts{--e1:inset 0 1px 0 rgb(255 255 255/.04);--e2:inset 0 1px 0 rgb(255 255 255/.05),0 10px 30px -12px rgb(0 0 0/.6);--e3:inset 0 1px 0 rgb(255 255 255/.06),0 0 0 1px rgb(0 0 0/.4),0 28px 64px -20px rgb(0 0 0/.75);
+--tonal-fg:hsl(var(--primary));--border-strong:color-mix(in srgb,hsl(var(--primary)) 28%,hsl(var(--border)));--well:hsl(var(--background));
+--t-ok:rgb(var(--ok)/.14);--t-warn:rgb(var(--warn)/.14);--t-bad:rgb(var(--bad)/.14);--t-info:rgb(var(--info)/.14);--t-off:rgb(var(--off)/.14)}
+.paas table,.paas .kv,.paas .count,.paas .tile,.paas .pill,.paas .tag,.paas time,.paas .num{font-variant-numeric:tabular-nums}
+.paas h2{font-size:20px;font-weight:600;line-height:26px;letter-spacing:-.015em;margin:0}
+.paas h3{font-size:15px;font-weight:600;line-height:20px;letter-spacing:-.008em;margin:0}
+.paas .sub{color:var(--tx2);font-size:13px;line-height:18px}
 .paas .head{display:flex;gap:8px 16px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:0 0 10px;margin-bottom:16px;border-bottom:1px solid hsl(var(--border))}
 .paas .head>div:first-child{min-width:0;flex:1 1 320px;display:flex;gap:4px 12px;flex-wrap:wrap;align-items:baseline}.paas .head .sub{margin-top:0;max-width:70ch}
 .paas .head .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .paas .row{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:center}
 .paas .spread{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
-.paas .card{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:16px 20px;margin-top:16px;transition:border-color .15s}
-.paas .card[data-id]:hover,.paas .grid .item:hover{border-color:hsl(var(--primary))}
-.paas .grid .item.have{border-color:hsl(var(--primary));box-shadow:0 0 0 3px hsl(var(--ring)/.2)}
-.paas .sec-label{margin:24px 0 8px;font:600 12px/1.4 inherit;color:hsl(var(--muted-foreground));text-transform:uppercase;letter-spacing:.08em}
-.paas .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:0 16px;border:1px solid transparent;border-radius:10px;font:600 13px/1.4 inherit;cursor:pointer;color:hsl(222 47% 11%);background:var(--paas-gradient,hsl(var(--primary)));transition:opacity .15s,background-color .15s,border-color .15s}
-.paas .btn:hover:not(:disabled){opacity:.92}
+.paas .card{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:16px 20px;margin-top:16px;box-shadow:var(--e1);transition:border-color .12s,box-shadow .12s}
+.paas .card[data-id]:hover,.paas .grid .item:hover{border-color:var(--border-strong);box-shadow:var(--e2)}
+.paas .grid .item.have{border-color:hsl(var(--primary));background:var(--tonal)}
+.paas .sec-label{margin:32px 0 8px;font:600 12px/16px var(--font);color:hsl(var(--muted-foreground));letter-spacing:.01em}
+.paas .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 16px;border:1px solid transparent;border-radius:10px;font:600 13.5px/1.4 var(--font);cursor:pointer;color:#0B0D1A;background:var(--spectrum);box-shadow:inset 0 1px 0 rgb(255 255 255/.35),0 6px 16px -8px rgb(129 140 248/.55);transition:filter .12s,background-color .12s,border-color .12s,color .12s,transform .08s var(--ease)}
+.dark .paas .btn{box-shadow:inset 0 1px 0 rgb(255 255 255/.35)}
+.paas .btn:hover:not(:disabled){filter:brightness(1.06)}
+.paas .btn:active:not(:disabled){transform:scale(.98)}
+.paas .btn:is(.ghost,.link,.tonal,.danger){box-shadow:none}.paas .btn:is(.ghost,.link,.tonal,.danger):hover:not(:disabled){filter:none}
+.paas .btn.tonal{background:var(--tonal);color:var(--tonal-fg);border-color:transparent}
+.paas .btn.tonal:hover:not(:disabled){background:var(--tonal-h)}
 .paas .btn.ghost{background:none;color:hsl(var(--foreground));border-color:hsl(var(--border));font-weight:500}
-.paas .btn.ghost:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
+.paas .btn.ghost:hover:not(:disabled){background:hsl(var(--accent))}
 .paas .btn.link{background:none;border-color:transparent;color:hsl(var(--primary));font-weight:500;padding:0 8px}
-.paas .btn.link:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
-.paas .btn.danger{background:none;color:hsl(var(--destructive));border-color:hsl(var(--destructive))}
-.paas .btn.danger.solid{background:hsl(var(--destructive));color:hsl(var(--background))}
-.paas .btn.sm{min-height:30px;padding:0 12px;font-size:12px}
+.paas .btn.link:hover:not(:disabled){background:hsl(var(--accent))}
+.paas .btn.danger{background:none;color:var(--c-bad);border-color:color-mix(in srgb,var(--c-bad) 55%,transparent)}
+.paas .btn.danger:hover:not(:disabled){background:var(--t-bad)}
+.paas .btn.danger.solid{background:var(--c-bad);color:#fff;border-color:transparent}
+.dark .paas .btn.danger.solid{color:hsl(232 28% 7%)}
+.paas .btn.sm{min-height:30px;padding:0 12px;font-size:12.5px}
 .paas .btn.link.sm{padding:0 8px}
 .paas .btn:disabled,.paas .btn[aria-busy=true]{opacity:.55;cursor:not-allowed}
+.paas .btn:not(.ghost):not(.link):not(.tonal):not(.danger):disabled{background:hsl(var(--accent));color:hsl(var(--muted-foreground));box-shadow:none;opacity:1}
 .paas .btn[aria-busy=true]{cursor:progress}
-.paas .btn svg,.paas .ico{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.paas .field{display:flex;flex-direction:column;gap:4px;margin:0 0 12px}
-.paas .field>label{font-weight:600;font-size:13px}
-.paas .field input,.paas .field select,.paas .field textarea{width:100%;min-height:36px;padding:7px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:hsl(var(--background));color:inherit;font:inherit}
+.paas .btn svg,.paas .ico{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.paas .field{display:flex;flex-direction:column;gap:6px;margin:0 0 12px}
+.paas .field>label{font-weight:500;font-size:13px}
+.paas .field input,.paas .field select,.paas .field textarea{width:100%;min-height:36px;padding:7px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:var(--well);color:inherit;font:inherit;transition:border-color .12s,box-shadow .12s}
+.paas :is(.field input,.field select,.field textarea,.search>input):hover:not(:focus):not(:disabled){border-color:var(--tx2)}
 .paas .field textarea{min-height:90px;resize:vertical}
 .paas .field .hint{font-size:12px;color:hsl(var(--muted-foreground))}
-.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea{border-color:hsl(var(--destructive))}
-.paas .field .error{font-size:12px;color:hsl(var(--destructive))}
-.paas .tag,.paas .badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;border-radius:999px;padding:0 8px;color:hsl(var(--muted-foreground));background:none;border:1px solid hsl(var(--border));white-space:nowrap}
+.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea,.paas .field.invalid input:focus-visible,.paas .field.invalid textarea:focus-visible,.paas .field.invalid select:focus-visible{border-color:var(--c-bad)}
+.paas .field .error,.paas .form-actions .error,.paas .err{font-size:12px;color:var(--c-bad)}
+.paas .field .error:not(:empty)::before{content:'\\25B2';font-size:9px;margin-right:6px;vertical-align:1px}
+.paas .tag,.paas .badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;border-radius:6px;padding:0 7px;color:var(--tx2);background:none;border:1px solid hsl(var(--border));white-space:nowrap}
 .paas .tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.paas .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;line-height:20px;border-radius:999px;padding:0 10px;color:hsl(var(--foreground));background:hsl(var(--muted))}
-.paas .pill::before{content:'';width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
-.paas .pill.ok::before{background:hsl(var(--primary))}
-.paas .pill.warn{border:1px dashed hsl(var(--muted-foreground))}.paas .pill.warn::before{background:hsl(var(--muted-foreground));border-radius:2px}
-.paas .pill.fail{color:hsl(var(--destructive));background:color-mix(in srgb,hsl(var(--destructive)) 12%,transparent)}.paas .pill.fail::before{border-radius:0;clip-path:polygon(50% 0,100% 100%,0 100%)}
+.paas .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;line-height:22px;min-height:22px;border-radius:999px;padding:0 8px;letter-spacing:.01em;white-space:nowrap;color:hsl(var(--foreground));background:hsl(var(--muted))}
+.paas .pill::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.paas .pill.ok{color:var(--c-ok);background:var(--t-ok)}
+.paas .pill.warn{color:var(--c-warn);background:var(--t-warn)}.paas .pill.warn::before{border-radius:2px}
+.paas .pill.fail,.paas .pill.bad{color:var(--c-bad);background:var(--t-bad)}.paas .pill.fail::before,.paas .pill.bad::before{border-radius:0;clip-path:polygon(50% 0,100% 100%,0 100%)}
+.paas .pill.info{color:var(--c-info);background:var(--t-info)}
+.paas .pill.off{color:var(--c-off);background:var(--t-off)}.paas .pill.off::before{background:none;border:1.5px solid currentColor}
+.paas .pill.plain::before{display:none}
 .paas .table-wrap{overflow:auto;max-height:min(60vh,560px);-webkit-overflow-scrolling:touch}
 .paas table{width:100%;border-collapse:collapse;font-size:14px}
-.paas th,.paas td{padding:10px 12px;text-align:left;border-bottom:1px solid hsl(var(--border));vertical-align:middle}
-.paas th{position:sticky;top:0;z-index:1;background:hsl(var(--card));color:hsl(var(--muted-foreground));font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.06em;white-space:nowrap}
+.paas th,.paas td{padding:9px 12px;text-align:left;border-bottom:1px solid hsl(var(--border));vertical-align:middle}
+.paas th{position:sticky;top:0;z-index:1;background:hsl(var(--card));color:hsl(var(--muted-foreground));font-weight:600;font-size:12px;letter-spacing:.01em;white-space:nowrap;border-bottom-color:var(--border-strong)}
 .paas tr:last-child td{border-bottom:0}
 .paas th.n,.paas td.n{text-align:right;font-variant-numeric:tabular-nums}
-.paas .seg{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;border:1px solid hsl(var(--border));border-radius:10px;padding:3px;width:max-content;max-width:100%}
+.paas .seg{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;border:1px solid hsl(var(--border));border-radius:10px;padding:3px;background:hsl(var(--background));width:max-content;max-width:100%}
 .paas .seg::-webkit-scrollbar,.paas .subtabs::-webkit-scrollbar{display:none}
-.paas .seg button{flex:none;min-height:30px;padding:0 14px;border:0;border-radius:8px;background:none;color:hsl(var(--muted-foreground));font:500 13px/1.4 inherit;cursor:pointer;white-space:nowrap}
+.paas .seg button{flex:none;min-height:30px;padding:0 14px;border:0;border-radius:8px;background:none;color:var(--tx2);font:500 13px/1.4 var(--font);transition:color .12s,background-color .12s;cursor:pointer;white-space:nowrap}
 .paas .seg button:hover{color:hsl(var(--foreground))}
-.paas .seg button[aria-pressed=true],.paas .seg button[aria-selected=true]{background:hsl(var(--accent));color:hsl(var(--foreground))}
+.paas .seg button[aria-pressed=true],.paas .seg button[aria-selected=true]{background:hsl(var(--card));color:hsl(var(--foreground));font-weight:600;box-shadow:var(--e1),inset 0 0 0 1px hsl(var(--border))}
 .paas .subtabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid hsl(var(--border));margin-bottom:16px}
-.paas .subtabs button{position:relative;flex:none;min-height:40px;padding:0 14px;border:0;background:none;color:hsl(var(--muted-foreground));font:500 14px/1.4 inherit;cursor:pointer;white-space:nowrap}
+.paas .subtabs button{position:relative;flex:none;min-height:40px;padding:0 14px;border:0;background:none;color:var(--tx2);font:500 14px/1.4 var(--font);cursor:pointer;white-space:nowrap;transition:color .12s}
 .paas .subtabs button:hover{color:hsl(var(--foreground))}
 .paas .subtabs button[aria-selected=true]{color:hsl(var(--foreground));font-weight:600}
-.paas .subtabs button[aria-selected=true]::after{content:'';position:absolute;left:10px;right:10px;bottom:-1px;height:2px;border-radius:2px;background:var(--paas-gradient,hsl(var(--primary)))}
+.paas .subtabs button[aria-selected=true]::after{content:'';position:absolute;left:10px;right:10px;bottom:-1px;height:2px;border-radius:1px;background:var(--spectrum);animation:paas-line .2s var(--ease)}
+@keyframes paas-line{from{transform:scaleX(.4);opacity:0}to{transform:none;opacity:1}}
 .paas .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:16px}
-.paas .tile{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:16px;min-width:0}
-.paas .tile .k{font-size:12px;font-weight:500;color:hsl(var(--muted-foreground));text-transform:uppercase;letter-spacing:.06em}
-.paas .tile .v{font-size:28px;line-height:1.2;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.paas .tile{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:16px;min-width:0;box-shadow:var(--e1)}
+.paas .tile .k{font-size:12px;line-height:16px;font-weight:600;color:hsl(var(--muted-foreground));letter-spacing:.01em}
+.paas .tile .v{font-size:28px;line-height:32px;letter-spacing:-.02em;font-weight:600;margin-top:6px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .paas .tile .v.sm{font-size:18px;line-height:1.5}
-.paas .tile .v small,.paas .tile .u{font-size:13px;font-weight:400;color:hsl(var(--muted-foreground))}
-.paas .tile .sub{margin-top:2px}
-.paas .gauge{height:4px;border-radius:4px;background:hsl(var(--muted));margin-top:12px;overflow:hidden}
-.paas .gauge i{display:block;height:100%;border-radius:4px;background:var(--paas-gradient,hsl(var(--primary)))}
+.paas .tile .v small,.paas .tile .u{font-size:13px;font-weight:400;letter-spacing:0;color:var(--tx2)}
+.paas .tile .sub{margin-top:4px}
+.paas .tiles.strip{gap:0;border:1px solid hsl(var(--border));border-radius:12px;background:hsl(var(--card));box-shadow:var(--e1);overflow:hidden}
+.paas .tiles.strip>.tile{border:0;border-radius:0;background:none;box-shadow:-1px 0 0 hsl(var(--border)),0 -1px 0 hsl(var(--border));padding:16px 20px}
+.paas .tiles.strip>.tile.warn .k::after{content:' \\25A0';color:var(--c-warn)}.paas .tiles.strip>.tile.fail .k::after{content:' \\25B2';color:var(--c-bad)}
+.paas .gauge{height:4px;border-radius:2px;background:hsl(var(--accent));margin-top:12px;overflow:hidden}
+.paas .gauge i{display:block;height:100%;border-radius:2px;background:var(--spectrum)}
 .paas .gauge.warn i{background:hsl(var(--foreground)/.55)}.paas .gauge.fail i{background:hsl(var(--destructive))}
 .paas .live{min-height:20px;font-size:13px;color:hsl(var(--muted-foreground))}
 .paas .live:empty{min-height:0}
-.paas .live.err,.paas .alert{color:hsl(var(--destructive))}
-.paas .alert{border:1px solid hsl(var(--destructive));border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
-.paas .empty{padding:48px 16px;margin-top:16px;text-align:center;color:hsl(var(--muted-foreground));display:flex;flex-direction:column;gap:8px;align-items:center;max-width:46ch;margin-inline:auto}
-.paas .empty .ei{width:48px;height:48px;border-radius:50%;background:hsl(var(--muted));color:hsl(var(--muted-foreground));display:grid;place-items:center;margin-bottom:4px}
-.paas .empty .ei svg{width:22px;height:22px}
-.paas .empty .et{font-size:15px;font-weight:600;color:hsl(var(--foreground))}
-.paas .empty .btn{margin-top:8px}
+.paas .live.err,.paas .alert{color:var(--c-bad)}
+.paas .alert{border:1px solid color-mix(in srgb,var(--c-bad) 40%,transparent);background:var(--t-bad);border-radius:12px;padding:12px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.paas .empty{padding:24px 0;margin-top:8px;text-align:left;color:var(--tx2);font-size:13px;line-height:18px;display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+.paas .empty>span:not(.ei):not(.et){max-width:52ch}
+.paas .empty .ei{width:40px;height:40px;border-radius:12px;background:hsl(var(--card));border:1px solid hsl(var(--border));box-shadow:var(--e1);color:var(--tx2);display:grid;place-items:center;margin-bottom:8px}
+.paas .empty .ei svg{width:20px;height:20px}
+.paas .empty .et{font-size:15px;line-height:20px;font-weight:600;letter-spacing:-.008em;color:hsl(var(--foreground))}
+.paas .empty .btn{margin-top:10px}
+.paas .card>.empty:only-child,.paas .list>.empty{padding:8px 0 4px;margin:0}.paas .list>.empty{padding:16px}
 .paas .skel{display:flex;flex-direction:column;gap:12px;margin-top:16px}
 .paas .skel i{display:block;border-radius:8px;background:linear-gradient(90deg,hsl(var(--muted)) 25%,hsl(var(--muted-foreground)/.18) 50%,hsl(var(--muted)) 75%);background-size:200% 100%;animation:paas-shimmer 1.4s linear infinite}
 .paas .skel .sk-card{border:1px solid hsl(var(--border));border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px;background:hsl(var(--card))}
@@ -85,12 +118,111 @@ const PAAS_CSS = `
 .paas .skel .sk-row{height:36px}.paas .skel .sk-head{height:14px;width:100%;opacity:.7}
 @keyframes paas-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
 .paas .confirm{border:1px solid hsl(var(--border));border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:hsl(var(--card))}
-.paas .confirm.danger{border-color:hsl(var(--destructive))}
+.paas .confirm.danger{border-color:var(--c-bad)}
 .paas .confirm label{display:flex;gap:8px;align-items:flex-start;font-size:13px}
 .paas .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .paas :focus-visible{outline:2px solid hsl(var(--ring));outline-offset:2px}
+.paas a:not(.btn){color:hsl(var(--primary));text-decoration:underline;text-decoration-color:hsl(var(--primary)/.35);text-underline-offset:2px}
+.paas a:not(.btn):hover{text-decoration-color:currentColor}
+.paas code,.paas kbd{font:500 .92em/1.4 var(--mono);background:hsl(var(--muted));border-radius:var(--r-sm);padding:1px 6px}
+.paas kbd{border:1px solid hsl(var(--border));border-bottom-width:2px}
+.paas pre,.paas .code{font:13px/1.55 var(--mono);background:hsl(var(--muted));border:1px solid hsl(var(--border));border-radius:var(--r);padding:var(--s3) var(--s4);margin:var(--s2) 0;overflow:auto;white-space:pre;max-height:420px}
+.paas pre code{background:none;padding:0}
+.paas .muted{color:hsl(var(--muted-foreground))}.paas .small{font-size:var(--fs-xs)}.paas .mono{font-family:var(--mono)}
+.paas .truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.paas .clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.paas .stack{display:flex;flex-direction:column;gap:var(--s3)}.paas .stack.tight{gap:var(--s2)}.paas .stack.loose{gap:var(--s4)}
+.paas .grow{flex:1 1 auto;min-width:0}
+.paas .card>h3:first-child,.paas .card>.card-head:first-child{margin-bottom:var(--s1)}
+.paas .card>h3+.sub{margin-bottom:var(--s3)}
+.paas .card-head{display:flex;gap:var(--s2) var(--s3);flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:var(--s3)}
+.paas .card-head>div:first-child{min-width:0;flex:1 1 240px}
+.paas .card-head .sub{margin-top:2px}
+.paas .card.flat{background:none}.paas .card.tight{padding:var(--s3) var(--s4)}
+.paas .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:var(--s3);margin-top:var(--s4)}
+.paas .cards>.card{margin-top:0;display:flex;flex-direction:column;gap:var(--s2);min-width:0}
+.paas .cards>.card .foot{margin-top:auto;padding-top:var(--s2);display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+.paas .toolbar{display:flex;gap:var(--s2) var(--s3);flex-wrap:wrap;align-items:center;margin:0 0 var(--s4)}
+.paas .toolbar .search{flex:1 1 260px}
+.paas .search{position:relative;display:block;min-width:0}
+.paas .search>.ico{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:hsl(var(--muted-foreground));pointer-events:none}
+.paas .search>input{width:100%;min-height:36px;padding:7px 12px 7px 36px;border:1px solid hsl(var(--input));border-radius:var(--r);background:hsl(var(--background));color:inherit;font:inherit}
+.paas .field input:focus-visible,.paas .field select:focus-visible,.paas .field textarea:focus-visible,.paas .search>input:focus-visible,.paas input.input:focus-visible,.paas select.input:focus-visible{outline:none;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.22)}
+.paas .field input::placeholder,.paas .field textarea::placeholder,.paas .search>input::placeholder{color:hsl(var(--muted-foreground)/.8)}
+.paas .field .req{color:hsl(var(--destructive));margin-left:2px}
+.paas .field>label .opt{font-weight:400;color:hsl(var(--muted-foreground));margin-left:4px}
+.paas .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:0 var(--s4)}
+.paas .form-actions{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin-top:var(--s2)}
+.paas .list{border:1px solid hsl(var(--border));border-radius:var(--r-lg);background:hsl(var(--card));box-shadow:var(--e1);margin-top:var(--s4);overflow:hidden}
+.paas .list>.li{display:flex;gap:var(--s2) var(--s4);flex-wrap:wrap;align-items:center;padding:var(--s3) var(--s4);border-bottom:1px solid hsl(var(--border))}
+.paas .list>.li:last-child{border-bottom:0}
+.paas .list>.li>.main{flex:1 1 240px;min-width:0}
+.paas .list>.li .t{font-weight:600;overflow-wrap:anywhere}
+.paas .list>.li .actions{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin-left:auto}
+.paas .kv{display:grid;grid-template-columns:max-content 1fr;gap:var(--s2) var(--s4);margin:0;font-size:var(--fs-sm)}
+.paas .kv dt{color:hsl(var(--muted-foreground))}.paas .kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.paas .callout{display:flex;gap:var(--s3);align-items:flex-start;border:1px solid hsl(var(--border));border-radius:var(--r);padding:var(--s3) var(--s4);margin-top:var(--s4);background:hsl(var(--card));font-size:var(--fs-sm)}
+.paas .callout>.ico{margin-top:2px}
+.paas .callout.info{border-color:color-mix(in srgb,var(--c-info) 30%,transparent);background:var(--t-info)}.paas .callout.info>.ico{color:var(--c-info)}
+.paas .callout.ok{border-color:color-mix(in srgb,var(--c-ok) 30%,transparent);background:var(--t-ok)}.paas .callout.ok>.ico{color:var(--c-ok)}
+.paas .callout.warn{border-color:color-mix(in srgb,var(--c-warn) 30%,transparent);background:var(--t-warn)}.paas .callout.warn>.ico{color:var(--c-warn)}
+.paas .callout.bad{border-color:color-mix(in srgb,var(--c-bad) 30%,transparent);background:var(--t-bad)}.paas .callout.bad>.ico{color:var(--c-bad)}
+.paas .switch{position:relative;flex:none;width:36px;height:20px;border-radius:var(--r-full);border:0;padding:0;background:hsl(var(--input));cursor:pointer;transition:background-color .15s}
+.paas .switch::after{content:'';position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:hsl(var(--background));box-shadow:var(--shadow-sm);transition:transform .15s var(--ease)}
+.paas .switch[aria-checked=true]{background:hsl(var(--primary))}.paas .switch::after{background:hsl(var(--card))}.dark .paas .switch[aria-checked=true]::after{background:hsl(var(--primary-foreground))}.paas .switch[aria-checked=true]::after{transform:translateX(16px)}
+.paas .switch:disabled{opacity:.5;cursor:not-allowed}
+.paas .chip{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 12px;border:1px solid hsl(var(--border));border-radius:var(--r-full);background:none;color:var(--tx2);transition:color .12s,background-color .12s,border-color .12s;font:500 var(--fs-sm)/1.4 var(--font);cursor:pointer;white-space:nowrap}
+.paas .chip:hover{color:hsl(var(--foreground));border-color:var(--border-strong)}
+.paas .chip[aria-pressed=true]{color:var(--tonal-fg);background:var(--tonal);border-color:transparent;font-weight:600}
+.paas .divider{height:1px;background:hsl(var(--border));border:0;margin:var(--s4) 0}
+.paas .count{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 6px;border-radius:var(--r-full);background:hsl(var(--accent));color:var(--tx2);font:600 12px/1 var(--font);font-variant-numeric:tabular-nums}
+.paas .icon-btn{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:var(--r-md);border:1px solid transparent;background:none;color:var(--tx2);cursor:pointer;transition:background-color .12s,color .12s}
+.paas .icon-btn:hover:not(:disabled){background:hsl(var(--accent));color:hsl(var(--foreground))}
+.paas .tiles:not(.strip)>.tile.ok{border-color:rgb(var(--ok)/.45)}.paas .tiles:not(.strip)>.tile.warn{border-color:rgb(var(--warn)/.5)}.paas .tiles:not(.strip)>.tile.fail{border-color:rgb(var(--bad)/.5)}
+.paas .gauge.warn i{background:var(--c-warn)}.paas .gauge.fail i{background:var(--c-bad)}
+.paas-modal{border:1px solid hsl(var(--border));border-radius:14px;padding:0;overflow:hidden;background:hsl(var(--popover));color:hsl(var(--popover-foreground,var(--foreground)));box-shadow:var(--e3);width:min(560px,calc(100vw - 32px));max-height:min(86vh,760px);font:14px/1.5 Inter,ui-sans-serif,system-ui,sans-serif}
+.paas-modal[open]{animation:paas-in .24s var(--ease)}
+.paas-modal::before{content:'';display:block;height:2px;background:var(--spectrum)}
+.paas-modal::backdrop{background:rgb(21 22 31/.32)}
+.dark .paas-modal::backdrop{background:rgb(5 6 12/.62)}
+.paas-modal .m-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px 14px 24px;border-bottom:1px solid hsl(var(--border))}
+.paas-modal .m-head h2{font-size:16px;line-height:22px;letter-spacing:-.008em;margin:0}
+.paas-modal .pm-x:hover{background:hsl(var(--accent))}
+.paas-modal .m-body{padding:20px 24px;overflow:auto;max-height:calc(min(86vh,760px) - 130px)}
+.paas-modal .m-foot{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:14px 24px;border-top:1px solid hsl(var(--border))}
+.paas-toasts{position:fixed;z-index:60;right:16px;bottom:16px;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none;max-width:min(420px,calc(100vw - 32px))}
+.paas-toasts .toast{pointer-events:auto;display:flex;gap:10px;align-items:center;min-height:44px;padding:10px 14px;border-radius:12px;border:1px solid hsl(var(--border));background:hsl(var(--popover));color:hsl(var(--popover-foreground,var(--foreground)));box-shadow:var(--e3);font:400 14px/20px Inter,ui-sans-serif,system-ui,sans-serif;animation:paas-in .18s var(--ease)}
+.paas-toasts .toast .tg{flex:none;font-size:11px;line-height:1;color:var(--c,hsl(var(--primary)))}
+.paas-toasts .toast.out{opacity:0;transform:translateY(4px);transition:opacity .12s,transform .12s}
+.paas-toasts .toast.ok{--c:rgb(var(--ok))}.paas-toasts .toast.bad{--c:rgb(var(--bad))}.paas-toasts .toast.warn{--c:rgb(var(--warn))}
+@keyframes paas-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (max-width:640px){.paas-toasts{right:16px;left:16px;bottom:16px;max-width:none;align-items:center}}
+@media (prefers-reduced-motion:reduce){.paas-modal,.paas-toasts .toast{animation:none!important;transition:none!important}}
+@media (max-width:640px){.paas table.rwd thead{display:none}.paas table.rwd tr{display:block;padding:var(--s3) 0;border-bottom:1px solid hsl(var(--border))}.paas table.rwd tr:last-child{border-bottom:0}
+.paas table.rwd td{display:flex;gap:var(--s3);justify-content:space-between;align-items:center;border:0;padding:4px 0;text-align:right}
+.paas table.rwd td::before{content:attr(data-label);color:hsl(var(--muted-foreground));font-size:var(--fs-xs);font-weight:600;letter-spacing:.01em;text-align:left}
+.paas table.rwd td:not([data-label])::before{display:none}.paas table.rwd td:not([data-label]){justify-content:flex-start}
+.paas .head .actions{flex:0 1 auto}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
+.paas .toolbar>*{flex:1 1 100%}.paas .toolbar .seg{max-width:100%}}
+.paas [hidden]{display:none!important}
+.dark .paas input,.dark .paas select,.dark .paas textarea{color-scheme:dark}
+.paas input[type=checkbox],.paas input[type=radio]{accent-color:hsl(var(--primary));width:16px;height:16px;margin:0;flex:none}
+.paas .check{display:flex;gap:var(--s2);align-items:flex-start;font-size:var(--fs-sm);cursor:pointer}.paas .check input{margin-top:2px}
+.paas fieldset{border:0;padding:0;margin:0 0 var(--s3);min-width:0}.paas legend{font-weight:600;font-size:var(--fs-sm);padding:0;margin-bottom:var(--s1)}
+.paas mark{background:hsl(var(--primary)/.22);color:inherit;border-radius:3px;padding:0 1px}
+.paas .chip .count{height:18px;min-width:18px;font-size:11px}.paas .chip[aria-pressed=true] .count{background:hsl(var(--card));color:var(--tonal-fg)}
+.paas button.pill{border:0;cursor:pointer;white-space:nowrap;min-height:24px}.paas button.pill:hover{box-shadow:0 0 0 2px hsl(var(--ring)/.3)}
+.paas details.fold>summary{list-style:none;cursor:pointer;display:flex;gap:var(--s2);align-items:center;font-weight:600;padding:var(--s2) 0}
+.paas details.fold>summary::-webkit-details-marker{display:none}
+.paas details.fold>summary::before{content:'';width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s;margin:0 4px}
+.paas details.fold[open]>summary::before{transform:rotate(45deg)}
+.paas .sticky{position:sticky;bottom:0;z-index:2;background:hsl(var(--background));padding:var(--s3) 0;border-top:1px solid hsl(var(--border));display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+.paas .card .sticky{background:hsl(var(--card))}
+.paas .steps{list-style:none;padding:0;margin:var(--s3) 0;display:flex;flex-direction:column;gap:var(--s2)}.paas .steps>li{display:flex;gap:var(--s3);align-items:baseline}
+.paas .subtabs.more{mask-image:linear-gradient(90deg,#000 calc(100% - 40px),transparent)}
+.paas .list.rows>.li{flex-wrap:nowrap}.paas .list.rows>.li .pill{flex:none}
 @media (pointer:coarse){.paas .btn,.paas .btn.sm,.paas .seg button,.paas .subtabs button,.paas .field input,.paas .field select{min-height:44px}.paas .confirm input[type=checkbox]{width:24px;height:24px}}
-@media (max-width:640px){.paas{padding:16px 16px 32px}.paas .tiles{grid-template-columns:1fr 1fr;gap:10px}.paas .tile .v{font-size:24px}}
+@media (max-width:640px){.paas{padding:var(--s3) var(--s4) var(--s8)}.paas .tiles{grid-template-columns:1fr 1fr;gap:10px}.paas .tiles.strip{gap:0}.paas .tiles.strip>.tile{padding:14px 16px}.paas .tile .v{font-size:24px;line-height:28px}.paas h2{font-size:18px;line-height:24px}}
 @media (prefers-reduced-motion:reduce){.paas *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}`;
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -123,6 +255,11 @@ const ICONS = {
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0 1 14 0M16 4.5a3.5 3.5 0 0 1 0 7M22 20a7 7 0 0 0-4-6.3"/>',
   box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  link: '<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
 };
 // icon('trash') -> inline SVG markup, decorative (put the words next to it)
@@ -135,7 +272,7 @@ const header = (title, subtitle, actions) => `<div class="head"><div><h2>${esc(t
 function errorBlock(message, onRetry) {
   const b = el(`<div class="alert" role="alert"><span>The UI server did not answer (${esc(message)})</span></div>`);
   if (onRetry) {
-    const r = el(`<button type="button" class="btn ghost">${icon('refresh')}Try again</button>`);
+    const r = el(`<button type="button" class="btn tonal">${icon('refresh')}Try again</button>`);
     r.addEventListener('click', onRetry);
     b.append(r);
   }
@@ -161,7 +298,7 @@ const tags = (list, max = 2) => {
 function emptyBlock(text, actionLabel, onAction, o = {}) {
   const b = el(`<div class="empty"><span class="ei">${icon(o.icon || 'inbox')}</span>${o.title ? `<span class="et">${esc(o.title)}</span>` : ''}<span>${esc(text)}</span></div>`);
   if (actionLabel && onAction) {
-    const a = el(`<button type="button" class="btn ghost">${esc(actionLabel)}</button>`);
+    const a = el(`<button type="button" class="btn tonal">${esc(actionLabel)}</button>`);
     a.addEventListener('click', onAction);
     b.append(a);
   }
@@ -205,86 +342,161 @@ function busy(button, label) {
   if (label) button.textContent = label;
   return () => { button.disabled = false; button.removeAttribute('aria-busy'); button.innerHTML = html; };
 }
+// the modal and toast live on document.body, outside the tab: give them their styles once, in <head>, with low priority
+function paasGlobalCss() {
+  if (document.getElementById('paas-global-css')) return;
+  const st = document.createElement('style');
+  st.id = 'paas-global-css';
+  st.textContent = `@layer paas-global{${PAAS_CSS}}`;
+  document.head.append(st);
+}
+
+// modal({title, body: element|markup, actions: [{label, kind:'ghost'|'danger'|'', onClick(close)}], onClose}) -> {el, close}
+// a native <dialog>: Escape and the X close it, focus returns to whatever had it. Use for forms that would crowd the page.
+function modal(o = {}) {
+  const prev = document.activeElement;
+  const d = el(`<dialog class="paas-modal" aria-labelledby="pm-t"><div class="m-head"><h2 id="pm-t">${esc(o.title || '')}</h2>
+    <button type="button" class="pm-x" aria-label="Close" style="border:0;background:none;cursor:pointer;color:inherit;padding:6px;border-radius:8px;display:grid">${icon('x').replace('class="ico"', 'class="ico" style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2"')}</button></div>
+    <div class="m-body paas" style="padding:20px 24px;max-width:none"></div><div class="m-foot paas" style="padding:14px 24px;max-width:none;margin:0"></div></dialog>`);
+  const body = d.querySelector('.m-body');
+  if (typeof o.body === 'string') body.innerHTML = o.body; else if (o.body) body.append(o.body);
+  const foot = d.querySelector('.m-foot');
+  const close = () => { if (d.open) d.close(); };
+  d.addEventListener('close', () => { d.remove(); o.onClose?.(); prev?.focus?.(); });
+  d.querySelector('.pm-x').addEventListener('click', close);
+  (o.actions || [{ label: 'Close', kind: 'ghost' }]).forEach((a) => {
+    const b = el(`<button type="button" class="btn ${a.kind || ''}">${esc(a.label)}</button>`);
+    b.addEventListener('click', () => (a.onClick ? a.onClick(close, b) : close()));
+    foot.append(b);
+  });
+  if (!foot.children.length) foot.remove();
+  paasGlobalCss();
+  document.body.append(d);
+  d.showModal();
+  (body.querySelector('input,select,textarea,button') || foot.querySelector('button'))?.focus();
+  return { el: d, close };
+}
+
+// toast('Saved', 'ok'|'bad'|'warn'|'') -> a short note (bottom right; bottom centre on phones) with a status glyph; it goes
+// away by itself after ms, waits while the pointer is on it, and is read out by screen readers
+function toast(text, kind = '', ms = 4000) {
+  let box = document.querySelector('.paas-toasts');
+  if (!box) {
+    box = el('<div class="paas-toasts" role="status" aria-live="polite"></div>');
+    paasGlobalCss();
+    document.body.append(box);
+  }
+  const g = { ok: '\u25CF', warn: '\u25A0', bad: '\u25B2' }[kind] || '\u25CF';
+  const t = el(`<div class="toast ${kind}"><span class="tg" aria-hidden="true">${g}</span><span>${esc(text)}</span></div>`);
+  box.append(t);
+  let left = ms, from = 0, timer = 0;
+  const out = () => { t.classList.add('out'); setTimeout(() => t.remove(), 130); };
+  const run = () => { from = Date.now(); timer = setTimeout(out, left); };
+  t.addEventListener('mouseenter', () => { clearTimeout(timer); left = Math.max(800, left - (Date.now() - from)); });
+  t.addEventListener('mouseleave', run);
+  run();
+}
+
+// searchBox('Search skills', value) -> markup: an input with a search icon; put it in a .toolbar
+const searchBox = (label, value = '', cls = '') => `<label class="search ${cls}">${icon('search')}<span class="sr">${esc(label)}</span><input type="search" placeholder="${esc(label)}" value="${esc(value)}" autocomplete="off"></label>`;
+
+// switchEl(on, label) -> markup: <button role=switch>; toggle aria-checked yourself on click
+const switchEl = (on, label, attrs = '') => `<button type="button" class="switch" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(label)}" ${attrs}></button>`;
+
+// callout('info'|'ok'|'warn'|'bad', 'markup (trusted)') -> markup: a tinted note with an icon
+const callout = (kind, html) => `<div class="callout ${kind}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'warning')}<div>${html}</div></div>`;
+// sub-tab strips that scroll sideways on a phone fade at the right edge while more tabs are hidden (runs once per page)
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.__paasSubtabs) {
+  window.__paasSubtabs = true;
+  const mark = () => document.querySelectorAll('.paas .subtabs').forEach((t) => t.classList.toggle('more', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
+  let q = 0;
+  const soon = () => { if (!q) q = requestAnimationFrame(() => { q = 0; mark(); }); };
+  addEventListener('resize', soon);
+  document.addEventListener('scroll', soon, true);
+  new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
+}
 // <<< paas shared
 
 // Brain tab: search and grow the offline docs library, and see what this Claude knows and can do
 // (skills, agents, MCP servers, hooks, memory files). Data: server.js.
 
 const CSS = `
-.paas .texp summary{cursor:pointer;list-style:none}.paas .texp summary::-webkit-details-marker{display:none}
-.paas .trow{padding:10px 0;border-top:1px solid hsl(var(--border))}.paas .trow:first-of-type{border-top:0;padding-top:4px}.paas .trow.on{background:hsl(var(--accent)/.35);margin:0 -8px;padding:10px 8px;border-radius:8px}
-.paas .tchips{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:6px}.paas .tchips b{margin-right:4px}.paas .tlist{margin:8px 0;padding-left:18px}.paas .tlist li{margin:4px 0}
-.paas .hk{display:flex;gap:16px;align-items:center;justify-content:space-between;padding:12px 8px;margin:0 -8px;border-top:1px solid hsl(var(--border));border-radius:8px}.paas .hk:hover{background:hsl(var(--accent)/.5)}
-.paas .hk-t{min-width:0}
-.paas .sw{position:relative;width:40px;height:22px;flex:none;cursor:pointer}.paas .sw input{opacity:0;width:0;height:0;position:absolute}
-.paas .sw:after{content:'';position:absolute;inset:-11px -4px}
-.paas .sw span{position:absolute;inset:0;border-radius:999px;background:hsl(var(--muted));border:1px solid hsl(var(--border));transition:.15s}
-.paas .sw span:before{content:'';position:absolute;width:16px;height:16px;left:2px;top:2px;border-radius:50%;background:hsl(var(--muted-foreground));box-shadow:0 1px 2px hsl(var(--foreground)/.25);transition:.15s}
-.paas .sw input:checked+span{background:var(--paas-gradient,hsl(var(--primary)));border-color:transparent}.paas .sw input:checked+span:before{transform:translateX(18px);background:#fff}
-.paas .sw span{border-color:hsl(var(--muted-foreground)/.6)}.paas .sw input:disabled+span{opacity:.55;cursor:not-allowed}
-.paas .sw input:focus-visible+span{outline:2px solid hsl(var(--ring));outline-offset:2px}
-.paas .res{padding:12px 0;border-bottom:1px solid hsl(var(--border))}.paas .res:last-child{border:0}
-.paas .res a{color:hsl(var(--primary));font-weight:600;text-decoration:none}.paas .res a:hover{text-decoration:underline}
-.paas .snip{color:hsl(var(--muted-foreground));font-size:13px;margin-top:4px;white-space:pre-wrap}.paas .snip b{color:hsl(var(--foreground))}
-.paas .counts{margin:0 0 16px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
-.paas .counts .tile{padding:8px 12px;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}.paas .counts .tile .k{font-size:11px;flex:1 1 100%}.paas .counts .tile .v{font-size:18px;line-height:1.3;margin:0}.paas .counts .tile .u{font-size:12px}
-.paas .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:8px}
-.paas .item .row:last-child{margin-top:auto}
-.paas .item{border:1px solid hsl(var(--border));border-radius:12px;padding:16px;background:hsl(var(--card));display:flex;flex-direction:column;gap:8px;transition:border-color .15s}
-.paas .item .t{font-size:14px;font-weight:600}.paas .item .d{color:hsl(var(--muted-foreground));font-size:13px;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
-.paas .drop{border:2px dashed hsl(var(--border));border-radius:12px;padding:22px;text-align:center;color:hsl(var(--muted-foreground));cursor:pointer}
-.paas .drop.over{border-color:hsl(var(--ring));background:hsl(var(--accent))}.paas .drop[aria-disabled=true]{opacity:.5;cursor:progress}
-.paas .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
-.paas pre{white-space:pre-wrap;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:hsl(var(--background));border:1px solid hsl(var(--border));border-radius:10px;padding:12px;max-height:520px;overflow:auto;margin:10px 0 0}
-.paas code{font:12px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
-.paas .field textarea.mt{min-height:420px;font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
-.paas .field textarea.mono{font:12.5px/1.55 ui-monospace,Menlo,monospace}
-.paas .sticky{position:sticky;bottom:0;background:hsl(var(--background));padding:10px 0;margin-top:10px}
-.paas .bad{color:hsl(var(--destructive))}
-.paas .grow{flex:1 1 220px}
-.paas .ted td input:not([type=checkbox]),.paas .ted .t-filter{width:100%;min-width:110px;min-height:32px;padding:5px 10px;border:1px solid hsl(var(--input));border-radius:10px;background:hsl(var(--background));color:inherit;font:inherit}
-.paas .ted .t-filter{margin-bottom:6px}
-.paas .field input[type=checkbox],.paas .ted td input[type=checkbox]{width:16px;height:16px;min-height:0;padding:0;margin:0;flex:none;accent-color:hsl(var(--primary))}
-.paas .t-list label{display:flex;gap:8px;align-items:center;padding:4px 0;flex-wrap:nowrap}.paas .t-list label .tag,.paas .t-list label .sub{margin-left:auto;flex:none}
-.paas .ted td input.m-url{min-width:240px}.paas .ted td label.sub{display:inline-flex;gap:6px;align-items:center;margin-left:8px;white-space:nowrap}
-.paas .bx-intro .sub{max-width:72ch}.paas .bx-sum{font-size:13px;color:hsl(var(--muted-foreground));white-space:nowrap}
-.paas .bx-steps{display:flex;flex-wrap:wrap;gap:6px 18px;margin:10px 0 0;padding:0;list-style:none;counter-reset:s;font-size:13px;color:hsl(var(--muted-foreground))}
-.paas .bx-steps li{counter-increment:s;display:flex;gap:6px;align-items:center}.paas .bx-steps li::before{content:counter(s);display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:700;background:hsl(var(--muted));color:hsl(var(--foreground))}
-.paas .bx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;align-items:start}.paas .bx-grid .card{margin:0}
-.paas .bx{display:flex;flex-direction:column;gap:6px;border-left:3px solid hsl(var(--border))}.paas .bx.on{border-left-color:hsl(var(--primary))}
-.paas .bx-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.paas .bx-name h3{margin:0}.paas .bx-name code{font-size:11.5px}
-.paas .bx-tog{display:flex;align-items:center;gap:8px;flex:none;font-size:12.5px;font-weight:600;cursor:pointer}.paas .bx-tog .bx-st{color:hsl(var(--muted-foreground))}.paas .bx.on .bx-st{color:hsl(var(--foreground))}
-.paas .bx-tags:empty{display:none}.paas .bx-act{flex:none}.paas .bx-sum b{display:block;font-size:17px;color:hsl(var(--foreground));margin:0}.paas .bx.on{box-shadow:0 0 0 1px hsl(var(--primary)/.6)}
-.paas .mk summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.paas .mk summary::-webkit-details-marker{display:none}.paas .mk summary b{display:inline-flex;align-items:center;gap:6px}.paas .mk summary .ico{width:16px;height:16px}
-.paas .mk-row{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid hsl(var(--border))}.paas .mk-row:last-child{border:0}.paas .mk-t{min-width:0}.paas .mk-d{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.paas .mk-q{width:100%;min-height:36px;padding:6px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:hsl(var(--background));color:inherit;font:inherit}
-.paas .linkish{align-self:flex-start;background:none;border:0;padding:4px 0;font:inherit;font-size:12.5px;color:hsl(var(--muted-foreground));text-decoration:underline;cursor:pointer}.paas .linkish:hover{color:hsl(var(--foreground))}.paas .bx-counts{font-weight:500}
-.paas .bx-l{margin-top:6px}.paas .bx-l ul{margin:4px 0 0;padding-left:18px}.paas .bx-p{margin-top:8px}
-.paas .bx-admin{margin-top:6px;padding-top:10px;border-top:1px solid hsl(var(--border));gap:8px 12px}.paas .bx-admin .btn{padding:0 10px}
-@media (max-width:640px){.paas{padding:16px}.paas .grid,.paas .two{grid-template-columns:1fr}.paas pre{max-height:none}}`;
+.paas [hidden]{display:none!important}
+.paas .counts{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin:0 0 var(--s4)}
+.paas .counts .tile{padding:var(--s3) var(--s4);display:flex;align-items:baseline;flex-wrap:wrap;gap:0 var(--s2)}
+.paas .counts .tile .k{flex:1 1 100%}.paas .counts .tile .v{font-size:var(--fs-xl);margin:0}
+.paas details.fold>summary{cursor:pointer;list-style:none;display:flex;gap:var(--s2);align-items:center;min-height:32px}
+.paas details.fold>summary::-webkit-details-marker{display:none}
+.paas details.fold>summary::before{content:'';flex:none;width:7px;height:7px;margin:0 var(--s1);border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s var(--ease)}
+.paas details.fold[open]>summary::before{transform:rotate(45deg)}
+.paas details.fold>summary h3{display:inline}
+.paas details.fold details.fold{margin-top:var(--s3)}
+.paas .lead{margin:0 0 var(--s3);max-width:var(--measure)}
+.paas .gap-t{margin-top:var(--s3)}
+.paas .card.on{border-color:hsl(var(--primary))}
+.paas .card-head.nowrap{flex-wrap:nowrap;align-items:flex-start;margin:0}.paas .card-head.nowrap>div:first-child{flex:1 1 auto}.paas .card-head.nowrap>:last-child{flex:none}
+.paas .bx-admin{margin-top:auto;padding-top:var(--s3);border-top:1px solid hsl(var(--border))}
+.paas .list>.li.on{background:hsl(var(--accent)/.5)}
+.paas .list.flush{margin-top:var(--s2)}
+.paas .err{color:var(--c-bad)}
+.paas .steps{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s5);margin:var(--s3) 0 0;padding:0;list-style:none;font-size:var(--fs-sm);color:hsl(var(--muted-foreground))}
+.paas .steps li{display:flex;gap:var(--s2);align-items:center}
+.paas .det ul,.paas ul.bullets{margin:var(--s2) 0;padding-left:var(--s5);list-style:disc}.paas ul.bullets li{margin:var(--s1) 0}
+.paas .snip{white-space:pre-wrap;margin-top:var(--s1)}.paas .snip b{color:hsl(var(--foreground))}
+.paas .qrow{align-items:flex-end}.paas .qrow .field{margin:0}
+.paas .drop{border:2px dashed hsl(var(--border));border-radius:var(--r-lg);padding:var(--s6) var(--s4);text-align:center;color:hsl(var(--muted-foreground));cursor:pointer}
+.paas .drop:hover,.paas .drop.over{border-color:hsl(var(--ring));background:hsl(var(--accent))}.paas .drop[aria-disabled=true]{opacity:.55;cursor:progress}
+.paas pre.log{white-space:pre-wrap;max-height:320px}
+.paas .field textarea.mt{min-height:min(60vh,420px)}
+.paas .field textarea.mono,.paas .field textarea.mt{font:var(--fs-sm)/1.55 var(--mono)}
+.paas .sticky{position:sticky;bottom:0;z-index:2;background:hsl(var(--background));padding:var(--s3) 0;margin-top:var(--s2)}.paas .card .sticky{background:hsl(var(--card))}
+.paas .check{display:inline-flex;gap:var(--s2);align-items:center;font-size:var(--fs-sm);cursor:pointer}
+.paas input[type=checkbox],.paas input[type=radio]{width:16px;height:16px;min-height:0;padding:0;margin:0;flex:none;accent-color:hsl(var(--primary))}
+.paas .ted td input:not([type=checkbox]),.paas .ted .t-filter{width:100%;min-width:110px;min-height:32px;padding:var(--s1) var(--s3);border:1px solid hsl(var(--input));border-radius:var(--r);background:hsl(var(--background));color:inherit;font:inherit}
+.paas .ted td input.m-url{min-width:220px}.paas .ted .t-filter{margin-bottom:var(--s2)}
+.paas .t-list{max-height:220px;overflow:auto;border:1px solid hsl(var(--border));border-radius:var(--r);padding:var(--s1) var(--s3)}
+.paas .t-list label{display:flex;gap:var(--s2);align-items:center;padding:var(--s1) 0;font-weight:400}.paas .t-list label .tag,.paas .t-list label .sub{margin-left:auto}
+@media (max-width:640px){.paas .ted td input.m-url{min-width:0}.paas pre{max-height:none}}`;
 
 const TABS = [['docs', 'Docs library'], ['team', 'Team'], ['brains', 'Brains'], ['skills', 'Skills'], ['agents', 'Agents'], ['mcp', 'MCP & hooks'], ['memory', 'Memory']];
 const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
-const field = (label, input, hint) => `<div class="field"><label>${label}${hint ? ` <span class="sub">${hint}</span>` : ''}</label>${input}</div>`;
+// a labelled field: the label points at the first input/textarea/select in `input` (an id is added when it has none); hint under it
+let fieldSeq = 0;
+const field = (label, input, hint) => {
+  const own = input.match(/^\s*<(?:input|textarea|select)\b[^>]*\sid="([^"]+)"/);
+  const id = own ? own[1] : `bf-${++fieldSeq}`;
+  const inp = own ? input : input.replace(/^(\s*<(?:input|textarea|select))\b/, `$1 id="${id}"`);
+  const linked = own || inp !== input;
+  return `<div class="field"><label${linked ? ` for="${id}"` : ''}>${label}</label>${inp}${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
+};
 
 export function mount(container, api) {
   let data = null;
   let dirty = false;
   const keys = TABS.map((t) => t[0]);
-  const fromHash = () => { const k = location.hash.replace(/^#brain-/, ''); return keys.includes(k) ? k : null; };
-  let tab = fromHash() || (() => { try { const k = sessionStorage.getItem('paas-brain-tab'); return keys.includes(k) ? k : 'docs'; } catch { return 'docs'; } })();
+  // deep links: #brain-brains (what this tab writes) or the short #brains
+  const fromHash = () => { const k = location.hash.replace(/^#(brain-)?/, ''); return keys.includes(k) ? k : null; };
+  const stored = () => { try { const k = sessionStorage.getItem('paas-brain-tab'); return keys.includes(k) ? k : null; } catch { return null; } };
+  const linked = fromHash();
+  let tab = linked || stored() || 'docs';
+  // first run: a person with no brain in use opens on Brains (once per browser session, so a later pick of another
+  // section sticks). Asked in parallel with the overview; renderBrains re-uses this first answer.
+  let brainsFirst = null;
+  let firstRunSeen = false;
+  try { firstRunSeen = sessionStorage.getItem('paas-brain-firstrun') === '1'; } catch { /* storage blocked */ }
+  if (!linked && !firstRunSeen) brainsFirst = api.rpc('GET', 'brains-list').catch((e) => ({ ok: false, out: String(e.message || e) }));
+  const noBrainInUse = (r) => !!(r && r.ok && Array.isArray(r.brains) && !r.brains.some((b) => b.on && !b.required));
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Brain', 'Loading…')}
-    <div class="note"></div><div class="tiles counts" hidden></div>
+    <div class="tiles strip counts" hidden></div>
     <div class="subtabs tabs" role="tablist" aria-label="Brain sections">${TABS.map(([k, l]) =>
-      `<button role="tab" data-k="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${l}</button>`).join('')}</div>
-    <div class="guard"></div><div class="pane" role="tabpanel">${skeleton('cards')}</div></div>`;
+      `<button type="button" role="tab" id="brain-tab-${k}" aria-controls="brain-pane" data-k="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${l}</button>`).join('')}</div>
+    <div class="guard"></div><div class="pane" id="brain-pane" role="tabpanel" aria-labelledby="brain-tab-${tab}">${skeleton('cards')}</div></div>`;
   const pane = container.querySelector('.pane');
   const tabBtns = [...container.querySelectorAll('.tabs button')];
   const sub = container.querySelector('.head .sub');
   const SUB = 'Search the docs library and see what this Claude knows and can do.';
-  // one place for page-level messages (share, delete, hooks); clears itself after 5s
-  const note = statusLine(container.querySelector('.note'));
-  let noteTimer;
-  const say = (ok, t) => { clearTimeout(noteTimer); (ok ? note.say : note.error)(t); noteTimer = setTimeout(() => note.say(''), 5000); };
+  // page-level messages (share, delete, hooks) as a toast, so they show wherever the page is scrolled
+  const say = (ok, t) => toast(t, ok ? 'ok' : 'bad', ok ? 3600 : 7000);
 
   async function setTab(k, focus) {
     if (k === tab) return;
@@ -296,10 +508,14 @@ export function mount(container, api) {
       g.innerHTML = '';
       if (!r.ok) { tabBtns.find((x) => x.dataset.k === tab)?.focus(); return; }
     }
+    select(k, focus);
+    render();
+  }
+  function select(k, focus) {
     tab = k; dirty = false; teamSynced = false;
     tabBtns.forEach((x) => { const on = x.dataset.k === k; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; if (on && focus) x.focus(); });
+    pane.setAttribute('aria-labelledby', `brain-tab-${k}`);
     try { history.replaceState(null, '', `#brain-${k}`); sessionStorage.setItem('paas-brain-tab', k); } catch { /* storage or history blocked */ }
-    render();
   }
   tabBtns.forEach((b) => b.addEventListener('click', () => setTab(b.dataset.k)));
   container.querySelector('.tabs').addEventListener('keydown', (e) => {
@@ -313,12 +529,25 @@ export function mount(container, api) {
   container._brainCleanup = () => window.removeEventListener('hashchange', onHash);
   pane.addEventListener('input', (e) => { if (e.target.matches('.mt,.f-name,.f-desc,.f-when,.f-body')) dirty = true; });
 
+  // stale-while-revalidate: the host mounts the tab afresh on every visit, so the last overview (kept on the page for
+  // this session) is drawn at once and drawn again only if the server's answer differs and nothing is being typed
+  const swr = (globalThis.__paasSWR ||= new Map());
   async function refresh() {
-    try { data = await api.rpc('GET', 'overview'); } catch (e) {
+    const last = !data && swr.get('paas-brain:overview');
+    if (last) { data = last; await paint(); }
+    let fresh;
+    try { fresh = await api.rpc('GET', 'overview'); } catch (e) {
+      if (last) return;
       sub.textContent = SUB;
       pane.replaceChildren(errorBlock(e.message || String(e), () => { sub.textContent = 'Loading…'; pane.innerHTML = skeleton('cards'); refresh(); }));
       return;
     }
+    swr.set('paas-brain:overview', fresh);
+    data = fresh;
+    if (last && (dirty || JSON.stringify(fresh) === JSON.stringify(last))) return;   // typing, or nothing new: no second draw
+    await paint();
+  }
+  async function paint() {
     const docs = ((data.library.sources || '').split('\n')[0].match(/([\d,]+) documents/) || [])[1];
     const cnt = container.querySelector('.counts');
     cnt.innerHTML = [['Skills', data.skills.length, `incl. ${data.skills.filter((x) => x.mine).length} yours`], ['Agents', data.agents.length, ''], ['MCP servers', data.mcp.length, ''], ['Hooks', data.hooks.length, `${data.hooks.filter((h) => h.on).length} on`]]
@@ -326,6 +555,15 @@ export function mount(container, api) {
     cnt.hidden = false;
     sub.textContent = data.library.team ? (data.library.built ? `Team library ${data.library.team}${docs ? ` · ${docs} documents` : ''} (not the general library)` : `Team library ${data.library.team} is not built yet`)
       : data.library.version ? `Library ${data.library.version}${docs ? ` · ${docs} documents` : ''}` : 'Docs library not installed on this VM';
+    if (brainsFirst && !firstRunSeen) {
+      firstRunSeen = true;
+      const r = await brainsFirst;
+      if (noBrainInUse(r) && tab !== 'brains') {
+        select('brains', false);
+        try { sessionStorage.setItem('paas-brain-firstrun', '1'); } catch { /* storage blocked */ }
+      }
+      if (tab !== 'brains') brainsFirst = null;               // stale by the time Brains is opened
+    }
     render();
   }
 
@@ -342,130 +580,243 @@ export function mount(container, api) {
   }
 
   function renderMcp() {
-    pane.innerHTML = `<div class="card"><h3>MCP servers</h3><div class="sub" style="margin-bottom:8px">${data.mcp.length} tool servers (${data.mcp.filter((m) => m.source === 'team').length} from your team); Check connections shows which answer</div>${data.mcp.length
-      ? `<div class="table-wrap"><table><tr><th>Name</th><th>Type</th><th>Runs</th><th><span class="sr">Actions</span></th></tr>${data.mcp.map((m) => `<tr><td><b>${esc(m.name)}</b>${m.source === 'team' ? ` <span class="tag" title="Comes with your team: it leaves when you switch team (Team tab)">team ${esc(String(data.pluginTeam || '').toUpperCase())}</span>` : m.source === 'plugin' ? ` <span class="tag" title="Comes with the ${esc(m.plugin || '')} plugin">plugin ${esc(m.plugin || '')}</span>` : ''}</td><td>${esc(m.type)}</td><td><code>${esc(m.target)}</code></td>
-        <td>${data.canShare ? `<button class="btn link sm" data-share="mcp:${esc(m.name)}:0">Share with everyone</button>` : ''}</td></tr>`).join('')}</table></div>`
-      : emptyBlock('Ask your admin to connect a tool server, or add one from the Marketplace.', '', null, { icon: 'box', title: 'No MCP servers configured' }).outerHTML}
-      <div class="row" style="margin-top:10px"><button class="btn ghost sm chk">${icon('play')} Check connections</button><span class="sub">runs <code>claude mcp list</code></span></div><pre class="st" role="status" style="display:none"></pre></div>
-      <div class="card"><h3>Hooks</h3><div class="sub" style="margin-bottom:10px">Small helpers that run around Claude's steps. Switching one off applies to your chats only.</div>${data.hooks.length ? data.hooks.map((h) => `<div class="hk">
-        <div class="hk-t"><b>${esc(h.title)}</b> <span class="badge">${h.source === 'shared' ? 'shared' : /^(plugin|team) /.test(String(h.source || '')) ? esc(h.source) : 'yours'}</span>
+    const teamN = data.mcp.filter((m) => m.source === 'team').length;
+    const origin = (m) => (m.source === 'team' ? ` <span class="tag" title="Comes with your team: it leaves when you switch team (Team tab)">team ${esc(String(data.pluginTeam || '').toUpperCase())}</span>`
+      : m.source === 'plugin' ? ` <span class="tag" title="Comes with the ${esc(m.plugin || '')} plugin">plugin ${esc(m.plugin || '')}</span>` : '');
+    const hookSrc = (h) => (h.source === 'shared' ? 'shared' : /^(plugin|team) /.test(String(h.source || '')) ? h.source : 'yours');
+    const hookFixed = (h) => (h.source === 'shared' && !h.on ? 'Your team\'s own copy runs instead' : String(h.source || '').startsWith('team ') ? 'From your team\'s git repository'
+      : h.id === 'block-write-tools' ? 'On for chats without a team: keeps your storage read-only' : String(h.source || '').startsWith('plugin ') ? 'Comes with the plugin' : 'Set by root');
+    pane.innerHTML = `<div class="card"><div class="card-head"><div><h3>MCP servers</h3><div class="sub">${data.mcp.length} MCP server${data.mcp.length === 1 ? '' : 's'}${teamN ? ` (${teamN} from your team)` : ''}. Check them to see which ones answer.</div></div>
+        <button type="button" class="btn ghost sm chk">${icon('play')}Check MCP servers</button></div>${data.mcp.length
+      ? `<div class="table-wrap"><table class="rwd"><thead><tr><th>Name</th><th>Type</th><th>Runs</th>${data.canShare ? '<th><span class="sr">Actions</span></th>' : ''}</tr></thead><tbody>${data.mcp.map((m) => `<tr><td data-label="Name"><span><b>${esc(m.name)}</b>${origin(m)}</span></td><td data-label="Type">${esc(m.type)}</td><td data-label="Runs"><code>${esc(m.target)}</code></td>
+        ${data.canShare ? `<td><button type="button" class="btn link sm" data-share="mcp:${esc(m.name)}:0">${icon('share')}Share with everyone</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`
+      : emptyBlock('Add one from the Marketplace above, or ask your admin to add one.', '', null, { icon: 'box', title: 'No MCP servers yet' }).outerHTML}
+      <pre class="st log" role="status" hidden></pre></div>
+      <div class="card"><h3>Hooks</h3><div class="sub lead">Small helpers that run around Claude's steps. Switching one off applies to your chats only.</div>${data.hooks.length ? `<div class="list flush">${data.hooks.map((h) => `<div class="li">
+        <div class="main"><div class="row"><span class="t">${esc(h.title)}</span><span class="tag">${esc(hookSrc(h))}</span></div>
         <div class="sub">${esc(h.about || h.command)}</div><div class="sub">${esc(h.when)}${h.matcher !== '*' ? ` · <code>${esc(h.matcher)}</code>` : ''}</div></div>
-        ${h.canToggle ? `<label class="sw"><input type="checkbox" role="switch" aria-label="${esc(h.title)}" data-hk="${esc(h.id)}" ${h.on ? 'checked' : ''}><span></span></label>`
-          : `<span class="sub">${h.source === 'shared' && !h.on ? 'Your team\'s own copy runs instead' : String(h.source || '').startsWith('team ') ? 'From your team\'s git repository' : h.id === 'block-write-tools' ? 'On for chats without a team: keeps your storage read-only' : String(h.source || '').startsWith('plugin ') ? 'Comes with the plugin' : 'Set by root'}</span>`}</div>`).join('')
-        : emptyBlock('Hooks are small helpers that run around Claude\'s steps.', '', null, { icon: 'play', title: 'No hooks set up' }).outerHTML}</div>`;
+        <div class="actions">${h.canToggle ? `<span class="sub" aria-hidden="true">${h.on ? 'On' : 'Off'}</span>${switchEl(h.on, h.title, `data-hk="${esc(h.id)}"`)}` : `<span class="sub">${esc(hookFixed(h))}</span>`}</div></div>`).join('')}</div>`
+        : emptyBlock('Hooks run small checks before or after Claude\'s steps. None are set up for you.', '', null, { icon: 'play', title: 'No hooks yet' }).outerHTML}</div>`;
     wireShare(renderMcp);
-    pane.querySelectorAll('[data-hk]').forEach((cb) => cb.addEventListener('change', async () => {
-      cb.disabled = true;
-      try { data.hooks = (await api.rpc('POST', 'hooks', { id: cb.dataset.hk, on: cb.checked })).hooks; } catch (e) { cb.checked = !cb.checked; say(false, `Could not change it: ${e.message || e}`); }
+    pane.querySelectorAll('[data-hk]').forEach((sw) => sw.addEventListener('click', async () => {
+      const on = sw.getAttribute('aria-checked') !== 'true';
+      sw.setAttribute('aria-checked', String(on)); sw.disabled = true;
+      try {
+        data.hooks = (await api.rpc('POST', 'hooks', { id: sw.dataset.hk, on })).hooks;
+        say(true, `${data.hooks.find((h) => h.id === sw.dataset.hk)?.title || 'Hook'} is ${on ? 'on' : 'off'} for your new chats.`);
+      } catch (e) { say(false, `Could not change it: ${e.message || e}`); }
       renderMcp();
+      pane.querySelector(`[data-hk="${window.CSS.escape(sw.dataset.hk)}"]`)?.focus();
     }));
     pane.querySelector('.chk').addEventListener('click', async (e) => {
       const b = e.currentTarget; const pre = pane.querySelector('.st'); const done = busy(b, 'Checking…');
-      pre.style.display = 'block'; pre.textContent = 'Checking every server (can take a minute)…';
+      pre.hidden = false; pre.textContent = 'Checking every server (this can take a minute)…';
       const r = await api.rpc('GET', 'mcp-status').catch((x) => ({ out: String(x) }));
-      pre.textContent = r.out || '(no output)'; done();
+      pre.textContent = r.out || 'No answer from the check.'; done();
     });
-    pane.prepend(marketPicker(['mcp'], 'tool servers (MCP)'));
+    pane.prepend(marketPicker(['mcp'], 'MCP servers'));
   }
 
 
-  // Brains: every brain root added to this VM (paas-brain), switched on and off per person, any number at once; root
-  // adds brains from git, updates, removes them, and marks them default (on for new people) or required (for everyone)
+  // Brains: every brain root added to this VM (paas-brain). Each person uses ONE brain at a time, picked as a single choice
+  // (Use this brain replaces the current one; Stop using it leaves none). Root adds brains from git, updates and removes
+  // them, picks the one default brain (new people start with it) and marks brains required (on for everyone).
   async function renderBrains() {
     pane.innerHTML = skeleton('cards');
     const call = (m, p, b) => api.rpc(m, p, b).catch((e) => ({ ok: false, out: String(e.message || e) }));
-    const r = await call('GET', 'brains-list');
+    let r;
+    if (brainsFirst) { r = await brainsFirst; brainsFirst = null; } else r = await call('GET', 'brains-list');
     if (tab !== 'brains') return;
     pane.innerHTML = '';
-    const st = statusLine(pane);
-    const said = (x, okText) => { if (x.ok) st.say(okText || x.out); else st.error(x.out || 'Failed'); };
-    if (!r.ok) { pane.append(errorBlock(r.out || 'paas-brain is not installed on this VM', renderBrains)); return; }
+    if (!r.ok) { pane.append(errorBlock(r.out || 'brains are not set up on this VM', renderBrains)); return; }
     const root = !!r.root;
     const using = r.brains.filter((b) => b.on && !b.required);
     const always = r.brains.filter((b) => b.required);
-    pane.append(el(`<div class="card bx-intro"><div class="spread"><div><h3>Your brain</h3>
-        <div class="sub">A brain is a team's know-how for Claude: its skills, helper agents, rules and tool servers. Use one brain at a time: picking another one replaces it. Your chats, files and notes stay as they are.</div></div>
-        <div class="bx-sum">${using.length ? `Now using<b>${esc(using.map((b) => b.title).join(', '))}</b>` : 'No brain in use'}</div></div>
-      <ol class="bx-steps"><li><b>Pick</b> the brain for your work.</li><li><b>Start a new chat</b>: it has that brain's skills and agents.</li><li><b>Switch</b> any time.</li></ol>
-      ${always.length ? `<div class="sub" style="margin-top:8px">Always on for everyone on this VM: ${always.map((b) => `<b>${esc(b.title)}</b>`).join(', ')}.</div>` : ''}</div>`));
+    const none = !using.length;
+    // first run (no brain in use): say what a brain is and that one is used at a time, then the cards to pick from
+    if (none && r.brains.length) {
+      pane.append(el(`<div class="bx-first">${callout('info', `<b>Pick your brain to get started.</b> A brain gives Claude your team's skills, tools and rules.
+        You use one brain at a time: choose <b>Use this brain</b> on one of the cards below. You can switch later.`)}</div>`));
+    }
+    pane.append(el(`<div class="card"><h3>${none ? 'Pick your brain' : 'Your brain'}</h3>
+        ${none ? '' : '<div class="sub lead">A brain is a team\'s know-how for Claude: its skills, helper agents, rules and MCP servers. You use one brain at a time: picking another one replaces it. Your chats, files and notes stay as they are.</div>'}
+        <div>${using.length ? `Now using <b class="bx-now">${esc(using.map((b) => b.title).join(', '))}</b>` : '<span class="muted">No brain in use yet.</span>'}</div>
+        <ol class="steps"><li><span class="count">1</span><span><b>Pick</b> the brain for your work.</span></li><li><span class="count">2</span><span><b>Start a new chat</b>: it has that brain's skills and agents.</span></li><li><span class="count">3</span><span><b>Switch</b> any time.</span></li></ol>
+        ${always.length ? `<div class="sub gap-t">Always on for everyone on this VM: ${always.map((b) => `<b>${esc(b.title)}</b>`).join(', ')}.</div>` : ''}</div>`));
+    const st = statusLine(pane);
+    // the server's answer in plain words: its last line or two, short
+    const plain = (t) => String(t || 'no answer from the server').trim().split('\n').map((l) => l.trim()).filter(Boolean).slice(-2).join(' ').slice(0, 300);
+    // success as a toast (most actions re-draw this section), errors stay in the section's alert line
+    const said = (x, okText) => { if (x.ok) { st.say(''); toast(okText || x.out || 'Done', 'ok'); } else st.error(`That did not work: ${plain(x.out)}`); };
     if (!r.brains.length) pane.append(emptyBlock(root ? 'Add the first brain from git below.' : 'Ask your admin to add a brain to this VM.', null, null, { title: 'No brains yet', icon: 'box' }));
-    const list = (title, xs) => (xs && xs.length ? `<div class="bx-l"><b>${esc(title)}</b><ul>${xs.map((x) =>
+    const list = (title, xs) => (xs && xs.length ? `<div><b>${esc(title)}</b><ul>${xs.map((x) =>
       `<li><code>${esc(x.name || x)}</code>${x.description ? ` <span class="sub">${esc(x.description)}</span>` : ''}</li>`).join('')}</ul></div>` : '');
     const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
-    const grid = el('<div class="bx-grid"></div>');
+    const grid = el('<div class="cards"></div>');
     pane.append(grid);
     const brains = [...r.brains].sort((x, y) => (y.on - x.on) || (x.required - y.required) || String(x.title).localeCompare(y.title));
+    const titleOf = (o) => (o ? o.title || o.name : '');
+    // the radios show what the server holds (after a cancel or a failed change)
+    const syncRadios = () => pane.querySelectorAll('.bx-admin .d').forEach((x) => { x.checked = !!r.brains.find((o) => o.name === x.dataset.name)?.default; });
+    const lockDefault = (on) => pane.querySelectorAll('.bx-admin .d, .bx-admin .dclr').forEach((x) => { x.disabled = on; });
+    // the one default brain: making one the default clears it on the others. If a step fails, the steps already done
+    // are undone so the VM keeps its previous default, and the error shows in `out`.
+    const setDefault = async (name, out) => {
+      lockDefault(true);
+      const done = [];
+      for (const o of r.brains) {
+        const want = o.name === name;
+        if (!!o.default === want) continue;
+        const x = await call('POST', 'brains-set', { name: o.name, default: want, required: !!o.required });
+        if (!x.ok) {
+          for (const u of done.reverse()) {
+            const y = await call('POST', 'brains-set', { name: u.o.name, default: !u.want, required: !!u.o.required });
+            if (y.ok) u.o.default = !u.want;
+          }
+          lockDefault(false); syncRadios();
+          (out || st).error(`Could not change the default brain, so it stays as it was. The server said: ${plain(x.out)}`);
+          return false;
+        }
+        o.default = want; done.push({ o, want });
+      }
+      lockDefault(false);
+      const b = r.brains.find((o) => o.name === name);
+      toast(b ? `${titleOf(b)} is now the default brain for new people.` : 'No default brain now: new people start without one.', 'ok');
+      renderBrains();
+      return true;
+    };
     for (const b of brains) {
       const act = b.required ? '<span class="tag" title="On for everyone on this VM">Always on</span>'
-        : b.on ? `<span class="pill ok">In use</span>` : '<button type="button" class="btn sm use">Use this brain</button>';
-      const c = el(`<div class="card bx ${b.on ? 'on' : ''}" data-id="${esc(b.name)}">
-        <div class="bx-top"><div class="bx-name"><h3>${esc(b.title)}</h3>${b.title === b.name ? '' : `<code class="sub">${esc(b.name)}</code>`}</div>
-          <div class="bx-act">${act}</div></div>
-        <div class="row bx-tags">${b.default ? '<span class="tag" title="New people start with it">Default</span>' : ''}</div>
+        : b.on ? '<span class="pill ok">In use</span>' : `<button type="button" class="btn sm use${none ? '' : ' ghost'}">Use this brain</button>`;
+      const c = el(`<div class="card ${b.on ? 'on' : ''}" data-brain="${esc(b.name)}">
+        <div class="card-head nowrap"><div class="bx-name"><h3>${esc(b.title)}</h3>${b.title === b.name ? '' : `<code class="small">${esc(b.name)}</code>`}</div>${act}</div>
+        ${b.default ? '<div class="tags"><span class="tag" title="New people start with it">Default for new people</span></div>' : ''}
         <div class="sub desc"></div>
-        <div class="bx-counts sub">${skeleton('list')}</div>
-        <details><summary class="sub">What it holds</summary><div class="det"></div></details>
-        ${b.on && !b.required ? '<button type="button" class="linkish stop">Stop using it</button>' : ''}</div>`);
+        <div class="sub bx-counts" aria-live="polite">Reading what it holds…</div>
+        <details class="fold"><summary class="sub">What it holds</summary><div class="det sub"></div></details>
+        ${b.on && !b.required ? '<div class="foot"><button type="button" class="btn ghost sm stop">Stop using it</button></div>' : ''}</div>`);
       const show = call('GET', `brains-show?name=${encodeURIComponent(b.name)}`);
       show.then((x) => {
-        if (!x.ok) { c.querySelector('.bx-counts').innerHTML = `<span class="bad">${esc(x.out || 'Could not read it')}</span>`; return; }
-        if (b.title === b.name && x.description && x.description.length < 60) { c.querySelector('h3').textContent = x.description.replace(/ brain$/, ''); if (b.on && !b.required) { const nb = pane.querySelector('.bx-sum b'); if (nb && nb.textContent === b.title) nb.textContent = c.querySelector('h3').textContent; } c.querySelector('.bx-name').insertAdjacentHTML('beforeend', `<code class="sub">${esc(b.name)}</code>`); }
-        else c.querySelector('.desc').textContent = x.description || '';
+        if (!x.ok) { c.querySelector('.bx-counts').innerHTML = `<span class="err">${esc(x.out || 'Could not read what it holds.')}</span>`; return; }
+        if (b.title === b.name && x.description && x.description.length < 60) {
+          c.querySelector('h3').textContent = x.description.replace(/ brain$/, '');
+          if (b.on && !b.required) { const nb = pane.querySelector('.bx-now'); if (nb && nb.textContent === b.title) nb.textContent = c.querySelector('h3').textContent; }
+          c.querySelector('.bx-name').insertAdjacentHTML('beforeend', `<code class="small">${esc(b.name)}</code>`);
+        } else c.querySelector('.desc').textContent = x.description || '';
         const sum = (k) => x.plugins.reduce((t, p) => t + (p[k] || []).length, 0);
-        const parts = [[sum('skills'), 'skill'], [sum('agents'), 'agent'], [sum('commands'), 'command'], [sum('mcp'), 'tool server']].filter((q) => q[0]).map((q) => n(q[0], q[1]));
+        const parts = [[sum('skills'), 'skill'], [sum('agents'), 'agent'], [sum('commands'), 'command'], [sum('mcp'), 'MCP server']].filter((q) => q[0]).map((q) => n(q[0], q[1]));
         if (x.rules) parts.push('rules');
         if (x.tabs.length) parts.push(n(x.tabs.length, 'tab'));
         c.querySelector('.bx-counts').textContent = parts.join(' · ') || 'Empty so far';
-        c.querySelector('.det').innerHTML = x.plugins.map((p) => `<div class="bx-p"><b>${esc(p.name)}</b>${list('Skills', p.skills)}${list('Agents', p.agents)}${list('Commands', p.commands)}${list('Tool servers (MCP)', (p.mcp || []).map((name) => ({ name })))}${p.hooks ? '<div class="sub">Has hooks: they run in every chat while the brain is on.</div>' : ''}</div>`).join('')
-          + `<div class="sub" style="margin-top:8px">Rules (CLAUDE.md): ${x.rules ? 'yes' : 'no'} · Tabs: ${esc(x.tabs.join(', ') || 'none')} · Version ${esc(x.version || '?')}${x.url ? ` · ${esc(x.url)}` : ''}</div>`;
+        c.querySelector('.det').innerHTML = x.plugins.map((p) => `<div class="gap-t"><b>${esc(p.name)}</b>${list('Skills', p.skills)}${list('Agents', p.agents)}${list('Commands', p.commands)}${list('MCP servers', (p.mcp || []).map((name) => ({ name })))}${p.hooks ? '<div>Has hooks: they run in every chat while the brain is in use.</div>' : ''}</div>`).join('')
+          + `<div class="gap-t">Rules (CLAUDE.md): ${x.rules ? 'yes' : 'no'} · Tabs: ${esc(x.tabs.join(', ') || 'none')} · Version ${esc(x.version || '?')}${x.url ? ` · ${esc(x.url)}` : ''}</div>`;
       });
       const go = async (btn, path, busyText, okText) => {
         const done = busy(btn, busyText);
         grid.querySelectorAll('.use, .stop').forEach((x) => { x.disabled = true; });
         const x = await call('POST', path, { name: b.name });
-        done(); said(x, x.ok ? okText : '');
+        done(); said(x, okText);
         if (x.ok) await refresh(); else grid.querySelectorAll('.use, .stop').forEach((y) => { y.disabled = false; });
       };
       c.querySelector('.use')?.addEventListener('click', (e) => go(e.currentTarget, 'brains-use', 'Switching…', `Now using ${b.title}. Start a new chat to use it (reload the page for its own tabs).`));
       c.querySelector('.stop')?.addEventListener('click', (e) => go(e.currentTarget, 'brains-off', 'Stopping…', `${b.title} is off. New chats have no brain until you pick one.`));
       if (root) {
-        const a = el(`<div class="row bx-admin">
-          <label class="row" style="gap:6px" title="The brain new people start with"><input type="checkbox" class="d" ${b.default ? 'checked' : ''}> Default</label>
-          <label class="row" style="gap:6px" title="On for everyone next to their own brain; people cannot switch it off"><input type="checkbox" class="q" ${b.required ? 'checked' : ''}> Always on</label>
-          <span style="flex:1"></span>
-          <button type="button" class="btn ghost sm up">${icon('refresh')}Update</button>
-          <button type="button" class="btn danger sm rm">${icon('trash')}Remove</button></div>`);
-        const set = async () => said(await call('POST', 'brains-set', { name: b.name, default: a.querySelector('.d').checked, required: a.querySelector('.q').checked }));
-        a.querySelector('.d').addEventListener('change', set);
-        a.querySelector('.q').addEventListener('change', set);
-        a.querySelector('.up').addEventListener('click', async (e) => { const done = busy(e.currentTarget, 'Pulling...'); const x = await call('POST', 'brains-update', { name: b.name }); done(); said(x); });
-        a.querySelector('.rm').addEventListener('click', async (e) => {
-          const ok = await confirmInline(e.currentTarget, { title: `Remove ${b.title}?`, text: 'It is switched off for everyone and deleted from this VM (its git repository is not touched).', confirmLabel: 'Remove', danger: true });
-          if (!ok.ok) return;
-          const x = await call('POST', 'brains-remove', { name: b.name }); said(x); if (x.ok) renderBrains();
-        });
+        // root's switches change things for everyone: each one asks first, and a failed change is put back and explained
+        const a = el(`<div class="bx-admin stack tight" role="group" aria-label="Admin settings of ${esc(b.title)}">
+          <div class="row"><label class="check" title="The brain new people start with (one brain only)"><input type="radio" name="bx-default" class="d" data-name="${esc(b.name)}" ${b.default ? 'checked' : ''}> Default for new people</label>
+          ${b.default ? '<button type="button" class="btn link sm dclr" aria-label="Clear the default brain">Clear</button>' : ''}</div>
+          <label class="check" title="On for everyone next to their own brain; people cannot switch it off"><input type="checkbox" class="q" ${b.required ? 'checked' : ''}> Always on for everyone</label>
+          <div class="row"><button type="button" class="btn ghost sm up">${icon('refresh')}Update</button>
+          <button type="button" class="btn danger sm rm">${icon('trash')}Remove</button></div></div>`);
         c.append(a);
+        const ast = statusLine(a);
+        const d = a.querySelector('.d');
+        d.addEventListener('change', async () => {
+          if (!d.checked) return;
+          ast.error('');
+          const prev = r.brains.find((o) => o.default && o.name !== b.name);
+          const ok = await confirmInline(d.closest('label'), { title: `Make ${b.title} the default brain?`,
+            text: `Everyone who signs in for the first time from now on starts with ${b.title}${prev ? ` instead of ${titleOf(prev)}` : ''}.`, confirmLabel: 'Make it the default' });
+          if (!ok.ok) { syncRadios(); d.focus(); return; }
+          if (!(await setDefault(b.name, ast))) d.focus();
+        });
+        a.querySelector('.dclr')?.addEventListener('click', async (e) => {
+          const btn = e.currentTarget; ast.error('');
+          const ok = await confirmInline(btn, { title: 'Clear the default brain?', text: 'Everyone who signs in for the first time from now on starts with no brain and picks one here.', confirmLabel: 'Clear the default' });
+          if (!ok.ok) return;
+          const restore = busy(btn, 'Clearing…');
+          const fine = await setDefault(null, ast);
+          if (!fine) { restore(); btn.focus(); }
+        });
+        const q = a.querySelector('.q');
+        q.addEventListener('change', async () => {
+          const want = q.checked; ast.error('');
+          const ok = await confirmInline(q.closest('label'), want
+            ? { title: `Turn ${b.title} on for everyone?`, text: `Everyone who signs in gets ${b.title} next to their own brain, and cannot switch it off.`, confirmLabel: 'Turn on for everyone' }
+            : { title: `Stop ${b.title} being always on?`, text: `Everyone who signs in no longer gets ${b.title} automatically; people who want it pick it here.`, confirmLabel: 'Turn off for everyone' });
+          if (!ok.ok) { q.checked = !want; q.focus(); return; }
+          q.disabled = true;
+          const x = await call('POST', 'brains-set', { name: b.name, default: !!b.default, required: want });
+          q.disabled = false;
+          if (!x.ok) { q.checked = !want; q.focus(); ast.error(`Could not change ${b.title}, so it stays as it was. The server said: ${plain(x.out)}`); return; }
+          b.required = want;
+          toast(`${b.title}: ${want ? 'always on for everyone' : 'no longer always on'}.`, 'ok');
+          renderBrains();
+        });
+        a.querySelector('.up').addEventListener('click', async (e) => {
+          const btn = e.currentTarget; ast.error('');
+          const ok = await confirmInline(btn, { title: `Update ${b.title} from git?`, text: `Everyone who uses ${b.title} gets the new version at their next sign-in (or now, with Apply now below).`, confirmLabel: 'Update' });
+          if (!ok.ok) return;
+          const done = busy(btn, 'Updating…'); const x = await call('POST', 'brains-update', { name: b.name }); done();
+          if (x.ok) toast(plain(x.out) || `${b.title} is up to date.`, 'ok');
+          else { btn.focus(); ast.error(`Could not update ${b.title}; the version in use stays. The server said: ${plain(x.out)}`); }
+        });
+        a.querySelector('.rm').addEventListener('click', async (e) => {
+          const btn = e.currentTarget; ast.error('');
+          const ok = await confirmInline(btn, { title: `Remove ${b.title}?`, text: 'Everyone who uses it loses it, and it is deleted from this VM (its git repository is not touched).', confirmLabel: 'Remove', danger: true });
+          if (!ok.ok) return;
+          const done = busy(btn, 'Removing…'); const x = await call('POST', 'brains-remove', { name: b.name }); done();
+          if (x.ok) { toast(`Removed ${b.title}.`, 'ok'); renderBrains(); } else { btn.focus(); ast.error(`Could not remove ${b.title}, so it stays. The server said: ${plain(x.out)}`); }
+        });
       }
       grid.append(c);
     }
     if (!root) return;
     const f = el(`<form class="card" autocomplete="off"><h3>Add a brain</h3>
-      <div class="sub" style="margin-bottom:8px">Any git repository with Claude Code content: a plugin marketplace, a plugin, skills/ and agents/ folders, or a .claude/ folder, with an optional CLAUDE.md of rules. Nothing in it is changed; its skills and agents also appear in the Marketplace.</div>
-      <div class="row">${field('Name', '<input class="bn" required pattern="[a-z][a-z0-9_\\-]{0,31}" placeholder="team-x">')}
-      <div style="flex:1 1 360px">${field('Git url or folder', '<input class="bu" required placeholder="https://gitlab.example.com/group/brain.git">')}</div></div>
-      <div class="row"><label class="row" style="gap:6px"><input type="checkbox" class="bd"> Default: new people start with it</label>
-        <label class="row" style="gap:6px"><input type="checkbox" class="br"> Always on for everyone</label>
-        <button class="btn" type="submit">${icon('plus')}Add</button></div></form>`);
+      <div class="sub lead">Any git repository with Claude Code content: a plugin marketplace, a plugin, skills/ and agents/ folders, or a .claude/ folder, with an optional CLAUDE.md of rules. Nothing in it is changed; its skills and agents also appear in the Marketplace.</div>
+      <div class="fields">${field('Name', '<input class="bn" required pattern="[a-z][a-z0-9_\\-]{0,31}" placeholder="team-x" spellcheck="false">', 'lower-case letters, digits, dashes')}
+      ${field('Git url or folder', '<input class="bu" required placeholder="https://gitlab.example.com/group/brain.git" spellcheck="false">')}</div>
+      <div class="form-actions"><label class="check"><input type="checkbox" class="bd"> Make it the default for new people</label>
+        <label class="check"><input type="checkbox" class="br"> Always on for everyone</label>
+        <span class="grow"></span><button class="btn" type="submit">${icon('plus')}Add brain</button></div></form>`);
+    const fst = statusLine(f);
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const done = busy(f.querySelector('[type=submit]'), 'Cloning...');
-      const x = await call('POST', 'brains-add', { name: f.querySelector('.bn').value.trim(), url: f.querySelector('.bu').value.trim(), default: f.querySelector('.bd').checked, required: f.querySelector('.br').checked });
-      done(); said(x); if (x.ok) renderBrains();
+      const sb = f.querySelector('[type=submit]'); fst.error('');
+      const name = f.querySelector('.bn').value.trim(); const def = f.querySelector('.bd').checked; const req = f.querySelector('.br').checked;
+      if (def || req) {
+        const what = [def && 'everyone who signs in for the first time starts with it', req && 'everyone who signs in gets it next to their own brain'].filter(Boolean).join(', and ');
+        const ok = await confirmInline(sb, { title: `Add ${name} for everyone?`, text: `Everyone is affected: ${what}.`, confirmLabel: 'Add brain' });
+        if (!ok.ok) return;
+      }
+      const done = busy(sb, 'Cloning…');
+      const x = await call('POST', 'brains-add', { name, url: f.querySelector('.bu').value.trim(), default: def, required: req });
+      done();
+      if (!x.ok) { sb.focus(); fst.error(`Could not add ${name}. The server said: ${plain(x.out)}`); return; }
+      toast(`Added ${name}.`, 'ok');
+      if (def) { r.brains.push({ name, default: true }); await setDefault(name, fst); } else renderBrains();
     });
     pane.append(f);
-    const ap = el(`<div class="card"><div class="spread"><div><h3>Apply to everyone</h3><div class="sub">Updates, new defaults and required brains reach each person at their next sign-in; this applies them now.</div></div>
+    const ap = el(`<div class="card"><div class="card-head"><div><h3>Apply to everyone</h3><div class="sub">Updates, a new default and always-on brains reach each person at their next sign-in; this applies them now.</div></div>
       <button type="button" class="btn ghost">${icon('users')}Apply now</button></div></div>`);
-    ap.querySelector('button').addEventListener('click', async (e) => { const done = busy(e.currentTarget, 'Applying...'); const x = await call('POST', 'brains-apply'); done(); said(x, 'Applied to everyone'); });
+    const apst = statusLine(ap);
+    ap.querySelector('button').addEventListener('click', async (e) => {
+      const btn = e.currentTarget; apst.error('');
+      const ok = await confirmInline(btn, { title: 'Apply to everyone now?', text: 'Everyone who has an account gets the current brains now (updates, the default and always-on brains) instead of at their next sign-in. It can take a few minutes.', confirmLabel: 'Apply now' });
+      if (!ok.ok) return;
+      const done = busy(btn, 'Applying…'); const x = await call('POST', 'brains-apply'); done();
+      if (x.ok) toast('Applied to everyone.', 'ok'); else { btn.focus(); apst.error(`Could not apply to everyone. The server said: ${plain(x.out)}`); }
+    });
     pane.append(ap);
   }
 
@@ -475,12 +826,12 @@ export function mount(container, api) {
     renderTeam(pane.querySelector('.teambox'));
   }
   const explainOpen = () => { try { return localStorage.getItem('paas-team-explain') !== 'closed'; } catch { return true; } };
-  const EXPLAIN = `<div class="card"><details class="texp" ${explainOpen() ? 'open' : ''}><summary><h3 style="display:inline">What a team is</h3> <span class="sub">(click to fold)</span></summary>
-        <div class="sub" style="margin-top:8px">A team is a complete brain profile that you switch on with one click:</div>
-        <ul class="sub tlist">
+  const EXPLAIN = `<div class="card"><details class="fold texp" ${explainOpen() ? 'open' : ''}><summary><h3>What a team is</h3></summary>
+        <div class="sub gap-t">A team is a complete brain profile that you switch on with one click:</div>
+        <ul class="sub bullets">
           <li><b>Rules</b>: the persona and the rules Claude follows for that team's work.</li>
           <li><b>Skills and agents</b>: the team's playbooks and helpers, listed in the Skills and Agents tabs with a <span class="tag">team</span> label.</li>
-          <li><b>MCP servers</b>: the team's live tool servers, connected for you automatically.</li>
+          <li><b>MCP servers</b>: the team's MCP servers, set up for you automatically.</li>
           <li><b>Shared memory</b>: notes, environment and tool map that every member writes and reads, kept in the team's git repository and synced at every save and every session start.</li>
           <li><b>Other brains</b>: any other Claude Code brain in git (More, Add) works too, kept exactly as its owners publish it: its skills, agents, hooks and servers, and its own way of saving knowledge (for example merge requests).</li>
         </ul>
@@ -498,45 +849,47 @@ export function mount(container, api) {
   async function renderTeam(box) {
     const t = await api.rpc('GET', 'team').catch((e) => ({ installed: true, error: e.message || String(e) }));
     if (!box.isConnected) return;
-    if (!t.installed) { box.innerHTML = '<div class="sub" style="margin-bottom:12px">Team profiles are not installed on this VM.</div>'; return; }
+    if (!t.installed) { box.replaceChildren(emptyBlock('Ask your admin to set up team profiles on this VM.', '', null, { icon: 'users', title: 'Teams are not set up here' })); return; }
     const teams = [...(t.teams || [])].sort((a, b) => Number(!!b.local) - Number(!!a.local));
     const cur = teams.find((x) => x.name === t.active);
     const mcpTags = (x) => (x.mcp || []).map((m) => (x.mcp_added || []).includes(m) ? `<span class="tag">${esc(m)}</span>` : `<span class="tag" title="No address or token yet: More, Edit a team">${esc(m)}: not set up</span>`).join(' ');
     const teamSkills = (data.skills || []).filter((x) => x.source === 'team');
     const teamAgents = (data.agents || []).filter((x) => x.source === 'team');
-    const row = (x) => `<div class="trow${x.name === t.active ? ' on' : ''}">
-        <div class="t row spread"><span><b>${esc(x.title || x.name)}</b> <span class="sub" title="${esc(x.version || '')}">(${esc(x.name)}${x.version ? `, ${esc(String(x.version).split('-')[0])}` : ''})</span>${x.name === t.active ? ' <span class="tag">your team now</span>' : x.local ? '' : ' <span class="tag" title="Cloned from the team repository at the first click">not added yet</span>'}</span>${x.name === t.active ? '' : `<button type="button" class="btn ghost sm tuse" data-team="${esc(x.name)}">Switch to ${esc(x.title || x.name)}</button>`}</div>
-        <div class="sub">${esc(x.description || '')}</div>
+    const row = (x) => `<div class="li trow${x.name === t.active ? ' on' : ''}"><div class="main">
+        <div class="row"><span class="t">${esc(x.title || x.name)}</span> <span class="sub" title="${esc(x.version || '')}">(${esc(x.name)}${x.version ? `, ${esc(String(x.version).split('-')[0])}` : ''})</span>${x.name === t.active ? ' <span class="pill ok">your team now</span>' : x.local ? '' : ' <span class="tag" title="Cloned from the team repository at the first click">not added yet</span>'}</div>
+        ${x.description ? `<div class="sub">${esc(x.description)}</div>` : ''}
         <div class="sub">${esc(x.skills ?? 0)} skills, ${esc(x.agents ?? 0)} agents · MCP: ${mcpTags(x) || 'none'}${x.remote ? ` · shared memory in <code>${esc(x.remote)}</code>` : ' · shared memory on this VM'}</div>
-        ${x.name === t.active && (teamSkills.length || teamAgents.length) ? `<div class="sub tchips"><b>Skills</b> ${teamSkills.map((k) => `<span class="tag" title="${esc(k.description)}">/${esc(k.name)}</span>`).join(' ')}</div>
-        <div class="sub tchips"><b>Agents</b> ${teamAgents.map((k) => `<span class="tag" title="${esc(k.description)}">${esc(k.name)}</span>`).join(' ') || 'none'}</div>` : ''}</div>`;
-    box.innerHTML = `<div class="card"><h3>Your brain now</h3>${t.error ? `<div class="sub bad" role="alert">${esc(t.error)}</div></div>` : `
+        ${x.name === t.active && (teamSkills.length || teamAgents.length) ? `<div class="tags gap-t"><b class="small">Skills</b> ${teamSkills.map((k) => `<span class="tag" title="${esc(k.description)}">/${esc(k.name)}</span>`).join(' ') || '<span class="sub">none</span>'}</div>
+        <div class="tags gap-t"><b class="small">Agents</b> ${teamAgents.map((k) => `<span class="tag" title="${esc(k.description)}">${esc(k.name)}</span>`).join(' ') || '<span class="sub">none</span>'}</div>` : ''}</div>
+        ${x.name === t.active ? '' : `<div class="actions"><button type="button" class="btn ghost sm tuse" data-team="${esc(x.name)}">Switch to ${esc(x.title || x.name)}</button></div>`}</div>`;
+    const need = (cur?.settings || []).filter((x) => !x.set && !x.optional).length;
+    box.innerHTML = `<div class="card"><h3>Your team</h3>${t.error ? `${callout('bad', esc(t.error))}</div>` : `
+      <div class="sub lead">Pick one; the next chat uses it, and one click brings you back.</div>
       <div class="seg tseg" role="group" aria-label="Team"><button type="button" data-team="none" aria-pressed="${!t.active}">No team</button>${teams.map((x) => `<button type="button" data-team="${esc(x.name)}" aria-pressed="${x.name === t.active}" title="${esc(x.description || x.name)}">${esc(x.title || x.name)}</button>`).join('')}</div>
-      <div class="sub tline" style="margin:10px 0">${cur
+      <div class="sub tline gap-t">${cur
         ? `<b>${esc(cur.title || cur.name)}</b>: ${cur.description ? `${esc(cur.description)} · ` : ''}${esc(cur.skills ?? 0)} skills, ${esc(cur.agents ?? 0)} agents, shared memory${cur.external && cur.plugin ? ` (its skills: /${esc(cur.plugin)}:&lt;skill&gt;)` : ''}.`
-        : 'Your own rules and skills, no shared team memory. Click a team to use its brain; the next chat uses it, and one click brings you back.'}</div>
+        : `Your own rules and skills, no shared team memory.${teams.length ? ' Click a team to use its brain.' : ''}`}</div>
       <div class="row"><span class="tanchor"></span><span class="stbox"></span></div></div>
       ${box.dataset.explain ? EXPLAIN : ''}
-      <div class="card"><h3>Teams on this VM</h3>${teams.length ? teams.map(row).join('') : '<div class="sub">No team on this VM yet: add one below (More, Add), or root publishes one into /opt/paas/teams.</div>'}</div>
+      <div class="card"><h3>Teams on this VM</h3>${teams.length ? `<div class="list flush">${teams.map(row).join('')}</div>` : emptyBlock('Add one under More below, or root publishes one into /opt/paas/teams.', '', null, { icon: 'users', title: 'No teams on this VM yet' }).outerHTML}</div>
       <div class="card">
-      <details class="tmore"><summary>More: sync, git, edit a team</summary>
-        <div class="row" style="margin:10px 0"><span class="sub grow">${cur ? (cur.remote ? `Git remote: <code>${esc(cur.remote)}</code>` : 'No git remote: the knowledge stays on this VM') : 'No team active.'}</span>${cur?.remote ? '<button type="button" class="btn ghost sm tcp">Copy</button>' : ''}</div>
-        ${cur ? '<div class="row" style="margin-bottom:10px"><button type="button" class="btn ghost sm tsy">Sync knowledge</button></div>' : ''}
-        <details class="tadd" style="margin-top:8px"><summary>Add a team, or any other Claude Code brain, from a git url</summary>
-          <div class="sub" style="margin:6px 0">A team repository, or another brain (a plugin marketplace, a plugin folder, or skills/ and agents/): it is cloned as it is and switched like a team.</div>
-          ${field('Name (optional)', '<input class="ta-name" aria-label="Team name" placeholder="from the url" autocomplete="off" spellcheck="false">', 'lower-case letters, digits, dashes; empty: the repository\'s name')}
-          ${field('Git url', '<input class="ta-url" aria-label="Git url" placeholder="https://gitlab.example.com/team/brain.git" autocomplete="off" spellcheck="false">')}
-          <div class="row"><button type="button" class="btn ta-go">Add</button></div></details>
-        ${cur?.external ? `<details class="tenv" style="margin-top:8px" ${(cur.settings || []).some((x) => !x.set && !x.optional) ? 'open' : ''}><summary>Settings of ${esc(cur.title || cur.name)} (server addresses, tokens)${(cur.settings || []).filter((x) => !x.set && !x.optional).length ? ` <span class="tag">${(cur.settings || []).filter((x) => !x.set && !x.optional).length} needed</span>` : ''}</summary>
-          <div class="sub" style="margin:6px 0">What its servers and hooks read (found in its files, or named in its brain.json). Filled values are kept for you only and never shown again; leave a field empty to keep it.</div>
-          ${(cur.settings || []).map((x) => field(`${esc(x.name)}${x.optional ? ' <span class="sub">(optional)</span>' : ''}${x.set ? ' <span class="tag">set</span>' : ''}`,
-            `<input class="te-f" data-k="${esc(x.name)}" type="${x.secret ? 'password' : 'text'}" aria-label="${esc(x.name)}" placeholder="${esc(x.set ? (x.secret ? '•••••• (set: type to replace)' : 'set: type to replace') : (x.about || ''))}" autocomplete="off" spellcheck="false">`,
+      <details class="fold tmore"><summary><b>More: sync, git, add or edit a team</b></summary>
+        <div class="row gap-t"><span class="sub grow">${cur ? (cur.remote ? `Git remote: <code>${esc(cur.remote)}</code>` : 'No git remote: the knowledge stays on this VM.') : 'No team in use.'}</span>${cur?.remote ? `<button type="button" class="btn ghost sm tcp">${icon('copy')}Copy</button>` : ''}${cur ? `<button type="button" class="btn ghost sm tsy">${icon('refresh')}Sync knowledge</button>` : ''}</div>
+        <details class="fold tadd"><summary>Add a team, or any other Claude Code brain, from a git url</summary>
+          <div class="sub lead gap-t">A team repository, or another brain (a plugin marketplace, a plugin folder, or skills/ and agents/): it is cloned as it is and switched like a team.</div>
+          <div class="fields">${field('Name <span class="opt">optional</span>', '<input class="ta-name" placeholder="from the url" autocomplete="off" spellcheck="false">', 'lower-case letters, digits, dashes; empty: the repository\'s name')}
+          ${field('Git url', '<input class="ta-url" placeholder="https://gitlab.example.com/team/brain.git" autocomplete="off" spellcheck="false">')}</div>
+          <div class="form-actions"><button type="button" class="btn tonal ta-go">${icon('plus')}Add team</button></div></details>
+        ${cur?.external ? `<details class="fold tenv" ${need ? 'open' : ''}><summary><span>Settings of ${esc(cur.title || cur.name)} (server addresses, tokens)${need ? ` <span class="pill warn">${need} needed</span>` : ''}</span></summary>
+          <div class="sub lead gap-t">What its servers and hooks read (found in its files, or named in its brain.json). Filled values are kept for you only and never shown again; leave a field empty to keep it.</div>
+          ${(cur.settings || []).map((x) => field(`${esc(x.name)}${x.optional ? ' <span class="opt">optional</span>' : ''}${x.set ? ' <span class="tag">set</span>' : ''}`,
+            `<input class="te-f" data-k="${esc(x.name)}" type="${x.secret ? 'password' : 'text'}" placeholder="${esc(x.set ? (x.secret ? '•••••• (set: type to replace)' : 'set: type to replace') : (x.about || ''))}" autocomplete="off" spellcheck="false">`,
             x.about ? esc(x.about) : '')).join('')}
-          <details style="margin-top:6px" ${(cur.settings || []).length ? '' : 'open'}><summary class="sub">Something else, or remove one</summary>
-          ${field('KEY=VALUE, one per line (KEY= removes it)', '<textarea class="te-pairs" rows="3" aria-label="More settings" placeholder="SOME_URL=https://..." spellcheck="false"></textarea>')}</details>
-          <div class="row"><button type="button" class="btn te-go">Save settings</button></div></details>` : ''}
-        <details class="ted" style="margin-top:8px"><summary>Edit a team (for the whole team)</summary>
-          ${field('Team to edit', `<select class="tsel" aria-label="Team to edit">${teams.filter((x) => !x.external).map((x) => `<option value="${esc(x.name)}" ${x.name === (cur && !cur.external ? t.active : teams.find((y) => !y.external)?.name) ? 'selected' : ''}>${esc(x.title || x.name)} (${esc(x.name)})</option>`).join('') || '<option value="none">No team available</option>'}</select>`)}
+          <details class="fold" ${(cur.settings || []).length ? '' : 'open'}><summary class="sub">Something else, or remove one</summary>
+          ${field('KEY=VALUE, one per line', '<textarea class="te-pairs mono" rows="3" placeholder="SOME_URL=https://..." spellcheck="false"></textarea>', 'KEY= with nothing after it removes that setting')}</details>
+          <div class="form-actions"><button type="button" class="btn te-go">Save settings</button></div></details>` : ''}
+        <details class="fold ted"><summary>Edit a team (for the whole team)</summary>
+          <div class="gap-t">${field('Team to edit', `<select class="tsel">${teams.filter((x) => !x.external).map((x) => `<option value="${esc(x.name)}" ${x.name === (cur && !cur.external ? t.active : teams.find((y) => !y.external)?.name) ? 'selected' : ''}>${esc(x.title || x.name)} (${esc(x.name)})</option>`).join('') || '<option value="none">No team available</option>'}</select>`)}</div>
           <div class="ted-body"></div></details>
       </details></div>`}`;
     if (t.error) return;
@@ -613,11 +966,11 @@ export function mount(container, api) {
     async function load() {
       const name = sel.value; const my = ++seq;
       clean();                                             // fresh data replaces whatever was typed
-      if (!name || name === 'none') { body.innerHTML = '<div class="sub">No team to edit.</div>'; return; }
+      if (!name || name === 'none') { body.innerHTML = '<div class="sub">No team to edit here: brains from git are changed in their own repository.</div>'; return; }
       body.innerHTML = skeleton('list');
       const r = await api.rpc('GET', `team-show?name=${encodeURIComponent(name)}`).catch((e) => ({ ok: false, out: e.message || String(e) }));
       if (my !== seq || !box.isConnected) return;
-      if (!r.ok) { body.innerHTML = `<div class="sub bad" role="alert">${esc(r.out || 'Could not load the team')}</div>`; return; }
+      if (!r.ok) { body.innerHTML = `<div role="alert">${callout('bad', esc(r.out || 'Could not load the team. Close and open this again.'))}</div>`; return; }
       form(name, r);
     }
     det.addEventListener('toggle', () => { if (det.open) load(); else clean(); });
@@ -641,27 +994,27 @@ export function mount(container, api) {
         const src = new Map((avail || []).map((x) => [x.name, x.source]));
         const names = [...new Set([...src.keys(), ...have])].sort((a, b) => (have.includes(b) - have.includes(a)) || a.localeCompare(b));   // chosen first
         return field(`${kind === 'skills' ? 'Skills' : 'Agents'} <span class="sub t-count" data-count="${kind}">${have.length} of ${names.length} chosen</span>`, `<input type="text" class="t-filter" data-for="${kind}" placeholder="Filter" aria-label="Filter ${kind}" autocomplete="off" spellcheck="false">
-          <div class="t-list" data-list="${kind}" style="max-height:220px;overflow:auto;border:1px solid hsl(var(--border));border-radius:10px;padding:6px 10px">${names.length ? names.map((n) => `<label class="row" data-n="${esc(n)}" style="padding:3px 0"><input type="checkbox" value="${esc(n)}" ${have.includes(n) ? 'checked' : ''}> <span>${esc(n)}</span>${src.has(n) ? ` <span class="tag">${esc(src.get(n))}</span>` : ' <span class="sub">(in the team only)</span>'}</label>`).join('') : '<div class="sub">None available.</div>'}</div>`);
+          <div class="t-list" data-list="${kind}" role="group" aria-label="${kind === 'skills' ? 'Skills' : 'Agents'} of the team">${names.length ? names.map((n) => `<label data-n="${esc(n)}"><input type="checkbox" value="${esc(n)}" ${have.includes(n) ? 'checked' : ''}> <span>${esc(n)}</span>${src.has(n) ? ` <span class="tag">${esc(src.get(n))}</span>` : ' <span class="sub">(in the team only)</span>'}</label>`).join('') : '<div class="sub">None available.</div>'}</div>`);
       };
       const servers = Object.entries(d.mcp_servers || {});
       const mrow = ([n, s]) => {
         const web = s.type === 'http' || s.type === 'sse';
-        return `<tr data-m="${esc(n)}"><td><b>${esc(n)}</b></td><td>${esc(s.type || '')}</td>
-          <td><input type="text" class="m-url" aria-label="URL of ${esc(n)}" value="${esc(web ? s.url || '' : s.command || '')}" ${web ? '' : 'disabled'} autocomplete="off" spellcheck="false"></td>
-          <td>${web ? `<input type="password" class="m-tok" aria-label="Token of ${esc(n)}" placeholder="${s.token_set ? 'token kept' : 'no token'}" autocomplete="new-password">${s.token_set ? ' <label class="sub"><input type="checkbox" class="m-clr"> Remove token</label>' : ''}` : ''}</td>
-          <td>${s.configured ? 'yes' : 'no'}</td><td><button type="button" class="btn danger sm m-rm" aria-pressed="false">Remove</button></td></tr>`;
+        return `<tr data-m="${esc(n)}"><td data-label="Name"><b>${esc(n)}</b></td><td data-label="Type">${esc(s.type || '')}</td>
+          <td data-label="URL"><input type="text" class="m-url" aria-label="URL of ${esc(n)}" value="${esc(web ? s.url || '' : s.command || '')}" ${web ? '' : 'disabled'} autocomplete="off" spellcheck="false"></td>
+          <td data-label="Token">${web ? `<span class="stack tight"><input type="password" class="m-tok" aria-label="Token of ${esc(n)}" placeholder="${s.token_set ? 'token kept' : 'no token'}" autocomplete="new-password">${s.token_set ? '<label class="check sub"><input type="checkbox" class="m-clr"> Remove token</label>' : ''}</span>` : ''}</td>
+          <td data-label="Set up">${s.configured ? '<span class="pill ok">yes</span>' : '<span class="pill off">no</span>'}</td><td><button type="button" class="btn danger sm m-rm" aria-pressed="false">Remove</button></td></tr>`;
       };
       body.innerHTML = `<div class="t-form">${field('Title', `<input type="text" data-k="title" value="${esc(d.title || '')}" aria-label="Title" autocomplete="off">`)}
         ${field('Description', `<input type="text" data-k="description" value="${esc(d.description || '')}" aria-label="Description" autocomplete="off">`)}
         ${text('persona', 'Persona', 'Who you work for', 6)}${text('main', 'Golden rules (main.md)', 'loaded in every session of every member: keep it short', 12)}${text('rules', 'Team rules (storage.md)', 'the team\'s domain rules file', 8)}${text('coding', 'Coding rules (coding.md)', 'read before code work', 6)}${text('environment', 'Environment template', 'the template a new member starts from', 10)}
         ${pick('skills', d.skills || [], d.available_skills)}${pick('agents', d.agents || [], d.available_agents)}
-        <div class="field"><label>MCP servers</label><div class="table-wrap"><table><tr><th>Name</th><th>Type</th><th>URL</th><th>Token</th><th>Configured</th><th><span class="sr">Actions</span></th></tr>
+        <div class="field"><label>MCP servers</label><div class="table-wrap"><table class="rwd"><thead><tr><th>Name</th><th>Type</th><th>URL</th><th>Token</th><th>Set up</th><th><span class="sr">Actions</span></th></tr></thead><tbody>
           ${servers.map(mrow).join('')}
-          <tr class="m-new"><td><input type="text" class="n-name" aria-label="New server name" placeholder="Add server: name" autocomplete="off" spellcheck="false"></td><td>http</td>
-          <td><input type="text" class="n-url" aria-label="New server URL" placeholder="https://..." autocomplete="off" spellcheck="false"></td>
-          <td><input type="password" class="n-tok" aria-label="New server token" placeholder="no token" autocomplete="new-password"></td><td></td><td></td></tr></table></div>
+          <tr class="m-new"><td data-label="New"><input type="text" class="n-name" aria-label="New server name" placeholder="Add server: name" autocomplete="off" spellcheck="false"></td><td data-label="Type">http</td>
+          <td data-label="URL"><input type="text" class="n-url" aria-label="New server URL" placeholder="https://..." autocomplete="off" spellcheck="false"></td>
+          <td data-label="Token"><input type="password" class="n-tok" aria-label="New server token" placeholder="no token" autocomplete="new-password"></td><td></td><td></td></tr></tbody></table></div>
           <span class="hint">Tokens are stored in the team repository and visible to everyone with access to it; use read-only tokens.</span></div>
-        <div class="row"><button type="button" class="btn t-save">Save</button><button type="button" class="btn ghost t-cancel">Cancel</button></div></div>`;
+        <div class="form-actions sticky"><button type="button" class="btn t-save">Save team</button><button type="button" class="btn ghost t-cancel">Cancel</button></div></div>`;
       const root = body.firstElementChild;
       const mark = (e) => {
         if (e.target.matches('.t-filter')) return;
@@ -740,34 +1093,35 @@ export function mount(container, api) {
     const saveWord = x.save === 'push' ? 'Save to its main branch' : 'Send for review (merge request)';
     const how = x.save === 'push' ? 'Changes are saved straight to its main branch (its brain.json says so).'
       : 'Changes go to it as merge requests: its team reviews them before they reach everyone.';
-    const top = `<div class="sub" style="margin-bottom:10px"><b>${esc(x.title || x.team)}</b> keeps its knowledge in its own git repository (${x.folders.map((f) => `<code>${esc(f)}</code>`).join(', ') || 'no knowledge folder found'}${x.inbox ? `, inbox <code>${esc(x.inbox)}</code>` : ''}). ${how}</div>
-      <div class="row" style="margin-bottom:10px"><button class="btn ghost sm em-own">Your own notes</button><button class="btn ghost sm em-new">New page</button><span class="stbox"></span></div>`;
+    const top = `<div class="sub lead"><b>${esc(x.title || x.team)}</b> keeps its knowledge in its own git repository (${x.folders.map((f) => `<code>${esc(f)}</code>`).join(', ') || 'no knowledge folder found'}${x.inbox ? `, inbox <code>${esc(x.inbox)}</code>` : ''}). ${how}</div>
+      <div class="toolbar"><button type="button" class="btn ghost sm em-new">${icon('plus')}New page</button><button type="button" class="btn link sm em-own">Your own notes</button><span class="stbox"></span></div>`;
     if (view.kind === 'list') {
       const groups = new Map();
       for (const pg of x.pages) { const g = pg.path.split('/')[0] + (pg.area ? ` / ${pg.area}` : ''); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(pg); }
-      const row = (pg) => `<div class="row em-row" data-path="${esc(pg.path)}" data-s="${esc(`${pg.title} ${pg.path}`.toLowerCase())}"><span class="grow"><b>${esc(pg.title)}</b> <span class="sub">${esc(pg.path)} · ${esc(new Date(pg.mtime).toLocaleDateString())}</span></span><button class="btn ghost sm em-open" data-path="${esc(pg.path)}">Open</button></div>`;
-      pane.innerHTML = `${top}${field('Find a page', '<input class="em-q" aria-label="Find a page" placeholder="title or path" autocomplete="off" spellcheck="false">')}
-        ${x.pages.length ? [...groups.entries()].map(([g, list]) => `<div class="sec-label">${esc(g)} (${list.length})</div>${list.map(row).join('')}`).join('') : '<div class="sub">No pages yet.</div>'}
-        ${x.inbox ? `<div class="sec-label">Inbox: waiting to be curated (${x.inboxPages.length})</div>${x.inboxPages.map(row).join('') || '<div class="sub">Empty.</div>'}` : ''}
-        ${(x.rulesPages || []).length ? `<div class="sec-label">Its rules: what Claude follows in every chat (${x.rulesPages.length})</div>${x.rulesPages.map(row).join('')}` : ''}
-        ${x.index ? `<div class="sub" style="margin-top:12px"><button class="btn ghost sm em-open" data-path="${esc(x.index)}">Open ${esc(x.index)}</button></div>` : ''}`;
+      const row = (pg) => `<div class="li em-row" data-path="${esc(pg.path)}" data-s="${esc(`${pg.title} ${pg.path}`.toLowerCase())}"><div class="main"><div class="t">${esc(pg.title)}</div><div class="sub truncate">${esc(pg.path)} · ${esc(new Date(pg.mtime).toLocaleDateString())}</div></div><div class="actions"><button type="button" class="btn ghost sm em-open" data-path="${esc(pg.path)}">Open</button></div></div>`;
+      const rows = (xs) => `<div class="list flush">${xs.map(row).join('')}</div>`;
+      pane.innerHTML = `${top}<div class="toolbar">${searchBox('Find a page by title or path', '', 'em-find')}${x.index ? `<button type="button" class="btn ghost sm em-open" data-path="${esc(x.index)}">${icon('file')}Open ${esc(x.index)}</button>` : ''}</div>
+        ${x.pages.length ? [...groups.entries()].map(([g, list]) => `<div class="sec-label">${esc(g)} <span class="count">${list.length}</span></div>${rows(list)}`).join('') : emptyBlock('Add the first one with New page.', '', null, { icon: 'file', title: 'No pages yet' }).outerHTML}
+        ${x.inbox ? `<div class="sec-label">Inbox: waiting to be curated (${x.inboxPages.length})</div>${x.inboxPages.length ? rows(x.inboxPages) : '<div class="sub">Empty.</div>'}` : ''}
+        ${(x.rulesPages || []).length ? `<div class="sec-label">Its rules: what Claude follows in every chat (${x.rulesPages.length})</div>${rows(x.rulesPages)}` : ''}`;
+      pane.querySelector('.em-find input').classList.add('em-q');
       pane.querySelector('.em-q').addEventListener('input', (e) => {
         const q = e.target.value.trim().toLowerCase();
         pane.querySelectorAll('.em-row').forEach((r) => { r.style.display = !q || r.dataset.s.includes(q) ? '' : 'none'; });
       });
     } else if (view.kind === 'page') {
-      pane.innerHTML = `${top}<div class="sub" style="margin-bottom:8px"><code>${esc(view.path)}</code></div>
+      pane.innerHTML = `${top}<div class="sub lead"><code>${esc(view.path)}</code>${view.edit ? '' : ' <span class="tag">read only</span>'}</div>
         ${field('Page', `<textarea class="mt em-text" spellcheck="false" ${view.edit ? '' : 'readonly'}>${esc(view.text)}</textarea>`)}
         ${view.edit ? field('What you changed (the merge request title)', `<input class="em-title" aria-label="Change title" placeholder="brain(${esc(view.path.split('/')[1] || 'knowledge')}): what was learned" autocomplete="off">`) : ''}
-        <div class="row sticky">${view.edit ? `<button class="btn em-send">${esc(saveWord)}</button>` : view.path === x.index ? '' : '<button class="btn em-edit">Propose a change</button>'}<button class="btn ghost em-back">Back to the list</button><span class="stbox"></span></div><div class="em-result"></div>`;
+        <div class="form-actions sticky">${view.edit ? `<button type="button" class="btn em-send">${esc(saveWord)}</button>` : view.path === x.index ? '' : `<button type="button" class="btn em-edit">${icon('edit')}Propose a change</button>`}<button type="button" class="btn ghost em-back">Back to the list</button><span class="stbox"></span></div><div class="em-result"></div>`;
     } else {
       const dirs = [...x.folders, ...(x.inbox ? [x.inbox] : [])];
-      pane.innerHTML = `${top}${field('Folder', `<select class="em-dir" aria-label="Folder">${dirs.map((d) => `<option>${esc(d)}</option>`).join('')}</select>`, 'a sub-folder can be added in the file name: networking/my-page.md')}
-        ${field('File name', '<input class="em-file" aria-label="File name" placeholder="area/short-name.md" autocomplete="off" spellcheck="false">')}
-        ${x.templatePages.length ? field('Start from a template', `<select class="em-tpl" aria-label="Template"><option value="">(empty page)</option>${x.templatePages.map((t) => `<option value="${esc(t.path)}">${esc(t.title)} (${esc(t.path)})</option>`).join('')}</select>`) : ''}
+      pane.innerHTML = `${top}${field('Folder', `<select class="em-dir">${dirs.map((d) => `<option>${esc(d)}</option>`).join('')}</select>`, 'a sub-folder can be added in the file name: networking/my-page.md')}
+        ${field('File name', '<input class="em-file" placeholder="area/short-name.md" autocomplete="off" spellcheck="false">')}
+        ${x.templatePages.length ? field('Start from a template', `<select class="em-tpl"><option value="">(empty page)</option>${x.templatePages.map((t) => `<option value="${esc(t.path)}">${esc(t.title)} (${esc(t.path)})</option>`).join('')}</select>`) : ''}
         ${field('Page', '<textarea class="mt em-text" spellcheck="false"></textarea>')}
         ${field('What it is about (the merge request title)', '<input class="em-title" aria-label="Change title" autocomplete="off">')}
-        <div class="row sticky"><button class="btn em-send">${esc(saveWord)}</button><button class="btn ghost em-back">Back to the list</button><span class="stbox"></span></div><div class="em-result"></div>`;
+        <div class="form-actions sticky"><button type="button" class="btn em-send">${esc(saveWord)}</button><button type="button" class="btn ghost em-back">Back to the list</button><span class="stbox"></span></div><div class="em-result"></div>`;
       pane.querySelector('.em-tpl')?.addEventListener('change', async (e) => {
         if (!e.target.value) return;
         const r = await api.rpc('GET', `ext-page?path=${encodeURIComponent(e.target.value)}`).catch(() => ({}));
@@ -800,7 +1154,7 @@ export function mount(container, api) {
       done();
       if (!r.ok) { st.error(r.out || 'Not sent'); return; }
       dirty = false;
-      pane.querySelector('.em-result').innerHTML = `<div class="card" style="margin-top:10px"><b>${esc(r.out)}</b>${r.url ? ` <a href="${esc(r.url)}" target="_blank" rel="noopener">Open it</a>` : ''}<div class="sub">${x.save === 'push' ? 'Everyone gets it at their next sync.' : 'Its team reviews it; once merged, everyone gets it at their next sync.'}</div></div>`;
+      pane.querySelector('.em-result').innerHTML = callout('ok', `<b>${esc(r.out)}</b>${r.url ? ` <a href="${esc(r.url)}" target="_blank" rel="noopener">Open it</a>` : ''}<div>${x.save === 'push' ? 'Everyone gets it at their next sync.' : 'Its team reviews it; once merged, everyone gets it at their next sync.'}</div>`);
     });
   }
 
@@ -828,17 +1182,19 @@ export function mount(container, api) {
     const m = cap || data.memory[i];
     if (!m) { pane.replaceChildren(emptyBlock('Claude creates them the first time it saves a note.', '', null, { icon: 'file', title: 'No memory files found' })); return; }
     dirty = false;
-    pane.innerHTML = `${cap ? '' : `<div class="sub" style="margin-bottom:10px">${data.pluginTeam ? `Team <b>${esc(data.pluginTeam.toUpperCase())}</b>: notes, environment and tool map are the team's shared memory${data.memory.some((x) => x.rules === 'team') ? ', and rules/ its rules' : ''}, synced through the team repository at every save. Switch in the Team tab.` : 'Your own memory files. Pick a team in the Team tab to share notes, environment and tool map with that team.'}</div>`}<div class="seg" role="group" aria-label="Memory file">${data.memory.map((x, k) => `<button data-i="${k}" aria-pressed="${k === i}">${esc(x.name)}</button>`).join('')}</div>
-      <div class="sub" style="margin:12px 0 8px">${memHint(m)}</div>
+    const capRow = (c, k) => `<div class="li"><div class="main"><div class="t">${esc(c.name)}</div><div class="sub truncate">${esc(new Date(c.mtime).toLocaleDateString())} · ${esc(c.text.split('\n')[0].replace(/^#+\s*/, '').slice(0, 80))}</div></div>
+        <div class="actions"><button type="button" class="btn ghost sm" data-open="${k}">Open</button><button type="button" class="btn danger sm" data-drop="${k}">${icon('trash')}Discard</button></div></div>`;
+    pane.innerHTML = `${cap ? '' : `<div class="sub lead">${data.pluginTeam ? `Team <b>${esc(data.pluginTeam.toUpperCase())}</b>: notes, environment and tool map are the team's shared memory${data.memory.some((x) => x.rules === 'team') ? ', and rules/ its rules' : ''}, synced through the team repository at every save. Switch in the Team tab.` : 'Your own memory files. Pick a team in the Team tab to share notes, environment and tool map with that team.'}</div>`}
+      ${cap ? `<div class="toolbar"><button type="button" class="btn ghost sm cap-back">Back to memory files</button><span class="sub">Capture <code>${esc(m.name)}</code></span></div>` : `<div class="seg" role="group" aria-label="Memory file">${data.memory.map((x, k) => `<button type="button" data-i="${k}" aria-pressed="${k === i}">${esc(x.name)}</button>`).join('')}</div>`}
+      <div class="sub gap-t lead">${cap ? 'What Claude wrote down for later. Edit it, save it, or discard it from the list.' : memHint(m)}</div>
       ${m.editable ? `${field(`${esc(m.name)}`, `<textarea class="mt" spellcheck="false">${esc(m.text)}</textarea>`)}
-        <div class="row sticky"><button class="btn save">Save</button><button class="btn ghost hist">History</button><span class="stbox"></span></div><div class="histbox"></div>` : `<pre>${esc(m.text)}</pre>`}
-      ${cap ? '' : `<div class="sub" style="margin:18px 0 8px"><b>Captures</b>: what Claude wrote down for later curation (ask it to "curate the captures").</div>
-      ${(data.captures || []).length ? data.captures.map((c, k) => `<div class="row"><span class="grow">${esc(c.name)} <span class="sub">${esc(new Date(c.mtime).toLocaleDateString())} ${esc(c.text.split('\n')[0].replace(/^#+\s*/, '').slice(0, 80))}</span></span>
-        <button class="btn ghost sm" data-open="${k}">Open</button><button class="btn danger sm" data-drop="${k}">Discard</button></div>`).join('')
-        : '<div class="sub">Nothing captured yet. Claude writes a capture when it solves something worth keeping.</div>'}`}`;
+        <div class="form-actions sticky"><button type="button" class="btn save">Save</button><button type="button" class="btn ghost hist">${icon('clock')}History</button><span class="stbox"></span></div><div class="histbox"></div>` : `<pre>${esc(m.text)}</pre>`}
+      ${cap ? '' : `<div class="sec-label">Captures <span class="count">${(data.captures || []).length}</span></div><div class="sub">What Claude wrote down for later curation (ask it to "curate the captures").</div>
+      ${(data.captures || []).length ? `<div class="list flush">${data.captures.map(capRow).join('')}</div>`
+        : '<div class="sub gap-t">Nothing captured yet. Claude writes a capture when it solves something worth keeping.</div>'}`}`;
+    pane.querySelector('.cap-back')?.addEventListener('click', () => renderMemory(0));
     if (data.external && !cap) {
-      const back = document.createElement('div'); back.className = 'row'; back.style.marginBottom = '10px';
-      back.innerHTML = `<button class="btn ghost sm em-kb">${esc(data.external.title || data.external.team)}: its knowledge</button><span class="sub">You are looking at your own notes (they are not part of ${esc(data.external.title || data.external.team)}).</span>`;
+      const back = el(`<div class="toolbar"><button type="button" class="btn ghost sm em-kb">${esc(data.external.title || data.external.team)}: its knowledge</button><span class="sub">You are looking at your own notes (they are not part of ${esc(data.external.title || data.external.team)}).</span></div>`);
       pane.prepend(back);
       back.querySelector('.em-kb').addEventListener('click', () => { memOwn = false; renderMemory(); });
     }
@@ -852,7 +1208,7 @@ export function mount(container, api) {
       if (!r0.ok) return;
       const r = await api.rpc('POST', 'memory', { name: `captures/${c.name}`, remove: true }).catch((x) => ({ out: String(x) }));
       if (!r.ok) { say(false, r.out || 'Could not discard it'); return; }
-      data.captures.splice(Number(b.dataset.drop), 1); renderMemory(i);
+      data.captures.splice(Number(b.dataset.drop), 1); say(true, `Discarded ${c.name}`); renderMemory(i);
     }));
     const box = pane.querySelector('.stbox');
     if (!box) return;
@@ -862,10 +1218,11 @@ export function mount(container, api) {
       const hb = pane.querySelector('.histbox');
       const r = await api.rpc('GET', `history?name=${encodeURIComponent(m.name)}`).catch((x) => ({ error: String(x) }));
       if (r.error) { st.error(`No history: ${r.error}`); return; }
-      if (!r.repo) { hb.innerHTML = '<div class="sub">No history: the brain is not a git repository yet (re-run install.sh on the VM).</div>'; return; }
+      if (!r.repo) { hb.innerHTML = callout('info', 'No history yet: this memory is not kept in git. Ask your admin to re-run the brain install on the VM.'); return; }
       hb.innerHTML = r.entries.length ? r.entries.map((x, k) => { const d = new Date(x.when * 1000).toLocaleString();
-        return `<div class="row"><span class="grow">${esc(d)} <span class="sub">${esc(x.subject)}${x.author ? ` · by ${esc(x.author)}` : ''}</span></span><button class="btn ghost sm" data-sha="${k}">Restore</button></div>`; }).join('')
+        return `<div class="li"><div class="main"><div class="t">${esc(d)}</div><div class="sub">${esc(x.subject)}${x.author ? ` · by ${esc(x.author)}` : ''}</div></div><div class="actions"><button type="button" class="btn ghost sm" data-sha="${k}">Restore</button></div></div>`; }).join('')
         : '<div class="sub">No changes recorded yet.</div>';
+      if (r.entries.length) hb.innerHTML = `<div class="sec-label">History of ${esc(m.name)}</div><div class="list flush">${hb.innerHTML}</div>`;
       hb.querySelectorAll('[data-sha]').forEach((b) => b.addEventListener('click', async () => {
         const x = r.entries[Number(b.dataset.sha)]; const d = new Date(x.when * 1000).toLocaleString();
         if (!(await confirmInline(b, { title: `Restore ${m.name} from ${d}?`, text: 'The current text is kept in history.', confirmLabel: 'Restore' })).ok) return;
@@ -888,7 +1245,7 @@ export function mount(container, api) {
   const srcTag = (x) => { if (x.source === 'plugin') return ` <span class="tag" title="Comes with the ${esc(x.plugin || '')} plugin (installed with claude plugin install or the Market); read-only here">plugin ${esc(x.plugin || '')}</span>`;
     const l = { team: [data?.pluginTeam ? `team ${data.pluginTeam.toUpperCase()}` : 'team', 'Comes with your team: it leaves when you switch team (Team tab)'], market: ['market', 'Added from the Market tab'], mine: ['yours', ''] }[x.source || (x.mine ? 'mine' : '')];
     return l ? ` <span class="tag"${l[1] ? ` title="${esc(l[1])}"` : ''}>${l[0]}</span>` : ''; };
-  const actions = (kind, id, o) => o.source === 'plugin' ? '<span class="sub">From a plugin: change it in the plugin itself</span>' : `<button class="btn ghost sm" data-edit="${esc(id)}">${icon('edit')} Edit</button>${o.mine && data.canShare ? `<button class="btn link sm" data-share="${kind}:${esc(id)}:${o.shared ? 1 : 0}">${o.shared ? 'Unshare' : 'Share with everyone'}</button>` : ''}${o.mine ? `<button class="btn danger sm" data-del="${esc(id)}">${icon('trash')} Delete</button>` : ''}`;
+  const actions = (kind, id, o) => o.source === 'plugin' ? '<span class="sub">From a plugin: change it in the plugin itself</span>' : `<button type="button" class="btn ghost sm" data-edit="${esc(id)}">${icon('edit')}Edit</button>${o.mine && data.canShare ? `<button type="button" class="btn link sm" data-share="${kind}:${esc(id)}:${o.shared ? 1 : 0}">${o.shared ? 'Unshare' : `${icon('share')}Share with everyone`}</button>` : ''}${o.mine ? `<button type="button" class="btn danger sm" data-del="${esc(id)}">${icon('trash')}Delete</button>` : ''}`;
 
   function wireDelete(kind, rpcName, back) {
     pane.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
@@ -907,16 +1264,17 @@ export function mount(container, api) {
   let marketCache = null;
   let mkKeep = null;                                         // re-opened after an add re-renders the section
   function marketPicker(kinds, what) {
-    const box = el(`<details class="card mk"><summary><b>${icon('plus')} Add ${esc(what)} from the Marketplace</b> <span class="sub">to your own Claude, in one click</span></summary>
-      <input class="mk-q" type="search" placeholder="Search ${esc(what)}…" aria-label="Search the Marketplace" style="margin-top:10px">
+    const box = el(`<details class="card fold mk"><summary><span><b>Add ${esc(what)} from the Marketplace</b> <span class="sub">to your own Claude, in one click</span></span></summary>
+      <div class="gap-t">${searchBox(`Search ${what}`, '', 'mk-s')}</div>
       <div class="mk-list">${skeleton('list')}</div><div class="mk-st"></div></details>`);
+    box.querySelector('.mk-s input').classList.add('mk-q');
     const st = statusLine(box.querySelector('.mk-st'));
     const draw = () => {
       const q = box.querySelector('.mk-q').value.trim().toLowerCase();
       const xs = (marketCache.items || []).filter((x) => kinds.includes(x.kind) && !x.added && (!q || `${x.name} ${x.description}`.toLowerCase().includes(q)));
-      box.querySelector('.mk-list').innerHTML = xs.length ? xs.slice(0, 8).map((x) => `<div class="mk-row"><div class="mk-t"><b>${esc(x.kind === 'skill' ? '/' : '')}${esc(x.name.split('@')[0])}</b> <span class="tag">${esc(x.kind)}</span>${x.source ? ` <span class="sub">from ${esc(x.source)}</span>` : ''}<div class="sub mk-d">${esc(x.description)}</div></div>
-        <button type="button" class="btn sm mk-add" data-id="${esc(x.id)}">${icon('plus')}Add</button></div>`).join('') + (xs.length > 8 ? `<div class="sub" style="margin-top:6px">${xs.length - 8} more: search to narrow it down, or open the Marketplace tab.</div>` : '')
-        : `<div class="sub" style="padding:8px 0">${q ? 'Nothing matches.' : `Everything here is already added.`}</div>`;
+      box.querySelector('.mk-list').innerHTML = xs.length ? `<div class="list flush">${xs.slice(0, 8).map((x) => `<div class="li"><div class="main"><div class="row"><span class="t">${esc(x.kind === 'skill' ? '/' : '')}${esc(x.name.split('@')[0])}</span><span class="tag">${esc(x.kind)}</span>${x.source ? `<span class="sub">from ${esc(x.source)}</span>` : ''}</div><div class="sub clamp2">${esc(x.description)}</div></div>
+        <div class="actions"><button type="button" class="btn tonal sm mk-add" data-id="${esc(x.id)}">${icon('plus')}Add</button></div></div>`).join('')}</div>` + (xs.length > 8 ? `<div class="sub gap-t">${xs.length - 8} more: search to narrow it down, or open the Marketplace tab.</div>` : '')
+        : `<div class="sub gap-t">${q ? 'Nothing matches. Try another word.' : 'Everything here is already added.'}</div>`;
       box.querySelectorAll('.mk-add').forEach((b) => b.addEventListener('click', async () => {
         const done = busy(b, 'Adding…');
         const r = await api.rpc('POST', 'market-add', { id: b.dataset.id }).catch((e) => ({ ok: false, out: String(e.message || e) }));
@@ -930,7 +1288,7 @@ export function mount(container, api) {
     box.addEventListener('toggle', async () => {
       if (!box.open) return;
       if (!marketCache) marketCache = await api.rpc('GET', 'market').catch((e) => ({ ok: false, out: String(e.message || e) }));
-      if (!marketCache.ok) { box.querySelector('.mk-list').innerHTML = `<div class="sub bad">${esc(marketCache.out || 'The Marketplace did not answer')}</div>`; marketCache = null; return; }
+      if (!marketCache.ok) { box.querySelector('.mk-list').innerHTML = callout('bad', `${esc(marketCache.out || 'The Marketplace did not answer.')} Close and open this again to retry.`); marketCache = null; return; }
       draw();
     });
     box.querySelector('.mk-q').addEventListener('input', () => marketCache && draw());
@@ -946,20 +1304,22 @@ export function mount(container, api) {
     const mine = data.skills.filter((x) => x.mine);
     const ro = editing && editing.name ? 'readonly' : '';
     const form = editing ? `<div class="card"><h3>${editing.name ? `Edit /${esc(editing.name)}` : 'New skill'}</h3>
-      <div class="sub" style="margin-bottom:10px">A skill is a playbook Claude loads by itself when your request matches its description.</div>
-      ${field('Name', `<input class="f-name" placeholder="vm-patching" value="${esc(editing.name || '')}" ${ro}>`)}
+      <div class="sub lead">A skill is a playbook Claude loads by itself when your request matches its description.</div>
+      ${field('Name', `<input class="f-name" placeholder="vm-patching" value="${esc(editing.name || '')}" ${ro} spellcheck="false">`, ro ? '' : 'lower-case letters, digits and dashes; you call it as /name')}
       ${field('Description', `<input class="f-desc" placeholder="Monthly RHEL patching of the storage VMs: pre-checks, order, rollback" value="${esc(editing.description || '')}">`, 'what it does and when to use it')}
-      ${field('Trigger phrases', `<input class="f-when" placeholder="&quot;patch the vms&quot;, &quot;monthly patching&quot;" value="${esc(editing.when || '')}">`, 'optional')}
+      ${field('Trigger phrases <span class="opt">optional</span>', `<input class="f-when" placeholder="&quot;patch the vms&quot;, &quot;monthly patching&quot;" value="${esc(editing.when || '')}">`, 'phrases that should bring this skill in')}
       ${field('Instructions', `<textarea class="f-body mono" rows="10" placeholder="## Steps&#10;1. ...">${esc(editing.body || '')}</textarea>`, 'Markdown: steps, commands, checks, what to report')}
-      <div class="row sticky"><button class="btn f-save">Save skill</button><button class="btn ghost f-cancel">Cancel</button><span class="f-stbox"></span></div></div>` : '';
-    const card = (x) => `<div class="item"><div class="t">/${esc(x.name)}${srcTag(x)}</div>
-      <div class="d" title="${esc(x.description)}">${esc(x.description)}</div><div class="row">${actions('skill', x.dir, x)}</div></div>`;
-    pane.innerHTML = `<div class="row spread"><span class="sub">${data.skills.length} skills · ${mine.length} of them yours</span>
-      ${editing ? '' : '<button class="btn new">New skill</button>'}</div>
-      <div class="sub" style="margin-top:6px">Team skills come and go with the team; your own and marketplace skills stay. Add more below, from the Marketplace.${data.pluginName ? ` In Claude they are called /${esc(data.pluginName)}:&lt;skill&gt;.` : ''}</div>${form}
-      ${mine.length ? `<div class="sec-label">Your skills</div><div class="grid">${mine.map(card).join('')}</div><div class="sec-label">${data.pluginTeam ? `From your team (${esc(data.pluginTeam.toUpperCase())})` : 'Built in'}</div>` : '<div style="height:12px"></div>'}
-      <div class="grid">${data.skills.filter((x) => !x.mine).map(card).join('')}</div>`;
-    if (!editing) pane.querySelector('.grid, .sec-label')?.before(marketPicker(['skill', 'plugin'], 'skills and plugins'));
+      <div class="form-actions sticky"><button type="button" class="btn f-save">Save skill</button><button type="button" class="btn ghost f-cancel">Cancel</button><span class="f-stbox"></span></div></div>` : '';
+    const card = (x) => `<div class="card"><div class="row"><h3>/${esc(x.name)}</h3>${srcTag(x)}</div>
+      <div class="sub clamp2" title="${esc(x.description)}">${esc(x.description)}</div><div class="foot">${actions('skill', x.dir, x)}</div></div>`;
+    const others = data.skills.filter((x) => !x.mine);
+    pane.innerHTML = `<div class="spread"><div><div><b>${data.skills.length}</b> skill${data.skills.length === 1 ? '' : 's'} <span class="sub">· ${mine.length} of them yours</span></div>
+      <div class="sub">Team skills come and go with the team; your own and Marketplace skills stay.${data.pluginName ? ` In Claude they are called /${esc(data.pluginName)}:&lt;skill&gt;.` : ''}</div></div>
+      ${editing ? '' : `<button type="button" class="btn new">${icon('plus')}New skill</button>`}</div>${form}<div class="mk-slot"></div>
+      ${mine.length ? `<div class="sec-label">Your skills</div><div class="cards">${mine.map(card).join('')}</div>` : ''}
+      ${others.length ? `<div class="sec-label">${data.pluginTeam ? `From your team (${esc(data.pluginTeam.toUpperCase())})` : mine.length ? 'Built in' : 'Skills'}</div><div class="cards">${others.map(card).join('')}</div>` : ''}
+      ${data.skills.length ? '' : emptyBlock('Write one with New skill, or add one from the Marketplace above.', '', null, { icon: 'file', title: 'No skills yet' }).outerHTML}`;
+    if (!editing) pane.querySelector('.mk-slot').replaceWith(marketPicker(['skill', 'plugin'], 'skills and plugins'));
     pane.querySelector('.new')?.addEventListener('click', () => renderSkills({}));
     pane.querySelector('.f-cancel')?.addEventListener('click', () => renderSkills());
     const fst = pane.querySelector('.f-stbox') ? statusLine(pane.querySelector('.f-stbox')) : null;
@@ -978,13 +1338,13 @@ export function mount(container, api) {
   // Agents: the brain's own and yours; edit any of them, add and delete yours
   function renderAgents() {
     dirty = false;
-    const card = (a) => `<div class="item"><div class="t">${esc(a.name)}${srcTag(a)}</div><div class="d" title="${esc(a.description)}">${esc(a.description)}</div>
+    const card = (a) => `<div class="card"><div class="row"><h3>${esc(a.name)}</h3>${srcTag(a)}</div><div class="sub clamp2" title="${esc(a.description)}">${esc(a.description)}</div>
       ${tags([a.tools, a.model], 2)}
-      <div class="row">${actions('agent', a.file, a)}</div></div>`;
-    pane.innerHTML = `<div class="row spread"><span class="sub">${data.agents.length} agents: helpers Claude hands a task to (they run with their own instructions and tools)</span>
-      <button class="btn new">New agent</button></div><div style="height:12px"></div>${data.agents.length ? `<div class="grid">${data.agents.map(card).join('')}</div>`
-      : emptyBlock('Add a helper Claude can hand a task to: click New agent above.', '', null, { icon: 'box', title: 'No agents yet' }).outerHTML}`;
-    pane.querySelector('.row.spread').after(marketPicker(['agent'], 'agents'));
+      <div class="foot">${actions('agent', a.file, a)}</div></div>`;
+    pane.innerHTML = `<div class="spread"><div><div><b>${data.agents.length}</b> agent${data.agents.length === 1 ? '' : 's'}</div><div class="sub">Helpers Claude hands a task to; they run with their own instructions and tools.</div></div>
+      <button type="button" class="btn new">${icon('plus')}New agent</button></div><div class="mk-slot"></div>${data.agents.length ? `<div class="cards">${data.agents.map(card).join('')}</div>`
+      : emptyBlock('Add a helper Claude can hand a task to with New agent, or from the Marketplace above.', '', null, { icon: 'box', title: 'No agents yet' }).outerHTML}`;
+    pane.querySelector('.mk-slot').replaceWith(marketPicker(['agent'], 'agents'));
     pane.querySelector('.new').addEventListener('click', () => editFile('agent', '', true, renderAgents));
     pane.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => editFile('agent', b.dataset.edit, false, renderAgents)));
     wireShare(renderAgents);
@@ -994,7 +1354,7 @@ export function mount(container, api) {
   // asks for a short description inline (no browser prompt); resolves to the text or null when cancelled
   function askText(btn, label) {
     return new Promise((resolve) => {
-      const box = el(`<div class="confirm" role="group" aria-label="Describe it">${field(esc(label), '<input class="d-in">')}
+      const box = el(`<div class="confirm" role="group" aria-label="Describe it">${field(esc(label), '<input class="d-in" autocomplete="off">')}
         <div class="row"><button type="button" class="btn ghost sm d-no">Cancel</button><button type="button" class="btn sm d-yes">Share</button></div></div>`);
       const done = (v) => { box.remove(); btn.hidden = false; btn.focus(); resolve(v); };
       box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } });
@@ -1037,11 +1397,11 @@ export function mount(container, api) {
     }
     dirty = false;
     pane.innerHTML = `<div class="card"><h3>${create ? `New ${kind}` : `Edit ${kind === 'skill' ? '/' : ''}${esc(name)}`}</h3>
-      <div class="sub" style="margin-bottom:10px">The header between the --- lines needs <code>name:</code> and <code>description:</code> (Claude picks it by the description); below it, the instructions in Markdown.</div>
-      ${builtin ? '<div class="sub" style="margin-bottom:10px">Built in: re-running brain/install.sh puts the original back. Your previous version is kept as a .bak file.</div>' : ''}
-      ${create ? field('Name', '<input class="f-name" placeholder="vm-patching">', 'lower-case letters, digits and dashes') : ''}
+      <div class="sub lead">The header between the --- lines needs <code>name:</code> and <code>description:</code> (Claude picks it by the description); below it, the instructions in Markdown.</div>
+      ${builtin ? callout('info', 'Built in: a brain re-install puts the original back. Your previous version is kept as a .bak file.') : ''}
+      ${create ? field('Name', '<input class="f-name" placeholder="vm-patching" spellcheck="false">', 'lower-case letters, digits and dashes') : ''}
       ${field(create ? 'File' : esc(name), `<textarea class="mt" spellcheck="false">${esc(text)}</textarea>`)}
-      <div class="row sticky"><button class="btn f-save">Save</button><button class="btn ghost f-cancel">Cancel</button><span class="f-stbox"></span></div></div>`;
+      <div class="form-actions sticky"><button type="button" class="btn f-save">Save ${esc(kind)}</button><button type="button" class="btn ghost f-cancel">Cancel</button><span class="f-stbox"></span></div></div>`;
     const ta = pane.querySelector('.mt');
     const fst = statusLine(pane.querySelector('.f-stbox'));
     pane.querySelector('.f-name')?.addEventListener('input', (e) => { ta.value = ta.value.replace(/^name: .*$/m, `name: ${e.target.value.trim() || 'my-agent'}`); });
@@ -1057,21 +1417,23 @@ export function mount(container, api) {
   }
 
   function renderDocs() {
+    const inbox = data.inbox.length ? `<div class="table-wrap"><table class="rwd"><thead><tr><th>File</th><th class="n">Size</th><th class="n">Added</th></tr></thead><tbody>${data.inbox.map((f) => `<tr><td data-label="File"><code>${esc(f.path)}</code></td><td class="n" data-label="Size">${kb(f.size)}</td><td class="n" data-label="Added">${new Date(f.mtime).toLocaleDateString()}</td></tr>`).join('')}</tbody></table></div>`
+      : emptyBlock('Documents you add by web address or upload show up here.', '', null, { icon: 'file', title: 'No documents added yet' }).outerHTML;
     pane.innerHTML = `
-      <div class="card"><div class="row" style="align-items:flex-end"><div class="field grow" style="margin:0"><label for="bq">Search the docs</label><input id="bq" class="q" placeholder="An error, an event, an API, a task…"></div>
-        <div class="field" style="margin:0;flex:0 1 180px"><label for="bv">Vendor <span class="sub">optional</span></label><input id="bv" class="v"></div>
-        <button class="btn s">${icon('search')} Search</button></div><div class="out" aria-live="polite"></div></div>
-      ${data.canAddDocs === false ? `<div class="card"><h3>Add documents</h3><div class="sub">${data.library.team ? `Your team searches its own library, <b>${esc(data.library.team)}</b>, plus the team's knowledge pages. Root adds documents to it with <code>paas-library add ${esc(data.library.team)} &lt;files&gt; --to &lt;vendor&gt;/&lt;product&gt;</code>.` : 'The docs library is shared by everyone on this VM: root adds documents to it (root\'s Brain tab).'}</div></div>` : `<div class="two">
-        <div class="card"><h3>Add pages or PDFs by URL</h3><div class="sub" style="margin-bottom:10px">Any URL this VM can reach. Claude can do it too: “add this to your docs: …”</div>
-          ${field('Web addresses', '<textarea class="urls" rows="3" placeholder="https://wiki.example.com/team/runbook"></textarea>', 'one per line')}
-          ${field('Put it under', '<input class="to" placeholder="handbook/onboarding">', 'vendor/product')}
-          <div class="row"><button class="btn ghost add">Add</button></div><pre class="addout" role="status" style="display:none"></pre></div>
-        <div class="card"><h3>Upload files</h3><div class="sub" style="margin-bottom:10px">PDF, HTML, Markdown or text, up to 35 MB each</div>
-          <div class="drop" tabindex="0" role="button" aria-label="Choose files to upload">Drop files here or click to choose<input type="file" multiple hidden accept=".pdf,.html,.htm,.md,.markdown,.txt,.adoc,.rst"></div>
-          <div style="height:12px"></div>${field('Put it under', '<input class="to2" placeholder="local/uploads">', 'vendor/product, default local/uploads')}
-          <pre class="upout" role="status" style="display:none"></pre></div>
+      <form class="card dq" role="search"><div class="row qrow">${field('Search the docs', '<input id="bq" class="q" type="search" placeholder="An error, an event, an API, a task…" autocomplete="off">').replace('class="field"', 'class="field grow"')}
+        ${field('Vendor <span class="opt">optional</span>', '<input id="bv" class="v" placeholder="any" autocomplete="off" spellcheck="false">')}
+        <button type="submit" class="btn s">${icon('search')}Search</button></div><div class="out" aria-live="polite"></div></form>
+      ${data.canAddDocs === false ? `<div class="card"><h3>Add documents</h3><div class="sub">${data.library.team ? `Your team searches its own library, <b>${esc(data.library.team)}</b>, plus the team's knowledge pages. Root adds documents to it with <code>paas-library add ${esc(data.library.team)} &lt;files&gt; --to &lt;vendor&gt;/&lt;product&gt;</code>.` : 'The docs library is shared by everyone on this VM: root adds documents to it (root\'s Brain tab).'}</div></div>` : `<div class="cards">
+        <div class="card"><h3>Add pages or PDFs by web address</h3><div class="sub lead">Any address this VM can reach. Claude can do it too: “add this to your docs: …”</div>
+          ${field('Web addresses', '<textarea class="urls" rows="3" placeholder="https://wiki.example.com/team/runbook" spellcheck="false"></textarea>', 'one per line')}
+          ${field('Put it under', '<input class="to" placeholder="handbook/onboarding" spellcheck="false">', 'vendor/product')}
+          <div class="form-actions"><button type="button" class="btn tonal add">${icon('plus')}Add pages</button></div><pre class="addout log" role="status" hidden></pre></div>
+        <div class="card"><h3>Upload files</h3><div class="sub lead">PDF, HTML, Markdown or text, up to 35 MB each</div>
+          <div class="drop" tabindex="0" role="button" aria-label="Choose files to upload">${icon('download')} Drop files here or click to choose<input type="file" multiple hidden accept=".pdf,.html,.htm,.md,.markdown,.txt,.adoc,.rst"></div>
+          <div class="gap-t">${field('Put it under', '<input class="to2" placeholder="local/uploads" spellcheck="false">', 'vendor/product; empty: local/uploads')}</div>
+          <pre class="upout log" role="status" hidden></pre></div>
       </div>
-      <div class="card"><h3>Your added documents</h3>${data.inbox.length ? `<div class="table-wrap"><table><tr><th>File</th><th class="n">Size</th><th class="n">Added</th></tr>${data.inbox.map((f) => `<tr><td><code>${esc(f.path)}</code></td><td class="n">${kb(f.size)}</td><td class="n">${new Date(f.mtime).toLocaleDateString()}</td></tr>`).join('')}</table></div>` : emptyBlock('Documents you add by URL or upload show up here.', '', null, { icon: 'file', title: 'None yet' }).outerHTML}</div>`}`;
+      <div class="card"><h3>Your added documents</h3>${inbox}</div>`}`;
     const q = pane.querySelector('.q');
     const out = pane.querySelector('.out');
     const sb = pane.querySelector('.s');
@@ -1083,24 +1445,23 @@ export function mount(container, api) {
       const v = pane.querySelector('.v').value.trim();
       const r = await api.rpc('GET', `search?q=${encodeURIComponent(term)}${v ? `&vendor=${encodeURIComponent(v)}` : ''}`).catch((e) => ({ error: String(e) }));
       done();
-      if (r.error) { out.innerHTML = `<pre class="bad">${esc(r.error)}</pre>`; return; }
+      if (r.error) { out.innerHTML = callout('bad', `The search did not work: ${esc(r.error)}`); return; }
       const res = r.results || [];
-      out.innerHTML = res.length ? `<div class="sub" style="margin-top:12px">${res.length} result${res.length === 1 ? '' : 's'} for "${esc(term)}"</div>${res.map((x) => `<div class="res">
-        ${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : `<b>${esc(x.title)}</b>`}
-        <div><span class="tag">${esc(x.vendor)}/${esc(x.product)}</span><span class="sub">${esc(x.section || '')}</span></div>
-        <div class="snip">${esc((x.snippet || '').slice(0, 420)).replace(/«(.*?)»/g, '<b>$1</b>')}</div></div>`).join('')}`
-        : `<div class="sub" style="margin-top:12px">Nothing found for "${esc(term)}". Try fewer words or a product name${data.canAddDocs === false ? '' : ', or add the document below'}.</div>`;
+      out.innerHTML = res.length ? `<div class="sub gap-t">${res.length} result${res.length === 1 ? '' : 's'} for "${esc(term)}"</div><div class="list flush">${res.map((x) => `<div class="li"><div class="main">
+        <div class="t">${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}</div>
+        <div class="row"><span class="tag">${esc(x.vendor)}/${esc(x.product)}</span>${x.section ? `<span class="sub">${esc(x.section)}</span>` : ''}</div>
+        <div class="sub snip">${esc((x.snippet || '').slice(0, 420)).replace(/«(.*?)»/g, '<b>$1</b>')}</div></div></div>`).join('')}</div>`
+        : `<div class="sub gap-t">Nothing found for "${esc(term)}". Try fewer words or a product name${data.canAddDocs === false ? '' : ', or add the document below'}.</div>`;
     };
-    sb.addEventListener('click', search);
-    q.addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
+    pane.querySelector('.dq').addEventListener('submit', (e) => { e.preventDefault(); search(); });
     if (data.canAddDocs === false) return;
 
     pane.querySelector('.add').addEventListener('click', async (e) => {
       const pre = pane.querySelector('.addout'); const done = busy(e.currentTarget, 'Adding…');
-      pre.style.display = 'block'; pre.className = 'addout'; pre.textContent = 'Fetching and indexing…';
+      pre.hidden = false; pre.classList.remove('err'); pre.textContent = 'Fetching and indexing…';
       const r = await api.rpc('POST', 'add-url', { urls: pane.querySelector('.urls').value, to: pane.querySelector('.to').value.trim() }).catch((x) => ({ out: String(x) }));
-      pre.textContent = r.ok ? r.out : `Failed: check the address is reachable from this VM.\n${r.out || ''}`;
-      if (!r.ok) pre.classList.add('bad');
+      pre.textContent = r.ok ? r.out : `Not added: check that this VM can reach the address.\n${r.out || ''}`;
+      if (!r.ok) pre.classList.add('err');
       done(); if (r.ok) refreshInbox();
     });
 
@@ -1111,7 +1472,7 @@ export function mount(container, api) {
       if (working || !files.length) return;
       working = true; drop.setAttribute('aria-disabled', 'true');
       const pre = pane.querySelector('.upout');
-      pre.style.display = 'block'; pre.textContent = '';
+      pre.hidden = false; pre.textContent = '';
       let ok = 0; let fail = 0;
       try {
         for (const [i, f] of files.entries()) {
@@ -1142,7 +1503,7 @@ export function mount(container, api) {
     const up = pane.querySelector('.upout')?.textContent;
     await refresh();
     if (keep && pane.querySelector('.out')) pane.querySelector('.out').innerHTML = keep;
-    if (up && pane.querySelector('.upout')) { const p = pane.querySelector('.upout'); p.style.display = 'block'; p.textContent = up; }
+    if (up && pane.querySelector('.upout')) { const p = pane.querySelector('.upout'); p.hidden = false; p.textContent = up; }
   }
   refresh();
 }

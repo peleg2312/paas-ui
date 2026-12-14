@@ -215,8 +215,11 @@ edit("src/modules/chat/transcript/Markdown.tsx",
      ("import { usePaletteOps } from '@/modules/command-palette';",
       "import { usePaletteOps } from '@/modules/command-palette';\n"
       "import { useMarkdownWorkspaceProjectId } from '@/modules/chat/context/MarkdownWorkspaceContext';\n"
-      "import { useTranscriptSessionId } from '@/modules/chat/context/TranscriptSessionContext';\n"
       "import { PAAS_DOWNLOADABLE, downloadChatFile } from '@/modules/chat/transcript/paasDownload';"),
+     # below the import block chatcore.patch rewrites (its context lines must stay as they are)
+     ("import type { QuoteReference } from '@/shared/types';\n",
+      "import type { QuoteReference } from '@/shared/types';\n"
+      "import { useTranscriptSessionId } from '@/modules/chat/context/TranscriptSessionContext';\n"),
      ("  const { openFileInEditor, openDirectory } = usePaletteOps();\n",
       "  const { openFileInEditor, openDirectory } = usePaletteOps();\n  const paasProjectId = useMarkdownWorkspaceProjectId();\n"
       "  const paasSessionId = useTranscriptSessionId();\n"),
@@ -251,12 +254,11 @@ edit("src/modules/code-editor/hooks/useCodeEditorDocument.ts",
       "      throw new Error(`Failed to download file (${response.status})`);\n    }\n\n    downloadBlob(await response.blob(), fileName);\n",
       "    if (!(await downloadChatFile(filePath, fileProjectId))) {\n      throw new Error('Download failed');\n    }\n"))
 # the read-only guard's "ask" (cluster changes, database writes) must reach the user, except in bypass (the user
-# approved every change on the server; the guard's blocks on storage stay): the allowed-tools shortcut must not
-# answer it. Bypass is emulated in canUseTool for every account (Claude Code refuses bypass as root, and its own
-# bypass would also approve the guard's CRITICAL questions without showing them): Claude runs in default mode, every
-# approval comes here and is allowed, except the guard's "Read-only guard: CRITICAL:" ones (cluster sign-in, delete,
-# reboot...), which reach the user in every mode. Auto runs as itself. install-ui.sh applies the same two edits to an
-# installed bundle built before this rule.
+# approved every change on the server; the guard's blocks (deny) on storage stay): the allowed-tools shortcut must not
+# answer it. Bypass is emulated in canUseTool for every account (Claude Code refuses bypass as root): Claude runs in
+# default mode, every approval comes here and is allowed, the guard's asks included (CRITICAL too: bypass never
+# prompts, the person's rule). Auto runs as itself. install-ui.sh applies the same two edits to an installed bundle
+# built before this rule.
 P = "server/modules/providers/list/claude/claude-runtime.provider.ts"
 edit(P,
      ("export function mapCliOptionsToSDK(options: AnyRecord = {}) {",
@@ -275,7 +277,7 @@ edit(P,
       "        if (sdkOptions.permissionMode === 'bypassPermissions') {",
       "      const guardAsk = /^Read-only guard:/.test(String(context?.decisionReason || ''));\n"
       "      const bypass = PAAS_BYPASS.has(sdkOptions) || sdkOptions.permissionMode === 'bypassPermissions';\n"
-      "      const requiresInteraction = TOOLS_REQUIRING_INTERACTION.has(toolName) || (guardAsk && (!bypass || /^Read-only guard: CRITICAL/.test(String(context?.decisionReason || ''))));\n\n"
+      "      const requiresInteraction = TOOLS_REQUIRING_INTERACTION.has(toolName) || (guardAsk && !bypass);\n\n"
       "      if (!requiresInteraction) {\n"
       "        if (PAAS_BYPASS.has(sdkOptions)) {"))
 # prompt bar like Claude desktop: a clear "/" commands button instead of a speech bubble with a count badge
@@ -691,4 +693,10 @@ _r = subprocess.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "
                     capture_output=True, text=True)
 if _r.returncode:
     sys.exit(f"brand: omp-provider.patch does not apply (upstream or brand.py changed: rebuild the patch)\n{_r.stderr}")
+# chat core (docs/CHAT-CORE.md), after omp's patch: reconnects in ~1 s and checks the socket after sleep (nothing typed is lost), one
+# stream buffer per chat, code highlighted by CSS class and once per block. One patch against the branded files, applied last.
+import subprocess as _sp  # noqa: E402
+_cc = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "chatcore.patch")], cwd=SRC, capture_output=True, text=True)
+if _cc.returncode:
+    sys.exit(f"brand: chatcore.patch does not apply (upstream or brand.py changed: rebuild it)\n{_cc.stderr}")
 print(f"branded {SRC} as {NAME}")

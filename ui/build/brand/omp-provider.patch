@@ -1,8 +1,8 @@
 diff --git a/server/index.ts b/server/index.ts
-index 2b299379..1a22bf9d 100644
+index 3fbd0e2..c3c1ca1 100644
 --- a/server/index.ts
 +++ b/server/index.ts
-@@ -95,6 +95,7 @@ const queryClaude = providerRuntimeService.getRunner('claude');
+@@ -96,6 +96,7 @@ const queryClaude = providerRuntimeService.getRunner('claude');
  const queryCursor = providerRuntimeService.getRunner('cursor');
  const queryCodex = providerRuntimeService.getRunner('codex');
  const queryOpenCode = providerRuntimeService.getRunner('opencode');
@@ -10,7 +10,7 @@ index 2b299379..1a22bf9d 100644
  const gitRoutes = createGitModule({
      queryClaude,
      queryCursor,
-@@ -104,6 +105,7 @@ const agentRoutes = createAgentModule({
+@@ -105,6 +106,7 @@ const agentRoutes = createAgentModule({
      queryCursor,
      queryCodex,
      queryOpenCode,
@@ -19,7 +19,7 @@ index 2b299379..1a22bf9d 100644
  
  // Single WebSocket server that handles chat, shell, and plugin proxy paths.
 diff --git a/server/modules/agent/agent.module.ts b/server/modules/agent/agent.module.ts
-index aa8bbfdb..bb32cc81 100644
+index aa8bbfd..bb32cc8 100644
 --- a/server/modules/agent/agent.module.ts
 +++ b/server/modules/agent/agent.module.ts
 @@ -21,7 +21,7 @@ import { createAgentRouter } from './agent.routes.js';
@@ -32,7 +32,7 @@ index aa8bbfdb..bb32cc81 100644
  
  /**
 diff --git a/server/modules/agent/agent.routes.ts b/server/modules/agent/agent.routes.ts
-index 22542cf2..e7c1ef88 100644
+index f844277..d645f89 100644
 --- a/server/modules/agent/agent.routes.ts
 +++ b/server/modules/agent/agent.routes.ts
 @@ -8,7 +8,7 @@ import type { ProviderRunFunction } from '@/shared/types.js';
@@ -42,9 +42,17 @@ index 22542cf2..e7c1ef88 100644
 -const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode'];
 +const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'omp'];
  
+ /**
+  * Permission modes an Agent API caller may ask for, per provider. The first entry is what a request that names
+@@ -27,6 +27,7 @@ export const AGENT_PERMISSION_MODES: Readonly<Record<string, readonly string[]>>
+   codex: ['bypassPermissions', 'acceptEdits'],
+   opencode: ['bypassPermissions', 'default'],
+   cursor: ['bypassPermissions'],
++  omp: ['bypassPermissions'],
+ };
+ 
  /** What the route reads off a session row it continues: the row, not the request, says which provider and project a session belongs to. */
- type AgentSessionRow = {
-@@ -41,6 +41,7 @@ type AgentRouterDependencies = {
+@@ -60,6 +61,7 @@ type AgentRouterDependencies = {
    queryCursor: ProviderRunFunction;
    queryCodex: ProviderRunFunction;
    queryOpenCode: ProviderRunFunction;
@@ -52,7 +60,7 @@ index 22542cf2..e7c1ef88 100644
    GithubClient: typeof import('@octokit/rest').Octokit;
  };
  
-@@ -65,6 +66,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
+@@ -84,6 +86,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    const spawnCursor = dependencies.queryCursor;
    const queryCodex = dependencies.queryCodex;
    const spawnOpenCode = dependencies.queryOpenCode;
@@ -60,7 +68,7 @@ index 22542cf2..e7c1ef88 100644
    const Octokit = dependencies.GithubClient;
    const router = express.Router();
  
-@@ -631,7 +633,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
+@@ -650,7 +653,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
     *                          - Source for auto-generated branch names (if createBranch=true and no branchName)
     *                          - Fallback for PR title if no commits are made
     *
@@ -69,7 +77,7 @@ index 22542cf2..e7c1ef88 100644
     *                           Default: 'claude'
     *
     * @param {boolean} stream - (Optional) Enable Server-Sent Events (SSE) streaming for real-time updates.
-@@ -762,7 +764,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
+@@ -799,7 +802,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
     * Input Validations (400 Bad Request):
     *   - Either githubUrl OR projectPath must be provided (not neither)
     *   - message must be non-empty string
@@ -78,7 +86,7 @@ index 22542cf2..e7c1ef88 100644
     *   - createBranch/createPR requires githubUrl OR projectPath (not neither)
     *   - branchName must pass Git naming rules (if provided)
     *
-@@ -893,7 +895,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
+@@ -961,7 +964,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
      }
  
      if (requestedProvider !== null && !AGENT_RUN_PROVIDERS.includes(requestedProvider)) {
@@ -87,9 +95,9 @@ index 22542cf2..e7c1ef88 100644
      }
  
      // Validate GitHub branch/PR creation requirements
-@@ -1082,6 +1084,17 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
+@@ -1163,6 +1166,17 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
            effort,
-           permissionMode: 'bypassPermissions' // Agent runs are non-interactive, like the other providers above
+           permissionMode
          }, run.writer);
 +      } else if (provider === 'omp') {
 +        console.log('Starting omp CLI session');
@@ -100,13 +108,13 @@ index 22542cf2..e7c1ef88 100644
 +          sessionId: appSessionId,
 +          model: model || providerModels?.DEFAULT,
 +          effort,
-+          permissionMode: 'bypassPermissions'
++          permissionMode
 +        }, run.writer);
        }
  
        // A tab can now abort the run (`chat.abort`), on which the runtime
 diff --git a/server/modules/commands/commands.routes.ts b/server/modules/commands/commands.routes.ts
-index 6fc7a1fa..762f880c 100644
+index 6d1bd1c..33240cf 100644
 --- a/server/modules/commands/commands.routes.ts
 +++ b/server/modules/commands/commands.routes.ts
 @@ -48,13 +48,14 @@ const providerModelsService = dependencies.models;
@@ -126,10 +134,10 @@ index 6fc7a1fa..762f880c 100644
  
  const readModelProvider = (value) => {
 diff --git a/server/modules/database/migrations.ts b/server/modules/database/migrations.ts
-index 21407a36..e1afa69c 100644
+index b0d26aa..38afc90 100644
 --- a/server/modules/database/migrations.ts
 +++ b/server/modules/database/migrations.ts
-@@ -470,6 +470,31 @@ const addProviderModelEffortColumns = (db: Database): void => {
+@@ -495,6 +495,31 @@ const addProviderModelEffortColumns = (db: Database): void => {
    addColumnToTableIfNotExists(db, 'provider_models', columnNames, 'effort_default', 'TEXT DEFAULT NULL');
  };
  
@@ -161,7 +169,7 @@ index 21407a36..e1afa69c 100644
  const ensureProjectsForSessionPaths = (db: Database): void => {
    if (!tableExists(db, 'sessions')) {
      return;
-@@ -513,11 +538,12 @@ export const runMigrations = (db: Database) => {
+@@ -538,11 +563,12 @@ export const runMigrations = (db: Database) => {
      db.exec('CREATE INDEX IF NOT EXISTS idx_notification_channel_endpoints_user_channel ON notification_channel_endpoints(user_id, channel)');
      db.exec('CREATE INDEX IF NOT EXISTS idx_notification_channel_endpoints_enabled ON notification_channel_endpoints(enabled)');
      db.exec(PROVIDER_MODELS_TABLE_SCHEMA_SQL);
@@ -176,10 +184,10 @@ index 21407a36..e1afa69c 100644
      db.exec(SESSION_DRAFTS_TABLE_SCHEMA_SQL);
      db.exec(SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL);
 diff --git a/server/modules/database/schema.ts b/server/modules/database/schema.ts
-index ef9496a5..da093402 100644
+index 4937b8f..8df3636 100644
 --- a/server/modules/database/schema.ts
 +++ b/server/modules/database/schema.ts
-@@ -183,7 +183,7 @@ CREATE TABLE IF NOT EXISTS app_config (
+@@ -186,7 +186,7 @@ CREATE TABLE IF NOT EXISTS app_config (
  export const PROVIDER_MODELS_TABLE_SCHEMA_SQL = `
  CREATE TABLE IF NOT EXISTS provider_models (
      id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -189,7 +197,7 @@ index ef9496a5..da093402 100644
      model_name TEXT NOT NULL,
      sort_order INTEGER NOT NULL DEFAULT 0,
 diff --git a/server/modules/providers/README.md b/server/modules/providers/README.md
-index 643bb2bb..b59ffe56 100644
+index 4cacc2c..f281839 100644
 --- a/server/modules/providers/README.md
 +++ b/server/modules/providers/README.md
 @@ -45,6 +45,7 @@ Current provider ids in this repo are:
@@ -209,7 +217,7 @@ index 643bb2bb..b59ffe56 100644
  
  Each provider wrapper owns its SDK/CLI runtime alongside its auth, model, and
  session facets. Runtime adapters receive registry-backed model and session
-@@ -143,6 +144,7 @@ Current MCP formats in this repo are:
+@@ -147,6 +148,7 @@ Current MCP formats in this repo are:
  | Codex | `.codex/config.toml` | `user`, `project` | `stdio`, `http` |
  | Cursor | `.cursor/mcp.json` | `user`, `project` | `stdio`, `http` |
  | OpenCode | `~/.config/opencode/opencode.json` or `<workspace>/opencode.json` (`.jsonc` is read when present) | `user`, `project` | `stdio`, `http` |
@@ -217,7 +225,7 @@ index 643bb2bb..b59ffe56 100644
  
  5. Implement skills.
  
-@@ -163,6 +165,7 @@ Current skill discovery roots are:
+@@ -167,6 +169,7 @@ Current skill discovery roots are:
  | Codex | `~/.agents/skills`, `~/.codex/skills/.system`, `/etc/codex/skills` | `<workspace>/.agents/skills`, `path.dirname(workspacePath)/.agents/skills`, topmost git root `.agents/skills` | `$` | Overlapping roots are deduplicated before scanning. |
  | Cursor | `~/.cursor/skills` | `<workspace>/.cursor/skills`, `<workspace>/.agents/skills` | `/` | Uses slash-style commands. |
  | OpenCode | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | Cwd-to-topmost-git-root `.opencode/skills`, `.claude/skills`, and `.agents/skills` | `/` | Reuses OpenCode, Claude, and Agents skill locations. Overlapping roots are deduplicated before scanning. |
@@ -225,7 +233,7 @@ index 643bb2bb..b59ffe56 100644
  
  Command forms currently used by the providers are:
  
-@@ -171,6 +174,7 @@ Command forms currently used by the providers are:
+@@ -175,6 +178,7 @@ Command forms currently used by the providers are:
  - Codex skills: `$skill-name`
  - Cursor skills: `/skill-name`
  - OpenCode skills: `/skill-name`
@@ -233,7 +241,7 @@ index 643bb2bb..b59ffe56 100644
  
  6. Implement sessions.
  
-@@ -208,6 +212,7 @@ Current session sync roots are:
+@@ -212,6 +216,7 @@ Current session sync roots are:
  | Codex | `~/.codex/sessions/**/*.jsonl` | Uses `~/.codex/session_index.jsonl` for title lookup and the last `task_complete` message for a fallback title. |
  | Cursor | `~/.cursor/projects/**/*.jsonl` | Uses sibling `worker.log` to recover `workspacePath`, then derives the session title from the first user prompt. |
  | OpenCode | `~/.local/share/opencode/opencode.db` | Reads active sessions/messages/parts from OpenCode's shared SQLite database and stores `jsonl_path` as `null` so deleting one app session cannot remove the shared DB. |
@@ -242,7 +250,7 @@ index 643bb2bb..b59ffe56 100644
  8. Register the provider.
  
 diff --git a/server/modules/providers/provider.registry.ts b/server/modules/providers/provider.registry.ts
-index 8c333fcb..2910abf5 100644
+index 8c333fc..2910abf 100644
 --- a/server/modules/providers/provider.registry.ts
 +++ b/server/modules/providers/provider.registry.ts
 @@ -1,6 +1,7 @@
@@ -262,10 +270,10 @@ index 8c333fcb..2910abf5 100644
  
  /**
 diff --git a/server/modules/providers/provider.routes.ts b/server/modules/providers/provider.routes.ts
-index c5003c2f..2e02236c 100644
+index 1f10562..16ab629 100644
 --- a/server/modules/providers/provider.routes.ts
 +++ b/server/modules/providers/provider.routes.ts
-@@ -318,6 +318,7 @@ const parseProvider = (value: unknown): LLMProvider => {
+@@ -340,6 +340,7 @@ const parseProvider = (value: unknown): LLMProvider => {
      || normalized === 'codex'
      || normalized === 'cursor'
      || normalized === 'opencode'
@@ -274,36 +282,62 @@ index c5003c2f..2e02236c 100644
      return normalized;
    }
 diff --git a/server/modules/providers/services/provider-capabilities.service.ts b/server/modules/providers/services/provider-capabilities.service.ts
-index 5f7559b1..6b733a03 100644
+index 1f2d521..3a76c06 100644
 --- a/server/modules/providers/services/provider-capabilities.service.ts
 +++ b/server/modules/providers/services/provider-capabilities.service.ts
-@@ -118,6 +118,24 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
-     supportsMessageEditing: false,
-     supportsSessionForking: false,
+@@ -74,7 +74,8 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
+   claude: {
+     provider: 'claude',
+     permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
+-    defaultPermissionMode: 'default',
++    // A chat with no mode picked bypasses (no prompts); the runtime emulates it (PAAS_BYPASS in brand.py).
++    defaultPermissionMode: 'bypassPermissions',
+     supportsImages: true,
+     supportsFiles: true,
+     supportsAbort: true,
+@@ -154,6 +155,28 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
+     supportsSteering: false,
+     supportsContextClearing: false,
    },
 +  omp: {
 +    provider: 'omp',
-+    // Mapped by the runtime onto omp's approval modes: `--approval-mode always-ask`
-+    // (plan), `--approval-mode write` (acceptEdits) and `--yolo` (bypassPermissions).
-+    // Print mode cannot ask, so tools that need approval are refused, not prompted.
++    // Mapped by the runtime onto omp's approval modes (resolveOmpApprovalMode): `yolo`
++    // (bypassPermissions, the default: nothing asks), `write` (acceptEdits: shell commands
++    // ask) and `always-ask` (default and plan: edits and shell commands ask). omp's
++    // approval dialog shows as the chat's permission prompt.
 +    permissionModes: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
-+    defaultPermissionMode: 'default',
++    defaultPermissionMode: 'bypassPermissions',
 +    supportsImages: true,
 +    supportsFiles: true,
 +    supportsAbort: true,
-+    supportsPermissionRequests: false,
-+    supportsTokenUsage: false,
++    supportsPermissionRequests: true,
++    supportsTokenUsage: true,
 +    supportsEffort: true,
 +    // Passed on as omp's `--thinking`.
 +    effortLevels: ['off', 'low', 'high', 'max'],
 +    supportsMessageEditing: false,
 +    supportsSessionForking: false,
++    supportsSideQuestions: false,
++    supportsSteering: false,
++    supportsContextClearing: false,
 +  },
  };
  
  /**
+diff --git a/server/modules/providers/services/provider-cli.service.ts b/server/modules/providers/services/provider-cli.service.ts
+index e61d6e6..3534b89 100644
+--- a/server/modules/providers/services/provider-cli.service.ts
++++ b/server/modules/providers/services/provider-cli.service.ts
+@@ -193,6 +193,7 @@ function getProviderLabel(provider: LLMProvider): string {
+     codex: 'Codex',
+     cursor: 'Cursor CLI',
+     opencode: 'OpenCode',
++    omp: 'omp',
+   };
+   return labels[provider];
+ }
 diff --git a/server/modules/providers/services/provider-token-usage.service.ts b/server/modules/providers/services/provider-token-usage.service.ts
-index d5ce5832..60689154 100644
+index 5d7e103..01db619 100644
 --- a/server/modules/providers/services/provider-token-usage.service.ts
 +++ b/server/modules/providers/services/provider-token-usage.service.ts
 @@ -6,6 +6,12 @@ import path from 'node:path';
@@ -319,7 +353,7 @@ index d5ce5832..60689154 100644
  import type { AnyRecord } from '@/shared/types.js';
  import { AppError, getOpenCodeDatabasePath } from '@/shared/utils.js';
  
-@@ -460,6 +466,15 @@ export function createProviderTokenUsageService(
+@@ -468,6 +474,15 @@ export function createProviderTokenUsageService(
          return readOpenCodeTokenUsage(databasePath, providerSessionId);
        }
  
@@ -336,7 +370,7 @@ index d5ce5832..60689154 100644
          const indexedFilePath = session.jsonl_path && dependencies.fileExists(session.jsonl_path)
            ? session.jsonl_path
 diff --git a/server/modules/providers/services/session-synchronizer.service.ts b/server/modules/providers/services/session-synchronizer.service.ts
-index 4e0af82a..85ae6c7b 100644
+index 4e0af82..85ae6c7 100644
 --- a/server/modules/providers/services/session-synchronizer.service.ts
 +++ b/server/modules/providers/services/session-synchronizer.service.ts
 @@ -84,6 +84,7 @@ async function runSessionSynchronization(): Promise<SessionSynchronizeResult> {
@@ -348,7 +382,7 @@ index 4e0af82a..85ae6c7b 100644
    const failures: string[] = [];
  
 diff --git a/server/modules/providers/services/sessions-watcher.service.ts b/server/modules/providers/services/sessions-watcher.service.ts
-index 2f9e5a9e..7fe11410 100644
+index 2f9e5a9..7fe1141 100644
 --- a/server/modules/providers/services/sessions-watcher.service.ts
 +++ b/server/modules/providers/services/sessions-watcher.service.ts
 @@ -27,6 +27,10 @@ const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> =
@@ -363,10 +397,10 @@ index 2f9e5a9e..7fe11410 100644
  
  /**
 diff --git a/server/modules/websocket/services/chat-run-registry.service.ts b/server/modules/websocket/services/chat-run-registry.service.ts
-index e906e07f..d1d4d78f 100644
+index 48f8a3c..e98af61 100644
 --- a/server/modules/websocket/services/chat-run-registry.service.ts
 +++ b/server/modules/websocket/services/chat-run-registry.service.ts
-@@ -127,6 +127,8 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
+@@ -135,6 +135,8 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
    }
  
    if (message.kind === 'stream_end') run.events = run.events.filter((event) => event.kind !== 'stream_delta');
@@ -376,10 +410,10 @@ index e906e07f..d1d4d78f 100644
    if (run.events.length > MAX_BUFFERED_EVENTS_PER_RUN) {
      run.events.splice(0, run.events.length - MAX_BUFFERED_EVENTS_PER_RUN);
 diff --git a/server/modules/websocket/services/shell-websocket.service.ts b/server/modules/websocket/services/shell-websocket.service.ts
-index 84db54c9..a877eeaf 100644
+index b28a6e9..e73da35 100644
 --- a/server/modules/websocket/services/shell-websocket.service.ts
 +++ b/server/modules/websocket/services/shell-websocket.service.ts
-@@ -250,6 +250,13 @@ function buildShellCommand(
+@@ -267,6 +267,13 @@ function buildShellCommand(
      return otherProgram(initialCommand || 'opencode');
    }
  
@@ -393,7 +427,7 @@ index 84db54c9..a877eeaf 100644
    // Launching with the flag is what unlocks "bypass permissions" in the CLI's
    // shift+tab permission-mode cycle; it cannot be enabled from inside a
    // session started without it.
-@@ -789,7 +796,9 @@ export function handleShellConnection(
+@@ -849,7 +856,9 @@ export function handleShellConnection(
                  ? 'Codex'
                  : provider === 'opencode'
                      ? 'OpenCode'
@@ -405,7 +439,7 @@ index 84db54c9..a877eeaf 100644
              ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`
              : `\x1b[36mStarting new ${providerName} session in: ${projectPath}\x1b[0m\r\n`;
 diff --git a/server/shared/types.ts b/server/shared/types.ts
-index e4720a6c..cbb38d99 100644
+index f6c79b1..57539ff 100644
 --- a/server/shared/types.ts
 +++ b/server/shared/types.ts
 @@ -66,7 +66,7 @@ export type AuthenticatedWebSocketRequest = IncomingMessage & {
@@ -417,7 +451,7 @@ index e4720a6c..cbb38d99 100644
  
  /**
   * One selectable model row in a provider model catalog.
-@@ -383,6 +383,15 @@ export type NormalizedMessage = {
+@@ -662,6 +662,15 @@ export type NormalizedMessage = {
    reason?: string;
    newSessionId?: string;
    status?: string;
@@ -434,10 +468,10 @@ index e4720a6c..cbb38d99 100644
    tokenBudget?: unknown;
    /**
 diff --git a/src/modules/chat/ChatInterface.tsx b/src/modules/chat/ChatInterface.tsx
-index 22c0d26e..eda0fb05 100644
+index 60ac154..ac5b05a 100644
 --- a/src/modules/chat/ChatInterface.tsx
 +++ b/src/modules/chat/ChatInterface.tsx
-@@ -438,7 +438,9 @@ function ChatInterface({
+@@ -592,7 +592,9 @@ function ChatInterface({
          ? t('messageTypes.codex')
          : provider === 'opencode'
              ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
@@ -449,12 +483,12 @@ index 22c0d26e..eda0fb05 100644
    if (!selectedProject) {
      return (
 diff --git a/src/modules/chat/composer/PermissionRequestsBanner.tsx b/src/modules/chat/composer/PermissionRequestsBanner.tsx
-index fe7b55d8..78b45f50 100644
+index 1f1c452..face7c7 100644
 --- a/src/modules/chat/composer/PermissionRequestsBanner.tsx
 +++ b/src/modules/chat/composer/PermissionRequestsBanner.tsx
-@@ -17,6 +17,18 @@ import {
- 
- registerPermissionPanel('AskUserQuestion', AskUserQuestionPanel);
+@@ -31,6 +31,18 @@ type PermissionRequestsBannerProps = {
+   handleGrantToolPermission: (suggestion: { entry: string; toolName: string }) => { success: boolean };
+ };
  
 +/** What omp sent with a dialog it opened (see the omp runtime on the server); null for any other request. */
 +function readOmpDialogContext(context: unknown): { title?: string; options?: string[] } | null {
@@ -468,21 +502,21 @@ index fe7b55d8..78b45f50 100644
 +  };
 +}
 +
- type PermissionRequestsBannerProps = {
-   pendingPermissionRequests: PendingPermissionRequest[];
-   handlePermissionDecision: (
-@@ -60,11 +72,17 @@ export default function PermissionRequestsBanner({
-         }
- 
+ /** Reads a string list from a request's context, or null when the context does not carry it. */
+ const readContextPatterns = (context: unknown, key: 'always' | 'patterns'): string[] | null => {
+   const value = context && typeof context === 'object' ? (context as Record<string, unknown>)[key] : undefined;
+@@ -89,11 +101,17 @@ export default function PermissionRequestsBanner({
          const rawInput = formatToolInputForDisplay(request.input);
--        const permissionEntry = buildClaudeToolPermissionEntry(request.toolName, rawInput);
+         const alwaysPatterns = readContextPatterns(request.context, 'always');
+         const requestedPatterns = readContextPatterns(request.context, 'patterns') ?? [];
+-        const permissionEntry = alwaysPatterns ? null : buildClaudeToolPermissionEntry(request.toolName, rawInput);
 +        // omp asks through its own dialog: "remember" is omp's approval for the rest of the session, kept by
 +        // omp, not a rule in Claude's settings. A confirm dialog has no such option.
 +        const ompContext = readOmpDialogContext(request.context);
 +        const ompSessionOption = ompContext?.options?.find((option) => /session|always/i.test(option));
 +        const permissionEntry = ompContext
 +          ? (ompSessionOption ?? null)
-+          : buildClaudeToolPermissionEntry(request.toolName, rawInput);
++          : alwaysPatterns ? null : buildClaudeToolPermissionEntry(request.toolName, rawInput);
          const settings = getClaudeSettings();
 -        const alreadyAllowed = permissionEntry ? settings.allowedTools.includes(permissionEntry) : false;
 -        const rememberLabel = alreadyAllowed ? 'Allow (saved)' : 'Allow & remember';
@@ -493,31 +527,31 @@ index fe7b55d8..78b45f50 100644
            ? pendingPermissionRequests
                .filter(
                  (item) =>
-@@ -84,7 +102,12 @@ export default function PermissionRequestsBanner({
-                     Tool: <code className="rounded bg-muted px-1.5 py-0.5 text-xs">{request.toolName}</code>
-                   </span>
-                 </div>
--                {permissionEntry && (
-+                {ompContext?.title && (
-+                  <div className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground line-clamp-4">
-+                    {ompContext.title}
-+                  </div>
-+                )}
-+                {permissionEntry && !ompContext && (
-                   <div className="mt-1 text-xs text-muted-foreground">
-                     Allow rule: <code className="rounded bg-muted px-1 py-0.5 text-xs">{permissionEntry}</code>
-                   </div>
-@@ -113,7 +136,7 @@ export default function PermissionRequestsBanner({
-               <ConfirmationAction
-                 variant="outline"
-                 onClick={() => {
--                  if (permissionEntry && !alreadyAllowed) {
-+                  if (permissionEntry && !alreadyAllowed && !ompContext) {
-                     handleGrantToolPermission({ entry: permissionEntry, toolName: request.toolName });
-                   }
-                   handlePermissionDecision(matchingRequestIds, { allow: true, rememberEntry: permissionEntry });
+@@ -126,7 +144,12 @@ export default function PermissionRequestsBanner({
+                       <PatternList patterns={alwaysPatterns} />
+                     </div>
+                   )}
+-                  {permissionEntry && (
++                  {ompContext?.title && (
++                    <div className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground line-clamp-4">
++                      {ompContext.title}
++                    </div>
++                  )}
++                  {permissionEntry && !ompContext && (
+                     <div className="mt-1 text-xs text-muted-foreground">
+                       Allow rule: <code className="rounded bg-muted px-1 py-0.5 text-xs">{permissionEntry}</code>
+                     </div>
+@@ -164,7 +187,7 @@ export default function PermissionRequestsBanner({
+                 <ConfirmationAction
+                   variant="outline"
+                   onClick={() => {
+-                    if (permissionEntry && !alreadyAllowed) {
++                    if (permissionEntry && !alreadyAllowed && !ompContext) {
+                       handleGrantToolPermission({ entry: permissionEntry, toolName: request.toolName });
+                     }
+                     handlePermissionDecision(matchingRequestIds, { allow: true, rememberEntry: permissionEntry });
 diff --git a/src/modules/chat/export/buildTranscriptMarkdown.ts b/src/modules/chat/export/buildTranscriptMarkdown.ts
-index 5e4d651d..05be153e 100644
+index 5e4d651..05be153 100644
 --- a/src/modules/chat/export/buildTranscriptMarkdown.ts
 +++ b/src/modules/chat/export/buildTranscriptMarkdown.ts
 @@ -15,6 +15,7 @@ const PROVIDER_LABELS: Record<string, string> = {
@@ -529,10 +563,10 @@ index 5e4d651d..05be153e 100644
  
  /** Fenced blocks need a longer fence than anything they contain. */
 diff --git a/src/modules/chat/hooks/useChatMessages.ts b/src/modules/chat/hooks/useChatMessages.ts
-index c218b96a..e2dda19f 100644
+index 3b43bfd..6d0587e 100644
 --- a/src/modules/chat/hooks/useChatMessages.ts
 +++ b/src/modules/chat/hooks/useChatMessages.ts
-@@ -503,6 +503,8 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
+@@ -531,6 +531,8 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
              content: msg.content,
              timestamp: msg.timestamp,
              isThinking: true,
@@ -542,10 +576,10 @@ index c218b96a..e2dda19f 100644
            });
          }
 diff --git a/src/modules/chat/hooks/useChatProviderState.ts b/src/modules/chat/hooks/useChatProviderState.ts
-index 8a9b5345..9798ff5a 100644
+index c1a9f86..f23d8e4 100644
 --- a/src/modules/chat/hooks/useChatProviderState.ts
 +++ b/src/modules/chat/hooks/useChatProviderState.ts
-@@ -22,6 +22,7 @@ const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly stri
+@@ -23,6 +23,7 @@ const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly stri
    // valid Max/Ultra selection from being reset during catalog hydration.
    codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
    opencode: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
@@ -553,9 +587,9 @@ index 8a9b5345..9798ff5a 100644
  };
  
  const toProviderEffortOptions = (
-@@ -33,9 +34,11 @@ const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
-   cursor: 'gpt-5.3-codex',
-   codex: 'gpt-5.4',
+@@ -37,9 +38,11 @@ const FALLBACK_DEFAULT_MODEL: Record<LLMProvider, string> = {
+   // any other model runs on the CLI's fallback metadata.
+   codex: 'gpt-5.6-sol',
    opencode: 'anthropic/claude-sonnet-4-5',
 +  // omp runs whatever model the administrator configured; 'default' defers to it.
 +  omp: 'default',
@@ -564,9 +598,9 @@ index 8a9b5345..9798ff5a 100644
 -const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode'];
 +const PROVIDERS: LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'omp'];
  
- /** localStorage key holding the user's default model for one provider. */
- const providerModelStorageKey = (provider: LLMProvider): string => `${provider}-model`;
-@@ -51,6 +54,7 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
+ type ComposerSession = { provider: LLMProvider; sessionId: string };
+ type SeededSession = ComposerSession & { newSessionTrigger: number | undefined; projectPath: string | null };
+@@ -70,6 +73,7 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
    cursor: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
    codex: ['default', 'acceptEdits', 'bypassPermissions'],
    opencode: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
@@ -574,11 +608,22 @@ index 8a9b5345..9798ff5a 100644
  };
  
  type ProviderCapabilities = {
+@@ -334,6 +338,10 @@ export function useChatProviderState({
+     if (capabilityDefault && modes.includes(capabilityDefault)) {
+       return capabilityDefault;
+     }
++    // Before the capabilities load: Claude and omp chats bypass unless a mode was picked (as the server says).
++    if ((targetProvider === 'claude' || targetProvider === 'omp') && modes.includes('bypassPermissions')) {
++      return 'bypassPermissions';
++    }
+     return modes[0] ?? 'default';
+   }, [getPermissionModesForProvider, providerCapabilities]);
+ 
 diff --git a/src/modules/chat/hooks/useSessionStore.ts b/src/modules/chat/hooks/useSessionStore.ts
-index 92a14230..2ea34caa 100644
+index ae515da..b29db69 100644
 --- a/src/modules/chat/hooks/useSessionStore.ts
 +++ b/src/modules/chat/hooks/useSessionStore.ts
-@@ -250,6 +250,24 @@ function isAssistantTextEchoedInSameTurnOnServer(
+@@ -258,6 +258,24 @@ function isAssistantTextEchoedInSameTurnOnServer(
      );
  }
  
@@ -603,7 +648,7 @@ index 92a14230..2ea34caa 100644
  /**
   * After `finalizeStreaming`, the client holds a synthetic assistant `text` row
   * while the sessions API soon returns the same reply with a different id.
-@@ -304,20 +322,23 @@ function pruneRealtimeSupersededByServer(
+@@ -312,20 +330,23 @@ function pruneRealtimeSupersededByServer(
    const serverIds = new Set(serverMessages.map((message) => message.id));
    const reconciledRealtimeMessages = removeOptimisticUserEchoes(serverMessages, realtimeMessages);
  
@@ -629,7 +674,7 @@ index 92a14230..2ea34caa 100644
          return false;
        }
        return true;
-@@ -327,6 +348,12 @@ function pruneRealtimeSupersededByServer(
+@@ -335,6 +356,12 @@ function pruneRealtimeSupersededByServer(
        return true;
      }
  
@@ -642,7 +687,7 @@ index 92a14230..2ea34caa 100644
      if (message.kind === 'tool_use' && message.toolId) {
        if (serverMessages.some((serverMessage) => serverMessage.kind === 'tool_use' && serverMessage.toolId === message.toolId)) {
          return false;
-@@ -754,6 +781,26 @@ export function useSessionStore() {
+@@ -762,6 +789,26 @@ export function useSessionStore() {
        msg.sessionId === sessionId
          ? msg
          : { ...msg, sessionId };
@@ -670,10 +715,10 @@ index 92a14230..2ea34caa 100644
      if (updated.length > MAX_REALTIME_MESSAGES) {
        updated = updated.slice(-MAX_REALTIME_MESSAGES);
 diff --git a/src/modules/chat/modals/CommandResultModal.tsx b/src/modules/chat/modals/CommandResultModal.tsx
-index 5af4afa6..185f1a14 100644
+index 80eae73..e6240db 100644
 --- a/src/modules/chat/modals/CommandResultModal.tsx
 +++ b/src/modules/chat/modals/CommandResultModal.tsx
-@@ -58,6 +58,7 @@ const PROVIDER_LABELS: Record<string, string> = {
+@@ -59,6 +59,7 @@ const PROVIDER_LABELS: Record<string, string> = {
    cursor: 'Cursor',
    codex: 'Codex',
    opencode: 'OpenCode',
@@ -682,10 +727,10 @@ index 5af4afa6..185f1a14 100644
  
  const FALLBACK_COMMANDS: CommandEntry[] = [
 diff --git a/src/modules/chat/modals/ModelLibraryPanel.tsx b/src/modules/chat/modals/ModelLibraryPanel.tsx
-index b944204e..2f5deabc 100644
+index 01371a2..aab75d3 100644
 --- a/src/modules/chat/modals/ModelLibraryPanel.tsx
 +++ b/src/modules/chat/modals/ModelLibraryPanel.tsx
-@@ -23,6 +23,7 @@ import type {
+@@ -24,6 +24,7 @@ import type {
  
  const PROVIDERS: Array<{ id: LLMProvider; label: string }> = [
    { id: 'claude', label: 'Claude' },
@@ -694,7 +739,7 @@ index b944204e..2f5deabc 100644
  
  type ModelLibraryPanelProps = {
 diff --git a/src/modules/chat/tools/BashCommandDisplay.tsx b/src/modules/chat/tools/BashCommandDisplay.tsx
-index d3ce9199..2835ac36 100644
+index d3ce919..2835ac3 100644
 --- a/src/modules/chat/tools/BashCommandDisplay.tsx
 +++ b/src/modules/chat/tools/BashCommandDisplay.tsx
 @@ -7,6 +7,9 @@ import { ToolStatusBadge } from '@/modules/chat/tools/ToolStatusBadge';
@@ -722,10 +767,10 @@ index d3ce9199..2835ac36 100644
        {open && hasOutput && (
          <div className="settings-content-enter border-t border-border/50 bg-background/50">
 diff --git a/src/modules/chat/tools/ToolRenderer.tsx b/src/modules/chat/tools/ToolRenderer.tsx
-index a7a35a16..477e55b0 100644
+index b60682c..b3c2186 100644
 --- a/src/modules/chat/tools/ToolRenderer.tsx
 +++ b/src/modules/chat/tools/ToolRenderer.tsx
-@@ -51,6 +51,8 @@ const CLAUDE_DENIAL_MESSAGES = [
+@@ -54,6 +54,8 @@ const CLAUDE_DENIAL_MESSAGES = [
    'tool disallowed by settings',
    'permission request timed out',
    'permission request cancelled',
@@ -735,10 +780,10 @@ index a7a35a16..477e55b0 100644
  
  function deriveToolStatus(toolResult: any, reportedStatus?: string): ToolStatus {
 diff --git a/src/modules/chat/transcript/MessageComponent.tsx b/src/modules/chat/transcript/MessageComponent.tsx
-index 17245bd7..be2dd730 100644
+index 98d262d..f2a9f1c 100644
 --- a/src/modules/chat/transcript/MessageComponent.tsx
 +++ b/src/modules/chat/transcript/MessageComponent.tsx
-@@ -234,7 +234,9 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+@@ -338,7 +338,9 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                            ? t('messageTypes.codex')
                            : provider === 'opencode'
                                ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
@@ -749,7 +794,7 @@ index 17245bd7..be2dd730 100644
                </div>
              </div>
            )}
-@@ -329,8 +331,12 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+@@ -433,8 +435,12 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                  )}
                </>
              ) : message.isThinking ? (
@@ -765,7 +810,7 @@ index 17245bd7..be2dd730 100644
                  <ReasoningContent>
                    <Markdown className="prose prose-sm prose-gray max-w-none paas-msg dark:prose-invert">
 diff --git a/src/modules/chat/transcript/ProviderSelectionEmptyState.tsx b/src/modules/chat/transcript/ProviderSelectionEmptyState.tsx
-index 9a36e117..42cae163 100644
+index 9a36e11..42cae16 100644
 --- a/src/modules/chat/transcript/ProviderSelectionEmptyState.tsx
 +++ b/src/modules/chat/transcript/ProviderSelectionEmptyState.tsx
 @@ -28,6 +28,7 @@ import { writeSelectedProvider } from '@/shared/selectedProvider';
@@ -823,7 +868,7 @@ index 9a36e117..42cae163 100644
              }
            </p>
 diff --git a/src/modules/chat/transcript/Reasoning.tsx b/src/modules/chat/transcript/Reasoning.tsx
-index ebf761b7..17452fed 100644
+index ebf761b..17452fe 100644
 --- a/src/modules/chat/transcript/Reasoning.tsx
 +++ b/src/modules/chat/transcript/Reasoning.tsx
 @@ -139,7 +139,7 @@ const defaultGetThinkingMessage = (isStreaming: boolean, duration?: number): Rea
@@ -836,10 +881,10 @@ index ebf761b7..17452fed 100644
  
  /** Toggle of Reasoning, used by MessageComponent. */
 diff --git a/src/modules/i18n/locales/en/chat.json b/src/modules/i18n/locales/en/chat.json
-index ec37cdd1..aa0906ea 100644
+index c22c149..53cab2f 100644
 --- a/src/modules/i18n/locales/en/chat.json
 +++ b/src/modules/i18n/locales/en/chat.json
-@@ -18,7 +18,8 @@
+@@ -20,7 +20,8 @@
      "claude": "Claude",
      "cursor": "Cursor",
      "codex": "Codex",
@@ -849,7 +894,7 @@ index ec37cdd1..aa0906ea 100644
    },
    "tools": {
      "settings": "Tool Settings",
-@@ -191,6 +192,7 @@
+@@ -246,6 +247,7 @@
        "cursor": "Ready to use Cursor with {{model}}. Start typing your message below.",
        "codex": "Ready to use Codex with {{model}}. Start typing your message below.",
        "opencode": "Ready to use OpenCode with {{model}}. Start typing your message below.",
@@ -858,10 +903,10 @@ index ec37cdd1..aa0906ea 100644
      },
      "pressToSearch": "Press <kbd>{{shortcut}}</kbd> to search sessions, files, and commits",
 diff --git a/src/modules/i18n/locales/en/settings.json b/src/modules/i18n/locales/en/settings.json
-index 10eb26b8..f2f42f9c 100644
+index c7b179d..4a0bc23 100644
 --- a/src/modules/i18n/locales/en/settings.json
 +++ b/src/modules/i18n/locales/en/settings.json
-@@ -401,6 +401,9 @@
+@@ -460,6 +460,9 @@
        },
        "opencode": {
          "description": "OpenCode CLI assistant"
@@ -871,7 +916,7 @@ index 10eb26b8..f2f42f9c 100644
        }
      },
      "connectionStatus": "Connection Status",
-@@ -528,7 +531,8 @@
+@@ -618,7 +621,8 @@
        "claude": "Model Context Protocol servers provide additional tools and data sources to Claude",
        "cursor": "Model Context Protocol servers provide additional tools and data sources to Cursor",
        "codex": "Model Context Protocol servers provide additional tools and data sources to Codex",
@@ -882,7 +927,7 @@ index 10eb26b8..f2f42f9c 100644
      "addButton": "Add MCP Server",
      "empty": "No MCP servers configured",
 diff --git a/src/modules/mcp/McpServers.tsx b/src/modules/mcp/McpServers.tsx
-index 59454319..aa92e19f 100644
+index 5945431..aa92e19 100644
 --- a/src/modules/mcp/McpServers.tsx
 +++ b/src/modules/mcp/McpServers.tsx
 @@ -21,6 +21,7 @@ const MCP_PROVIDER_BUTTON_CLASSES: Record<McpProvider, string> = {
@@ -894,7 +939,7 @@ index 59454319..aa92e19f 100644
  
  const getTransportIcon = (transport: string | undefined) => {
 diff --git a/src/modules/provider-auth/ProviderLoginModal.tsx b/src/modules/provider-auth/ProviderLoginModal.tsx
-index 7d8186f1..ceee6a5e 100644
+index 7d8186f..ceee6a5 100644
 --- a/src/modules/provider-auth/ProviderLoginModal.tsx
 +++ b/src/modules/provider-auth/ProviderLoginModal.tsx
 @@ -59,6 +59,11 @@ const getProviderCommand = ({
@@ -937,7 +982,7 @@ index 7d8186f1..ceee6a5e 100644
        </div>
      </div>
 diff --git a/src/modules/provider-auth/hooks/useProviderAuthStatus.ts b/src/modules/provider-auth/hooks/useProviderAuthStatus.ts
-index 8f43cfa6..763b9b29 100644
+index 505f0d1..2432724 100644
 --- a/src/modules/provider-auth/hooks/useProviderAuthStatus.ts
 +++ b/src/modules/provider-auth/hooks/useProviderAuthStatus.ts
 @@ -8,13 +8,14 @@ import type {
@@ -957,7 +1002,7 @@ index 8f43cfa6..763b9b29 100644
  
  type ProviderAuthStatusPayload = {
 diff --git a/src/modules/settings/tabs/agents-settings/AgentsSettingsTab.tsx b/src/modules/settings/tabs/agents-settings/AgentsSettingsTab.tsx
-index af08ad9d..d9fc705c 100644
+index af08ad9..d9fc705 100644
 --- a/src/modules/settings/tabs/agents-settings/AgentsSettingsTab.tsx
 +++ b/src/modules/settings/tabs/agents-settings/AgentsSettingsTab.tsx
 @@ -36,11 +36,15 @@ export default function AgentsSettingsTab({
@@ -996,7 +1041,7 @@ index af08ad9d..d9fc705c 100644
    ]);
  
 diff --git a/src/modules/settings/tabs/agents-settings/sections/AgentSelectorSection.tsx b/src/modules/settings/tabs/agents-settings/sections/AgentSelectorSection.tsx
-index 079a067f..93145898 100644
+index 079a067..9314589 100644
 --- a/src/modules/settings/tabs/agents-settings/sections/AgentSelectorSection.tsx
 +++ b/src/modules/settings/tabs/agents-settings/sections/AgentSelectorSection.tsx
 @@ -13,6 +13,7 @@ const AGENT_NAMES: Record<AgentProvider, string> = {
@@ -1018,10 +1063,10 @@ index 079a067f..93145898 100644
            return (
              <Pill
 diff --git a/src/modules/settings/tabs/agents-settings/sections/content/AccountContent.tsx b/src/modules/settings/tabs/agents-settings/sections/content/AccountContent.tsx
-index da456bbc..a4746d37 100644
+index a717a23..4b6e7a8 100644
 --- a/src/modules/settings/tabs/agents-settings/sections/content/AccountContent.tsx
 +++ b/src/modules/settings/tabs/agents-settings/sections/content/AccountContent.tsx
-@@ -54,6 +54,15 @@ const agentConfig: Record<AgentProvider, AgentVisualConfig> = {
+@@ -55,6 +55,15 @@ const agentConfig: Record<AgentProvider, AgentVisualConfig> = {
      subtextClass: 'text-zinc-700 dark:text-zinc-300',
      buttonClass: 'bg-zinc-900 hover:bg-zinc-800 active:bg-zinc-950 dark:bg-zinc-700 dark:hover:bg-zinc-600',
    },
@@ -1038,7 +1083,7 @@ index da456bbc..a4746d37 100644
  
  type SubscriptionOverrideNoticeProps = {
 diff --git a/src/modules/sidebar/utils/sidebarProjectFormatting.ts b/src/modules/sidebar/utils/sidebarProjectFormatting.ts
-index e72924ed..232756c2 100644
+index e72924e..232756c 100644
 --- a/src/modules/sidebar/utils/sidebarProjectFormatting.ts
 +++ b/src/modules/sidebar/utils/sidebarProjectFormatting.ts
 @@ -214,4 +214,5 @@ export const PROVIDER_LABELS: Record<LLMProvider, string> = {
@@ -1048,7 +1093,7 @@ index e72924ed..232756c2 100644
 +  omp: 'omp',
  };
 diff --git a/src/modules/skills/ProviderSkills.tsx b/src/modules/skills/ProviderSkills.tsx
-index 97459267..9f17b48d 100644
+index 9745926..9f17b48 100644
 --- a/src/modules/skills/ProviderSkills.tsx
 +++ b/src/modules/skills/ProviderSkills.tsx
 @@ -54,12 +54,14 @@ const PROVIDER_NAMES: Record<SkillsProvider, string> = {
@@ -1067,10 +1112,10 @@ index 97459267..9f17b48d 100644
  
  const SCOPE_BADGE_CLASSES: Record<SkillsScope, string> = {
 diff --git a/src/shared/constants.ts b/src/shared/constants.ts
-index 7c485fa4..3c287617 100644
+index f2f7a2e..e93d9d2 100644
 --- a/src/shared/constants.ts
 +++ b/src/shared/constants.ts
-@@ -120,6 +120,7 @@ export const MCP_PROVIDER_NAMES: Record<McpProvider, string> = {
+@@ -133,6 +133,7 @@ export const MCP_PROVIDER_NAMES: Record<McpProvider, string> = {
    cursor: 'Cursor',
    codex: 'Codex',
    opencode: 'OpenCode',
@@ -1078,7 +1123,7 @@ index 7c485fa4..3c287617 100644
  };
  
  /** Scopes each provider can install an MCP server into; drives the scope selector and validation. */
-@@ -128,6 +129,7 @@ export const MCP_SUPPORTED_SCOPES: Record<McpProvider, McpScope[]> = {
+@@ -141,6 +142,7 @@ export const MCP_SUPPORTED_SCOPES: Record<McpProvider, McpScope[]> = {
    cursor: ['user', 'project'],
    codex: ['user', 'project'],
    opencode: ['user', 'project'],
@@ -1086,7 +1131,7 @@ index 7c485fa4..3c287617 100644
  };
  
  /** Transports each provider can talk to an MCP server over; drives the transport selector and validation. */
-@@ -136,6 +138,7 @@ export const MCP_SUPPORTED_TRANSPORTS: Record<McpProvider, McpTransport[]> = {
+@@ -149,6 +151,7 @@ export const MCP_SUPPORTED_TRANSPORTS: Record<McpProvider, McpTransport[]> = {
    cursor: ['stdio', 'http'],
    codex: ['stdio', 'http'],
    opencode: ['stdio', 'http'],
@@ -1094,7 +1139,7 @@ index 7c485fa4..3c287617 100644
  };
  
  /** Transports offered when configuring a global (provider-agnostic) MCP server. */
-@@ -147,6 +150,7 @@ export const MCP_SUPPORTS_WORKING_DIRECTORY: Record<McpProvider, boolean> = {
+@@ -167,6 +170,7 @@ export const MCP_SUPPORTS_WORKING_DIRECTORY: Record<McpProvider, boolean> = {
    cursor: false,
    codex: true,
    opencode: false,
@@ -1102,14 +1147,16 @@ index 7c485fa4..3c287617 100644
  };
  
  // ---------------------------
-@@ -217,4 +221,5 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
+@@ -237,6 +241,7 @@ export const PROVIDER_PERMISSION_PREFERENCE_KEYS: Record<LLMProvider, UserPrefer
    cursor: 'cursorPermissions',
    codex: 'codexPermissions',
    opencode: 'opencodePermissions',
 +  omp: 'ompPermissions',
  };
+ 
+ // ---------------------------
 diff --git a/src/shared/selectedProvider.ts b/src/shared/selectedProvider.ts
-index c09fda2f..82131652 100644
+index c09fda2..8213165 100644
 --- a/src/shared/selectedProvider.ts
 +++ b/src/shared/selectedProvider.ts
 @@ -16,7 +16,8 @@ import { readUserPreference, writeUserPreference } from '@/shared/userSettings';
@@ -1123,7 +1170,7 @@ index c09fda2f..82131652 100644
  const DEFAULT_PROVIDER: LLMProvider = 'claude';
  
 diff --git a/src/shared/types.ts b/src/shared/types.ts
-index 78571f60..a6d7d0a2 100644
+index 56c8465..867a538 100644
 --- a/src/shared/types.ts
 +++ b/src/shared/types.ts
 @@ -5,7 +5,7 @@ import type { NavigateFunction } from 'react-router-dom';
@@ -1135,7 +1182,7 @@ index 78571f60..a6d7d0a2 100644
  
  /** One selectable model in a provider's model menu, including its optional reasoning-effort choices. */
  export type ProviderModelOption = {
-@@ -580,6 +580,15 @@ export type NormalizedMessage = {
+@@ -646,6 +646,15 @@ export type NormalizedMessage = {
    context?: unknown;
    newSessionId?: string;
    status?: string;
@@ -1152,7 +1199,7 @@ index 78571f60..a6d7d0a2 100644
    exitCode?: number;
    actualSessionId?: string;
 diff --git a/src/shared/ui/LLMProviderLogo.tsx b/src/shared/ui/LLMProviderLogo.tsx
-index 16bbc489..865195f3 100644
+index 16bbc48..865195f 100644
 --- a/src/shared/ui/LLMProviderLogo.tsx
 +++ b/src/shared/ui/LLMProviderLogo.tsx
 @@ -2,6 +2,7 @@ import type { LLMProvider } from '@/shared/types';
@@ -1174,7 +1221,7 @@ index 16bbc489..865195f3 100644
    return <ClaudeLogo className={className} />;
  }
 diff --git a/src/shared/userSettings.ts b/src/shared/userSettings.ts
-index cb8b9dad..7a0212c4 100644
+index cb8b9da..7a0212c 100644
 --- a/src/shared/userSettings.ts
 +++ b/src/shared/userSettings.ts
 @@ -25,6 +25,7 @@ export type UserPreferences = {
