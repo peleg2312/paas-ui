@@ -171,7 +171,7 @@ try:
 
     # 5. the tab's backend: the token travels in the POST body and on stdin, the answer never has it
     p = subprocess.Popen(["runuser", "-u", USER, "--", "env", "-i"] + [f"{k}={v}" for k, v in env.items()]
-                         + [f"PAAS_MARKET_BIN={tool}", "node", os.path.join(tab, "server.js")], stdout=subprocess.PIPE, text=True)
+                         + [f"PAAS_MARKET_BIN={tool}", shutil.which("node") or "node", os.path.join(tab, "server.js")], stdout=subprocess.PIPE, text=True)
     try:
         port = json.loads(p.stdout.readline())["port"]
 
