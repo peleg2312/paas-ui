@@ -369,7 +369,7 @@ const switchEl = (on, label, attrs = '') => `<button type="button" class="switch
 // callout('info'|'ok'|'warn'|'bad', 'markup (trusted)') -> markup: a tinted note with an icon
 const callout = (kind, html) => `<div class="callout ${kind}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'warning')}<div>${html}</div></div>`;
 // sub-tab strips that scroll sideways on a phone fade at the right edge while more tabs are hidden (runs once per page)
-if (!window.__paasSubtabs) {
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.__paasSubtabs) {
   window.__paasSubtabs = true;
   const mark = () => document.querySelectorAll('.paas .subtabs').forEach((t) => t.classList.toggle('more', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
   let q = 0;
@@ -437,8 +437,18 @@ export function mount(container, api) {
   let data = null;
   let dirty = false;
   const keys = TABS.map((t) => t[0]);
-  const fromHash = () => { const k = location.hash.replace(/^#brain-/, ''); return keys.includes(k) ? k : null; };
-  let tab = fromHash() || (() => { try { const k = sessionStorage.getItem('paas-brain-tab'); return keys.includes(k) ? k : 'docs'; } catch { return 'docs'; } })();
+  // deep links: #brain-brains (what this tab writes) or the short #brains
+  const fromHash = () => { const k = location.hash.replace(/^#(brain-)?/, ''); return keys.includes(k) ? k : null; };
+  const stored = () => { try { const k = sessionStorage.getItem('paas-brain-tab'); return keys.includes(k) ? k : null; } catch { return null; } };
+  const linked = fromHash();
+  let tab = linked || stored() || 'docs';
+  // first run: a person with no brain in use opens on Brains (once per browser session, so a later pick of another
+  // section sticks). Asked in parallel with the overview; renderBrains re-uses this first answer.
+  let brainsFirst = null;
+  let firstRunSeen = false;
+  try { firstRunSeen = sessionStorage.getItem('paas-brain-firstrun') === '1'; } catch { /* storage blocked */ }
+  if (!linked && !firstRunSeen) brainsFirst = api.rpc('GET', 'brains-list').catch((e) => ({ ok: false, out: String(e.message || e) }));
+  const noBrainInUse = (r) => !!(r && r.ok && Array.isArray(r.brains) && !r.brains.some((b) => b.on && !b.required));
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Brain', 'Loading…')}
     <div class="tiles counts" hidden></div>
     <div class="subtabs tabs" role="tablist" aria-label="Brain sections">${TABS.map(([k, l]) =>
@@ -461,11 +471,14 @@ export function mount(container, api) {
       g.innerHTML = '';
       if (!r.ok) { tabBtns.find((x) => x.dataset.k === tab)?.focus(); return; }
     }
+    select(k, focus);
+    render();
+  }
+  function select(k, focus) {
     tab = k; dirty = false; teamSynced = false;
     tabBtns.forEach((x) => { const on = x.dataset.k === k; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; if (on && focus) x.focus(); });
     pane.setAttribute('aria-labelledby', `brain-tab-${k}`);
     try { history.replaceState(null, '', `#brain-${k}`); sessionStorage.setItem('paas-brain-tab', k); } catch { /* storage or history blocked */ }
-    render();
   }
   tabBtns.forEach((b) => b.addEventListener('click', () => setTab(b.dataset.k)));
   container.querySelector('.tabs').addEventListener('keydown', (e) => {
@@ -492,6 +505,15 @@ export function mount(container, api) {
     cnt.hidden = false;
     sub.textContent = data.library.team ? (data.library.built ? `Team library ${data.library.team}${docs ? ` · ${docs} documents` : ''} (not the general library)` : `Team library ${data.library.team} is not built yet`)
       : data.library.version ? `Library ${data.library.version}${docs ? ` · ${docs} documents` : ''}` : 'Docs library not installed on this VM';
+    if (brainsFirst && !firstRunSeen) {
+      firstRunSeen = true;
+      const r = await brainsFirst;
+      if (noBrainInUse(r) && tab !== 'brains') {
+        select('brains', false);
+        try { sessionStorage.setItem('paas-brain-firstrun', '1'); } catch { /* storage blocked */ }
+      }
+      if (tab !== 'brains') brainsFirst = null;               // stale by the time Brains is opened
+    }
     render();
   }
 
@@ -514,11 +536,11 @@ export function mount(container, api) {
     const hookSrc = (h) => (h.source === 'shared' ? 'shared' : /^(plugin|team) /.test(String(h.source || '')) ? h.source : 'yours');
     const hookFixed = (h) => (h.source === 'shared' && !h.on ? 'Your team\'s own copy runs instead' : String(h.source || '').startsWith('team ') ? 'From your team\'s git repository'
       : h.id === 'block-write-tools' ? 'On for chats without a team: keeps your storage read-only' : String(h.source || '').startsWith('plugin ') ? 'Comes with the plugin' : 'Set by root');
-    pane.innerHTML = `<div class="card"><div class="card-head"><div><h3>MCP servers</h3><div class="sub">${data.mcp.length} tool server${data.mcp.length === 1 ? '' : 's'}${teamN ? ` (${teamN} from your team)` : ''}. Check connections to see which ones answer.</div></div>
-        <button type="button" class="btn ghost sm chk">${icon('play')}Check connections</button></div>${data.mcp.length
+    pane.innerHTML = `<div class="card"><div class="card-head"><div><h3>MCP servers</h3><div class="sub">${data.mcp.length} MCP server${data.mcp.length === 1 ? '' : 's'}${teamN ? ` (${teamN} from your team)` : ''}. Check them to see which ones answer.</div></div>
+        <button type="button" class="btn ghost sm chk">${icon('play')}Check MCP servers</button></div>${data.mcp.length
       ? `<div class="table-wrap"><table class="rwd"><thead><tr><th>Name</th><th>Type</th><th>Runs</th>${data.canShare ? '<th><span class="sr">Actions</span></th>' : ''}</tr></thead><tbody>${data.mcp.map((m) => `<tr><td data-label="Name"><span><b>${esc(m.name)}</b>${origin(m)}</span></td><td data-label="Type">${esc(m.type)}</td><td data-label="Runs"><code>${esc(m.target)}</code></td>
         ${data.canShare ? `<td><button type="button" class="btn link sm" data-share="mcp:${esc(m.name)}:0">${icon('share')}Share with everyone</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`
-      : emptyBlock('Add one from the Marketplace above, or ask your admin to connect one.', '', null, { icon: 'box', title: 'No tool servers yet' }).outerHTML}
+      : emptyBlock('Add one from the Marketplace above, or ask your admin to add one.', '', null, { icon: 'box', title: 'No MCP servers yet' }).outerHTML}
       <pre class="st log" role="status" hidden></pre></div>
       <div class="card"><h3>Hooks</h3><div class="sub lead">Small helpers that run around Claude's steps. Switching one off applies to your chats only.</div>${data.hooks.length ? `<div class="list flush">${data.hooks.map((h) => `<div class="li">
         <div class="main"><div class="row"><span class="t">${esc(h.title)}</span><span class="tag">${esc(hookSrc(h))}</span></div>
@@ -542,7 +564,7 @@ export function mount(container, api) {
       const r = await api.rpc('GET', 'mcp-status').catch((x) => ({ out: String(x) }));
       pre.textContent = r.out || 'No answer from the check.'; done();
     });
-    pane.prepend(marketPicker(['mcp'], 'tool servers (MCP)'));
+    pane.prepend(marketPicker(['mcp'], 'MCP servers'));
   }
 
 
@@ -552,21 +574,30 @@ export function mount(container, api) {
   async function renderBrains() {
     pane.innerHTML = skeleton('cards');
     const call = (m, p, b) => api.rpc(m, p, b).catch((e) => ({ ok: false, out: String(e.message || e) }));
-    const r = await call('GET', 'brains-list');
+    let r;
+    if (brainsFirst) { r = await brainsFirst; brainsFirst = null; } else r = await call('GET', 'brains-list');
     if (tab !== 'brains') return;
     pane.innerHTML = '';
     if (!r.ok) { pane.append(errorBlock(r.out || 'brains are not set up on this VM', renderBrains)); return; }
     const root = !!r.root;
     const using = r.brains.filter((b) => b.on && !b.required);
     const always = r.brains.filter((b) => b.required);
-    pane.append(el(`<div class="card"><h3>Your brain</h3>
-        <div class="sub lead">A brain is a team's know-how for Claude: its skills, helper agents, rules and tool servers. You use one brain at a time: picking another one replaces it. Your chats, files and notes stay as they are.</div>
-        <div>${using.length ? `Now using <b class="bx-now">${esc(using.map((b) => b.title).join(', '))}</b>` : '<span class="muted">No brain in use: pick one below.</span>'}</div>
+    const none = !using.length;
+    // first run (no brain in use): say what a brain is and that one is used at a time, then the cards to pick from
+    if (none && r.brains.length) {
+      pane.append(el(`<div class="bx-first">${callout('info', `<b>Pick your brain to get started.</b> A brain gives Claude your team's skills, tools and rules.
+        You use one brain at a time: choose <b>Use this brain</b> on one of the cards below. You can switch later.`)}</div>`));
+    }
+    pane.append(el(`<div class="card"><h3>${none ? 'Pick your brain' : 'Your brain'}</h3>
+        ${none ? '' : '<div class="sub lead">A brain is a team\'s know-how for Claude: its skills, helper agents, rules and MCP servers. You use one brain at a time: picking another one replaces it. Your chats, files and notes stay as they are.</div>'}
+        <div>${using.length ? `Now using <b class="bx-now">${esc(using.map((b) => b.title).join(', '))}</b>` : '<span class="muted">No brain in use yet.</span>'}</div>
         <ol class="steps"><li><span class="count">1</span><span><b>Pick</b> the brain for your work.</span></li><li><span class="count">2</span><span><b>Start a new chat</b>: it has that brain's skills and agents.</span></li><li><span class="count">3</span><span><b>Switch</b> any time.</span></li></ol>
         ${always.length ? `<div class="sub gap-t">Always on for everyone on this VM: ${always.map((b) => `<b>${esc(b.title)}</b>`).join(', ')}.</div>` : ''}</div>`));
     const st = statusLine(pane);
+    // the server's answer in plain words: its last line or two, short
+    const plain = (t) => String(t || 'no answer from the server').trim().split('\n').map((l) => l.trim()).filter(Boolean).slice(-2).join(' ').slice(0, 300);
     // success as a toast (most actions re-draw this section), errors stay in the section's alert line
-    const said = (x, okText) => { if (x.ok) { st.say(''); toast(okText || x.out || 'Done', 'ok'); } else st.error(x.out || 'That did not work. Try again.'); };
+    const said = (x, okText) => { if (x.ok) { st.say(''); toast(okText || x.out || 'Done', 'ok'); } else st.error(`That did not work: ${plain(x.out)}`); };
     if (!r.brains.length) pane.append(emptyBlock(root ? 'Add the first brain from git below.' : 'Ask your admin to add a brain to this VM.', null, null, { title: 'No brains yet', icon: 'box' }));
     const list = (title, xs) => (xs && xs.length ? `<div><b>${esc(title)}</b><ul>${xs.map((x) =>
       `<li><code>${esc(x.name || x)}</code>${x.description ? ` <span class="sub">${esc(x.description)}</span>` : ''}</li>`).join('')}</ul></div>` : '');
@@ -574,24 +605,39 @@ export function mount(container, api) {
     const grid = el('<div class="cards"></div>');
     pane.append(grid);
     const brains = [...r.brains].sort((x, y) => (y.on - x.on) || (x.required - y.required) || String(x.title).localeCompare(y.title));
-    // the one default brain: making one the default clears it on the others
-    const setDefault = async (name, ctl) => {
-      const restore = ctl ? busy(ctl) : () => {};
+    const titleOf = (o) => (o ? o.title || o.name : '');
+    // the radios show what the server holds (after a cancel or a failed change)
+    const syncRadios = () => pane.querySelectorAll('.bx-admin .d').forEach((x) => { x.checked = !!r.brains.find((o) => o.name === x.dataset.name)?.default; });
+    const lockDefault = (on) => pane.querySelectorAll('.bx-admin .d, .bx-admin .dclr').forEach((x) => { x.disabled = on; });
+    // the one default brain: making one the default clears it on the others. If a step fails, the steps already done
+    // are undone so the VM keeps its previous default, and the error shows in `out`.
+    const setDefault = async (name, out) => {
+      lockDefault(true);
+      const done = [];
       for (const o of r.brains) {
         const want = o.name === name;
         if (!!o.default === want) continue;
         const x = await call('POST', 'brains-set', { name: o.name, default: want, required: !!o.required });
-        if (!x.ok) { restore(); said(x); renderBrains(); return; }
-        o.default = want;
+        if (!x.ok) {
+          for (const u of done.reverse()) {
+            const y = await call('POST', 'brains-set', { name: u.o.name, default: !u.want, required: !!u.o.required });
+            if (y.ok) u.o.default = !u.want;
+          }
+          lockDefault(false); syncRadios();
+          (out || st).error(`Could not change the default brain, so it stays as it was. The server said: ${plain(x.out)}`);
+          return false;
+        }
+        o.default = want; done.push({ o, want });
       }
-      restore();
+      lockDefault(false);
       const b = r.brains.find((o) => o.name === name);
-      toast(b ? `${b.title || b.name} is now the default brain for new people.` : 'No default brain now: new people start without one.', 'ok');
+      toast(b ? `${titleOf(b)} is now the default brain for new people.` : 'No default brain now: new people start without one.', 'ok');
       renderBrains();
+      return true;
     };
     for (const b of brains) {
       const act = b.required ? '<span class="tag" title="On for everyone on this VM">Always on</span>'
-        : b.on ? '<span class="pill ok">In use</span>' : `<button type="button" class="btn sm use">Use this brain</button>`;
+        : b.on ? '<span class="pill ok">In use</span>' : `<button type="button" class="btn sm use${none ? '' : ' ghost'}">Use this brain</button>`;
       const c = el(`<div class="card ${b.on ? 'on' : ''}" data-brain="${esc(b.name)}">
         <div class="card-head nowrap"><div class="bx-name"><h3>${esc(b.title)}</h3>${b.title === b.name ? '' : `<code class="small">${esc(b.name)}</code>`}</div>${act}</div>
         ${b.default ? '<div class="tags"><span class="tag" title="New people start with it">Default for new people</span></div>' : ''}
@@ -608,11 +654,11 @@ export function mount(container, api) {
           c.querySelector('.bx-name').insertAdjacentHTML('beforeend', `<code class="small">${esc(b.name)}</code>`);
         } else c.querySelector('.desc').textContent = x.description || '';
         const sum = (k) => x.plugins.reduce((t, p) => t + (p[k] || []).length, 0);
-        const parts = [[sum('skills'), 'skill'], [sum('agents'), 'agent'], [sum('commands'), 'command'], [sum('mcp'), 'tool server']].filter((q) => q[0]).map((q) => n(q[0], q[1]));
+        const parts = [[sum('skills'), 'skill'], [sum('agents'), 'agent'], [sum('commands'), 'command'], [sum('mcp'), 'MCP server']].filter((q) => q[0]).map((q) => n(q[0], q[1]));
         if (x.rules) parts.push('rules');
         if (x.tabs.length) parts.push(n(x.tabs.length, 'tab'));
         c.querySelector('.bx-counts').textContent = parts.join(' · ') || 'Empty so far';
-        c.querySelector('.det').innerHTML = x.plugins.map((p) => `<div class="gap-t"><b>${esc(p.name)}</b>${list('Skills', p.skills)}${list('Agents', p.agents)}${list('Commands', p.commands)}${list('Tool servers (MCP)', (p.mcp || []).map((name) => ({ name })))}${p.hooks ? '<div>Has hooks: they run in every chat while the brain is in use.</div>' : ''}</div>`).join('')
+        c.querySelector('.det').innerHTML = x.plugins.map((p) => `<div class="gap-t"><b>${esc(p.name)}</b>${list('Skills', p.skills)}${list('Agents', p.agents)}${list('Commands', p.commands)}${list('MCP servers', (p.mcp || []).map((name) => ({ name })))}${p.hooks ? '<div>Has hooks: they run in every chat while the brain is in use.</div>' : ''}</div>`).join('')
           + `<div class="gap-t">Rules (CLAUDE.md): ${x.rules ? 'yes' : 'no'} · Tabs: ${esc(x.tabs.join(', ') || 'none')} · Version ${esc(x.version || '?')}${x.url ? ` · ${esc(x.url)}` : ''}</div>`;
       });
       const go = async (btn, path, busyText, okText) => {
@@ -625,28 +671,63 @@ export function mount(container, api) {
       c.querySelector('.use')?.addEventListener('click', (e) => go(e.currentTarget, 'brains-use', 'Switching…', `Now using ${b.title}. Start a new chat to use it (reload the page for its own tabs).`));
       c.querySelector('.stop')?.addEventListener('click', (e) => go(e.currentTarget, 'brains-off', 'Stopping…', `${b.title} is off. New chats have no brain until you pick one.`));
       if (root) {
+        // root's switches change things for everyone: each one asks first, and a failed change is put back and explained
         const a = el(`<div class="bx-admin stack tight" role="group" aria-label="Admin settings of ${esc(b.title)}">
-          <div class="row"><label class="check" title="The brain new people start with (one brain only)"><input type="radio" name="bx-default" class="d" ${b.default ? 'checked' : ''}> Default for new people</label>
+          <div class="row"><label class="check" title="The brain new people start with (one brain only)"><input type="radio" name="bx-default" class="d" data-name="${esc(b.name)}" ${b.default ? 'checked' : ''}> Default for new people</label>
           ${b.default ? '<button type="button" class="btn link sm dclr" aria-label="Clear the default brain">Clear</button>' : ''}</div>
           <label class="check" title="On for everyone next to their own brain; people cannot switch it off"><input type="checkbox" class="q" ${b.required ? 'checked' : ''}> Always on for everyone</label>
           <div class="row"><button type="button" class="btn ghost sm up">${icon('refresh')}Update</button>
           <button type="button" class="btn danger sm rm">${icon('trash')}Remove</button></div></div>`);
-        a.querySelector('.d').addEventListener('change', (e) => { if (e.target.checked) setDefault(b.name, null); });
-        a.querySelector('.dclr')?.addEventListener('click', (e) => setDefault(null, e.currentTarget));
-        a.querySelector('.q').addEventListener('change', async (e) => {
-          const q = e.target; q.disabled = true;
-          const x = await call('POST', 'brains-set', { name: b.name, default: !!b.default, required: q.checked });
-          q.disabled = false;
-          if (!x.ok) q.checked = !q.checked; else b.required = q.checked;
-          said(x, `${b.title}: ${q.checked ? 'always on for everyone' : 'no longer always on'}.`);
-        });
-        a.querySelector('.up').addEventListener('click', async (e) => { const done = busy(e.currentTarget, 'Updating…'); const x = await call('POST', 'brains-update', { name: b.name }); done(); said(x, x.out || `${b.title} is up to date.`); });
-        a.querySelector('.rm').addEventListener('click', async (e) => {
-          const ok = await confirmInline(e.currentTarget, { title: `Remove ${b.title}?`, text: 'It is switched off for everyone and deleted from this VM (its git repository is not touched).', confirmLabel: 'Remove', danger: true });
-          if (!ok.ok) return;
-          const x = await call('POST', 'brains-remove', { name: b.name }); said(x, `Removed ${b.title}.`); if (x.ok) renderBrains();
-        });
         c.append(a);
+        const ast = statusLine(a);
+        const d = a.querySelector('.d');
+        d.addEventListener('change', async () => {
+          if (!d.checked) return;
+          ast.error('');
+          const prev = r.brains.find((o) => o.default && o.name !== b.name);
+          const ok = await confirmInline(d.closest('label'), { title: `Make ${b.title} the default brain?`,
+            text: `Everyone who signs in for the first time from now on starts with ${b.title}${prev ? ` instead of ${titleOf(prev)}` : ''}.`, confirmLabel: 'Make it the default' });
+          if (!ok.ok) { syncRadios(); d.focus(); return; }
+          if (!(await setDefault(b.name, ast))) d.focus();
+        });
+        a.querySelector('.dclr')?.addEventListener('click', async (e) => {
+          const btn = e.currentTarget; ast.error('');
+          const ok = await confirmInline(btn, { title: 'Clear the default brain?', text: 'Everyone who signs in for the first time from now on starts with no brain and picks one here.', confirmLabel: 'Clear the default' });
+          if (!ok.ok) return;
+          const restore = busy(btn, 'Clearing…');
+          const fine = await setDefault(null, ast);
+          if (!fine) { restore(); btn.focus(); }
+        });
+        const q = a.querySelector('.q');
+        q.addEventListener('change', async () => {
+          const want = q.checked; ast.error('');
+          const ok = await confirmInline(q.closest('label'), want
+            ? { title: `Turn ${b.title} on for everyone?`, text: `Everyone who signs in gets ${b.title} next to their own brain, and cannot switch it off.`, confirmLabel: 'Turn on for everyone' }
+            : { title: `Stop ${b.title} being always on?`, text: `Everyone who signs in no longer gets ${b.title} automatically; people who want it pick it here.`, confirmLabel: 'Turn off for everyone' });
+          if (!ok.ok) { q.checked = !want; q.focus(); return; }
+          q.disabled = true;
+          const x = await call('POST', 'brains-set', { name: b.name, default: !!b.default, required: want });
+          q.disabled = false;
+          if (!x.ok) { q.checked = !want; q.focus(); ast.error(`Could not change ${b.title}, so it stays as it was. The server said: ${plain(x.out)}`); return; }
+          b.required = want;
+          toast(`${b.title}: ${want ? 'always on for everyone' : 'no longer always on'}.`, 'ok');
+          renderBrains();
+        });
+        a.querySelector('.up').addEventListener('click', async (e) => {
+          const btn = e.currentTarget; ast.error('');
+          const ok = await confirmInline(btn, { title: `Update ${b.title} from git?`, text: `Everyone who uses ${b.title} gets the new version at their next sign-in (or now, with Apply now below).`, confirmLabel: 'Update' });
+          if (!ok.ok) return;
+          const done = busy(btn, 'Updating…'); const x = await call('POST', 'brains-update', { name: b.name }); done();
+          if (x.ok) toast(plain(x.out) || `${b.title} is up to date.`, 'ok');
+          else { btn.focus(); ast.error(`Could not update ${b.title}; the version in use stays. The server said: ${plain(x.out)}`); }
+        });
+        a.querySelector('.rm').addEventListener('click', async (e) => {
+          const btn = e.currentTarget; ast.error('');
+          const ok = await confirmInline(btn, { title: `Remove ${b.title}?`, text: 'Everyone who uses it loses it, and it is deleted from this VM (its git repository is not touched).', confirmLabel: 'Remove', danger: true });
+          if (!ok.ok) return;
+          const done = busy(btn, 'Removing…'); const x = await call('POST', 'brains-remove', { name: b.name }); done();
+          if (x.ok) { toast(`Removed ${b.title}.`, 'ok'); renderBrains(); } else { btn.focus(); ast.error(`Could not remove ${b.title}, so it stays. The server said: ${plain(x.out)}`); }
+        });
       }
       grid.append(c);
     }
@@ -658,19 +739,34 @@ export function mount(container, api) {
       <div class="form-actions"><label class="check"><input type="checkbox" class="bd"> Make it the default for new people</label>
         <label class="check"><input type="checkbox" class="br"> Always on for everyone</label>
         <span class="grow"></span><button class="btn" type="submit">${icon('plus')}Add brain</button></div></form>`);
+    const fst = statusLine(f);
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const done = busy(f.querySelector('[type=submit]'), 'Cloning…');
-      const name = f.querySelector('.bn').value.trim(); const def = f.querySelector('.bd').checked;
-      const x = await call('POST', 'brains-add', { name, url: f.querySelector('.bu').value.trim(), default: def, required: f.querySelector('.br').checked });
-      done(); said(x, `Added ${name}.`);
-      if (!x.ok) return;
-      if (def) { r.brains.push({ name, default: true }); await setDefault(name, null); } else renderBrains();
+      const sb = f.querySelector('[type=submit]'); fst.error('');
+      const name = f.querySelector('.bn').value.trim(); const def = f.querySelector('.bd').checked; const req = f.querySelector('.br').checked;
+      if (def || req) {
+        const what = [def && 'everyone who signs in for the first time starts with it', req && 'everyone who signs in gets it next to their own brain'].filter(Boolean).join(', and ');
+        const ok = await confirmInline(sb, { title: `Add ${name} for everyone?`, text: `Everyone is affected: ${what}.`, confirmLabel: 'Add brain' });
+        if (!ok.ok) return;
+      }
+      const done = busy(sb, 'Cloning…');
+      const x = await call('POST', 'brains-add', { name, url: f.querySelector('.bu').value.trim(), default: def, required: req });
+      done();
+      if (!x.ok) { sb.focus(); fst.error(`Could not add ${name}. The server said: ${plain(x.out)}`); return; }
+      toast(`Added ${name}.`, 'ok');
+      if (def) { r.brains.push({ name, default: true }); await setDefault(name, fst); } else renderBrains();
     });
     pane.append(f);
     const ap = el(`<div class="card"><div class="card-head"><div><h3>Apply to everyone</h3><div class="sub">Updates, a new default and always-on brains reach each person at their next sign-in; this applies them now.</div></div>
       <button type="button" class="btn ghost">${icon('users')}Apply now</button></div></div>`);
-    ap.querySelector('button').addEventListener('click', async (e) => { const done = busy(e.currentTarget, 'Applying…'); const x = await call('POST', 'brains-apply'); done(); said(x, 'Applied to everyone.'); });
+    const apst = statusLine(ap);
+    ap.querySelector('button').addEventListener('click', async (e) => {
+      const btn = e.currentTarget; apst.error('');
+      const ok = await confirmInline(btn, { title: 'Apply to everyone now?', text: 'Everyone who has an account gets the current brains now (updates, the default and always-on brains) instead of at their next sign-in. It can take a few minutes.', confirmLabel: 'Apply now' });
+      if (!ok.ok) return;
+      const done = busy(btn, 'Applying…'); const x = await call('POST', 'brains-apply'); done();
+      if (x.ok) toast('Applied to everyone.', 'ok'); else { btn.focus(); apst.error(`Could not apply to everyone. The server said: ${plain(x.out)}`); }
+    });
     pane.append(ap);
   }
 
@@ -685,7 +781,7 @@ export function mount(container, api) {
         <ul class="sub bullets">
           <li><b>Rules</b>: the persona and the rules Claude follows for that team's work.</li>
           <li><b>Skills and agents</b>: the team's playbooks and helpers, listed in the Skills and Agents tabs with a <span class="tag">team</span> label.</li>
-          <li><b>MCP servers</b>: the team's live tool servers, connected for you automatically.</li>
+          <li><b>MCP servers</b>: the team's MCP servers, set up for you automatically.</li>
           <li><b>Shared memory</b>: notes, environment and tool map that every member writes and reads, kept in the team's git repository and synced at every save and every session start.</li>
           <li><b>Other brains</b>: any other Claude Code brain in git (More, Add) works too, kept exactly as its owners publish it: its skills, agents, hooks and servers, and its own way of saving knowledge (for example merge requests).</li>
         </ul>

@@ -369,7 +369,7 @@ const switchEl = (on, label, attrs = '') => `<button type="button" class="switch
 // callout('info'|'ok'|'warn'|'bad', 'markup (trusted)') -> markup: a tinted note with an icon
 const callout = (kind, html) => `<div class="callout ${kind}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'warning')}<div>${html}</div></div>`;
 // sub-tab strips that scroll sideways on a phone fade at the right edge while more tabs are hidden (runs once per page)
-if (!window.__paasSubtabs) {
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.__paasSubtabs) {
   window.__paasSubtabs = true;
   const mark = () => document.querySelectorAll('.paas .subtabs').forEach((t) => t.classList.toggle('more', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
   let q = 0;
@@ -388,11 +388,11 @@ const tab = (s) => `<span class="tb">${s}</span>`;
 const SECTIONS = [
   { id: 'start', title: 'Start here', body: `
     <p>This is Claude, your assistant at work. Ask in plain words: it looks things up, checks your systems when you ask it
-    to (through the brains you switch on), and writes reports, scripts and code for you.</p>
+    to (through the brain you use), and writes reports, scripts and code for you.</p>
     <div class="grid">
-      <div class="card"><h3>Knows your environment</h3><p>Through <b>brains</b>: each adds skills, helpers, rules and connections to your systems. Pick yours in ${tab('Brain')}.</p></div>
+      <div class="card"><h3>Knows your environment</h3><p>Through a <b>brain</b>: it adds skills, agents, rules and the MCP servers that reach your systems. Pick yours in ${tab('Brain')}.</p></div>
       <div class="card"><h3>Asks before changes</h3><p>Edits and commands ask first (see the modes). A brain can block more, e.g. any change to production.</p></div>
-      <div class="card"><h3>Yours</h3><p>Your chats, files, reports and notes are your own. Nobody else sees them.</p></div>
+      <div class="card"><h3>Yours</h3><p>Your chats, files, reports and notes are your own. Nobody else sees them unless you share a chat.</p></div>
     </div>
     <h3>Try this first</h3>
     <ol><li>Press <b>New chat</b> in the left menu (${k('☰')} on a phone) and ask something, e.g. "what can the brains I have on do?".</li>
@@ -400,6 +400,16 @@ const SECTIONS = [
     <li>Ask for "an Excel of this list, sorted by size" and find it in ${tab('Reports')}.</li>
     <li>Writing code? Create a <b>project</b> and set your Git name once (see <i>Projects</i>).</li>
     <li>Open ${tab('Status')} to see what Claude can reach.</li></ol>` },
+
+  { id: 'words', title: 'Words used here', body: `
+    <dl>
+    <dt>Brain</dt><dd>A team's know-how for Claude: its rules, skills, agents and MCP servers. You use one brain at a time.</dd>
+    <dt>Skill</dt><dd>A ready-made routine Claude follows, such as a health check or a weekly report. Each one is also a <code>/</code> command.</dd>
+    <dt>Agent</dt><dd>A helper Claude hands part of a task to, such as a reviewer or a researcher.</dd>
+    <dt>MCP server</dt><dd>A live link from Claude to a system or data source: a storage array, a ticket queue, a database. Claude queries your systems through these.</dd>
+    <dt>Connection</dt><dd>Your own signed-in link to an MCP server, with your token. You manage yours in ${tab('Marketplace')} → My connections.</dd>
+    <dt>Plugin</dt><dd>A bundle you add in one go: skills, agents, MCP servers and helpers together. A team plugin is a whole brain.</dd>
+    </dl>` },
 
   { id: 'chatting', title: 'Writing to Claude', body: `
     <ul><li>${k('Enter')} sends, ${k('Shift')}+${k('Enter')} is a new line.</li>
@@ -441,10 +451,23 @@ const SECTIONS = [
     <li><code>/review</code> looks over code changes in a project.</li></ul>` },
 
   { id: 'chats', title: 'Chats', body: `
-    <ul><li><b>New chat</b> (the + at the top of the left menu): a fresh conversation, for questions and investigations.</li>
-    <li>The list on the left: <b>Conversations</b>, <b>Projects</b>, or <b>Running sessions</b> (chats answering right now).</li>
+    <h3>In the left menu</h3>
+    <ul><li><b>New chat</b> (the + at the top of the left menu, ${k('☰')} on a phone): a fresh conversation, for questions and investigations.</li>
+    <li>The left menu lists your chats and projects, the chats answering right now, and the archive.</li>
     <li>Each chat's <b>⋯</b> menu: rename, archive or delete.</li>
-    <li>Like a terminal better? Your chats are there too: <code>claude --resume</code> picks one up, and the other way round.</li></ul>` },
+    <li>Like a terminal better? Your chats are there too: <code>claude --resume</code> picks one up, and the other way round.</li></ul>
+    <h3>Search your chats</h3>
+    <p>${tab('Chats')} → <b>Search</b> finds anything you asked or Claude answered. Put <code>"quotes"</code> round a phrase.
+    Narrow it by folder or dates, or tick <b>Search tool steps too</b> to look in commands and their output.</p>
+    <h3>Share a chat</h3>
+    <ol><li>Find the chat in Search and choose <b>Share</b>.</li>
+    <li>Pick <b>Read it</b> (a read-only page) or <b>Copy it</b> (they can copy it to their own chats and carry on), and how long the link works.</li>
+    <li>Untick any message you want to leave out, then copy the link and send it to a colleague.</li></ol>
+    <p class="note">Passwords, tokens and keys are hidden before the link is made; the share tells you how many things it hid. Images and thinking are left out.</p>
+    <h3>My shares</h3>
+    <p>Every link you made, with how long it works. <b>Remove</b> a link and it stops working at once; copies people already made stay theirs.</p>
+    <h3>Open a shared link</h3>
+    <p>Got a link from a colleague? Open it, or paste it under <b>Open a shared link</b>. A "Copy it" share has <b>Copy to my chats</b>: it opens in ${tab('Chat')} and you can continue it.</p>` },
 
   { id: 'projects', title: 'Projects: code, files and Git', body: `
     <p>A <b>project</b> is a folder you work in with Claude: an API, a script collection, a Terraform repo. Its chats run in that folder,
@@ -453,7 +476,7 @@ const SECTIONS = [
     <p>Before your first commit, tell Git who you are: <b>Settings → Git</b>, fill in your name and your GitLab e-mail, <b>Save</b>.
     (Or in ${tab('Shell')}: <code>git config --global user.name "Your Name"</code> and <code>git config --global user.email you@company.com</code>.)</p>
     <h3>Create a project</h3>
-    <ol><li>Press the <b>folder</b> button at the top of the left menu.</li>
+    <ol><li>Press the <b>folder</b> button at the top of the left menu (${k('☰')} on a phone).</li>
     <li><b>Existing workspace</b>: a folder you already have, e.g. <code>~/projects/orders-api</code>.
       <b>New workspace</b>: a new folder, empty or <b>cloned from a Git URL</b> (your GitLab repository).</li>
     <li>The repository needs a login? Clone it in a terminal first (<code>git clone https://gitlab.../group/repo.git</code>, it asks for your user and token), then add the folder as an existing workspace.</li></ol>
@@ -489,11 +512,12 @@ const SECTIONS = [
 
   { id: 'browser', title: 'Browser', body: `
     <p>${tab('Browser')} shows web pages from your own work inside this page:</p>
-    <ul><li>An app you are building: type its port and path, e.g. <code>8000/docs</code>.</li>
+    <ul><li>An app you are building: type its port and path in the address bar, e.g. <code>8000/docs</code>, and press <b>Open</b>.</li>
     <li>Your files and reports: <code>~/reports/</code>, an HTML report with its charts.</li>
-    <li>The <b>Your apps</b> row lists ports listening on this VM. ↗ opens the page in its own browser tab.</li>
-    <li>Or ask: "show it to me in the Browser tab".</li></ul>
-    <p class="note">It shows your own apps and files only, not internet sites or other people's apps.</p>` },
+    <li><b>Your apps</b> lists the ports where an app of yours is running. Choose one to open it.</li>
+    <li>Back, forward and reload are next to the address bar. The ↗ button opens the page in its own browser tab.</li>
+    <li>Nothing running yet? Ask Claude in a chat: "start my app and show it to me in the Browser tab". It starts the app and opens the page here.</li></ul>
+    <p class="note">It shows your own apps and files only, not internet sites or other people's apps. To let Claude click through a page in a real Chrome, see <i>Chrome on your PC</i>.</p>` },
 
   { id: 'chrome', title: 'Chrome on your PC (DevTools)', body: `
     <p>With the <b>chrome-devtools</b> plugin (Marketplace → Add), Claude drives a Chrome window on <b>your</b> Windows PC:
@@ -513,33 +537,66 @@ const SECTIONS = [
 
   { id: 'brain', title: 'Brain', body: `
     <p>${tab('Brain')} is what Claude knows and can use:</p>
-    <ul><li><b>Brains</b>: switch on the brains you want, several at once; root adds them from git. <b>Team</b>: a team profile with shared memory.</li>
-    <li><b>Search</b> the docs library yourself, or ask Claude in chat: it uses the same search.</li>
-    <li><b>Add documents</b>: upload PDFs or pages, or paste links to your wiki. Claude can search them a few seconds later.</li>
-    <li><b>Skills and agents</b>: read, adjust or create your own routines. <b>Share with everyone</b> offers one to your colleagues.</li>
-    <li><b>Systems</b> Claude can query, with <b>Check connections</b>, and your <b>memory</b> (the facts it remembers for you).</li>
-    <li><b>Hooks</b> (under MCP & hooks): small helpers around Claude's steps, like docs hints or the Python check. Switch any helper off or on for your own chats; a required brain's guard stays on.</li></ul>` },
+    <ul><li><b>Docs library</b>: search the docs yourself (Claude uses the same search), or add your own: paste links to your wiki or upload PDFs and pages. Claude can search them a few seconds later.</li>
+    <li><b>Team</b>: your team profile, with the team's shared memory.</li>
+    <li><b>Brains</b>: pick the brain you use, one at a time. Picking another one replaces it; your chats and files stay. Root adds brains from git.</li>
+    <li><b>Skills</b> and <b>Agents</b>: read, adjust or create your own. <b>Share with everyone</b> offers one to your colleagues.</li>
+    <li><b>MCP &amp; hooks</b>: the MCP servers Claude can query (<b>Check MCP servers</b> shows which ones answer), and hooks: small helpers around Claude's steps, like docs hints or the Python check. Switch any hook off or on for your own chats; a required brain's guard stays on.</li>
+    <li><b>Memory</b>: the facts Claude remembers for you.</li></ul>` },
 
   { id: 'schedule', title: 'Schedule', body: `
-    <p>${tab('Schedule')} runs a question or routine for you, <b>daily</b>, on <b>weekdays</b> or <b>weekly</b>.</p>
-    <ul><li>Example: every weekday at 07:30, "summarize yesterday's errors and list what needs action".</li>
-    <li>Each run lands in ${tab('Reports')} and as a chat you can open and continue.</li>
-    <li><b>Run now</b> tries it straight away. <b>Edit</b> or <b>Delete</b> it any time. <b>Pause</b>/<b>Resume</b> a job.</li>
-    <li>Runs are unattended and cannot ask permission. Each run stops after 30 minutes or about $2 (sonnet model).</li></ul>` },
+    <p>${tab('Schedule')} runs a question or a skill for you, without you there. Press <b>New schedule</b>, or start from an example.</p>
+    <h3>At set times</h3>
+    <ul><li>Every day, on weekdays, or once a week, at the time you pick.</li>
+    <li>Example: every weekday at 07:00, "summarize what changed overnight and what needs my attention today".</li></ul>
+    <h3>When GitLab calls (webhook)</h3>
+    <ul><li>Choose <b>On a webhook call</b> and the events that start it: push, merge request, issue, comment, pipeline, or a monitoring alert.</li>
+    <li>Narrow it if you like: a project, a branch, a label just added, or a status such as <code>failed</code>.</li>
+    <li>After you save, copy the <b>Webhook URL</b> and the <b>secret token</b> into GitLab (Settings → Webhooks). The token is shown only once; make a new one if you lose it.</li>
+    <li>Example: "review this merge request: list risky changes and missing tests" on every merge request.</li></ul>
+    <h3>Runs and results</h3>
+    <ul><li><b>Run now</b> tries it straight away. <b>Edit</b>, <b>Pause</b>/<b>Resume</b> or <b>Delete</b> it any time.</li>
+    <li>Open a job's <b>run history</b> to see each run: when, whether it finished, what started it, and how long it took.</li>
+    <li><b>View report</b> shows what it wrote (also in ${tab('Reports')}). <b>Continue in chat</b> opens the run as a chat so you can ask follow-up questions.</li>
+    <li>Runs are unattended and cannot ask permission. Each run has a spending limit and stops after 30 minutes.</li></ul>` },
 
   { id: 'status', title: 'Status', body: `
-    <p>${tab('Status')} has <b>Health</b>: is this VM in order (disk, memory, Claude Code, your brains, connections to your systems). And <b>Usage</b>: tokens and estimated cost (API prices, not a bill) per day, project and chat.</p>
-    <p>Claude says a system is unavailable? Look here first.</p>` },
+    <h3>Health</h3>
+    <ul><li>Is this VM in order: disk, memory, Claude Code, its sandbox and your brain, checked live. Problems come first, with how to fix them. <b>Run again</b> checks once more.</li>
+    <li><b>MCP servers</b>: each one Claude can query, and whether it answers.</li></ul>
+    <h3>Model</h3>
+    <ul><li>The model card shows the <b>model profile</b> your new chats use, and why (your choice, your team brain's, or the VM default).</li>
+    <li>Pick another under <b>Use for my chats</b> and press <b>Switch</b>. New chats use it; open chats keep theirs. <b>Automatic</b> goes back to your team brain's profile, else the VM default.</li>
+    <li><b>Test tool calls</b> asks the model server for a tool call, plain and streamed, to show it works. It can take up to a minute.</li></ul>
+    <h3>Usage</h3>
+    <p>Tokens and estimated cost (at API list prices, not a bill) for the last days: cost per day, by project, by model, and the most expensive sessions. Choose <b>Show 90 days</b> to look further back.</p>
+    <p class="note">Claude says a system is unavailable? Look here first.</p>` },
 
   { id: 'market', title: 'Marketplace', body: `
-    <p>${tab('Marketplace')} is what colleagues share: routines, helper agents and connections to more systems.</p>
-    <ul><li><b>Add</b> what you like, <b>Update</b> when there is a newer version, <b>Remove</b> it again.</li>
-    <li><b>Create and share</b> your own. Everyone can read shared items, so keep passwords out of them.</li></ul>` },
+    <p>${tab('Marketplace')} is what colleagues share: skills, agents, MCP servers and plugins.</p>
+    <h3>Browse</h3>
+    <ul><li>Search or filter by kind. <b>Add</b> what you like, <b>Update</b> when there is a newer version, <b>Remove</b> it again. What you add is for your own Claude only.</li>
+    <li><b>Mine</b> shows what you added, what comes with your team, and your own.</li></ul>
+    <h3>Publish</h3>
+    <ul><li>Your own skills and agents. <b>New skill</b> makes one; <b>Publish</b> lets everyone on this VM add it from Browse.</li>
+    <li><b>Update</b> publishes your changes; <b>Unpublish</b> takes it away (people who added it keep their copy).</li>
+    <li>Anything that looks like a password, token or key blocks publishing: take it out first.</li></ul>
+    <h3>My connections</h3>
+    <ul><li>Every MCP server your Claude loads, from your team, the Marketplace or your own, with its status: <b>Connected</b>, <b>Needs token</b>, <b>Unreachable</b>, or <b>Sign in with /mcp</b>.</li>
+    <li><b>Connect</b> adds your own token (used by you only); <b>Replace token</b> or <b>Disconnect</b> changes it. Start a new chat for it to take effect.</li>
+    <li>Sign in with /mcp? Type <code>/mcp</code> in a chat and follow the steps.</li></ul>` },
+
+  { id: 'users', title: 'Users (root only)', body: `
+    <p>${tab('Users')} is only there when you sign in as root.</p>
+    <ul><li><b>People</b>: who can sign in. <b>Add person</b>, change a password, lock, unlock or remove someone. Status shows whether their chat is running (Active), starts at their next sign-in (Idle), or is Locked.</li>
+    <li><b>Chat context window</b>: how many tokens a chat holds before Claude summarises it, for everyone.</li>
+    <li><b>Models</b>: model profiles that point Claude Code at a model server (for example LiteLLM). Add, edit, <b>Check</b> or remove one, and set the <b>Default model for everyone</b>.</li>
+    <li><b>Settings for everyone</b>: whether each person's settings still match the VM, the team brain and the model profile. A difference is "drift": it is fixed by itself every 15 minutes, or now with <b>Fix</b> or <b>Fix all</b>. "Needs you" means it cannot be fixed by itself.</li></ul>` },
 
   { id: 'account', title: 'Account and settings', body: `
     <ul><li>Sign in with your usual user name and password. A sign-in lasts 12 hours. Forgot the password? Ask your admin.</li>
-    <li><b>Sign out</b>: bottom of the left menu, next to your name.</li>
-    <li><b>Quick settings</b> (the ‹ handle on the right edge): dark mode, language, show or hide thinking, send with ${k('Ctrl')}+${k('Enter')}.</li>
+    <li><b>Sign out</b>: bottom of the left menu (${k('☰')} on a phone), next to your name.</li>
+    <li><b>Quick settings</b> (the ‹ handle on the right edge of a computer screen): dark mode, language, show or hide thinking, send with ${k('Ctrl')}+${k('Enter')}. On a phone: ${k('☰')} → <b>Settings</b>.</li>
     <li>You can use it from several browsers or your phone at once: it is the same chats everywhere.</li></ul>` },
 
   { id: 'terminal', title: 'In a terminal', body: `
@@ -558,10 +615,10 @@ const SECTIONS = [
     <dt>Signed out after wrong passwords</dt><dd>5 wrong passwords, or too many tries from one shared address, lock sign-in for 10 minutes. Wait, then try again.</dd>
     <dt>The answer seems stuck</dt><dd>Press <b>Stop</b> and send again. Still stuck: reload the page, your chat is kept.</dd>
     <dt>You are back at the sign-in page</dt><dd>The 12 hours ended. Sign in again: nothing is lost.</dd>
-    <dt>"System unavailable"</dt><dd>Check ${tab('Status')}. If a system is red, tell your admin.</dd>
+    <dt>"System unavailable"</dt><dd>Check ${tab('Status')}. If an MCP server there is red, tell your admin.</dd>
     <dt>The chat got slow or forgets things</dt><dd>Run <code>/compact</code>, or start a new chat for a new topic.</dd>
     <dt>Too many "allow?" questions</dt><dd>Switch to <b>Auto</b>, or <b>Bypass</b> for no questions at all. A step a brain's guard blocks cannot be allowed in any mode: run it yourself.</dd>
-    <dt>Browser tab: "Nothing of yours on port..."</dt><dd>The app is not running yet. Start it and press <b>Reload</b>.</dd>
+    <dt>Browser tab: "Nothing of yours on port..."</dt><dd>The app is not running yet. Ask Claude in a chat to start it, then press <b>Reload</b>.</dd>
     </dl>
     <p>Anything else: ask Claude in a chat, e.g. "how do I schedule a daily report?"</p>` },
 ];

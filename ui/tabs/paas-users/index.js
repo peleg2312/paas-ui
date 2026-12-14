@@ -369,7 +369,7 @@ const switchEl = (on, label, attrs = '') => `<button type="button" class="switch
 // callout('info'|'ok'|'warn'|'bad', 'markup (trusted)') -> markup: a tinted note with an icon
 const callout = (kind, html) => `<div class="callout ${kind}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'warning')}<div>${html}</div></div>`;
 // sub-tab strips that scroll sideways on a phone fade at the right edge while more tabs are hidden (runs once per page)
-if (!window.__paasSubtabs) {
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.__paasSubtabs) {
   window.__paasSubtabs = true;
   const mark = () => document.querySelectorAll('.paas .subtabs').forEach((t) => t.classList.toggle('more', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
   let q = 0;
@@ -718,7 +718,7 @@ function mountSettings(container, api, say, status) {
   const card = el(`<section class="card st" aria-labelledby="st-title"><style>${SETTINGS_CSS}</style>
     <div class="card-head"><div><h3 id="st-title">Settings for everyone</h3><div class="sub st-at" role="status"></div></div>
       <div class="row"><button type="button" class="btn ghost sm st-check">${icon('refresh')}Check now</button><button type="button" class="btn ghost sm st-fixall" disabled>${icon('check')}Fix all</button></div></div>
-    <p class="sub" style="margin:0;max-width:var(--measure)">Settings stack in layers: this VM (managed by you), then the team brain, the model profile and the omp copies, then each person's own MCPs and skills. When a person's files differ from the first four, that is drift; it is fixed automatically every 15 minutes.</p>
+    <p class="sub" style="margin:0;max-width:var(--measure)">Settings stack in layers: this VM (managed by you), then the team brain, the model profile and the omp copies, then each person's own MCP servers and skills. When a person's files differ from the first four, that is drift; it is fixed automatically every 15 minutes.</p>
     <div class="st-vm"></div><div class="st-sum"></div><div class="st-det"></div></section>`);
   container.querySelector('.us-list').closest('.card').after(card);
   const q = (s) => card.querySelector(s);

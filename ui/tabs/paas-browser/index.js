@@ -369,7 +369,7 @@ const switchEl = (on, label, attrs = '') => `<button type="button" class="switch
 // callout('info'|'ok'|'warn'|'bad', 'markup (trusted)') -> markup: a tinted note with an icon
 const callout = (kind, html) => `<div class="callout ${kind}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'warning')}<div>${html}</div></div>`;
 // sub-tab strips that scroll sideways on a phone fade at the right edge while more tabs are hidden (runs once per page)
-if (!window.__paasSubtabs) {
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.__paasSubtabs) {
   window.__paasSubtabs = true;
   const mark = () => document.querySelectorAll('.paas .subtabs').forEach((t) => t.classList.toggle('more', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
   let q = 0;
@@ -569,7 +569,7 @@ export function mount(container, api) {
     portsSig = sig;
     const had = chips.contains(document.activeElement) ? document.activeElement.dataset.u : null;
     chips.innerHTML = `${list.map((p) => `<button type="button" class="chip" data-u="${p}/" title="Open the app on port ${p}">Port ${p}</button>`).join('')
-      || '<span>No app is running yet. Start one in the Shell tab, then press Reload.</span>'}<button type="button" class="chip" data-u="~/reports/" title="Open your reports folder">~/reports</button>`;
+      || '<span>No app is running yet. Ask Claude in a chat to start yours, then press Reload.</span>'}<button type="button" class="chip" data-u="~/reports/" title="Open your reports folder">~/reports</button>`;
     chips.querySelectorAll('[data-u]').forEach((b) => b.addEventListener('click', () => open(b.dataset.u)));
     if (had) chips.querySelector(`[data-u="${had}"]`)?.focus();
   }
