@@ -248,17 +248,36 @@ a[href^="https://discord.gg/"], a[href^="https://github.com/siteboon/claudecodeu
 [data-testid="recent-conversations-list"] > div:first-child { padding-top: 8px; }
 [data-testid="recent-conversations-list"] > div:first-child > span:first-child { font-size: 12px; line-height: 16px; font-weight: 600; color: hsl(var(--muted-foreground)); }
 [data-testid="recent-conversations-list"] > div:first-child > span:last-child { font-size: 12px; color: hsl(var(--muted-foreground)); }
-[data-testid="recent-conversation-row"] { padding-top: 6px; padding-bottom: 6px; }
+/* chat rows (Linear-quiet): no provider tile (the same logo on every row encoded nothing), titles in text 2, the
+   active row rises to L2 in text 1 / 600 with a violet dot; pin and "..." appear on hover / focus (always on touch) */
+[data-testid="recent-conversation-row"] { padding-top: 6px; padding-bottom: 6px; padding-left: 10px; gap: 0; }
 [data-testid="recent-conversation-row"], [data-testid="project-session-tree"] a[href^="/session/"] { border-radius: 8px; transition: background-color .12s var(--ease), box-shadow .12s var(--ease); }
-[data-testid="recent-conversation-row"]:hover { background: hsl(var(--accent)); }
-[data-testid="recent-conversation-row"] > span:first-child { border-radius: 8px; background: hsl(var(--card)); box-shadow: 0 0 0 1px hsl(var(--border)); color: hsl(var(--paas-text-2)); }
-[data-testid="recent-conversation-row"] > span:nth-child(2) > span:first-child { font-size: 13.5px; line-height: 18px; font-weight: 500; letter-spacing: -.003em; }
-[data-testid="recent-conversation-row"] > span:nth-child(2) > span:last-child { font-size: 12px; line-height: 16px; }
+[data-testid="recent-conversation-row"] > span:first-child:not(:last-child) { display: none; }
+[data-testid="recent-conversation-row"] > span:last-child > span:first-child { font-size: 13.5px; line-height: 18px; font-weight: 500; letter-spacing: -.003em; color: hsl(var(--paas-text-2)); transition: color .12s var(--ease); }
+[data-testid="recent-conversation-row"] > span:last-child > span:last-child { margin-top: 1px; font-size: 12px; line-height: 16px; }
+@media (hover: hover) and (pointer: fine) {
+  .group:hover > [data-testid="recent-conversation-row"]:not(.bg-primary\/10) { background: hsl(var(--accent)); }
+  .group:hover > [data-testid="recent-conversation-row"] > span:last-child > span:first-child { color: hsl(var(--foreground)); }
+}
 /* active chat: the row rises to L2 with a hairline edge, title 600 and a violet dot (no coloured side bar) */
 [data-testid="recent-conversation-row"].bg-primary\/10, [data-testid="project-session-tree"] a[href^="/session/"][class*="bg-primary/"] { background: hsl(var(--card)); box-shadow: var(--e1), inset 0 0 0 1px hsl(var(--border)); }
-[data-testid="recent-conversation-row"].bg-primary\/10 > span:nth-child(2) > span:first-child { font-weight: 600; }
-[data-testid="recent-conversation-row"].bg-primary\/10 > span:nth-child(2) > span:first-child::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 999px; background: hsl(var(--primary)); vertical-align: middle; }
-[data-testid="recent-conversation-row"].bg-primary\/10 > span:first-child { background: hsl(var(--paas-accent-tint)); box-shadow: none; color: hsl(var(--primary)); }
+[data-testid="recent-conversation-row"].bg-primary\/10 > span:last-child > span:first-child { font-weight: 600; color: hsl(var(--foreground)); }
+[data-testid="recent-conversation-row"].bg-primary\/10 > span:last-child > span:first-child::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 999px; background: hsl(var(--primary)); vertical-align: middle; }
+/* row actions: on a pointer they wait for hover / keyboard focus (a pinned chat keeps its pin, an open menu stays);
+   they sit on a short fade of the row's own fill, and the title gets the full width meanwhile */
+@media (hover: hover) and (pointer: fine) {
+  .group:has(> [data-testid="recent-conversation-row"]) { --paas-row-bg: hsl(var(--background)); }
+  .group:hover:has(> [data-testid="recent-conversation-row"]) { --paas-row-bg: hsl(var(--accent)); }
+  .group:has(> [data-testid="recent-conversation-row"].bg-primary\/10) { --paas-row-bg: hsl(var(--card)); }
+  [data-testid="recent-conversation-row"] { padding-right: 10px !important; }
+  [data-testid="recent-conversation-row"] + div { right: 1px !important; inset-block: 1px !important; padding: 0 4px 0 20px; border-radius: 0 7px 7px 0; background: linear-gradient(90deg, transparent, var(--paas-row-bg) 18px); opacity: 0; transition: opacity .12s var(--ease); }
+  .group:hover > [data-testid="recent-conversation-row"] + div, .group:has(:focus-visible) > [data-testid="recent-conversation-row"] + div,
+  [data-testid="recent-conversation-row"] + div:has([aria-expanded="true"], input) { opacity: 1; }
+  /* a pinned chat shows just its pin until the row is hovered or focused */
+  .group:not(:hover):not(:has(:focus-visible)) > [data-testid="recent-conversation-row"] + div:has(> button[aria-pressed="true"]) { opacity: 1; }
+  .group:not(:hover):not(:has(:focus-visible)) > [data-testid="recent-conversation-row"] + div:has(> button[aria-pressed="true"]) > :not(button[aria-pressed="true"]) { display: none; }
+}
+[data-testid="recent-conversation-row"] + div button { border-radius: 6px; transition: background-color .12s var(--ease), color .12s var(--ease); }
 /* phone drawer: Add project / New chat are tonal (one gradient per view, and these are not it) */
 #root .md\:select-none button.bg-primary\/90 { background: hsl(var(--paas-accent-tint)); color: hsl(var(--primary)); box-shadow: inset 0 0 0 1px hsl(var(--primary) / .18); }
 #root .md\:select-none button.bg-muted\/50.h-8 { background: hsl(var(--card)); box-shadow: var(--e1), inset 0 0 0 1px hsl(var(--border)); }
@@ -279,21 +298,47 @@ header.pwa-header-safe h2 + div { font-size: 12px; line-height: 16px; color: hsl
 [role="tablist"][aria-label="Workspace views"] { gap: 2px; padding: 3px; border: 0; border-radius: 12px; background: hsl(var(--background)); box-shadow: inset 0 1px 2px rgb(30 27 75 / .06), inset 0 0 0 1px hsl(var(--border) / .8); }
 .dark [role="tablist"][aria-label="Workspace views"] { box-shadow: inset 0 1px 0 rgb(0 0 0 / .35), inset 0 0 0 1px hsl(var(--border) / .7); }
 [role="tablist"][aria-label="Workspace views"] [role="tab"] { position: relative; height: 32px; padding: 0 10px; gap: 6px; border-radius: 9px; font-size: 13.5px; font-weight: 500; letter-spacing: -.003em; color: hsl(var(--paas-text-2)); box-shadow: none; transition: background-color .12s var(--ease), color .12s var(--ease); }
-[role="tablist"][aria-label="Workspace views"] [role="tab"]:hover { color: hsl(var(--foreground)); background: rgb(30 27 75 / .04); }
-.dark [role="tablist"][aria-label="Workspace views"] [role="tab"]:hover { background: rgb(255 255 255 / .04); }
+@media (hover: hover) and (pointer: fine) {
+  [role="tablist"][aria-label="Workspace views"] [role="tab"]:hover { color: hsl(var(--foreground)); background: rgb(30 27 75 / .05); }
+  .dark [role="tablist"][aria-label="Workspace views"] [role="tab"]:hover { background: rgb(255 255 255 / .05); }
+}
+/* press: a short dip (the selected chip keeps its surface); the icon nudges, never the label */
+[role="tablist"][aria-label="Workspace views"] [role="tab"]:active:not([aria-selected="true"]) { background: rgb(30 27 75 / .08); transition-duration: 0s; }
+.dark [role="tablist"][aria-label="Workspace views"] [role="tab"]:active:not([aria-selected="true"]) { background: rgb(255 255 255 / .08); }
+[role="tablist"][aria-label="Workspace views"] [role="tab"] > :first-child { transition: transform .12s var(--ease); }
+[role="tablist"][aria-label="Workspace views"] [role="tab"]:active > :first-child { transform: scale(.9); }
 [role="tablist"][aria-label="Workspace views"] [role="tab"] svg { stroke-width: 1.75; }
 [role="tablist"][aria-label="Workspace views"] [role="tab"][aria-selected="true"] { background: hsl(var(--card)); color: hsl(var(--foreground)); font-weight: 600; box-shadow: 0 1px 2px rgb(30 27 75 / .06), 0 0 0 1px hsl(var(--border) / .9); }
 .dark [role="tablist"][aria-label="Workspace views"] [role="tab"][aria-selected="true"] { box-shadow: var(--e1), 0 0 0 1px hsl(var(--border)); }
 [role="tablist"][aria-label="Workspace views"] [role="tab"][aria-selected="true"] > svg, [role="tablist"][aria-label="Workspace views"] [role="tab"][aria-selected="true"] > span:first-child { color: hsl(var(--primary)); }
 [role="tablist"][aria-label="Workspace views"] [role="tab"][aria-selected="true"]::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px; border-radius: 1px; background: var(--paas-gradient); transform-origin: center; animation: paas-hair .2s var(--ease); }
 @keyframes paas-hair { from { transform: scaleX(.2); opacity: 0; } }
-[role="tablist"][aria-label="Workspace views"] [role="tab"]:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 0; box-shadow: none; }
+[role="tablist"][aria-label="Workspace views"] [role="tab"]:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 1px; z-index: 1; }
+[role="tablist"][aria-label="Workspace views"] [role="tab"]:focus-visible:not([aria-selected="true"]) { box-shadow: none; }
 [role="tablist"][aria-label="Workspace views"] > span[aria-hidden="true"] { height: 16px; background: hsl(var(--border)); }
 /* phones: the strip scrolls sideways; soft 16px fades say there is more */
 @media (max-width: 639px) {
   header.pwa-header-safe .scrollbar-hide:has(> [role="tablist"]) { -webkit-mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
   [role="tablist"][aria-label="Workspace views"] [role="tab"] { min-width: 40px; height: 40px; justify-content: center; }
 }
+
+/* one title per view. A plugin tab (after the divider) has its own page title, and the selected chip already names it:
+   the shell header shows no title there; on phones the menu button and the tab strip then share one row (~44px back).
+   The subtitle is the project; in the plain Chats space (only Chat before the divider) it said "Chats" on every
+   view, so it is hidden there. */
+header.pwa-header-safe:has([role="tablist"][aria-label="Workspace views"] > span[aria-hidden="true"] ~ div > [role="tab"][aria-selected="true"]) :is(h2, h2 + div) { display: none; }
+header.pwa-header-safe:has([role="tablist"][aria-label="Workspace views"] > div:first-child + span[aria-hidden="true"]) h2 + div { display: none; }
+header.pwa-header-safe h2 { transition: opacity .12s var(--ease); }
+@media (max-width: 639px) {
+  header.pwa-header-safe:has([role="tablist"][aria-label="Workspace views"] > span[aria-hidden="true"] ~ div > [role="tab"][aria-selected="true"]) > div { flex-direction: row; align-items: center; gap: 4px; }
+  header.pwa-header-safe:has([role="tablist"][aria-label="Workspace views"] > span[aria-hidden="true"] ~ div > [role="tab"][aria-selected="true"]) > div > div:first-child { flex: none; }
+  header.pwa-header-safe:has([role="tablist"][aria-label="Workspace views"] > span[aria-hidden="true"] ~ div > [role="tab"][aria-selected="true"]) > div > div:first-child > :not(button):not([role="status"]) { display: none; }
+  header.pwa-header-safe:has([role="tablist"][aria-label="Workspace views"] > span[aria-hidden="true"] ~ div > [role="tab"][aria-selected="true"]) > div > div:last-child { flex: 1 1 auto; margin-left: 0; }
+}
+/* tab tooltips: the label is on screen from 640px up (and on the selected tab), so the tip shows only for icon-only
+   tabs on phones (WorkspaceTabs passes paas-tab-tip, 400ms delay) */
+.paas-tab-tip { display: none; }
+@media (max-width: 639px) { .paas-tab-tip:not(.is-active) { display: block; } }
 
 /* quick settings (right edge): an L2 sheet with sentence-case groups and quiet rows */
 .fixed.right-0.top-0.h-full.w-64 { background: hsl(var(--card)); border-left-color: hsl(var(--border)); box-shadow: var(--e3); }
