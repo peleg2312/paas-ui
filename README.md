@@ -41,6 +41,7 @@ any time (`git pull && sh install.sh`): it remembers its flags.
 | Docs search for laptops and other VMs | on by default: `https://<vm>:8443/mcp` (token `/etc/paas/docs-token`); `--docs-port N`, `--plain-http` |
 | A newer Claude Code | `sh addons/claude-code/fetch.sh` where there is internet, commit, then `sh install.sh --claude` on the VM |
 | Banner at every SSH login | `sh install.sh --login-banner` |
+| Keep the Marketplace in git (laptops, other VMs and omp use it as a plugin marketplace) | `paas-market git setup <gitlab url>` or `install.sh --market-git <url>` ([docs](docs/MARKETPLACE-GIT.md)) |
 | Let other VMs use this Marketplace | `paas-market connect https://<this vm>:3443 <token>` there (token: `/etc/paas/market/token`) |
 
 Each person: Brain tab → Brains → Switch on, then start a new chat. In a terminal: `paas-brain list`, `paas-brain on <name>`.

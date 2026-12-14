@@ -4,6 +4,7 @@
 #   sh install.sh [--brain <name>=<git url>]... [--default-brain <name>]... [--required-brain <name>]...
 #                 [--groups "grp1,grp2"] [--people N] [--api-key-file F] [--git-host H --git-token-file F]
 #                 [--library <folder with docs-library-*.part-*>] [--kit-upstream <model url>] [--no-kit]
+#                 [--market-git <git url> [--market-branch B]]
 #                 [--docs-port N] [--plain-http | --https] [--login-banner | --no-login-banner] [--sandbox on|off] [--claude] [--dry-run]
 #
 # What it sets up (nothing about any particular brain):
@@ -27,6 +28,11 @@
 # --groups             directory (AD) groups whose members may sign in, besides the local group paas-users.
 # --people N           people working at the same time (sizes each person's memory and CPU budget).
 # --git-host H         with --git-token-file F: a token for every https repository on H (private brains).
+# --market-git URL     keep the Marketplace in this git repository (e.g. https://gitlab.example/ai/marketplace.git, an
+#                      empty project is fine), laid out as a Claude Code plugin marketplace: what people publish is
+#                      committed and pushed as them, and anyone outside the VM adds it with /plugin marketplace add URL
+#                      (omp: omp plugin marketplace add URL). Push access: --git-host H --git-token-file F with a token
+#                      that may write there. --market-branch B: another branch than main. docs/MARKETPLACE-GIT.md
 # --library DIR        install the documentation library from DIR (e.g. storage-mcp-servers/library: its .part-* files).
 # --docs-port N        the docs service for laptops and other VMs (default 8443): the library and each team's knowledge
 #                      over MCP (HTTPS, one token: /etc/paas/docs-token). --plain-http: it and the Marketplace for other
@@ -46,7 +52,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 P=/opt/paas
 ETC=/etc/paas
 CONF=$ETC/install.conf
-DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; BRAIN_GROUPS=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""; DOCS_PORT=""; SCHEME=""; LOGIN_BANNER=""; SANDBOX=""
+DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; BRAIN_GROUPS=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""; DOCS_PORT=""; SCHEME=""; LOGIN_BANNER=""; SANDBOX=""; MARKET_GIT=""; MARKET_BRANCH=""
 [ -f "$CONF" ] && . "$CONF"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -62,6 +68,8 @@ while [ $# -gt 0 ]; do
     --api-key-file) API_KEY_FILE=$2; shift 2 ;;
     --git-host) GIT_HOST=$(printf '%s' "$2" | tr 'A-Z' 'a-z'); shift 2 ;;
     --git-token-file) GIT_TOKEN_FILE=$2; shift 2 ;;
+    --market-git) MARKET_GIT=$2; shift 2 ;;
+    --market-branch) MARKET_BRANCH=$2; shift 2 ;;
     --no-kit) NO_KIT=1; shift ;;
     --claude) CLAUDE_NEW=1; shift ;;
     --docs-port) case "$2" in ''|*[!0-9]*) echo "install: --docs-port wants a port number"; exit 1 ;; esac; DOCS_PORT=$2; shift 2 ;;
@@ -103,7 +111,7 @@ if [ -n "$CLAUDE" ]; then note "claude: $CLAUDE ($("$CLAUDE" --version 2>/dev/nu
 else todo "Claude Code is missing: sh addons/claude-code/install.sh"; fi
 mkdir -p "$ETC"; chmod 755 "$ETC"
 { echo "# written by install.sh; run it again without flags to reuse these"
-  for v in BRAINS DEFAULTS REQUIRED BRAIN_GROUPS GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT SCHEME LOGIN_BANNER SANDBOX; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
+  for v in BRAINS DEFAULTS REQUIRED BRAIN_GROUPS GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT SCHEME LOGIN_BANNER SANDBOX MARKET_GIT MARKET_BRANCH; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
 chmod 644 "$CONF"
 
 say "[2/11] accounts group, folders, tools"
@@ -234,6 +242,9 @@ setfacl -m u:paas-market:rx "$P/marketplace" 2>/dev/null || true
 [ -s "$ETC/market/token" ] || { umask 077; head -c 24 /dev/urandom | base64 | tr -d '/+=' > "$ETC/market/token"; umask 022; }
 install -m 755 "$HERE/server/paas-market-serve.py" "$P/bin/paas-market-serve"
 install -m 644 "$HERE/server/paas-market-serve.service" /etc/systemd/system/paas-market-serve.service
+# the Marketplace in git (--market-git): root's clone everyone reads, synced every 10 min and right after each Publish
+install -m 644 "$HERE/server/paas-market-git.service" "$HERE/server/paas-market-git.timer" "$HERE/server/paas-market-git.path" /etc/systemd/system/
+systemctl daemon-reload 2>/dev/null || true
 
 say "[5/11] who may sign in"
 if [ -n "$GROUPS_CSV" ] || [ ! -f "$ETC/allowed-groups" ]; then
@@ -283,6 +294,14 @@ for g in $(grep -v '^#' "$ETC/allowed-groups" | sed 's/[[:blank:]]*$//; s/^[[:bl
   for d in "$P/marketplace" "$P/teams" "$P/plugin-sources"; do [ -d "$d" ] && setfacl -R -m "g:$g:rX" -m "d:g:$g:rX" "$d" 2>/dev/null || true; done
   for tf in "$ETC"/git/*.token; do [ -f "$tf" ] && setfacl -m "g:$g:r" "$tf" 2>/dev/null || true; done
 done
+
+# the Marketplace in git (--market-git): push access is the token stored above for its host (or paas-user git-token
+# <host>/<group>/<project>.git for that repository alone); people on the VM need no git account of their own
+if [ -n "$MARKET_GIT" ]; then
+  if PAAS_MARKET="$P/marketplace" "$P/bin/paas-market" git setup "$MARKET_GIT" ${MARKET_BRANCH:+--branch "$MARKET_BRANCH"} </dev/null >/dev/null 2>"$ETC/market/git-setup.log"
+  then note "Marketplace in git: $MARKET_GIT (outside the VM: /plugin marketplace add $MARKET_GIT)"
+  else todo "Marketplace in git: $(tail -n1 "$ETC/market/git-setup.log")   (fix it, then: paas-market git sync)"; fi
+fi
 
 say "[8/11] brains"
 for b in $BRAINS; do

@@ -259,6 +259,7 @@ const CSS = `
 .mk .cx-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0 0 12px}
 .mk .cx td{vertical-align:top}.mk .cx .nm{font-weight:600}.mk .cx .addr{font:12px/1.5 ui-monospace,Menlo,monospace;color:hsl(var(--muted-foreground));word-break:break-all;max-width:340px}
 .mk .cx .acts{margin:0;padding:0}.mk .cx tr.tk td{border-top:0;padding-top:0}.mk .cx .tkbox{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}.mk .cx .tkbox .field{margin:0;flex:1 1 260px}
+.mk .gitc{margin-bottom:16px}.mk .gitc code{font:12px/1.5 ui-monospace,monospace;background:hsl(var(--muted));border-radius:6px;padding:2px 6px;user-select:all;word-break:break-all}.mk .gitc .cmds{display:grid;gap:6px;margin-top:8px}.mk .gitc .alert{display:block;margin-top:8px}
 .mk .pub td{vertical-align:top}.mk .pub .nm{font-weight:600}.mk .pub .acts{margin:0;padding:0}.mk .pub .d{-webkit-line-clamp:2}
 .mk .pv .files{max-height:260px;margin:4px 0 12px}.mk .pv .files td{padding:6px 10px;font-size:13px}.mk .pv .files .p{font:12.5px/1.5 ui-monospace,Menlo,monospace;word-break:break-all}
 .mk .pv .left td{color:hsl(var(--muted-foreground))}.mk .pv ul{margin:4px 0 0;padding-left:20px}.mk .pv .alert{display:block}
@@ -268,7 +269,7 @@ const CSS = `
 // My connections: the status of each MCP server, as paas-market connections reports it
 const CX_PILL = { ok: ['ok', 'Connected'], needs_token: ['warn', 'Needs token'], unreachable: ['fail', 'Unreachable'], sign_in: ['warn', 'Sign in with /mcp'] };
 const CX_NOTE = 'The MCP servers your Claude loads: from your team brain, Marketplace items you added, and your own. A token you add here is used by you only; the team and other people never see it.';
-const PUB_NOTE = 'Your own skills and agents. Publish one and everyone on this VM can add it from Browse; Update sends your changes, Unpublish takes it out (people who added it keep their copy). Anything that looks like a token, key or password blocks publishing.';
+const PUB_NOTE = 'Your own skills and agents. Publish one and everyone on this VM (and, when the Marketplace is kept in git, anyone outside it) can add it; Update sends your changes, Unpublish takes it out (people who added it keep their copy). Anything that looks like a token, key or password blocks publishing.';
 const TEAM_NOTE = "A team plugin is a whole brain profile: rules, skills, agents, MCP servers and a shared team memory. Open \"What is inside\" on a card to see its contents; turning one on makes it your team (the Brain tab, Team, has the full picture).";
 let seq = 0;
 // label + control with a real for/id pair; extra is the hint text
@@ -703,13 +704,46 @@ export function mount(container, api) {
   // ---- Publish: your own skills / agents into the Marketplace (paas-market mine / preview / share / unshare) ----
   let pubRows = null;
   paneP.innerHTML = `<div class="cx-bar"><div class="sub">${esc(PUB_NOTE)}</div><div class="row"><button type="button" class="btn ghost sm pub-new">${icon('plus')}New skill</button><button type="button" class="btn ghost sm pub-ref">${icon('refresh')}Refresh</button></div></div>
-    <div class="pub-slot"></div><div class="pub-body">${skeleton('table')}</div>`;
+    <div class="pub-git"></div><div class="pub-slot"></div><div class="pub-body">${skeleton('table')}</div>`;
   const pubBody = paneP.querySelector('.pub-body');
   const pubSlot = paneP.querySelector('.pub-slot');
   const pubRef = paneP.querySelector('.pub-ref');
+  const pubGit = paneP.querySelector('.pub-git');
+  let gitSt = {};
+
+  // the Marketplace in git: where it is, how people outside the VM add it (Claude Code and omp); root sets it up here
+  async function loadGit() {
+    const r = await api.rpc('GET', 'git').catch(msgOf);
+    gitSt = r.ok ? r.git || {} : {};
+    const root = !!r.root;
+    if (!gitSt.url && !root) { pubGit.innerHTML = ''; return; }
+    const mk = gitSt.name || 'paas';
+    pubGit.innerHTML = `<div class="card gitc">${gitSt.url ? `<h3>Shared in git</h3>
+      <div class="sub">Everything published here is also in <code>${esc(gitSt.url)}</code> (branch ${esc(gitSt.branch || 'main')}), a standard plugin marketplace${gitSt.synced ? `, last synced ${esc(day(gitSt.synced))} ${esc(new Date(gitSt.synced).toLocaleTimeString([], { timeStyle: 'short' }))}` : ''}. People outside this VM use it like any other marketplace:</div>
+      <div class="cmds"><div class="sub">Claude Code: <code>/plugin marketplace add ${esc(gitSt.url)}</code> then <code>/plugin install &lt;name&gt;@${esc(mk)}</code></div>
+      <div class="sub">omp: <code>omp plugin marketplace add ${esc(gitSt.url)}</code> then <code>omp plugin install &lt;name&gt;@${esc(mk)}</code></div></div>
+      ${gitSt.error ? `<div class="alert" role="alert"><b>The last sync failed:</b> ${esc(gitSt.error)}</div>` : ''}
+      ${(gitSt.conflicts || []).length ? `<div class="sub"><b>Not in git</b> (the name is taken there):<ul>${gitSt.conflicts.map((c) => `<li>${esc(c)}</li>`).join('')}</ul></div>` : ''}`
+      : '<h3>Keep the Marketplace in git</h3><div class="sub">Give an empty GitLab project (or an existing plugin marketplace). Everything published here is committed there as the person who published it, and people outside the VM add it with /plugin marketplace add (Claude Code) or omp plugin marketplace add.</div>'}
+      ${root ? `<details${gitSt.url ? '' : ' open'}><summary class="sub">${gitSt.url ? 'Change' : 'Set up'} (root)</summary><div class="row" style="align-items:flex-end;flex-wrap:wrap;gap:8px;margin-top:8px">
+        ${field('Repository URL', `<input class="gu" type="url" placeholder="https://gitlab.example/ai/marketplace.git" value="${esc(gitSt.url || '')}" style="min-width:320px">`)}
+        ${field('Branch', `<input class="gb" value="${esc(gitSt.branch || 'main')}" style="width:110px">`)}
+        ${field('Token that may push (optional)', '<input class="gt" type="password" autocomplete="new-password" placeholder="kept from before when blank">', '', 'Blank: the token stored for this GitLab host (paas-user git-token) is used')}
+        <button type="button" class="btn sm gs">Save and sync</button>${gitSt.url ? '<button type="button" class="btn ghost sm gn">Sync now</button>' : ''}<span class="sub gst" role="status"></span></div></details>` : ''}</div>`;
+    const go = async (btn, path, body) => {
+      const done = busy(btn, 'Syncing...');
+      const x = await api.rpc('POST', path, body).catch(msgOf);
+      done();
+      pubGit.querySelector('.gst').textContent = x.ok ? 'Done.' : (x.out || 'Failed');
+      if (x.ok) { await loadGit(); loadPub(); }
+    };
+    pubGit.querySelector('.gs')?.addEventListener('click', (e) => go(e.currentTarget, 'git-setup', { url: pubGit.querySelector('.gu').value.trim(), branch: pubGit.querySelector('.gb').value.trim(), token: pubGit.querySelector('.gt').value }));
+    pubGit.querySelector('.gn')?.addEventListener('click', (e) => go(e.currentTarget, 'git-sync', {}));
+  }
 
   async function loadPub() {
     const done = busy(pubRef, 'Loading...');
+    loadGit();
     const r = await api.rpc('GET', 'mine').catch(msgOf);
     done();
     if (!r.ok) { pubBody.replaceChildren(errorBlock(r.out, loadPub)); return; }
@@ -734,7 +768,7 @@ export function mount(container, api) {
       const [cls, label] = pubState(m);
       return `<tr data-id="${esc(m.id)}"><td><div class="row"><span class="tag">${KIND[m.kind]}</span><span class="nm">${m.kind === 'skill' ? '/' : ''}${esc(m.name)}</span></div>
         <div class="sub d" title="${esc(m.description)}">${esc(m.description || 'No description')}</div>${m.summary ? `<div class="sub"><b>For:</b> ${esc(m.summary)}</div>` : ''}</td>
-        <td><span class="pill ${cls}">${esc(label)}</span>${m.published && m.updated ? `<div class="sub">${esc(day(m.updated))}</div>` : ''}${m.secrets ? '<div class="sub">Contains what looks like a secret</div>' : ''}</td>
+        <td><span class="pill ${cls}">${esc(label)}</span>${m.published && m.updated ? `<div class="sub">${esc(day(m.updated))}</div>` : ''}${m.secrets ? '<div class="sub">Contains what looks like a secret</div>' : ''}${m.git === 'in git' && !m.changed ? '<div class="sub">In git</div>' : m.git ? '<div class="sub" title="Sent to the git marketplace within a minute">Going to git...</div>' : ''}</td>
         <td class="n">${m.files}<div class="sub">${fmtSize(m.total || 0)}</div></td><td><div class="acts">${acts(m)}</div></td></tr>`;
     }).join('')}</tbody></table></div>`;
     pubBody.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => pubAct(b.closest('tr').dataset.id, b.dataset.p, b)));
