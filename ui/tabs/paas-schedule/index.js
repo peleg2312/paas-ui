@@ -416,6 +416,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.
   new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
 }
 // <<< paas shared
+
 // Schedule tab: jobs that run a prompt or skill at set times or on a webhook, their next run and run history (data: server.js).
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const WEEK = [1, 2, 3, 4, 5, 6, 0];   // the day picker starts on Monday

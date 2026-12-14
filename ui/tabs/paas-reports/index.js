@@ -416,6 +416,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.
   new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
 }
 // <<< paas shared
+
 // Reports tab: the files Claude saved in ~/reports, newest first and grouped by day, with a preview and download (data: server.js).
 // Scheduled runs (Schedule tab) save theirs in ~/reports/scheduled, so they show here too.
 const ext = (p) => (p.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
