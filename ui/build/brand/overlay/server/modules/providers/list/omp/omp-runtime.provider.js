@@ -21,6 +21,11 @@ import { createCompleteMessage, createNormalizedMessage, stripAnsiSequences } fr
 // the same frames `--mode rpc` prints after EVENT_FILTER, and the same dialogs (extension_ui_request), answered
 // per chat with extension_ui_response.
 // One process instead of one per chat: ~430 MB for 5 running chats instead of ~2.3 GB (docs/OMP.md "Memory").
+// Prewarm (prewarmOmp, POST /api/providers/omp/prewarm): when the person opens a chat view with omp or picks omp,
+// the host is started and makes a spare session for that folder (rules, skills, tools, extensions, MCP servers,
+// the model's key), so the first message only binds it: ~0.15 s to the model instead of ~1.4 s. A prewarmed host
+// that gets no chat exits after OMP_RPC_IDLE_MINUTES like an idle one; the spare goes after OMP_HOST_SPARE_MINUTES.
+// OMP_PREWARM=0 turns prewarming off.
 // OMP_HOST=0, or an omp-host that cannot start, falls back to one process per chat:
 //   omp --mode rpc --offline --no-title --session-id <uuid> [--model <provider/id>] [--thinking <level>] [approval]
 // Commands go in as JSON lines on stdin (`prompt`, `abort`, `set_thinking_level`, ...); the same session events
@@ -41,6 +46,10 @@ const PERSISTENT = process.env.OMP_RPC !== '0';
 const HOST_ENABLED = PERSISTENT && process.env.OMP_HOST !== '0';
 /** Idle chats the host keeps open (their session in memory); more are closed, least recently used first. */
 const HOST_MAX_IDLE_CHATS = Math.max(1, Math.floor(Number(process.env.OMP_HOST_MAX_CHATS) || 8));
+/** A prewarm of the folder last prewarmed, sooner than this, is not sent again (views and keystrokes repeat it). */
+const PREWARM_REPEAT_MS = 30_000;
+/** OMP_PREWARM=0: the host starts with a chat's first message, as before. */
+const PREWARM_ENABLED = process.env.OMP_PREWARM !== '0';
 /** After the host failed to start, chats use one process each for this long before the host is tried again. */
 const HOST_RETRY_MS = 10 * 60_000;
 /** omp prints `ready` once it can take commands; a first start in a fresh HOME takes ~14 s. */
@@ -892,10 +901,16 @@ class OmpHost {
   /** No chat left open: the process goes after IDLE_MS, giving its memory back. */
   scheduleIdleExit() {
     clearTimeout(this.idleTimer);
-    if ([...hostChats.values()].some((chat) => chat.host === this)) {
+    const hasChats = () => [...hostChats.values()].some((chat) => chat.host === this);
+    if (hasChats()) {
       return;
     }
-    this.idleTimer = setTimeout(() => this.stop(), IDLE_MS);
+    // checked again when it fires: a prewarm's timer may be set while a chat is opening
+    this.idleTimer = setTimeout(() => {
+      if (!hasChats()) {
+        this.stop();
+      }
+    }, IDLE_MS);
     this.idleTimer.unref?.();
   }
 
@@ -945,7 +960,7 @@ async function ensureHost() {
 
 /** One chat's session inside the host; the same surface as OmpWorker for runOmp, abort and the warm cap. */
 class OmpHostChat {
-  constructor({ host: owner, providerSessionId, cwd, fingerprint, model, effort, permissionMode }) {
+  constructor({ host: owner, providerSessionId, cwd, fingerprint, model, effort, permissionMode, fresh }) {
     this.host = owner;
     this.providerSessionId = providerSessionId;
     this.fingerprint = fingerprint;
@@ -965,6 +980,9 @@ class OmpHostChat {
     });
     this.opened.catch(() => {});
     const open = { type: 'open', sid: providerSessionId, cwd };
+    if (fresh) {
+      open.fresh = true; // an id made up for a new chat: the host need not look for its transcript
+    }
     if (model && model !== 'default') {
       open.model = model;
     }
@@ -1150,7 +1168,7 @@ function enforceHostChatCap() {
 }
 
 /** The chat's session in the host, opened (again) when it has none or its folder, model or approval changed. */
-function acquireHostChat(owner, { providerSessionId, cwd, model, effort, permissionMode }) {
+function acquireHostChat(owner, { providerSessionId, cwd, model, effort, permissionMode, fresh }) {
   const fingerprint = JSON.stringify([cwd, model || 'default', resolveOmpApprovalMode(permissionMode) || '']);
   const existing = hostChats.get(providerSessionId);
   if (existing && !existing.exited && existing.host === owner && existing.fingerprint === fingerprint) {
@@ -1159,9 +1177,51 @@ function acquireHostChat(owner, { providerSessionId, cwd, model, effort, permiss
   // Another folder, model or approval mode: close and reopen (the transcript stays), as the per-process path
   // starts another process. The host opens the new session once the old one is closed.
   existing?.stop();
-  const chat = new OmpHostChat({ host: owner, providerSessionId, cwd, fingerprint, model, effort, permissionMode });
+  if (lastPrewarm.cwd === cwd) {
+    lastPrewarm.at = 0; // the host gives this chat the folder's spare: the next prewarm makes another
+  }
+  const chat = new OmpHostChat({
+    host: owner, providerSessionId, cwd, fingerprint, model, effort, permissionMode, fresh: fresh && !existing,
+  });
   hostChats.set(providerSessionId, chat);
   return chat;
+}
+
+/** The folder last prewarmed, when, and in which host. */
+let lastPrewarm = { cwd: '', at: 0, host: null };
+
+/**
+ * Gets the person's omp ready before their first message: starts the host if none runs and has it make a spare
+ * session for the chat's folder. `providerSessionId`: the chat on screen, if it has one; when its session is open
+ * in the host already there is nothing to warm. Returns at once (the host starts in the background); false when
+ * there is no host to warm (OMP_HOST=0, OMP_RPC=0, OMP_PREWARM=0, or it could not start lately).
+ */
+function prewarmOmp({ projectPath, cwd, providerSessionId } = {}) {
+  const workingDir = typeof cwd === 'string' && cwd ? cwd : typeof projectPath === 'string' ? projectPath : '';
+  if (!HOST_ENABLED || !PREWARM_ENABLED || Date.now() < hostDisabledUntil || !path.isAbsolute(workingDir)) {
+    return false;
+  }
+  const open = providerSessionId ? hostChats.get(providerSessionId) : null;
+  if (open && !open.exited && open.host === host) {
+    return true;
+  }
+  // the spare asked for lately is still there (a chat's open takes it: see acquireHostChat)
+  if (lastPrewarm.cwd === workingDir && lastPrewarm.host && lastPrewarm.host === host && !host.exited
+      && Date.now() - lastPrewarm.at < PREWARM_REPEAT_MS) {
+    return true;
+  }
+  installShutdownHook();
+  lastPrewarm = { cwd: workingDir, at: Date.now(), host: null };
+  void ensureHost().then((owner) => {
+    if (!owner) {
+      return;
+    }
+    lastPrewarm.host = owner;
+    owner.write({ type: 'prewarm', cwd: workingDir });
+    // no chat yet: the host exits after IDLE_MS unless one comes (ensureHost cleared the timer)
+    owner.scheduleIdleExit();
+  }).catch(() => {});
+  return true;
 }
 
 let shutdownHookInstalled = false;
@@ -1214,7 +1274,9 @@ async function runOmp(command, options = {}, ws, context) {
 
   const reporter = createTurnReporter({ ws, context, sessionId, providerSessionId, sessionSummary });
   const message = appendFilesInputTag(appendImagesInputTag(command?.trim() || '', images), files);
-  const chatOptions = { providerSessionId, cwd: workingDir, model: resolvedModel, effort, permissionMode };
+  const chatOptions = {
+    providerSessionId, cwd: workingDir, model: resolvedModel, effort, permissionMode, fresh: !providerSessionIdFromRow,
+  };
 
   let worker;
   try {
@@ -1356,6 +1418,7 @@ function listOmpProcesses() {
 }
 
 export const ompRuntime = {
+  prewarm: prewarmOmp,
   run: runOmp,
   abort: abortOmpSession,
   permissions: {
@@ -1364,4 +1427,4 @@ export const ompRuntime = {
   },
 };
 
-export { runOmp as spawnOmp, abortOmpSession, isOmpSessionActive, listOmpProcesses };
+export { runOmp as spawnOmp, abortOmpSession, isOmpSessionActive, listOmpProcesses, prewarmOmp };
