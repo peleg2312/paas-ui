@@ -19,6 +19,7 @@ Root (the VM):
 Everyone:
   paas-brain list [--json]        the brains on this VM, which are on for you
   paas-brain show <name> [--json] what a brain holds: plugins, skills, agents, commands, MCP servers, rules, tabs
+  paas-brain use <name>             one brain at a time: switch to it, the others go off (required ones stay)
   paas-brain on <name> | off <name>
   paas-brain sync                 re-apply the brains you have on (after an update); people new to the VM get the defaults
 
@@ -757,6 +758,28 @@ def cmd_off(a):
     print(f"{n}: off (start a new chat)")
 
 
+def cmd_use(a):
+    """one brain at a time: switch to <name>, every other brain this person has on goes off (required ones stay)"""
+    n = check_name(a[0] if a else "")
+    if not os.path.isdir(brain_dir(n)):
+        die(f"no brain '{n}' on this VM (paas-brain list)")
+    st, reg = state(), registry()
+    gone = [x for x in list(st["on"]) if x != n and not reg.get(x, {}).get("required")]
+    for x in gone:
+        apply_off(x, st)
+    notes = apply_on(n, st) if n not in st["on"] else []
+    save(STATE, st, 0o600)
+    # a team profile from the Team section (paas-team) is another brain: one at a time means it goes off too
+    team = os.path.join(CLAUDE, "brain", "team")
+    active = open(team).read().strip() if os.path.isfile(team) else ""
+    if active not in ("", "none") and shutil.which("paas-team") and \
+            subprocess.run(["paas-team", "off"], capture_output=True, text=True).returncode == 0:
+        gone.append(f"team profile {active}")
+    print(f"{n}: in use{' instead of ' + ', '.join(gone) if gone else ''} (start a new chat to use it)")
+    for x in notes:
+        print("note: " + x)
+
+
 def cmd_sync(a):
     st = state()
     reg = registry()
@@ -765,9 +788,10 @@ def cmd_sync(a):
         if not os.path.isdir(brain_dir(n)):
             apply_off(n, st)
             print(f"{n}: removed from the VM, switched off")
+    picked = next((n for n in names() if reg.get(n, {}).get("default")), None) if first else None   # one default at a time
     for n in names():
         r = reg.get(n, {})
-        if n in st["on"] or r.get("required") or (first and r.get("default")):
+        if n in st["on"] or r.get("required") or n == picked:
             for x in apply_on(n, st):
                 print(f"{n}: note: {x}")
     st["seeded"] = True
@@ -809,7 +833,7 @@ def main():
     cmds = {"add": cmd_add, "set": cmd_set, "update": cmd_update, "remove": cmd_remove, "env": cmd_env,
             "managed": lambda a: (need_root(), write_managed()),          # the installer: required brains into managed settings
 
-            "list": cmd_list, "show": cmd_show, "on": cmd_on, "off": cmd_off, "sync": cmd_sync}
+            "list": cmd_list, "show": cmd_show, "on": cmd_on, "off": cmd_off, "use": cmd_use, "sync": cmd_sync}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(__doc__.strip())
         sys.exit(0 if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help") else 1)

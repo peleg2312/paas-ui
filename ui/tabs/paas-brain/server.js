@@ -330,7 +330,8 @@ function sourceOf(kind, id, mine) {
   return 'brain';
 }
 
-// every other installed Claude Code plugin that is on (not the team plugins, listed through pluginTeam): Claude Code's own
+// every other installed Claude Code plugin that is on (not the active team's plugin, listed through pluginTeam; a team
+// repository switched on as a brain by paas-brain is an ordinary plugin here): Claude Code's own
 // record (~/.claude/plugins/installed_plugins.json) and enabledPlugins in the user and managed settings, managed winning
 function otherPlugins() {
   const rec = json(path.join(C, 'plugins', 'installed_plugins.json')) || {};
@@ -340,7 +341,7 @@ function otherPlugins() {
   for (const [id, v] of Object.entries(rec.plugins || {})) {
     const e = Array.isArray(v) ? (v.find((x) => x && x.scope === 'user') || v[0]) : v;
     const name = id.split('@')[0];
-    if (!e || !e.installPath || on[id] === false || name.startsWith('paas-brain-') || id === team?.id || !fs.existsSync(e.installPath)) continue;
+    if (!e || !e.installPath || on[id] === false || (team && name === `paas-brain-${team.team}`) || id === team?.id || !fs.existsSync(e.installPath)) continue;
     out.push({ id, name, dir: e.installPath });
   }
   return out;
@@ -593,6 +594,7 @@ const routes = {
   'GET /brains-show': (q) => bnamed(q.get('name'), (n) => brainJson(['show', n, '--json'])),
   'POST /brains-on': (_q, b) => bnamed(b.name, (n) => brainRun(['on', n])),
   'POST /brains-off': (_q, b) => bnamed(b.name, (n) => brainRun(['off', n])),
+  'POST /brains-use': (_q, b) => bnamed(b.name, (n) => brainRun(['use', n])),
   'POST /brains-add': (_q, b) => broot(() => bnamed(b.name, (n) => (BURL.test(String(b.url || ''))
     ? brainRun(['add', n, b.url, ...(b.default ? ['--default'] : []), ...(b.required ? ['--required'] : [])])
     : { ok: false, out: 'Git url: https://..., ssh://..., git@host:group/repo.git or a folder on this VM' }))),
