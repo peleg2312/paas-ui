@@ -228,12 +228,11 @@ edit("src/modules/chat/transcript/Markdown.tsx",
       "            </>\n          );\n        }\n"),
      ("    [openFileInEditor, openDirectory, onQuoteClick],\n", "    [openFileInEditor, openDirectory, onQuoteClick, paasProjectId],\n"))
 # the read-only guard's "ask" (cluster changes, database writes) must reach the user, except in bypass (the user
-# approved every change on the server; the guard's blocks on storage stay): the allowed-tools shortcut must not
-# answer it. Bypass is emulated in canUseTool for every account (Claude Code refuses bypass as root, and its own
-# bypass would also approve the guard's CRITICAL questions without showing them): Claude runs in default mode, every
-# approval comes here and is allowed, except the guard's "Read-only guard: CRITICAL:" ones (cluster sign-in, delete,
-# reboot...), which reach the user in every mode. Auto runs as itself. install-ui.sh applies the same two edits to an
-# installed bundle built before this rule.
+# approved every change on the server; the guard's blocks (deny) on storage stay): the allowed-tools shortcut must not
+# answer it. Bypass is emulated in canUseTool for every account (Claude Code refuses bypass as root): Claude runs in
+# default mode, every approval comes here and is allowed, the guard's asks included (CRITICAL too: bypass never
+# prompts, the person's rule). Auto runs as itself. install-ui.sh applies the same two edits to an installed bundle
+# built before this rule.
 P = "server/modules/providers/list/claude/claude-runtime.provider.ts"
 edit(P,
      ("export function mapCliOptionsToSDK(options: AnyRecord = {}) {",
@@ -252,7 +251,7 @@ edit(P,
       "        if (sdkOptions.permissionMode === 'bypassPermissions') {",
       "      const guardAsk = /^Read-only guard:/.test(String(context?.decisionReason || ''));\n"
       "      const bypass = PAAS_BYPASS.has(sdkOptions) || sdkOptions.permissionMode === 'bypassPermissions';\n"
-      "      const requiresInteraction = TOOLS_REQUIRING_INTERACTION.has(toolName) || (guardAsk && (!bypass || /^Read-only guard: CRITICAL/.test(String(context?.decisionReason || ''))));\n\n"
+      "      const requiresInteraction = TOOLS_REQUIRING_INTERACTION.has(toolName) || (guardAsk && !bypass);\n\n"
       "      if (!requiresInteraction) {\n"
       "        if (PAAS_BYPASS.has(sdkOptions)) {"))
 # prompt bar like Claude desktop: a clear "/" commands button instead of a speech bubble with a count badge

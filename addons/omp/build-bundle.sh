@@ -7,6 +7,8 @@
 #      BUN_BIN=<path>              a linux-x64 bun binary to use when the release download fails
 #      OMP_PREBUILT=<dir>          a dir with package.json + node_modules already holding the agent (skips bun add)
 #      WORK=<dir>                  scratch dir (default: a temp dir, removed at the end)
+# paas's omp extensions are not in the bundle: they ship as files (addons/omp/extensions, installed and load-checked
+# by install.sh), so changing one needs no rebuild and no internet (docs/OMP.md "Extensions").
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 OMP_VERSION=${OMP_VERSION:-19.6.1}

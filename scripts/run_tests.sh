@@ -2,6 +2,7 @@
 # Every quick test of the repository (no containers): sh scripts/run_tests.sh   (PY=python3 by default)
 # The container tests are separate: sh tests/test-install.sh, sh tests/test-gate.sh and sh tests/test-upgrade.sh (see
 # their headers; CI runs all of them, .github/workflows/test.yml).
+# Also separate (root, real claude + omp, ~1 min): sh tests/test_bypass_e2e.sh, bypass in both engines.
 # A suite that cannot import its deps, exits 77, or exits 0 with a line that starts "skipped:" / "SKIPPED" (the whole
 # suite did not run) prints SKIP. A passing suite that only mentions a skipped part ("fit check skipped") is a PASS.
 cd "$(dirname "$0")/.." || exit 1

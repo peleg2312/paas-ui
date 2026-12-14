@@ -13,7 +13,9 @@
 #   /usr/local/bin/omp-host  all of one person's web-UI chats in one process (host/omp-host.ts)
 #   /etc/paas/omp/models.yml the team's model: LiteLLM as provider "litellm", key from /opt/paas/bin/paas-api-key,
 #                            DeepSeek compat block (--compat)
-#   /etc/paas/omp/extensions paas's omp extensions (extensions/*.ts), given to each person by paas-omp sync
+#   /etc/paas/omp/extensions paas's omp extensions (extensions/*.ts), given to each person by paas-omp sync; their
+#                            on/off switches in /etc/paas/omp/extensions.conf. The install ends by checking that omp
+#                            loads each one (check-extensions.sh) and fails, naming them, when one does not
 #   /etc/paas/omp/config.yml defaults: that model, the person's Claude skills (~/.claude/skills), and settings tuned
 #                            for a dark site and a mid-size open model (no network probes, replace edits, no eval/web
 #                            tools, prefix-cache friendly context); docs/OMP.md "Tuning" says why
@@ -91,6 +93,18 @@ for f in "$HERE"/extensions/*.ts; do
   n=$ETC/extensions/$(basename "$f"); cp "$f" "$n.new"; chmod 644 "$n.new"; mv "$n.new" "$n"
 done
 echo "extensions: $(cd "$ETC/extensions" && ls | tr '\n' ' ')"
+# Their on/off switches (one line each; docs/OMP.md "Extensions"). The team's file is written once; later installs
+# only add switches it does not have yet, so an admin's edits stay. A person overrides in ~/.omp/agent/paas-extensions.conf.
+EXTCONF=$ETC/extensions.conf
+[ -f "$EXTCONF" ] || printf '%s\n' "# paas's omp extensions: <name> = on|off (a person's ~/.omp/agent/paas-extensions.conf wins; env PAAS_OMP_<NAME>=on|off wins over both)" > "$EXTCONF"
+for kv in "lint-on-edit = on|after omp writes a shell/Python/JSON/YAML file, add a note when it no longer parses (adds, never hides)" \
+          "context-prune = off|hide the middle of big, old, uneventful tool outputs; never errors, alerts or MCP results (changes what the model sees)"; do
+  k=${kv%%|*}; key=$(echo "${k%%=*}" | tr -d ' ')
+  grep -Eq "^[[:space:]]*$key[[:space:]]*=" "$EXTCONF" || printf '# %s\n%s\n' "${kv#*|}" "$k" >> "$EXTCONF"
+done
+chmod 644 "$EXTCONF"
+# the load check below and `paas-omp status` use it; kept next to omp (replaced with each new bundle, so copied each run)
+cp "$HERE/check-extensions.sh" "$D/check-extensions.sh.new"; chmod 755 "$D/check-extensions.sh.new"; mv "$D/check-extensions.sh.new" "$D/check-extensions.sh"
 
 # the team's model through LiteLLM, and the tuned defaults (docs/OMP.md "Tuning"). JSON is YAML too; paas-omp reads
 # these files as JSON after dropping lines that start with "#", so each comment is a whole line.
@@ -182,8 +196,9 @@ config = mark + commented([
      "no eval tool (Python/JS cells): bash does the same; -4 KB of tool schema, -2 prompt sections, no kernel per chat"),
     ("edit", {"mode": "replace"},
      "old_string/new_string edits, the format open models know best; omp itself moves DeepSeek off hashline to this"),
-    ("tools", {"artifactSpillThreshold": 100, "outputMaxColumns": 0},
-     "keep tool output whole up to 100 KB, long lines uncut: Headroom then sees valid JSON and compresses it losslessly"),
+    ("tools", {"approvalMode": "yolo", "artifactSpillThreshold": 100, "outputMaxColumns": 0},
+     "tools run without approval prompts (Claude's bypass; the UI's Plan and Accept edits modes still ask); tool "
+     "output whole up to 100 KB, long lines uncut: Headroom then sees valid JSON and compresses it losslessly"),
     ("defaultThinkingLevel", "high",
      "reasoning_effort high + thinking on for DeepSeek; the UI's effort selector overrides it per chat"),
     ("compaction", {"thresholdPercent": 80, "idleEnabled": False, "methodOrder": ["handoff", "shake", "soft"]},
@@ -208,3 +223,12 @@ PY
 elif [ -f "$ETC/models.yml" ]; then echo "model: kept $ETC/models.yml"
 else echo "omp install: no --url/--model: omp is installed without a model (run again with --url and --model)"; fi
 "$BIN" --version </dev/null >/dev/null 2>&1 && echo "omp: $BIN works" || echo "note: $BIN --version failed"
+# Every shipped extension must really load in omp (a pi-mono import or a syntax error makes omp skip a file with only a
+# start-up notice): one headless omp per file, no model call. PAAS_OMP_SKIP_EXTCHECK=1 skips it.
+if [ "${PAAS_OMP_SKIP_EXTCHECK:-0}" != 1 ] && ls "$ETC"/extensions/*.ts >/dev/null 2>&1; then
+  echo "extension check (omp loads each one):"
+  if ! PAAS_OMP_ETC=$ETC sh "$D/check-extensions.sh" --omp "$BIN" "$ETC"/extensions/*.ts; then
+    echo "omp install: FAILED: the extensions marked NOT LOADED above do not load in omp $(cat "$D/VERSION" 2>/dev/null)"
+    exit 1
+  fi
+fi

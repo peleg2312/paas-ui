@@ -84,38 +84,43 @@ export function resolveOmpHostBinary() {
 }
 
 /**
+ * The mode a turn runs in. Bypass unless the person picked another mode: no mode (a caller that sends none) is
+ * bypass, and so is Claude's "skip permission prompts" setting (Settings > Permissions), except in Plan.
+ */
+export function effectiveOmpPermissionMode(permissionMode, toolsSettings) {
+  if (permissionMode === 'plan') {
+    return 'plan';
+  }
+  if (!permissionMode || toolsSettings?.skipPermissions === true) {
+    return 'bypassPermissions';
+  }
+  return permissionMode;
+}
+
+/**
  * The UI's permission modes on omp's approval modes. omp's approval dialog shows as the chat's permission prompt
  * (openOmpDialog), with omp-host (per chat) as with one `omp --mode rpc` process per chat.
- * - default           -> the person's own omp config (omp's default is yolo: tools run, as on this VM today)
- * - acceptEdits       -> `write`: reads and edits run, shell commands are refused
- * - plan              -> `always-ask`: only reads run
- * - bypassPermissions -> `--yolo`
+ * - bypassPermissions -> `--yolo`: every tool runs, nothing asks (the default for a chat)
+ * - acceptEdits       -> `write`: reads and edits run, shell commands ask
+ * - default           -> `always-ask`: reads run, edits and shell commands ask
+ * - plan              -> `always-ask` as well (only reads run without asking)
  * Exported for tests only.
  */
 export function resolveOmpPermissionArgs(permissionMode) {
-  switch (permissionMode) {
-    case 'plan':
-      return ['--approval-mode', 'always-ask'];
-    case 'acceptEdits':
-      return ['--approval-mode', 'write'];
-    case 'bypassPermissions':
-      return ['--yolo'];
-    default:
-      return [];
-  }
+  const approval = resolveOmpApprovalMode(permissionMode);
+  return approval === 'yolo' ? ['--yolo'] : ['--approval-mode', approval];
 }
 
-/** The same mapping for omp-host, which takes omp's approval mode per chat (undefined: the person's config). */
+/** The same mapping for omp-host, which takes omp's approval mode per chat. */
 function resolveOmpApprovalMode(permissionMode) {
   switch (permissionMode) {
     case 'plan':
+    case 'default':
       return 'always-ask';
     case 'acceptEdits':
       return 'write';
-    case 'bypassPermissions':
-      return 'yolo';
     default:
-      return undefined;
+      return 'yolo';
   }
 }
 
@@ -1165,7 +1170,8 @@ async function runOmp(command, options = {}, ws, context) {
   installShutdownHook();
   const providerSessionIdFromRow = context.resolveProviderSessionId(options.sessionId);
   const resolvedModel = await context.resolveResumeModel(options.sessionId, options.model);
-  const { sessionId, projectPath, cwd, effort, sessionSummary, images, files, permissionMode } = options;
+  const { sessionId, projectPath, cwd, effort, sessionSummary, images, files } = options;
+  const permissionMode = effectiveOmpPermissionMode(options.permissionMode, options.toolsSettings);
   const workingDir = cwd || projectPath || process.cwd();
   // A new chat: the id omp will create its session under. Lowercase UUID, as `--session-id` requires.
   const providerSessionId = providerSessionIdFromRow || randomUUID();
@@ -1223,7 +1229,8 @@ async function spawnOmpOnce(command, options = {}, ws, context) {
   const resolvedModel = await context.resolveResumeModel(options.sessionId, options.model);
 
   return new Promise((resolve, reject) => {
-    const { sessionId, projectPath, cwd, effort, sessionSummary, images, files, permissionMode } = options;
+    const { sessionId, projectPath, cwd, effort, sessionSummary, images, files } = options;
+    const permissionMode = effectiveOmpPermissionMode(options.permissionMode, options.toolsSettings);
     const workingDir = cwd || projectPath || process.cwd();
     const providerSessionId = providerSessionIdFromRow || randomUUID();
     const processKey = sessionId || providerSessionId;
