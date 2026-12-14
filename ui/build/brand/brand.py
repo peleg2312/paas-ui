@@ -193,6 +193,7 @@ edit("src/modules/chat/transcript/ProviderSelectionEmptyState.tsx",
       '                {example}\n'
       '              </button>\n'
       '            ))}\n'
+      '            <PaasPickBrain />\n'
       '          </div>\n'
       '          <p className="mb-6 text-center text-xs text-muted-foreground">' + BRAND.get("notice", "").replace("<", "&lt;").replace("{", "&#123;") + '</p>\n'))
 strings("chat.json", providerSelection__description="What are we working on today?")
@@ -682,6 +683,23 @@ exec(open(os.path.join(HERE, "chat.py"), encoding="utf-8").read())    # chat fix
 exec(open(os.path.join(HERE, "live.py"), encoding="utf-8").read())    # live shared chats (docs/LIVE-SHARE.md)
 # a shared-chat link (https://<host>/#share=<id>, the Chats tab) opens that tab: the app otherwise starts on the last tab and
 # its router drops the fragment, so the id is also kept in sessionStorage ('paas-share') for the tab to read
+# "Pick your brain" under the example prompts (overlay PaasPickBrain.tsx) when the person has no brain in use: it asks
+# the Brain tab for its Brains section (sessionStorage 'paas-brain-tab') and switches to that tab with a 'paas-open-tab' event
+edit("src/modules/chat/transcript/ProviderSelectionEmptyState.tsx",
+     ('import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";\n',
+      'import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";\n'
+      "import PaasPickBrain from '@/modules/chat/transcript/PaasPickBrain';\n"))
+edit("src/modules/project-workspace/hooks/useProjectsState.ts",
+     ("      localStorage.setItem('activeTab', activeTab);\n    } catch {\n      // Silently ignore storage errors\n    }\n  }, [activeTab]);\n",
+      "      localStorage.setItem('activeTab', activeTab);\n    } catch {\n      // Silently ignore storage errors\n    }\n  }, [activeTab]);\n\n"
+      "  useEffect(() => {\n"
+      "    const open = (event: Event) => {\n"
+      "      const tab = (event as CustomEvent<string>).detail;\n"
+      "      if (typeof tab === 'string' && isValidTab(tab)) setActiveTab(tab as AppTab);\n"
+      "    };\n"
+      "    window.addEventListener('paas-open-tab', open);\n"
+      "    return () => window.removeEventListener('paas-open-tab', open);\n"
+      "  }, []);\n"))
 edit("src/modules/project-workspace/hooks/useProjectsState.ts",
      ("const readPersistedTab = (): AppTab => {\n  try {\n",
       "const readPersistedTab = (): AppTab => {\n  try {\n    if (/^#share=[\\w.-]{1,120}$/.test(window.location.hash)) {\n      sessionStorage.setItem('paas-share', window.location.hash.slice(7));\n      return 'plugin:paas-chats' as AppTab;\n    }\n"))

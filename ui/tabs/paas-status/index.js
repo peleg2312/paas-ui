@@ -519,7 +519,7 @@ function mountModel(box, api) {
     const cur = info.profiles.find((p) => p.name === c.profile);
     if (!info.profiles.length) { box.innerHTML = '<h3>Model</h3><div class="sub">No model profiles on this VM: Claude Code uses the VM\'s own model settings.</div>'; return; }
     const opt = (p) => `<option value="${esc(p.name)}"${c.choice === p.name ? ' selected' : ''}>${esc(p.label)} · ${esc(p.model)}${p.default ? ' (VM default)' : ''}</option>`;
-    box.innerHTML = `<div class="card-head"><div><h3>Model</h3><div class="sub">This sets the model for new chats (Engine · model in the brain menu is the same setting). The model chip next to Send changes it for one chat only.</div></div></div>
+    box.innerHTML = `<div class="card-head"><div><h3>Model</h3><div class="sub">This sets the model for new chats (Engine · model in the Tools on menu of the message box is the same setting). The model chip next to Send changes it for one chat only.</div></div></div>
       <div class="row" style="margin-bottom:var(--s3)"><span class="sub">In use:</span><b>${cur ? esc(cur.label) : 'VM settings'}</b>
         ${cur ? `<span class="sub">${esc(cur.model)} · ${esc(cur.engine === 'omp' ? 'omp engine' : 'Claude Code')} · ${esc(c.source === 'brain' ? `${WHY.brain} ${c.brain}` : WHY[c.source] || '')}</span>` : '<span class="sub">no profile in force</span>'}
         ${c.stale ? `<span class="pill warn" title="Your settings still hold ${esc(c.applied || 'no profile')}">Not applied yet</span><button type="button" class="btn ghost sm m-apply">Apply now</button>` : ''}</div>

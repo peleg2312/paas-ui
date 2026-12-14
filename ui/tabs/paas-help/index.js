@@ -604,7 +604,7 @@ const SECTIONS = [
     <h3>Model</h3>
     <ul><li>The model card shows the <b>model profile</b> your new chats use, and why (your choice, your team brain's, or the VM default).</li>
     <li>Pick another under <b>Use for my chats</b> and press <b>Switch</b>. New chats use it; open chats keep theirs. <b>Automatic</b> goes back to your team brain's profile, else the VM default.</li>
-    <li>The same setting is <b>Engine · model</b> in the brain menu. The model chip next to <b>Send</b> changes it for one chat only, within that setting.</li>
+    <li>The same setting is <b>Engine · model</b> in the <b>Tools on</b> menu of the message box. The model chip next to <b>Send</b> changes it for one chat only, within that setting.</li>
     <li><b>Test tool calls</b> asks the model server for a tool call, plain and streamed, to show it works. It can take up to a minute.</li></ul>
     <h3>Usage</h3>
     <p>Tokens and estimated cost (at API list prices, not a bill) for the last days: cost per day, by project, by model, and the most expensive sessions. Choose <b>Show 90 days</b> to look further back.</p>
