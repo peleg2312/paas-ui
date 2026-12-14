@@ -1,0 +1,241 @@
+diff --git a/server/index.ts b/server/index.ts
+index 8979c38f..ea6eac24 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -128,7 +128,7 @@ createWebSocketServer(server, {
+     },
+     chat: {
+         runtime: providerRuntimeService,
+-        onConnection: () => runHostClient.prewarm(),
++        onWarm: (provider) => runHostClient.prewarm(provider),
+     },
+     shell: {
+         resolveProviderSessionId: (sessionId, provider) => {
+diff --git a/server/modules/runner/services/run-host-client.service.ts b/server/modules/runner/services/run-host-client.service.ts
+index 6468003f..579c1807 100644
+--- a/server/modules/runner/services/run-host-client.service.ts
++++ b/server/modules/runner/services/run-host-client.service.ts
+@@ -40,6 +40,7 @@ import {
+   RUN_HOST_PROTOCOL,
+   RUN_RETENTION_MS,
+   runHostLogPath,
++  runHostAlive,
+   runHostMode,
+   runHostProviders,
+   runHostSocketPath,
+@@ -150,9 +151,13 @@ class RunHostClient implements RunHostConnector {
+     return this.connecting;
+   }
+ 
+-  /** Starts the host in the background so the first send after a quiet spell does not wait for it. */
+-  prewarm(): void {
+-    if (this.mode === 'off') return;
++  /**
++   * Starts the host in the background (the person started typing) so their
++   * first send after a quiet spell does not wait for it. Never on page open:
++   * an open page alone must not cost a host.
++   */
++  prewarm(provider: string): void {
++    if (!this.handles(provider as LLMProvider)) return;
+     this.ensureConnected(true).catch((error: unknown) => {
+       console.warn('[RunHost] prewarm failed:', error instanceof Error ? error.message : error);
+     });
+@@ -403,7 +408,8 @@ class RunHostClient implements RunHostConnector {
+    * Called once at UI start, before the server listens: rebuilds the chat run
+    * registry from the run logs so the first `chat.subscribe` already replays
+    * them, removes logs past retention, then reconnects to a host that is
+-   * still up (never starts one: a new host would not know these runs).
++   * still up (never starts one: a new host would not know these runs; nor
++ * would it be wanted — the host starts on a person's first send).
+    */
+   async restore(): Promise<void> {
+     if (this.mode === 'off') return;
+@@ -421,6 +427,11 @@ class RunHostClient implements RunHostConnector {
+       if (this.adopt({ ...log.header, completedAt: log.completedAt }, log.events, log.providerSessionId)) adopted += 1;
+     }
+     try {
++      // Under socket activation a connect starts the host: only reattach to one
++      // that is up, or that a log says was running a turn (a host from before
++      // the pid file; a fresh one started by mistake just reports no runs).
++      const unfinished = [...this.runs.values()].some((run) => !run.completed);
++      if (this.mode === 'socket' && !unfinished && !runHostAlive()) throw new Error('no run host');
+       await this.ensureConnected(false);
+     } catch {
+       // No host: whatever was running died with it.
+@@ -505,7 +516,8 @@ class RunHostClient implements RunHostConnector {
+ 
+ /**
+  * The UI server's single run-host client. server/index.ts installs it as the
+- * providers' run-host connector, calls `restore()` before listening and
+- * `prewarm()` when a chat client connects.
++ * providers' run-host connector and calls `restore()` before listening. The
++ * host itself starts when the person starts typing (`prewarm()`, from the
++ * composer's `chat.warm`) or on the send (`run()`), never when a page opens.
+  */
+ export const runHostClient = new RunHostClient();
+diff --git a/server/modules/runner/services/run-host-socket.service.ts b/server/modules/runner/services/run-host-socket.service.ts
+index c0feeee0..8eb9990a 100644
+--- a/server/modules/runner/services/run-host-socket.service.ts
++++ b/server/modules/runner/services/run-host-socket.service.ts
+@@ -51,6 +51,38 @@ export function runLogsDir(): string {
+   return process.env.PAAS_RUNNER_RUNS_DIR || path.join(cacheDir(), 'runs');
+ }
+ 
++/**
++ * The running host's pid, next to the run logs (both sides know that folder).
++ * Under socket activation a connect would start the host, so the UI reads
++ * this first to tell "a host is up" from "nothing runs".
++ */
++export function runHostPidPath(): string {
++  return path.join(runLogsDir(), 'host.pid');
++}
++
++/** True when the pid file names a live run host process. */
++export function runHostAlive(): boolean {
++  let pid = 0;
++  try {
++    pid = Number(fs.readFileSync(runHostPidPath(), 'utf8').trim());
++  } catch {
++    return false;
++  }
++  if (!Number.isInteger(pid) || pid <= 0) return false;
++  try {
++    process.kill(pid, 0);
++  } catch {
++    // EPERM: alive, but not ours (a reused pid of another account)
++    return false;
++  }
++  try {
++    // a pid reused by an unrelated process of this account after a crash
++    return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('runner');
++  } catch {
++    return true;
++  }
++}
++
+ export function runHostLogPath(): string {
+   return path.join(cacheDir(), 'runner.log');
+ }
+diff --git a/server/modules/runner/services/run-host.service.ts b/server/modules/runner/services/run-host.service.ts
+index 64f35e8b..978f7978 100644
+--- a/server/modules/runner/services/run-host.service.ts
++++ b/server/modules/runner/services/run-host.service.ts
+@@ -42,6 +42,7 @@ import {
+   readFrames,
+   RUN_HOST_PROTOCOL,
+   RUN_RETENTION_MS,
++  runHostPidPath,
+   runHostSocketPath,
+   runLogsDir,
+   writeFrame,
+@@ -434,6 +435,11 @@ function shutdown(server: net.Server, ownsSocketFile: boolean, code: number): vo
+       // gone already
+     }
+   }
++  try {
++    if (fs.readFileSync(runHostPidPath(), 'utf8').trim() === String(process.pid)) fs.unlinkSync(runHostPidPath());
++  } catch {
++    // gone already
++  }
+   for (const connection of connections) connection.socket.destroy();
+   process.exit(code);
+ }
+@@ -504,8 +510,14 @@ export async function startRunHost(): Promise<void> {
+   process.on('unhandledRejection', (reason) => {
+     console.error('[RunHost] unhandled rejection', reason);
+   });
+-  // The engines' SDKs load now, while nothing runs: the UI prewarms this host
+-  // when a chat page connects, so the first send finds them loaded.
++  try {
++    ensurePrivateDir(runLogsDir());
++    fs.writeFileSync(runHostPidPath(), `${process.pid}\n`, { mode: 0o600 });
++  } catch (error) {
++    console.warn('[RunHost] could not write the pid file:', error instanceof Error ? error.message : error);
++  }
++  // The engines' SDKs load now: the UI starts this host when the person
++  // starts typing (or on the send), so the first send finds them loaded.
+   setImmediate(() => {
+     for (const providerId of listRunHostProviders()) {
+       try {
+diff --git a/server/modules/websocket/services/chat-websocket.service.ts b/server/modules/websocket/services/chat-websocket.service.ts
+index 334abc46..10d6d2d8 100644
+--- a/server/modules/websocket/services/chat-websocket.service.ts
++++ b/server/modules/websocket/services/chat-websocket.service.ts
+@@ -96,11 +96,11 @@ type ChatWebSocketDependencies = {
+   /** Central dispatcher for every provider SDK/CLI runtime. */
+   runtime: ProviderRuntimeGateway;
+   /**
+-   * Called for every new chat socket. The composition root starts the run
+-   * host here, so a user coming back after a quiet spell does not wait for it
+-   * on their first send.
++   * Called for `chat.warm`, which the composer sends when the person starts
++   * typing: the composition root starts the run host here, so their first
++   * send does not wait for it, while a page that is only open costs nothing.
+    */
+-  onConnection?: () => void;
++  onWarm?: (provider: string) => void;
+ };
+ 
+ /**
+@@ -928,7 +928,6 @@ export function handleChatConnection(
+ ): void {
+   console.log('[INFO] Chat WebSocket connected');
+   connectedClients.add(ws);
+-  dependencies.onConnection?.();
+ 
+   const userId = readRequestUserId(request);
+ 
+@@ -971,6 +970,9 @@ export function handleChatConnection(
+         case 'chat.permission-response':
+           handlePermissionResponse(data, dependencies);
+           return;
++        case 'chat.warm':
++          dependencies.onWarm?.(typeof data.provider === 'string' ? data.provider : 'claude');
++          return;
+         default:
+           sendProtocolError(ws, 'UNKNOWN_MESSAGE_TYPE', `Unknown message type "${messageType}".`);
+           return;
+diff --git a/src/modules/chat/hooks/useChatComposerState.ts b/src/modules/chat/hooks/useChatComposerState.ts
+index 6f194bd0..1901d420 100644
+--- a/src/modules/chat/hooks/useChatComposerState.ts
++++ b/src/modules/chat/hooks/useChatComposerState.ts
+@@ -231,6 +231,8 @@ const getNotificationSessionSummary = (
+  * never lands inside it.
+  */
+ const SAFARI_IME_RACE_WINDOW_MS = 30;
++/** At most one `chat.warm` a minute while typing (the run host stays up 5 min after its last work). */
++const WARM_EVERY_MS = 60_000;
+ 
+ /**
+  * A phone or tablet types through an on-screen keyboard: its return key is
+@@ -327,6 +329,9 @@ export function useChatComposerState({
+   const [commandModalPayload, setCommandModalPayload] = useState<CommandModalPayload | null>(null);
+ 
+   const textareaRef = useRef<HTMLTextAreaElement>(null);
++  // When `chat.warm` last went out: the server starts the run host on it (the
++  // person is typing), so it is up by the send without an open page costing one.
++  const lastWarmAtRef = useRef(0);
+   const inputHighlightRef = useRef<HTMLDivElement>(null);
+   const textareaLineHeightRef = useRef<number | null>(null);
+   const lastAutosizedInputRef = useRef<string | null>(null);
+@@ -1821,6 +1826,11 @@ export function useChatComposerState({
+       inputValueRef.current = newValue;
+       setCursorPosition(cursorPos);
+ 
++      if (newValue.trim() && Date.now() - lastWarmAtRef.current > WARM_EVERY_MS) {
++        lastWarmAtRef.current = Date.now();
++        sendMessage({ type: 'chat.warm', provider });
++      }
++
+       if (!newValue.trim()) {
+         event.target.style.height = 'auto';
+         setIsTextareaExpanded(false);
+@@ -1830,7 +1840,7 @@ export function useChatComposerState({
+ 
+       handleCommandInputChange(newValue, cursorPos);
+     },
+-    [handleCommandInputChange, resetCommandMenuState, setCursorPosition],
++    [handleCommandInputChange, resetCommandMenuState, setCursorPosition, sendMessage, provider],
+   );
+ 
+   const handleKeyDown = useCallback(
