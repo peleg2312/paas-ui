@@ -533,6 +533,66 @@ def claude(*args):
     return r
 
 
+def omp_bin():
+    """omp (Oh My Pi, addons/omp), the second engine: the brains' plugins reach it too (best-effort, never fatal)."""
+    c = os.environ.get("OMP_CLI_PATH", "")
+    return c if c.startswith("/") and os.path.exists(c) else shutil.which("omp")
+
+
+def omp(*args):
+    c = omp_bin()
+    if not c:
+        return None
+    try:
+        return subprocess.run([c, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=180, cwd=HOME)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess([c, *args], 1, "", str(e))
+
+
+def omp_on(n, d, mkt, ids, prev):
+    """The brain's marketplace and plugins in omp, the same way as in Claude Code; returns (state, notes)."""
+    was = prev.get("omp") or {}
+    if not omp_bin():
+        return was, []
+    if was.get("head") == version(d) and was.get("plugins") == ids:
+        return was, []
+    notes = []
+    r = omp("plugin", "marketplace", "add", d)
+    if r and r.returncode and "already" not in (r.stdout + r.stderr).lower():
+        r2 = omp("plugin", "marketplace", "update", mkt)
+        if r2 and r2.returncode:
+            notes.append(f"omp marketplace add: {(r.stderr or r.stdout).strip()[-300:]}")
+    for i in was.get("plugins", []):
+        if i not in ids:
+            omp("plugin", "uninstall", i)
+    for i in ids:
+        r = omp("plugin", "install", i, "--scope", "user")
+        if r and r.returncode and "already" not in (r.stdout + r.stderr).lower():
+            notes.append(f"omp install {i}: {(r.stderr or r.stdout).strip()[-300:]}")
+    return {"head": version(d), "plugins": ids, "marketplace": mkt}, notes
+
+
+def omp_off(prev):
+    was = prev.get("omp") or {}
+    if not was or not omp_bin():
+        return
+    for i in was.get("plugins", []):
+        omp("plugin", "uninstall", i)
+    omp("plugin", "marketplace", "remove", was.get("marketplace") or prev.get("marketplace", ""))
+
+
+def omp_sync():
+    """paas-omp sync: the person's rules, the brains' rules (via ~/.claude/CLAUDE.md) and MCP servers into omp."""
+    c = os.environ.get("PAAS_OMP_SYNC") or "/opt/paas/bin/paas-omp"
+    if not os.path.exists(c):
+        c = shutil.which("paas-omp")
+    if c:
+        try:
+            subprocess.run([c, "sync", "-q"], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
 def state():
     return load(STATE, {"on": {}})
 
@@ -617,7 +677,11 @@ def apply_on(n, st):
     for t in prev.get("tabs", []):
         if t not in tabs:
             shutil.rmtree(os.path.join(UI_PLUGINS, t), ignore_errors=True)
+    o, onotes = omp_on(n, d, mkt, ids, prev)
+    notes += onotes
     st["on"][n] = {"head": head, "plugins": ids, "marketplace": mkt, "env": sorted(env), "tabs": tabs}
+    if o:
+        st["on"][n]["omp"] = o
     return notes
 
 
@@ -628,6 +692,7 @@ def apply_off(n, st):
         claude("plugin", "marketplace", "remove", mkt)          # uninstalls its plugins too
         for i in prev.get("plugins", []):
             claude("plugin", "uninstall", i)                     # in case the marketplace was gone already
+    omp_off(prev)
 
     def edit(s):
         s.get("extraKnownMarketplaces", {}).pop(mkt, None)
@@ -652,6 +717,7 @@ def cmd_on(a):
     st["on"].pop(n, None) if "--force" in a else None
     notes = apply_on(n, st)
     save(STATE, st, 0o600)
+    omp_sync()
     print(f"{n}: on (start a new chat to use it)")
     for x in notes:
         print("note: " + x)
@@ -667,6 +733,7 @@ def cmd_off(a):
         return
     apply_off(n, st)
     save(STATE, st, 0o600)
+    omp_sync()
     print(f"{n}: off (start a new chat)")
 
 
@@ -685,6 +752,7 @@ def cmd_sync(a):
                 print(f"{n}: note: {x}")
     st["seeded"] = True
     save(STATE, st, 0o600)
+    omp_sync()
     print("brains on: " + (", ".join(sorted(st["on"])) or "none"))
 
 

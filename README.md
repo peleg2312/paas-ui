@@ -38,6 +38,7 @@ any time (`git pull && sh install.sh`): it remembers its flags.
 | Install a documentation library (e.g. the storage one) | `sh install.sh --library /path/to/storage-mcp-servers/library` |
 | Offer another skill / plugin marketplace | `paas-market source add <git url or folder>` |
 | paas-kit: Headroom's model address, or switch parts off | `sh install.sh --kit-upstream https://<model>`; `paas-kit status`, `paas-kit headroom off` |
+| omp (second engine) on a self-hosted model via LiteLLM | `sh install.sh --omp-url http://litellm:4000/v1 --omp-model <id>`; `paas-omp status` ([docs/OMP.md](docs/OMP.md)) |
 | Let other VMs use this Marketplace | `paas-market connect https://<this vm>:3443 <token>` there (token: `/etc/paas/market/token`) |
 
 Each person: Brain tab → Brains → Switch on, then start a new chat. In a terminal: `paas-brain list`, `paas-brain on <name>`.
@@ -62,9 +63,10 @@ Each person: Brain tab → Brains → Switch on, then start a new chat. In a ter
 | [`market/`](market/) | `paas-market` and the general skills and agents it starts with; `mcp.json` is the MCP catalog (empty: root adds servers) |
 | [`plugins/`](plugins/) | Claude Code plugins offered in the Marketplace |
 | [`addons/paas-kit`](addons/paas-kit/) | rtk (shorter shell output), Headroom (smaller model input), ast-grep: on for everyone, installed by `install.sh` (needs python3.12; `--no-kit` leaves it out) |
+| [`addons/omp`](addons/omp/) | omp (Oh My Pi coding agent) offline: Bun + the agent (`bundle/`, built by `build-bundle.sh`), the team's LiteLLM model; installed by `install.sh --omp-url ... --omp-model ...` |
 | [`tools/`](tools/) | Shared tools in everyone's `~/.claude/tools` (decks, reports, databases server, add-docs, paas-team), the docs engine, the terminal look, the offline dev tools |
 | [`brains/example`](brains/example/) | A small brain to copy when you start your own |
-| [`docs/`](docs/) | [Brains](docs/BRAINS.md), [architecture](docs/ARCHITECTURE.md), [building the UI](docs/BUILD.md), [the gate's contract](docs/GATE-SPEC.md), [moving from storage-mcp-servers](docs/MIGRATING.md) |
+| [`docs/`](docs/) | [Brains](docs/BRAINS.md), [architecture](docs/ARCHITECTURE.md), [building the UI](docs/BUILD.md), [the gate's contract](docs/GATE-SPEC.md), [moving from storage-mcp-servers](docs/MIGRATING.md), [omp](docs/OMP.md) |
 | [`tests/`](tests/) | `test-install.sh` (install, brains, people, sign-in; Rocky 9 container) and `test-gate.sh` (the gate's 16 checks) |
 
 ## Licenses

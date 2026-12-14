@@ -215,6 +215,9 @@ EOS
   # the brains: required ones for everyone, default ones at a person's first provision, and updates of those they have on
   CLAUDE_CLI_PATH=$(sed -n 's/^CLAUDE_CLI_PATH=//p' "$ETC/$u.env" 2>/dev/null | head -1) as_user "$u" "$P/bin/paas-brain" sync >/dev/null \
     || echo "note: paas-brain sync failed for $u (run: runuser -u $u -- $P/bin/paas-brain sync)" >&2
+  # omp (addons/omp), when installed: the team's model, their rules and the brains' rules, their Claude MCP servers
+  [ ! -x "$P/bin/paas-omp" ] || as_user "$u" "$P/bin/paas-omp" sync -q \
+    || echo "note: paas-omp sync failed for $u (run: runuser -u $u -- $P/bin/paas-omp sync)" >&2
   return 0
 }
 

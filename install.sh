@@ -3,7 +3,8 @@
 #
 #   sh install.sh [--brain <name>=<git url>]... [--default-brain <name>]... [--required-brain <name>]...
 #                 [--groups "grp1,grp2"] [--people N] [--api-key-file F] [--git-host H --git-token-file F]
-#                 [--library <folder with docs-library-*.part-*>] [--kit-upstream <model url>] [--no-kit] [--dry-run]
+#                 [--library <folder with docs-library-*.part-*>] [--kit-upstream <model url>] [--no-kit]
+#                 [--omp-url <LiteLLM url> --omp-model <id> [--omp-name L] [--omp-context N]] [--no-omp] [--dry-run]
 #
 # What it sets up (nothing about any particular brain):
 #   /opt/paas/ui            the web UI (ui/bundle), run once per person by systemd (paas-ui@<user>, 127.0.0.1 only)
@@ -28,6 +29,10 @@
 # paas-kit (addons/paas-kit: rtk shorter shell output, Headroom smaller model input, ast-grep) is installed too, for
 # everyone; it needs python3.12 (dnf install python3.12). --kit-upstream URL: the model address Headroom forwards to,
 # when it is not found by itself. --no-kit: leave it out (--kit brings it back).
+# omp (addons/omp: the Oh My Pi coding agent, a second engine beside Claude Code) with a self-hosted model behind LiteLLM:
+# --omp-url URL       LiteLLM's OpenAI-compatible address, e.g. http://litellm:4000/v1 (key: /etc/paas/api-key)
+# --omp-model ID      the model id LiteLLM serves, e.g. deepseek-flash; --omp-name LABEL, --omp-context TOKENS (262144)
+# --no-omp            leave it out (--omp brings it back). Needs addons/omp/bundle (sh addons/omp/build-bundle.sh). docs/OMP.md
 # Flags are remembered in /etc/paas/install.conf, so later runs need none. Secrets are asked once when missing (with a
 # terminal) or read from the --*-file flags; they are never printed.
 set -eu
@@ -36,6 +41,7 @@ P=/opt/paas
 ETC=/etc/paas
 CONF=$ETC/install.conf
 DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""
+OMP_URL=""; OMP_MODEL=""; OMP_NAME=""; OMP_CONTEXT=""; NO_OMP=""
 [ -f "$CONF" ] && . "$CONF"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,6 +58,12 @@ while [ $# -gt 0 ]; do
     --no-kit) NO_KIT=1; shift ;;
     --kit) NO_KIT=""; shift ;;
     --kit-upstream) KIT_UPSTREAM=$2; shift 2 ;;
+    --omp-url) OMP_URL=$2; shift 2 ;;
+    --omp-model) OMP_MODEL=$2; shift 2 ;;
+    --omp-name) OMP_NAME=$2; shift 2 ;;
+    --omp-context) case "$2" in ''|*[!0-9]*) echo "install: --omp-context wants a number"; exit 1 ;; esac; OMP_CONTEXT=$2; shift 2 ;;
+    --no-omp) NO_OMP=1; shift ;;
+    --omp) NO_OMP=""; shift ;;
     --library) LIBRARY=$(cd "$2" && pwd) || { echo "install: --library: no folder $2"; exit 1; }; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) sed -n '2,/^set -eu/{/^set -eu/!p;}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -67,6 +79,7 @@ FQ=$(hostname -f 2>/dev/null || hostname)
 say "plan for $FQ"
 note "brains: ${BRAINS:-none}  defaults:${DEFAULTS:- none}  required:${REQUIRED:- none}"
 note "sign-in groups: paas-users${GROUPS_CSV:+,$GROUPS_CSV}  people at once: ${PEOPLE:-auto}"
+[ -n "$NO_OMP" ] || [ -z "$OMP_URL" ] || note "omp: litellm/$OMP_MODEL at $OMP_URL"
 [ "$DRY" = 0 ] || { echo; echo "dry run: nothing changed"; exit 0; }
 [ "$(id -u)" = 0 ] || { echo "install: run as root"; exit 1; }
 
@@ -78,7 +91,7 @@ CLAUDE=$(command -v claude 2>/dev/null || true)
 [ -n "$CLAUDE" ] && note "claude: $CLAUDE" || { note "claude: not found"; todo "install Claude Code for everyone (e.g. npm install -g @anthropic-ai/claude-code), then run this again"; }
 mkdir -p "$ETC"; chmod 755 "$ETC"
 { echo "# written by install.sh; run it again without flags to reuse these"
-  for v in BRAINS DEFAULTS REQUIRED GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
+  for v in BRAINS DEFAULTS REQUIRED GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM OMP_URL OMP_MODEL OMP_NAME OMP_CONTEXT NO_OMP; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
 chmod 644 "$CONF"
 
 say "[2/11] accounts group, folders, tools"
@@ -86,12 +99,13 @@ getent group paas-users >/dev/null || groupadd paas-users
 mkdir -p "$P/bin" "$P/brains" "$P/teams" "$ETC/users" "$ETC/tls" "$ETC/brains" "$ETC/git" /etc/claude-code
 chmod 755 "$P" "$P/bin" "$P/brains" "$ETC/brains" "$ETC/git"; chmod 700 "$ETC/users"
 chgrp paas-users "$P/teams"; chmod 750 "$P/teams"            # team repositories (Brain tab, Team section; paas-team)
-for t in paas-user paas-brain paas-open paas-git-credential; do install -m 755 "$HERE/server/$t" "$P/bin/$t"; done
+for t in paas-user paas-brain paas-omp paas-open paas-git-credential; do install -m 755 "$HERE/server/$t" "$P/bin/$t"; done
 install -m 755 "$HERE/tools/claude-tools/paas-team" "$P/bin/paas-team"; ln -sfn "$P/bin/paas-team" /usr/local/bin/paas-team
 install -m 755 "$HERE/tools/claude-tools/paas-library" "$P/bin/paas-library"
 install -m 755 "$HERE/market/paas_market.py" "$P/bin/paas-market"; ln -sfn "$P/bin/paas-market" /usr/local/bin/paas-market
 ln -sfn "$P/bin/paas-user" /usr/local/sbin/paas-user
 ln -sfn "$P/bin/paas-brain" /usr/local/bin/paas-brain
+ln -sfn "$P/bin/paas-omp" /usr/local/bin/paas-omp
 ln -sfn "$P/bin/paas-open" /usr/local/bin/paas-open
 printf '#!/bin/sh\n# apiKeyHelper for everyone'"'"'s Claude Code (managed settings): the key root keeps in /etc/paas/api-key\nexec head -n1 /etc/paas/api-key\n' > "$P/bin/paas-api-key"
 chmod 755 "$P/bin/paas-api-key"
@@ -267,6 +281,17 @@ else
   if sh "$HERE/addons/paas-kit/install.sh" "$@" > /tmp/paas-kit-install.log 2>&1; then
     tail -4 /tmp/paas-kit-install.log | sed 's/^/   /'
   else tail -6 /tmp/paas-kit-install.log | sed 's/^/   /'; todo "paas-kit: see /tmp/paas-kit-install.log (model address: --kit-upstream https://<the model address Claude uses>)"; fi
+fi
+
+say "[10b/11] omp (second engine, self-hosted model via LiteLLM)"
+if [ -n "$NO_OMP" ]; then note "left out (--no-omp)"
+elif ! ls "$HERE"/addons/omp/bundle/omp-*.part-* >/dev/null 2>&1; then note "no bundle"; todo "omp: build addons/omp/bundle (sh addons/omp/build-bundle.sh, with internet), then run this again with --omp-url/--omp-model"
+elif [ -z "$OMP_URL" ] || [ -z "$OMP_MODEL" ]; then note "not set up"; todo "omp: run this again with --omp-url <LiteLLM url, e.g. http://litellm:4000/v1> --omp-model <model id> (docs/OMP.md)"
+else
+  set -- --url "$OMP_URL" --model "$OMP_MODEL"
+  [ -z "$OMP_NAME" ] || set -- "$@" --name "$OMP_NAME"; [ -z "$OMP_CONTEXT" ] || set -- "$@" --context "$OMP_CONTEXT"
+  if sh "$HERE/addons/omp/install.sh" "$@" > /tmp/paas-omp-install.log 2>&1; then sed 's/^/   /' /tmp/paas-omp-install.log
+  else tail -6 /tmp/paas-omp-install.log | sed 's/^/   /'; todo "omp: see /tmp/paas-omp-install.log"; fi
 fi
 
 say "[11/11] people"
