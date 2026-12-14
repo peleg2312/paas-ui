@@ -5,6 +5,9 @@
   paas-kit venv [DIR] [--python 3.12|3.9] a Python venv with FastAPI and its stack in DIR/.venv (offline wheels)
   paas-kit graph <code-review-graph args> the code graph tool (build / update / status / impact ...)
   paas-kit gain                           your rtk savings (tokens saved by shorter shell output)
+  paas-kit route [--engine claude|omp] [--json]   the model base URL a new session of that engine uses now
+                                          (Headroom's while it answers, else the model's own); also in
+                                          /etc/paas-kit/route.json (rewritten whenever it changes)
 
 root only:
   paas-kit headroom on | off              send every Claude session through Headroom, or straight to the model again
@@ -12,6 +15,9 @@ root only:
                                           full: also Headroom's other compressors; long logs shortened, the rest
                                           fetched back on request (lossy: not recommended)
   paas-kit headroom upstream <url>        the model address Headroom forwards to (found at install)
+  paas-kit headroom omp on | off          omp (OpenAI chat/completions) through Headroom too (default on)
+  paas-kit headroom openai-upstream <url> | same   where Headroom sends OpenAI requests (default: same LiteLLM
+                                          root as upstream; LiteLLM serves /v1/messages and /v1/chat/completions)
   paas-kit plugin on | off <name>         rtk (on for everyone; off = off for everyone), or code-graph / fastapi-api
                                           / ponytail (paas Market plugins: on = forced for everyone, off = each
                                           user's own choice)
@@ -30,10 +36,12 @@ import sys
 import time
 import urllib.request
 
-D = "/opt/paas-kit"
-CONF = "/etc/paas-kit/kit.json"
-DROPIN = "/etc/claude-code/managed-settings.d/60-paas-kit.json"
-PORT = 8787
+D = os.environ.get("PAAS_KIT_DIR", "/opt/paas-kit")                 # (the PAAS_KIT_* variables are for tests)
+ETC = os.environ.get("PAAS_KIT_ETC", "/etc/paas-kit")
+CONF = f"{ETC}/kit.json"
+ROUTE = f"{ETC}/route.json"      # machine-readable: which base URL each engine uses now (paas-omp reads it)
+DROPIN = os.environ.get("PAAS_KIT_DROPIN", "/etc/claude-code/managed-settings.d/60-paas-kit.json")
+PORT = int(os.environ.get("PAAS_KIT_PORT", "8787"))
 LOCAL = f"http://127.0.0.1:{PORT}"
 PLUGINS = ("rtk",)                                       # on for everyone unless root turns it off
 EXTRAS = {"code-graph": "brain-dev", "fastapi-api": "brain-dev", "ponytail": "brain-dev"}
@@ -47,7 +55,7 @@ EXTRAS = {"code-graph": "brain-dev", "fastapi-api": "brain-dev", "ponytail": "br
 RTK_EXCLUDE = ["oc logs", "kubectl logs", "oc describe", "kubectl describe", "aws", "ps", "ruff",
                r"^ls\s+(.*\s)?-[a-zA-Z]*l", r"^ls\s+(.*\s)?--format=long"]
 RTK_EXCLUDE_OLD = [["oc", "kubectl", "grep", "egrep", "rg"], ["oc logs", "kubectl logs", "oc describe", "kubectl describe"]]
-DEFAULT = {"upstream": "", "headroom": True, "profile": "safe", "rtk_exclude": RTK_EXCLUDE, "plugins": {p: True for p in PLUGINS}}
+DEFAULT = {"upstream": "", "openai_upstream": "", "omp": True, "headroom": True, "profile": "safe", "rtk_exclude": RTK_EXCLUDE, "plugins": {p: True for p in PLUGINS}}
 
 
 def load():
@@ -69,8 +77,55 @@ def save(c):
 
 
 def root():
-    if os.geteuid() != 0:
+    if os.geteuid() != 0 and "PAAS_KIT_ETC" not in os.environ:
         sys.exit("paas-kit: run this as root (sudo paas-kit ...)")
+
+
+def openai_root(c):
+    """LiteLLM root for OpenAI requests, without /v1 (Headroom adds /v1/chat/completions itself)"""
+    u = (c.get("openai_upstream") or c.get("upstream") or "").rstrip("/")
+    return u[:-3] if u.endswith("/v1") else u
+
+
+def write_route(c, on):
+    """/etc/paas-kit/route.json: the base URL each engine should use for a new session now. Same decision as the
+    Claude drop-in (Headroom wanted, upstream set, Headroom answering), so the watch flips both together."""
+    o = openai_root(c)
+    omp_on = bool(on and c.get("omp", True) and o)
+    r = {"version": 1, "updated": int(time.time()),
+         "headroom": {"wanted": bool(c["headroom"]), "answering": bool(on), "url": LOCAL, "profile": c["profile"]},
+         "claude": {"via_headroom": bool(on), "base_url": LOCAL if on else c["upstream"], "upstream": c["upstream"]},
+         "omp": {"via_headroom": omp_on, "base_url": f"{LOCAL}/v1" if omp_on else (f"{o}/v1" if o else ""),
+                 "upstream": f"{o}/v1" if o else ""}}
+    try:
+        if {**json.load(open(ROUTE)), "updated": 0} == {**r, "updated": 0}:
+            return r
+    except (OSError, ValueError):
+        pass
+    os.makedirs(ETC, exist_ok=True)
+    tmp = ROUTE + ".tmp"
+    json.dump(r, open(tmp, "w"), indent=2)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, ROUTE)
+    return r
+
+
+def route_cmd(rest):
+    """paas-kit route [--engine claude|omp] [--json]: what a new session uses now (from route.json)"""
+    eng = rest[rest.index("--engine") + 1] if "--engine" in rest and rest.index("--engine") + 1 < len(rest) else "claude"
+    if eng not in ("claude", "omp"):
+        sys.exit("usage: paas-kit route [--engine claude|omp] [--json]")
+    try:
+        r = json.load(open(ROUTE))
+    except (OSError, ValueError):
+        r = None
+    if "--json" in rest:
+        print(json.dumps(r if r else {"version": 1, "missing": True}))
+        return
+    url = ((r or {}).get(eng) or {}).get("base_url", "")
+    if not url:
+        sys.exit(1)                       # no route known: use your own model address
+    print(url)
 
 
 def healthy(timeout=3):
@@ -141,6 +196,7 @@ def apply(c=None, quiet=False):
     if on:
         s["env"]["ANTHROPIC_BASE_URL"] = LOCAL
     rtk_config(c)
+    write_route(c, on)
     os.makedirs(os.path.dirname(DROPIN), exist_ok=True)
     tmp = DROPIN + ".tmp"
     json.dump(s, open(tmp, "w"), indent=2)
@@ -175,8 +231,14 @@ def watch():
         now = "ANTHROPIC_BASE_URL" in (json.load(open(DROPIN)).get("env") or {})
     except (OSError, ValueError):
         now = None
+    try:
+        r = json.load(open(ROUTE))
+        omp_now = (r.get("omp") or {}).get("via_headroom")
+        omp_want_conf = bool(c.get("omp", True) and openai_root(c))
+    except (OSError, ValueError, AttributeError):
+        r, omp_now, omp_want_conf = None, None, None
     up = healthy() or (time.sleep(5) or healthy())
-    if now is None or now != (want and up):
+    if now is None or r is None or now != (want and up) or omp_now != (want and up and omp_want_conf):
         on = apply(c, quiet=True)
         subprocess.run(["logger", "-t", "paas-kit", "Headroom %s: new sessions go %s" % (
             "up" if up else "down", "through Headroom" if on else "straight to the model")])
@@ -185,37 +247,106 @@ def watch():
 
 
 # ---------------------------------------------------------------- the Headroom service
+def default_workers():
+    """Headroom worker processes when kit.json has no "workers": half the cores, at least 2, at most 4.
+    Measured on 4 cores (model 0.5 s, omp-shaped sessions, safe profile), added latency at 1 / 10 / 20 sessions at once:
+    1 worker +53 / +99 / +183 ms (p95 at 20: +470 ms), 2 workers +50 / +69 / +74, 3 +53 / +70 / +77, 4 +60 / +83 / +87,
+    8 +67 / +97 / +103 ms. Each worker holds ~0.4 GB (PSS: 1 = 0.38 GB, 2 = 0.83, 4 = 1.5, 8 = 2.9 GB, MemoryMax is 3G).
+    More workers than half the cores only compete with the sessions (omp, Claude, the web UI) for CPU."""
+    return max(2, min(4, (os.cpu_count() or 2) // 2))
+
+
+# omp tools whose output carries edit anchors (LINE:content under a [path#TAG] header) or exact positions: kept as
+# omp sent them. Headroom already keeps read (byte exact) and grep / glob / edit / write / web_search (lossless folds
+# only) out of compression; naming any tool here also stops Headroom's token-mode "age" rule, which compresses those
+# protected results once they are older than the newest 30% of messages (measured: an old read of a JSON file became
+# a table 4 requests later - a prefix-cache miss from that message on, and the model no longer sees the file's bytes).
+PROTECT_TOOLS = "ast_grep,ast_edit,lsp"
+
+
 def run_headroom():
     """ExecStart of paas-headroom.service: Headroom with the flags of the chosen profile"""
     c = load()
     if not c["upstream"]:
         sys.exit("paas-kit: no model address; root: paas-kit headroom upstream <url>")
+    # Air gap (names as in headroom-ai 0.45.0): HEADROOM_OFFLINE refuses every connection Headroom itself starts
+    # (beacon, update check, license / usage reporter, tokenizer and model downloads, subscription pollers) - only the
+    # forwarded requests to the configured upstream go out (checked with strace: no other connect()). The others are
+    # the per-feature switches, set too so that one of them alone still holds. Tokenizers: tiktoken from the kit's
+    # files; DeepSeek / GLM tokenizers are not shipped, Headroom then estimates (logged once, no download).
     env = dict(os.environ, TIKTOKEN_CACHE_DIR=f"{D}/tiktoken", HF_HOME=f"{D}/hf", HF_HUB_OFFLINE="1",
-               TRANSFORMERS_OFFLINE="1", HEADROOM_OFFLINE="1", HEADROOM_TELEMETRY="off",
-               LITELLM_LOCAL_MODEL_COST_MAP="True", DO_NOT_TRACK="1")   # Headroom's own air-gap mode
+               TRANSFORMERS_OFFLINE="1", HEADROOM_OFFLINE="1", HEADROOM_TELEMETRY="off", HEADROOM_BEACON="off",
+               HEADROOM_UPDATE_CHECK="off", LITELLM_LOCAL_MODEL_COST_MAP="True", DO_NOT_TRACK="1",
+               # no Anthropic server-side tool_search deferral (first-party API only; LiteLLM / GLM do not know it)
+               HEADROOM_TOOL_SEARCH="0")
+    # headroom-site/sitecustomize.py: Headroom 0.45.0 workers (--workers > 1) fail to start with
+    # --protect-tool-results unless its tool-name sets are mended (see that file); only this service loads it
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (f"{D}/kit/headroom-site", os.environ.get("PYTHONPATH")) if p)
     for ca in ("/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt"):
         if os.path.exists(ca):                     # the VM's own CAs (an internal model endpoint's certificate)
             env.setdefault("SSL_CERT_FILE", ca)
             env.setdefault("REQUESTS_CA_BUNDLE", ca)
             break
-    # Headroom's own defaults (every compressor; Kompress; CCR), with three changes:
+    # Headroom's own defaults (every compressor; Kompress; CCR), with these changes:
     #  - token mode: Headroom's default cache mode compresses nothing while Claude makes several tool calls in a row
     #    without a new user message (Claude Code's normal loop) - measured: 8% vs 54% saved on the same session. Token
     #    mode compresses every result; the compressed form is the same on every request, so the model server's
-    #    prompt cache still hits.
+    #    prompt cache still hits (omp, 15 requests, 1 and 4 workers: every forwarded request starts with the
+    #    previous one byte for byte, tools unchanged).
+    #  - --no-read-lifecycle: Headroom replaces an earlier read of a file that was edited since by "[Read content
+    #    stale ...]" - lossy, and it rewrote the same old message back and forth (5 prefix-cache misses in 15 omp
+    #    requests). Off: none.
+    #  - --protect-tool-results (PROTECT_TOOLS above): protected results stay as sent at any age.
+    #  - --no-cache: no reply cache (non-streamed requests only; a retry within 5 minutes got the same reply).
+    #  - --no-http2: LiteLLM (uvicorn) speaks HTTP/1.1 anyway; Headroom's own help names HTTP/2 as the cause of
+    #    broken TLS records when many streams are cancelled at once (users pressing stop).
     #  - no per-minute rate limit (it would be one limit for all users of the VM), no Anthropic subscription polling.
+    #  Left as Headroom does it (no switch in 0.45.0): an OpenAI request's max_tokens is sent on as
+    #  max_completion_tokens (omp sends max_completion_tokens itself; LiteLLM 1.110.2 passes it on unchanged for
+    #  openai/, deepseek/ and hosted_vllm/ models - checked). reasoning_content, thinking, reasoning_effort and
+    #  tool_calls pass unchanged (tested with omp, 3-turn tool loop).
     args = [f"{D}/venv/headroom/bin/headroom", "proxy", "--host", "127.0.0.1", "--port", str(PORT),
-            "--anthropic-api-url", c["upstream"], "--mode", "token", "--no-rate-limit", "--no-subscription-tracking",
-            # 2 workers by default: 5 users at once used 6-11% of one core (peaks of one core for a second), ~0.45 GB
-            # of memory a worker; 20 users at once: +320 ms a request with 1 worker, +135 ms with 4 ("workers" in kit.json)
-            "--workers", str(c.get("workers") or min(2, os.cpu_count() or 1))]
+            "--anthropic-api-url", c["upstream"],
+            # omp speaks OpenAI chat/completions: the same LiteLLM root (Headroom strips a trailing /v1 and adds
+            # /v1/chat/completions)
+            "--openai-api-url", openai_root(c) or c["upstream"], "--mode", "token", "--no-rate-limit", "--no-subscription-tracking",
+            "--no-read-lifecycle", "--protect-tool-results", PROTECT_TOOLS, "--no-cache", "--no-http2",
+            "--workers", str(c.get("workers") or default_workers())]
     if not os.path.isdir(f"{D}/hf/hub"):
         args += ["--disable-kompress"]            # the kit ships without Kompress (little saving, ~0.8 GB RAM, lossy)
+    # Every profile: a file the model reads with a shell command (cat / head / tail / nl / sed -n / less / more,
+    # also after cd ... &&) reaches it byte for byte, whatever the file holds. Headroom's own read protection
+    # releases JSON / CSV / log / diff reads to the compressors ("data is never patched") - but a `cat config.json`
+    # shown minified or as a table breaks the model's next edit of that file, and a `tail` of a JSON log would not
+    # be its last lines as printed; headroom-site/sitecustomize.py makes the protection cover every content type.
+    env["HEADROOM_PROTECT_READS"] = "1"
+    # Every profile: no cross-turn de-duplication. Headroom's default savings profile ("coding") turns it on: a tool
+    # result that repeats an earlier one becomes "[^221L same as msg 18: '...']". On the Anthropic path (Claude
+    # Code) it then also rewrote the EARLIER copy into the same pointer two requests later - the 221 grep lines were
+    # in neither message any more (lost), and that old message changed (prefix-cache miss). Measured, 0.45.0.
+    env["HEADROOM_DEDUPE"] = "0"
     if c["profile"] == "safe":
         # JSON made compact, nothing ever dropped: without HEADROOM_LOSSLESS_ONLY the crusher samples ~15-50 items of
         # nested results (Prometheus / Harvest) and, with --no-ccr, says nothing about the rest (measured: 15 of 250 kept)
         args += ["--no-ccr", "--compressor", "smart_crusher", "--disable-kompress"]
         env["HEADROOM_LOSSLESS_ONLY"] = "1"
+        # Text reaches the model as printed. Two things in Headroom 0.45.0 change text even with only smart_crusher
+        # selected (scripts/headroom-check.py shows them):
+        #  - its lossless "folds" (HEADROOM_LOSSLESS_COMPACTION=0 turns them off): repeated log lines became
+        #    "... (repeated 50 times)" and ANSI colour was stripped (the tail of an output no longer as printed),
+        #    grep results were regrouped under a directory heading, `git diff` lost its "index <sha>..<sha>" lines;
+        #  - its DiffCompressor, which --compressor does not cover: a diff with no fold to apply lost 2 of 12 hunks
+        #    and 21 context lines, unmarked (sitecustomize.py keeps it out with PAAS_KIT_SAFE=1).
+        # Tool definitions are forwarded as sent: Headroom's tool-schema compaction (no switch) turned every line
+        # break in a tool description into a space and dropped title / examples / deprecated (sitecustomize.py,
+        # PAAS_KIT_SAFE=1). Verbosity steering (a block added to the system prompt) stays off explicitly.
+        # (Headroom's --lossless is not used: in 0.45.0 it also stops SmartCrusher, so JSON is not compacted at all.)
+        env["HEADROOM_LOSSLESS_COMPACTION"] = "0"
+        env["HEADROOM_OUTPUT_SHAPER"] = "0"
+        # and the rest of the "coding" profile's lossy defaults, off even where today they find nothing to work on
+        env["HEADROOM_LOSSLESS_THEN_LOSSY"] = "0"
+        env["HEADROOM_CODE_AWARE_ENABLED"] = "0"
+        env["PAAS_KIT_SAFE"] = "1"
     os.execve(args[0], args, env)
 
 
@@ -223,7 +354,7 @@ def headroom_cmd(rest):
     root()
     c = load()
     if not rest:
-        sys.exit("usage: paas-kit headroom on | off | profile full|safe | upstream <url>")
+        sys.exit("usage: paas-kit headroom on | off | profile full|safe | upstream <url> | omp on|off | openai-upstream <url>|same")
     if rest[0] in ("on", "off"):
         c["headroom"] = rest[0] == "on"
         if c["headroom"] and not c["upstream"]:
@@ -237,8 +368,14 @@ def headroom_cmd(rest):
         if rest[1].startswith(LOCAL):
             sys.exit("paas-kit: that is Headroom itself; give the model's own address")
         c["upstream"] = rest[1].rstrip("/")
+    elif rest[0] == "omp" and len(rest) > 1 and rest[1] in ("on", "off"):
+        c["omp"] = rest[1] == "on"
+    elif rest[0] == "openai-upstream" and len(rest) > 1:
+        if rest[1].startswith(LOCAL):
+            sys.exit("paas-kit: that is Headroom itself; give the model's own address")
+        c["openai_upstream"] = "" if rest[1] == "same" else rest[1].rstrip("/")
     else:
-        sys.exit("usage: paas-kit headroom on | off | profile full|safe | upstream <url>")
+        sys.exit("usage: paas-kit headroom on | off | profile full|safe | upstream <url> | omp on|off | openai-upstream <url>|same")
     save(c)
     if c["headroom"]:
         subprocess.run(["systemctl", "enable", "--now", "paas-headroom"], capture_output=True)
@@ -250,7 +387,7 @@ def headroom_cmd(rest):
     else:
         subprocess.run(["systemctl", "disable", "--now", "paas-headroom"], capture_output=True)
     apply(c)
-    print("running Claude sessions keep their setting until they are started again")
+    print("running Claude and omp sessions keep their setting until they are started again")
 
 
 def plugin_cmd(rest):
@@ -277,6 +414,12 @@ def status():
           f"{'answering' if up else 'not answering'} on {LOCAL}")
     print(f"model         {c['upstream'] or '(not set)'}")
     print(f"new sessions  {'through Headroom' if via else 'straight to the model'}")
+    try:
+        ro = json.load(open(ROUTE)).get("omp") or {}
+    except (OSError, ValueError, AttributeError):
+        ro = {}
+    print(f"omp           {'off for omp (root: paas-kit headroom omp on)' if not c.get('omp', True) else 'through Headroom' if ro.get('via_headroom') else 'straight to the model'}"
+          f" ({ro.get('base_url') or 'no route yet'}; OpenAI upstream {openai_root(c) or '(not set)'}/v1)")
     if up:
         try:
             with urllib.request.urlopen(LOCAL + "/stats", timeout=3) as r:
@@ -346,6 +489,8 @@ def main():
         watch()
     elif cmd == "run-headroom":
         run_headroom()
+    elif cmd == "route":
+        route_cmd(rest)
     elif cmd == "detect-upstream":
         print(detect_upstream())
     else:

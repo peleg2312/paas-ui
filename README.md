@@ -49,6 +49,7 @@ backup, clean-up) is [docs/ADMIN.md](docs/ADMIN.md). `sh install.sh` with flags 
 | A newer Claude Code | `sh addons/claude-code/fetch.sh` where there is internet, commit, then `sh install.sh --claude` on the VM |
 | Banner at every SSH login | `sh install.sh --login-banner` |
 | Keep the Marketplace in git (laptops, other VMs and omp use it as a plugin marketplace) | `paas-market git setup <gitlab url>` or `install.sh --market-git <url>` ([docs](docs/MARKETPLACE-GIT.md)) |
+| omp (second engine) on a self-hosted model via LiteLLM | `sh install.sh --omp-url http://litellm:4000/v1 --omp-model <id>`; `paas-omp status` ([docs/OMP.md](docs/OMP.md)) |
 | Let other VMs use this Marketplace | `paas-market connect https://<this vm>:3443 <token>` there (token: `/etc/paas/market/token`) |
 
 Each person: Brain tab → Brains → Switch on, then start a new chat. In a terminal: `paas-brain list`, `paas-brain on <name>`.
@@ -77,10 +78,11 @@ Each person: Brain tab → Brains → Switch on, then start a new chat. In a ter
 | [`plugins/`](plugins/) | Claude Code plugins offered in the Marketplace |
 | [`addons/claude-code`](addons/claude-code/) | Claude Code itself, offline (Linux x86_64 binary in 45 MB parts); `fetch.sh` refreshes it where there is internet |
 | [`addons/paas-kit`](addons/paas-kit/) | rtk (shorter shell output), Headroom (smaller model input), ast-grep: on for everyone, installed by `install.sh` (needs python3.12; `--no-kit` leaves it out) |
+| [`addons/omp`](addons/omp/) | omp (Oh My Pi coding agent) offline: Bun + the agent (`bundle/`, built by `build-bundle.sh`), the team's LiteLLM model; installed by `install.sh --omp-url ... --omp-model ...` |
 | [`tools/`](tools/) | Shared tools in everyone's `~/.claude/tools` (decks, reports, databases server, add-docs, paas-team), the docs engine, the terminal look, the offline dev tools |
 | [`scripts/`](scripts/) | `run_tests.sh` (all quick tests), `update-pack.sh` (an update for a VM without git), `make-paas-kit.sh`, `make-plugin-kit.sh` |
 | [`brains/example`](brains/example/) | A small brain to copy when you start your own |
-| [`docs/`](docs/) | [Running the VM (admin)](docs/ADMIN.md), [brains](docs/BRAINS.md), [settings](docs/SETTINGS.md), [model profiles](docs/MODELS.md), [chats and sharing](docs/CHATS.md), [webhook triggers](docs/TRIGGERS.md), [the Marketplace in git](docs/MARKETPLACE-GIT.md), [Bash sandbox](docs/SANDBOX.md), [architecture](docs/ARCHITECTURE.md), [building the UI](docs/BUILD.md), [the gate's contract](docs/GATE-SPEC.md), [moving from storage-mcp-servers](docs/MIGRATING.md), [handoff notes](docs/HANDOFF.md) |
+| [`docs/`](docs/) | [Running the VM (admin)](docs/ADMIN.md), [brains](docs/BRAINS.md), [settings](docs/SETTINGS.md), [model profiles](docs/MODELS.md), [chats and sharing](docs/CHATS.md), [webhook triggers](docs/TRIGGERS.md), [the Marketplace in git](docs/MARKETPLACE-GIT.md), [Bash sandbox](docs/SANDBOX.md), [architecture](docs/ARCHITECTURE.md), [building the UI](docs/BUILD.md), [the gate's contract](docs/GATE-SPEC.md), [moving from storage-mcp-servers](docs/MIGRATING.md), [omp](docs/OMP.md), [handoff notes](docs/HANDOFF.md) |
 | [`tests/`](tests/) | `test-install.sh` (53 checks: install, Claude Code, brains, teams, Marketplace, paas-kit, docs service, people, sign-in; Rocky 9 container), `test-gate.sh` (the gate's 16 checks), `test_*.py` (decks, reports, git credentials, UI patches, databases server) |
 
 ## Licenses
