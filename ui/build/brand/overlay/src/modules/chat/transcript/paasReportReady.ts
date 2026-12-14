@@ -2,6 +2,7 @@ import { createElement as h, useEffect, useMemo, useRef, useState, useSyncExtern
 
 import { authenticatedFetch } from '@/shared/api';
 import { useMarkdownWorkspaceProjectId } from '@/modules/chat/context/MarkdownWorkspaceContext';
+import { useTranscriptSessionId } from '@/modules/chat/context/TranscriptSessionContext';
 import { PAAS_DOWNLOADABLE, downloadChatFile } from '@/modules/chat/transcript/paasDownload';
 
 /**
@@ -107,26 +108,27 @@ function openReports(): boolean {
   return Boolean(tab);
 }
 
-/** The Download button of one file: idle, saving, saved (2.5 s), then idle again; a failure shows beside it. */
-function DownloadButton(props: { file: string; name: string; projectId: string | null }) {
+/** The Download button of one file: idle, preparing (spinner), started (2.5 s), then idle again; the toast says the rest. */
+function DownloadButton(props: { file: string; name: string; projectId: string | null; sessionId: string | null }) {
   const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const timer = useRef<number>();
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const onClick = async (e: { currentTarget: HTMLButtonElement }) => {
     if (state !== 'idle') return;
     setState('saving');
-    const ok = await downloadChatFile(props.file, props.projectId, e.currentTarget);
+    const ok = await downloadChatFile(props.file, props.projectId, e.currentTarget, props.sessionId);
     setState(ok ? 'saved' : 'idle');
     if (ok) timer.current = window.setTimeout(() => setState('idle'), 2500);
   };
-  const label = state === 'saving' ? 'Saving…' : state === 'saved' ? '✓ Saved' : '↓ Download';
-  return h('button', { type: 'button', className: `paas-rr-btn primary ${state}`, 'aria-label': `Download ${props.name}`, 'aria-live': 'polite',
+  const label = state === 'saving' ? 'Preparing…' : state === 'saved' ? '✓ Downloading' : '↓ Download';
+  return h('button', { type: 'button', className: `paas-rr-btn primary ${state}`, 'aria-label': `Download ${props.name}`,
     onClick: (e: { currentTarget: HTMLButtonElement }) => { void onClick(e); } }, label);
 }
 
 /** Under an assistant reply: one card for the files it made (a row per file), plus the notification and the new-dot bump. */
 export function PaasReportReady(props: { content: string; isStreaming: boolean }) {
   const projectId = useMarkdownWorkspaceProjectId();
+  const sessionId = useTranscriptSessionId();
   const files = useMemo(() => (props.isStreaming ? [] : reportFiles(props.content)), [props.content, props.isStreaming]);
   const wasStreaming = useRef(props.isStreaming);
   const [sizes, setSizes] = useState<Record<string, number>>({});
@@ -141,13 +143,15 @@ export function PaasReportReady(props: { content: string; isStreaming: boolean }
   useEffect(() => {
     let alive = true;
     for (const f of files) {
-      if (!/^(\/|~)/.test(f)) continue;   // project-relative files go through the project route: no size
-      authenticatedFetch(`/api/paas/download?path=${encodeURIComponent(f)}`, { method: 'HEAD' })
+      const qs = new URLSearchParams({ path: f });
+      if (projectId) qs.set('project', projectId);
+      if (sessionId) qs.set('session', sessionId);
+      authenticatedFetch(`/api/paas/download?${qs}`, { method: 'HEAD' })
         .then((r) => { const n = Number(r.headers.get('content-length')); if (alive && r.ok && n) setSizes((s) => ({ ...s, [f]: n })); })
         .catch(() => { /* size is optional */ });
     }
     return () => { alive = false; };
-  }, [files]);
+  }, [files, projectId, sessionId]);
 
   if (!files.length) return null;
   const folder = files[0].includes('/') ? files[0].slice(0, files[0].lastIndexOf('/')).split('/').pop() : '';
@@ -164,7 +168,7 @@ export function PaasReportReady(props: { content: string; isStreaming: boolean }
       return h('div', { key: f, className: 'paas-rr-row' },
         h('span', { className: 'paas-rr-name', title: f }, name),
         sizes[f] ? h('span', { className: 'paas-rr-size' }, formatSize(sizes[f])) : null,
-        h(DownloadButton, { file: f, name, projectId }));
+        h(DownloadButton, { file: f, name, projectId, sessionId }));
     }),
     note ? h('p', { role: 'status', className: 'paas-dl-note' }, note) : null);
 }

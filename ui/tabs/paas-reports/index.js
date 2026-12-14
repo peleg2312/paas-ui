@@ -558,6 +558,32 @@ export function mount(container, api) {
     return new Blob([bytes], { type });
   };
 
+  // Download through the UI's streaming route (/api/paas/download: any size, straight to disk); the copy already
+  // loaded for the preview is the fallback (a reports folder set elsewhere with PAAS_REPORTS_DIR)
+  async function save(p, loaded) {
+    let token = null;
+    try { token = localStorage.getItem('auth-token'); } catch { /* storage blocked */ }
+    let why = 'the server could not be reached';
+    try {
+      const r = await fetch(`/api/paas/download/prepare?path=${encodeURIComponent(`~/reports/${p}`)}`, { cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.url) {
+        const a = document.createElement('a');
+        a.href = d.url; a.download = d.name; a.hidden = true;
+        document.body.appendChild(a); a.click(); a.remove();
+        return toast(`Downloading ${d.name} (${fmtSize(d.size)})`, 'ok');
+      }
+      why = d.message || `the server answered ${r.status}`;
+    } catch { /* fall back below */ }
+    if (!loaded) return toast(`Could not download ${baseName(p)}: ${why}`, 'bad', 8000);
+    const url = URL.createObjectURL(blobOf(loaded));
+    const a = document.createElement('a');
+    a.href = url; a.download = loaded.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast(`Downloaded ${loaded.name} (${fmtSize(loaded.size)})`, 'ok');
+  }
+
   const backBtn = `<button type="button" class="btn ghost sm back" data-b>${icon('chevron')}All reports</button>`;
   function wireBack() {
     viewEl.querySelector('[data-b]')?.addEventListener('click', () => {
@@ -578,10 +604,12 @@ export function mount(container, api) {
     try { d = await api.rpc('GET', `file?path=${encodeURIComponent(p)}`); } catch (err) {
       if (selected !== p) return;
       const m = String(err.message || err);
-      const msg = /25 MB/.test(m) ? 'It is over 25 MB, too big to preview or download here. Ask Claude to split it into smaller files.'
+      const big = /25 MB/.test(m);
+      const msg = big ? 'It is over 25 MB, too big to preview here. Download it to open it on your computer.'
         : /not found/i.test(m) ? 'It is no longer in your reports folder. Choose Refresh to update the list.' : `The server said: ${esc(m)}`;
-      viewEl.innerHTML = `<div class="vh">${backBtn}${title}</div><div class="body">${callout('bad', `<b>Could not open this report.</b> ${msg}`)}<div class="form-actions"><button type="button" class="btn ghost" data-retry>${icon('refresh')}Try again</button></div></div>`;
+      viewEl.innerHTML = `<div class="vh">${backBtn}${title}</div><div class="body">${callout('bad', `<b>Could not open this report.</b> ${msg}`)}<div class="form-actions">${big ? `<button type="button" class="btn tonal" data-dl>${icon('download')}Download</button>` : ''}<button type="button" class="btn ghost" data-retry>${icon('refresh')}Try again</button></div></div>`;
       wireBack();
+      viewEl.querySelector('[data-dl]')?.addEventListener('click', () => { void save(p, null); });
       viewEl.querySelector('[data-retry]').addEventListener('click', () => open(p, auto));
       return;
     }
@@ -605,14 +633,7 @@ export function mount(container, api) {
     }
     viewEl.innerHTML = `<div class="vh">${backBtn}${title}<button type="button" class="btn tonal sm" data-dl>${icon('download')}Download</button></div><div class="body">${body}</div>`;
     wireBack();
-    viewEl.querySelector('[data-dl]').addEventListener('click', () => {
-      const url = URL.createObjectURL(blobOf(d));
-      const a = document.createElement('a');
-      a.href = url; a.download = d.name;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      toast(`Downloaded ${d.name} (${fmtSize(d.size)})`, 'ok');
-    });
+    viewEl.querySelector('[data-dl]').addEventListener('click', () => { void save(p, d); });
     if (!auto && matchMedia('(max-width:760px)').matches) { viewEl.scrollIntoView({ block: 'start' }); viewEl.focus({ preventScroll: true }); }
   }
 

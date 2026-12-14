@@ -200,19 +200,29 @@ strings("chat.json", providerSelection__description="What are we working on toda
 edit("src/shared/api.ts", ("    if (response.status === 401 && response.headers.get('X-Auth-Error')) {",
                            "    if (response.status === 401 && response.headers.get('X-Auth-Error') && localStorage.getItem('auth-token')) {"))
 # files Claude names in the chat (Excel, PDF, CSV, charts...) get a Download chip; served by /api/paas/download
+# (overlay download.routes.ts: any file the account can read, folders as a zip, streamed)
 edit("server/index.ts",
      ("import { taskmasterRoutes } from './modules/taskmaster/index.js';",
-      "import { taskmasterRoutes } from './modules/taskmaster/index.js';\nimport { paasRoutes } from './modules/paas/download.routes.js';"),
+      "import { taskmasterRoutes } from './modules/taskmaster/index.js';\nimport { paasRoutes } from './modules/paas/download.routes.js';\n"
+      "import { paasDownloadFiles } from './modules/paas/download.routes.js';"),
+     # /api/paas-dl/<ticket>/<name>: the link the browser follows to save a file (a link cannot send the token; the
+     # ticket from /api/paas/download/prepare stands in for it), so it sits outside authenticateToken
      ("app.use('/api/file-tree', authenticateToken, parseAuthenticatedBody, fileTreeRoutes);",
       "app.use('/api/file-tree', authenticateToken, parseAuthenticatedBody, fileTreeRoutes);\n"
+      "app.use('/api/paas-dl', paasDownloadFiles);\n"
       "app.use('/api/paas', authenticateToken, parseAuthenticatedBody, paasRoutes);"))
 edit("src/modules/chat/transcript/Markdown.tsx",
      ("import { usePaletteOps } from '@/modules/command-palette';",
       "import { usePaletteOps } from '@/modules/command-palette';\n"
       "import { useMarkdownWorkspaceProjectId } from '@/modules/chat/context/MarkdownWorkspaceContext';\n"
       "import { PAAS_DOWNLOADABLE, downloadChatFile } from '@/modules/chat/transcript/paasDownload';"),
+     # below the import block chatcore.patch rewrites (its context lines must stay as they are)
+     ("import type { QuoteReference } from '@/shared/types';\n",
+      "import type { QuoteReference } from '@/shared/types';\n"
+      "import { useTranscriptSessionId } from '@/modules/chat/context/TranscriptSessionContext';\n"),
      ("  const { openFileInEditor, openDirectory } = usePaletteOps();\n",
-      "  const { openFileInEditor, openDirectory } = usePaletteOps();\n  const paasProjectId = useMarkdownWorkspaceProjectId();\n"),
+      "  const { openFileInEditor, openDirectory } = usePaletteOps();\n  const paasProjectId = useMarkdownWorkspaceProjectId();\n"
+      "  const paasSessionId = useTranscriptSessionId();\n"),
      ("          return (\n            <a\n              href={href || fileRef}",
       "          return (\n            <>\n            <a\n              href={href || fileRef}"),
      ("                openFileInEditor(filePath, lineFromRef(reference));\n              }}\n            >\n"
@@ -221,12 +231,28 @@ edit("src/modules/chat/transcript/Markdown.tsx",
       "              {linkChildren}\n            </a>\n"
       "            {PAAS_DOWNLOADABLE.test(stripLineSuffix(fileRef.trim())) && (\n"
       "              <button type=\"button\" className=\"paas-dl\" title=\"Download to this computer\" aria-label={`Download ${fileRef}`}\n"
-      "                onClick={(event) => { event.preventDefault(); void downloadChatFile(fileRef, paasProjectId, event.currentTarget); }}>\n"
+      "                onClick={(event) => { event.preventDefault(); void downloadChatFile(fileRef, paasProjectId, event.currentTarget, paasSessionId); }}>\n"
       "                <span aria-hidden=\"true\">↓</span> Download\n"
       "              </button>\n"
       "            )}\n"
       "            </>\n          );\n        }\n"),
-     ("    [openFileInEditor, openDirectory, onQuoteClick],\n", "    [openFileInEditor, openDirectory, onQuoteClick, paasProjectId],\n"))
+     ("    [openFileInEditor, openDirectory, onQuoteClick],\n", "    [openFileInEditor, openDirectory, onQuoteClick, paasProjectId, paasSessionId],\n"))
+# the Files tab and the editor's Download save through the same route as the chat chip: streamed to disk by the
+# browser (upstream read each file into memory, and zipped a folder in the page from the files it had listed)
+edit("src/modules/file-tree/hooks/useFileTreeOperations.ts",
+     ("import { copyTextToClipboard, downloadBlob } from '@/shared/utils';",
+      "import { copyTextToClipboard, downloadBlob } from '@/shared/utils';\n"
+      "import { downloadChatFile } from '@/modules/chat/transcript/paasDownload';"),
+     ("      if (item.type === 'directory') {\n        // Download folder as ZIP\n        await downloadFolderAsZip(item);\n"
+      "      } else {\n        // Download single file\n        await downloadSingleFile(item);\n      }\n",
+      "      void downloadFolderAsZip; void downloadSingleFile;   // paas: the server streams files and zips folders\n"
+      "      await downloadChatFile(item.path, selectedProject.projectId);\n"))
+edit("src/modules/code-editor/hooks/useCodeEditorDocument.ts",
+     ("import { downloadBlob } from '@/shared/utils';",
+      "import { downloadBlob } from '@/shared/utils';\nimport { downloadChatFile } from '@/modules/chat/transcript/paasDownload';"),
+     ("    const response = await api.readFileBlob(fileProjectId, filePath);\n    if (!response.ok) {\n"
+      "      throw new Error(`Failed to download file (${response.status})`);\n    }\n\n    downloadBlob(await response.blob(), fileName);\n",
+      "    if (!(await downloadChatFile(filePath, fileProjectId))) {\n      throw new Error('Download failed');\n    }\n"))
 # the read-only guard's "ask" (cluster changes, database writes) must reach the user, except in bypass (the user
 # approved every change on the server; the guard's blocks (deny) on storage stay): the allowed-tools shortcut must not
 # answer it. Bypass is emulated in canUseTool for every account (Claude Code refuses bypass as root): Claude runs in
