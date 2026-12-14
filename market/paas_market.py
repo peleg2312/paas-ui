@@ -40,6 +40,12 @@ root only:
                                                            anthropics/claude-plugins-official): its skills, agents and
                                                            plugins show as their own section, ids <kind>/<name>@<source>
   paas-market source list | sync [<name>] | remove <name>  list them / fetch them again / take one away
+  paas-market git setup <git-url> [--branch main] [--name paas] [--ca ca.pem] [--email-domain d]   keep the Marketplace in a git repository
+                                                           laid out as a Claude Code plugin marketplace (push token on stdin,
+                                                           or the one paas-user git-token stored); people outside the VM
+                                                           add it with /plugin marketplace add <git-url> (omp: omp plugin
+                                                           marketplace add <git-url>)
+  paas-market git status [--json] | sync | off           where it is / pull + push now (a timer does it every 10 min) / stop
 
 The marketplace is a folder (PAAS_MARKET, default /opt/paas/marketplace): items/skills/<name>/,
 items/agents/<name>.md, items/mcp/<name>.json, index.json (kind, name, description, version) and defaults.json.
@@ -136,10 +142,16 @@ def load_index():
         sys.exit(f"paas-market: no marketplace at {MARKET} (root runs: paas-market publish)")
     items += plugin_items()
     taken = {(i["kind"], i["name"]) for i in items}
+    git = git_status().get("url")
     for it in contrib_items():
         if (it["kind"], it["name"]) not in taken:
             taken.add((it["kind"], it["name"]))
-            items.append(it)
+            items.append({**it, **({"git": git_in(it["kind"], it["name"], it["author"], "")} if git else {})})
+    names = {i["name"] for i in items}
+    for it in git_items():                                 # what others put in the git marketplace (same name: ours wins)
+        if it["name"] not in names:
+            names.add(it["name"])
+            items.append({**it, "git": "in git", **({"author": None} if it["by"] == "platform" else {})})
     return items
 
 
@@ -185,6 +197,8 @@ def installed_plugins():
         except ValueError:
             rows = []
     to_id = {plugin_market()["name"]: ""} if plugin_market()["name"] else {}
+    if git_market()["name"]:
+        to_id.setdefault(git_market()["name"], "")
     for src in source_names():
         mk = source_market(src)["name"]
         if mk:
@@ -330,6 +344,438 @@ def source_cmd(args):
         os.chmod(os.path.join(SOURCES, "sources.json"), 0o644)
         n = sum(1 for i in source_items() if i["source"] == name)
         print(f"source {name}: {n} items from {origin}")
+
+
+# ---------------------------------------------------------------------------
+# The Marketplace in git: one git repository laid out as a standard Claude Code plugin marketplace
+# (.claude-plugin/marketplace.json + plugins/<name>/), so people outside the VM add it like any other marketplace:
+#   Claude Code:  /plugin marketplace add <url>      then  /plugin install <name>@<marketplace name>
+#   omp:          omp plugin marketplace add <url>   then  omp plugin install <name>@<marketplace name>
+# Every shared skill, agent and MCP server is wrapped as a plugin of its own (MCP tokens become ${NAME_TOKEN}
+# placeholders: no token is ever committed). On the VM, root keeps one clone (GIT_CLONE) that everyone reads, and
+# `paas-market git sync` (root timer every 10 min, and right after each Publish through the git-queue folder) pulls it,
+# writes what people published here (contrib/<user>/) into it as commits by those people, and pushes. Plugins others
+# added to the repository (on GitLab, from a laptop, from another VM) show in the Marketplace like any other item.
+# Settings: /etc/paas/market/git.json {"url", "branch", "name"}; push access: the token root stored for the host or the
+# repository (paas-user git-token, the same as for brains), or one given to `paas-market git setup` (root only).
+# ---------------------------------------------------------------------------
+GIT_CFG = os.environ.get("PAAS_MARKET_GIT_CFG", "/etc/paas/market/git.json")
+GIT_CLONE = os.environ.get("PAAS_MARKET_GIT", "/opt/paas/market-git")
+GIT_TOKENS = os.environ.get("PAAS_MARKET_GIT_TOKENS", os.path.join(os.path.dirname(GIT_CFG), "git"))   # root only
+GIT_HELPER = os.environ.get("PAAS_GIT_CREDENTIAL", "/opt/paas/bin/paas-git-credential")
+GIT_URL = re.compile(r"^(https?|ssh|git)://\S+$|^[\w.-]+@[\w.-]+:\S+$|^/\S+$")
+
+
+def git_status():
+    """what everyone may read about the git marketplace (no secrets): <market>/git-status.json, written by root's sync"""
+    return read_json(os.path.join(MARKET, "git-status.json"), {}) if not REMOTE else {}
+
+
+def git_on():
+    return bool(git_status().get("url")) and os.path.isfile(os.path.join(GIT_CLONE, ".claude-plugin", "marketplace.json"))
+
+
+def git_market():
+    return read_json(os.path.join(GIT_CLONE, ".claude-plugin", "marketplace.json"), {"name": "", "plugins": []}) if git_on() \
+        else {"name": "", "plugins": []}
+
+
+def git_plugin_dir(entry):
+    src = entry.get("source") if isinstance(entry, dict) else None
+    if not isinstance(src, str) or not NAME.match(str(entry.get("name", ""))):
+        return ""
+    base = os.path.realpath(GIT_CLONE)
+    p = os.path.realpath(os.path.join(base, src))
+    return p if p.startswith(base + os.sep) and os.path.isdir(p) else ""
+
+
+def git_items():
+    """the git marketplace's plugins: one that wraps a single skill / agent / MCP server (written by paas-market, or laid
+    out the same way by hand) is listed as that item, anything else as a plugin"""
+    out = []
+    for e in git_market().get("plugins", []):
+        d = git_plugin_dir(e)
+        if not d:
+            continue
+        pj = read_json(os.path.join(d, ".claude-plugin", "plugin.json"), {})
+        paas = paas_of(d)
+        name = e["name"]
+        kind, path = "plugin", d
+        for k, p in (("skill", os.path.join(d, "skills", name, "SKILL.md")), ("agent", os.path.join(d, "agents", name + ".md")),
+                     ("mcp", os.path.join(d, ".mcp.json"))):
+            if paas.get("kind") == k and os.path.isfile(p):
+                kind, path = k, os.path.dirname(p) if k == "skill" else p
+        a = pj.get("author") or e.get("author") or {}
+        by = str(paas.get("by") or (a.get("name") if isinstance(a, dict) else a) or "git")
+        desc = str(e.get("description") or pj.get("description") or "")
+        out.append({"kind": kind, "name": name, "description": desc, "version": digest(path), "path": path, "git": True,
+                    "author": by if kind != "plugin" else None, "by": by, "updated": str(paas.get("updated") or iso(newest_mtime(d))),
+                    **({"summary": paas["summary"]} if paas.get("summary") else {}),
+                    **({"tags": pj["keywords"][:8]} if isinstance(pj.get("keywords"), list) and pj["keywords"] else {}),
+                    **({"offline": True} if kind == "plugin" else {})})
+    return out
+
+
+def paas_of(d):
+    """what paas-market knows about a plugin of the git marketplace, kept beside plugin.json (Claude Code ignores it):
+    .claude-plugin/paas.json {"kind": skill|agent|mcp, "by": who published it, "vm": where, "hash", "updated", "summary"}"""
+    m = read_json(os.path.join(d, ".claude-plugin", "paas.json"), {})
+    return m if isinstance(m, dict) else {}
+
+
+def mcp_entry(path):
+    """an MCP item as {"description", "token", "server"}: the marketplace's own form, or a plugin's .mcp.json
+    ({"mcpServers": {name: cfg}}) where a ${...} token in a header means each person gives their own"""
+    d = read_json(path, {})
+    if "mcpServers" not in d:
+        return d
+    servers = d.get("mcpServers") or {}
+    cfg = dict(next(iter(servers.values()), {})) if servers else {}
+    personal = any("${" in str(v) for v in (cfg.get("headers") or {}).values())
+    cfg.pop("headers", None)
+    pj = read_json(os.path.join(os.path.dirname(path), ".claude-plugin", "plugin.json"), {})
+    return {"description": pj.get("description", ""), "token": "personal" if personal else "none", "server": cfg}
+
+
+def git_kick():
+    """ask root's sync to run now (a file named after you in <market>/git-queue; the paas-market-git.path unit sees it)"""
+    q = os.path.join(MARKET, "git-queue")
+    if REMOTE or not git_status().get("url") or not os.path.isdir(q):
+        return
+    try:
+        open(os.path.join(q, me_name()), "w").close()
+    except OSError:
+        pass
+
+
+def git_in(kind, name, me, h):
+    """'' / 'pending' / 'in git': is your published <kind>/<name> (content hash h) in the git marketplace yet"""
+    if not git_status().get("url"):
+        return ""
+    pj = read_json(os.path.join(GIT_CLONE, "plugins", name, ".claude-plugin", "plugin.json"), {})
+    paas = paas_of(os.path.join(GIT_CLONE, "plugins", name))
+    return "in git" if paas.get("by") == me and paas.get("kind") == kind and (not h or paas.get("hash") == h) else "pending"
+
+
+def git_taken(name, me):
+    """who has plugin <name> in the git marketplace when it is not your own item ("" = free or yours): plugin names are
+    one namespace there, whatever kind they wrap"""
+    for e in git_market().get("plugins", []):
+        if e.get("name") == name:
+            pj = read_json(os.path.join(git_plugin_dir(e) or "/nonexistent", ".claude-plugin", "plugin.json"), {})
+            paas = paas_of(git_plugin_dir(e) or "/nonexistent")
+            if paas.get("by") == me and paas.get("vm") == os.uname().nodename.split(".")[0]:
+                return ""
+            a = pj.get("author") or e.get("author") or {}
+            return str(paas.get("by") or (a.get("name") if isinstance(a, dict) else a) or "someone in git")
+    return ""
+
+
+def _git(*args, cwd=GIT_CLONE, check=True, timeout=300):
+    cfg = read_json(GIT_CFG, {})
+    pre = ["-c", "credential.interactive=never", "-c", "core.askPass=true"]
+    for d in (GIT_TOKENS, os.environ.get("PAAS_GIT_DIR", "/etc/paas/git")):   # the marketplace's own token first
+        if os.path.isdir(d) and os.access(GIT_HELPER, os.X_OK):
+            pre += ["-c", f"credential.helper=!PAAS_GIT_DIR={d} {GIT_HELPER}"]
+    if cfg.get("ca"):
+        pre += ["-c", f"http.sslCAInfo={cfg['ca']}"]
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")}
+    r = subprocess.run(["git", *pre, *args], cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
+    if check and r.returncode:
+        raise RuntimeError(f"git {args[0]}: {(r.stderr or r.stdout).strip()[-600:]}")
+    return r
+
+
+def _mcp_for_git(name, entry):
+    """the .mcp.json committed for an MCP item: no token, ever (a header becomes ${NAME_TOKEN}, an env value ${KEY})"""
+    cfg = json.loads(json.dumps(entry.get("server") or {}))
+    var = re.sub(r"[^A-Z0-9]", "_", name.upper()) + "_TOKEN"
+    if cfg.get("headers") or token_mode(entry) in ("shared", "personal"):
+        cfg["headers"] = {"Authorization": "Bearer ${" + var + "}"}
+    if isinstance(cfg.get("env"), dict):
+        cfg["env"] = {k: "${" + re.sub(r"[^A-Za-z0-9_]", "_", k) + "}" for k in cfg["env"]}
+    if "HOST" in str(cfg.get("url", "")):
+        cfg["url"] = cfg["url"].replace("HOST", "${PAAS_HOST}")
+    return {"mcpServers": {name: cfg}}
+
+
+def git_wanted():
+    """{plugin name: (kind, author, source path, description, extra)}: what this VM puts in git: every item people
+    published here (contrib/<user>/, only from folders that user owns) and root's skills and agents"""
+    want = {}
+    base = os.path.join(MARKET, "contrib")
+    for it in contrib_items():
+        owner = os.stat(os.path.join(base, it["author"])).st_uid
+        try:
+            if pwd.getpwuid(owner).pw_name != it["author"]:
+                continue                                   # a folder not owned by the person it is named after
+        except KeyError:
+            continue
+        want.setdefault(it["name"], it)
+    for it in read_json(os.path.join(MARKET, "index.json"), []):
+        if isinstance(it, dict) and it.get("kind") in ("skill", "agent") and it.get("name") not in want:
+            want[it["name"]] = {**it, "author": "platform", "path": item_path(it["kind"], it["name"])}
+    return want
+
+
+def git_export(cfg, host):
+    """write the wanted items into the clone; returns ({plugin: author} changed, [conflicts])"""
+    mkf = os.path.join(GIT_CLONE, ".claude-plugin", "marketplace.json")
+    mk = read_json(mkf, {})
+    mk.setdefault("name", cfg.get("name") or "paas")
+    mk.setdefault("owner", {"name": cfg.get("owner") or "paas-ui"})
+    mk.setdefault("metadata", {"description": "Skills, agents and MCP servers shared on paas-ui"})
+    plugins = [p for p in mk.get("plugins", []) if isinstance(p, dict) and p.get("name")]
+    by_name = {p["name"]: p for p in plugins}
+    renames = mk.get("renames") if isinstance(mk.get("renames"), dict) else {}
+    want, changed, conflicts = git_wanted(), {}, []
+    pdir = os.path.join(GIT_CLONE, "plugins")
+    # ours from before: plugins this VM wrote (paas.vm == host); gone from the VM -> gone from git
+    for n in sorted(os.listdir(pdir)) if os.path.isdir(pdir) else []:
+        pj = read_json(os.path.join(pdir, n, ".claude-plugin", "plugin.json"), {})
+        paas = paas_of(os.path.join(pdir, n))
+        if paas.get("vm") == host and n not in want:
+            shutil.rmtree(os.path.join(pdir, n))
+            by_name.pop(n, None)
+            renames[n] = None                              # Claude Code drops it for people who installed it
+            changed[n] = paas.get("by") or "paas-market"
+    for n, it in sorted(want.items()):
+        d = os.path.join(pdir, n)
+        pj = read_json(os.path.join(d, ".claude-plugin", "plugin.json"), {})
+        paas = paas_of(d)
+        theirs = (os.path.exists(d) and paas.get("vm") != host) or (n in by_name and not os.path.exists(d))
+        if theirs:
+            if it["author"] != "platform":                 # another VM's copy of the platform's own skills: fine
+                conflicts.append(f"{it['kind']}/{n}: the git marketplace already has a plugin '{n}' from someone else")
+            continue
+        kind, src = it["kind"], it["path"]
+        meta = meta_entry(read_json(os.path.join(MARKET, "contrib", it["author"], "meta.json"), {}).get(f"{kind}/{n}")) \
+            if it["author"] != "platform" else {"summary": "", "tags": [], "updated": "", "hash": ""}
+        h = (meta.get("hash") if kind != "mcp" else "") or digest(src)     # the hash Publish shows ("changed since")
+        desc = it.get("description") or ""
+        if kind == "mcp":
+            desc = mcp_entry(src).get("description") or desc
+        new_pj = {"name": n, "description": desc, "author": {"name": it["author"]},
+                  **({"keywords": meta["tags"]} if meta.get("tags") else {})}
+        new_paas = {"kind": kind, "by": it["author"], "vm": host, "hash": h,
+                    "updated": meta.get("updated") or it.get("updated") or iso(),
+                    **({"summary": meta["summary"]} if meta.get("summary") else {})}
+        entry = {"name": n, "source": f"./plugins/{n}", "description": desc, "author": {"name": it["author"]},
+                 "category": kind, **({"keywords": meta["tags"]} if meta.get("tags") else {})}
+        if paas.get("hash") == h and pj.get("description") == desc and pj.get("keywords") == new_pj.get("keywords") \
+                and paas.get("summary") == new_paas.get("summary") and by_name.get(n) == entry:
+            continue                                       # unchanged
+        tmp = os.path.join(pdir, f".{n}.new")
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(os.path.join(tmp, ".claude-plugin"))
+        if kind == "skill":
+            shutil.copytree(src, os.path.join(tmp, "skills", n), symlinks=False,
+                            ignore=shutil.ignore_patterns(".*", "__pycache__", "node_modules", *SKIP_FILES))
+        elif kind == "agent":
+            os.makedirs(os.path.join(tmp, "agents"))
+            shutil.copy(src, os.path.join(tmp, "agents", n + ".md"))
+        else:
+            json.dump(_mcp_for_git(n, mcp_entry(src)), open(os.path.join(tmp, ".mcp.json"), "w"), indent=2)
+        json.dump(new_pj, open(os.path.join(tmp, ".claude-plugin", "plugin.json"), "w"), indent=2)
+        json.dump(new_paas, open(os.path.join(tmp, ".claude-plugin", "paas.json"), "w"), indent=2)
+        shutil.rmtree(d, ignore_errors=True)
+        os.rename(tmp, d)
+        by_name[n] = entry
+        renames.pop(n, None)
+        changed[n] = it["author"]
+    mk["plugins"] = sorted(by_name.values(), key=lambda p: p["name"])
+    if renames:
+        mk["renames"] = renames
+    old = read_json(mkf, None)
+    if old != mk:
+        os.makedirs(os.path.dirname(mkf), exist_ok=True)
+        json.dump(mk, open(mkf, "w"), indent=2)
+        open(mkf, "a").write("\n")
+    readme = os.path.join(GIT_CLONE, "README.md")
+    if not os.path.exists(readme):
+        open(readme, "w").write(GIT_README.format(url=cfg["url"], name=mk["name"]))
+    return changed, conflicts
+
+
+GIT_README = """# {name}: shared skills, agents and MCP servers
+
+A Claude Code plugin marketplace, kept up to date by paas-ui (people publish from its Marketplace tab). Each skill,
+agent and MCP server is a plugin of its own under `plugins/`.
+
+## Use it outside the VM
+
+Claude Code:
+
+    /plugin marketplace add {url}
+    /plugin install <name>@{name}
+
+omp (Oh My Pi):
+
+    omp plugin marketplace add {url}
+    omp plugin install <name>@{name}
+
+An MCP server that needs a token reads it from an environment variable named in its `.mcp.json`
+(for example `MY_SERVER_TOKEN`): set it before you start. No token is ever stored here.
+
+## Add something
+
+Publish it from the paas-ui Marketplace tab (Publish), or add a folder under `plugins/` and an entry in
+`.claude-plugin/marketplace.json` here (`claude plugin validate .` checks it).
+"""
+
+
+def git_sync(quiet=False):
+    """root: pull the git marketplace, write this VM's published items into it, push; status into <market>/git-status.json"""
+    if os.geteuid() != 0:
+        sys.exit("paas-market: only root syncs the git marketplace (it runs by itself every 10 minutes)")
+    cfg = read_json(GIT_CFG, {})
+    if not cfg.get("url"):
+        return None if quiet else print("no git marketplace set up (paas-market git setup <url>)")
+    import fcntl
+    lock = open(os.path.join(os.path.dirname(GIT_CLONE.rstrip("/")) or "/", ".paas-market-git.lock"), "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    q = os.path.join(MARKET, "git-queue")
+    for f in os.listdir(q) if os.path.isdir(q) else []:     # asked before now: this run covers it
+        try:
+            os.remove(os.path.join(q, f))
+        except OSError:
+            pass
+    host = os.uname().nodename.split(".")[0]
+    branch = cfg.get("branch") or "main"
+    st = {**git_status(), "url": cfg["url"], "branch": branch, "error": "", "conflicts": []}
+    try:
+        if not os.path.isdir(os.path.join(GIT_CLONE, ".git")):
+            os.makedirs(GIT_CLONE, exist_ok=True)
+            _git("init", "-q")
+        _git("remote", "remove", "origin", check=False)
+        _git("remote", "add", "origin", cfg["url"])
+        pushed = False
+        for attempt in range(3):
+            heads = _git("ls-remote", "--heads", "origin", branch, timeout=120).stdout.strip()
+            if heads:
+                _git("fetch", "-q", "--depth", "50", "origin", branch)
+                _git("checkout", "-q", "-B", branch, "FETCH_HEAD")
+                _git("reset", "-q", "--hard", "FETCH_HEAD")
+            else:                                          # an empty repository (or a new branch): the first commit is ours
+                _git("checkout", "-q", "--orphan", branch, check=False)
+                _git("rm", "-rqf", "--cached", ".", check=False)
+            _git("clean", "-qfdx")
+            changed, conflicts = git_export(cfg, host)
+            st["conflicts"] = conflicts
+            if not _git("status", "--porcelain").stdout.strip():
+                break
+            ident = ["-c", f"user.name=paas-market ({host})", "-c", f"user.email=paas-market@{host}"]
+            mail = cfg.get("email_domain") or host
+            for n, who in sorted(changed.items()):
+                _git("add", "-A", "--", f"plugins/{n}")
+                if _git("diff", "--cached", "--quiet", check=False).returncode:
+                    gone = not os.path.isdir(os.path.join(GIT_CLONE, "plugins", n))
+                    _git(*ident, "commit", "-q", "--author", f"{who} <{who}@{mail}>",
+                         "-m", f"{'Remove' if gone else 'Publish'} {n} ({who}, from paas-ui on {host})")
+            _git("add", "-A")
+            if _git("diff", "--cached", "--quiet", check=False).returncode:
+                _git(*ident, "commit", "-q", "-m", "Update the marketplace catalog")
+            r = _git("push", "-q", "origin", f"HEAD:refs/heads/{branch}", check=False)
+            if r.returncode == 0:
+                pushed = True
+                break
+            if attempt == 2 or not re.search(r"rejected|fetch first|non-fast-forward|stale info", r.stderr or "", re.I):
+                raise RuntimeError(f"git push: {(r.stderr or r.stdout).strip()[-600:]}")
+        st["commit"] = _git("rev-parse", "--short", "HEAD", check=False).stdout.strip()
+        st["synced"] = iso()
+        st["name"] = read_json(os.path.join(GIT_CLONE, ".claude-plugin", "marketplace.json"), {}).get("name", "")
+        if pushed:
+            st["pushed"] = iso()
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        st["error"] = str(e)
+    for root, dirs, files in os.walk(GIT_CLONE):           # everyone reads the clone (it holds no secrets)
+        dirs[:] = [x for x in dirs if x != ".git"]
+        for n in dirs + files:
+            p = os.path.join(root, n)
+            if not os.path.islink(p):
+                os.chmod(p, 0o755 if os.path.isdir(p) else 0o644)
+    os.chmod(GIT_CLONE, 0o755)
+    tmp = os.path.join(MARKET, "git-status.json.tmp")
+    json.dump(st, open(tmp, "w"), indent=1)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, os.path.join(MARKET, "git-status.json"))
+    if st["error"]:
+        sys.exit(f"paas-market: git marketplace: {st['error']}")
+    if not quiet:
+        print(f"git marketplace {st['name']} at {cfg['url']} ({branch}): {st['commit']}"
+              + "".join(f"\n  not published: {c}" for c in st["conflicts"]))
+
+
+def _systemctl(*args):
+    try:
+        subprocess.run(["systemctl", *args], capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def git_cmd(args):
+    sub, rest = (args[0], args[1:]) if args else ("status", [])
+    if sub == "status":
+        st = git_status()
+        if "--json" in rest:
+            mk = git_market()
+            st = {**st, "on": git_on(), "plugins": len(mk.get("plugins", []))}
+            return print(json.dumps(st))
+        if not st.get("url"):
+            return print("no git marketplace (root: paas-market git setup <url> [--branch main] [--name paas])")
+        print(f"{st['url']} ({st.get('branch')}), marketplace '{st.get('name', '')}', commit {st.get('commit', '-')}, "
+              f"synced {st.get('synced', 'never')}" + (f"\nerror: {st['error']}" if st.get("error") else "")
+              + "".join(f"\n  not published: {c}" for c in st.get("conflicts", [])))
+        return None
+    if os.geteuid() != 0:
+        sys.exit("paas-market: only root sets up the git marketplace")
+    if sub == "sync":
+        return git_sync()
+    if sub == "off":
+        if os.path.exists(GIT_CFG):
+            os.remove(GIT_CFG)
+        st = os.path.join(MARKET, "git-status.json")
+        if os.path.exists(st):
+            os.remove(st)
+        _systemctl("disable", "-q", "--now", "paas-market-git.timer", "paas-market-git.path")
+        return print(f"git marketplace off (the repository and {GIT_CLONE} are left as they are)")
+    if sub != "setup" or not rest or not GIT_URL.match(rest[0]):
+        sys.exit("usage: paas-market git setup <https://gitlab.example/group/marketplace.git> [--branch main] [--name paas]\n"
+                 "                          [--ca /path/ca.pem]   (a token that may push: on stdin, or stored earlier with\n"
+                 "                          paas-user git-token <host>/<group>/<project>.git)\n"
+                 "       paas-market git status [--json] | sync | off")
+    url = rest[0]
+    o = {k.replace("-", "_"): rest[rest.index(f"--{k}") + 1] for k in ("branch", "name", "ca", "email-domain") if f"--{k}" in rest[1:-1]}
+    if o.get("name") and not NAME.match(o["name"]):
+        sys.exit("paas-market: --name: lower-case letters, digits, dashes (people type it: /plugin install x@<name>)")
+    if o.get("branch") and not re.match(r"^[\w./-]{1,100}$", o["branch"]):
+        sys.exit("paas-market: --branch: a branch name")
+    old = read_json(GIT_CFG, {})
+    if old.get("url") != url and os.path.isdir(GIT_CLONE):
+        shutil.rmtree(GIT_CLONE)                           # another repository: start a fresh clone
+    os.makedirs(os.path.dirname(GIT_CFG), exist_ok=True)
+    write_private_json(GIT_CFG, {**{k: v for k, v in old.items() if k in ("branch", "name", "ca", "email_domain")},
+                                 "url": url, **o})
+    os.chmod(GIT_CFG, 0o640)
+    tok = "" if sys.stdin.isatty() else sys.stdin.read().strip()
+    m = re.match(r"^https?://(?:[^@/]+@)?([^/]+)", url)
+    if tok and m:                                          # root only: never readable by the people on the VM
+        os.makedirs(GIT_TOKENS, mode=0o700, exist_ok=True)
+        os.chmod(GIT_TOKENS, 0o700)
+        p = os.path.join(GIT_TOKENS, m.group(1).lower() + ".token")
+        fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.write(fd, (tok.splitlines()[0] + "\n").encode())
+        os.close(fd)
+        os.replace(p + ".tmp", p)
+    q = os.path.join(MARKET, "git-queue")
+    os.makedirs(q, exist_ok=True)
+    os.chmod(q, 0o1733)                                    # anyone drops a file, nobody lists or removes others'
+    try:                                                   # no inherited group ACL: it would take the write away
+        subprocess.run(["setfacl", "-b", q], capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    _systemctl("enable", "-q", "--now", "paas-market-git.timer", "paas-market-git.path")
+    git_sync()
 
 
 def contrib_items():
@@ -662,6 +1108,8 @@ def preview(kind, name, index=None):
     if not fm.get("description"):
         warnings.append("no description in the header: people (and Claude) will not know when to use it")
     taken = next((i for i in (load_index() if index is None else index) if i["kind"] == kind and i["name"] == name and i.get("author") != me), None)
+    if not taken and not os.path.exists(contrib_path(me, kind, name)) and git_taken(name, me):
+        taken = {"author": git_taken(name, me)}
     pub = contrib_path(me, kind, name)
     meta = meta_entry(read_json(os.path.join(MARKET, "contrib", me, "meta.json"), {}).get(f"{kind}/{name}"))
     h = content_hash(src, rows)
@@ -671,6 +1119,7 @@ def preview(kind, name, index=None):
             "taken_by": (taken.get("author") or "the platform") if taken else "", "hash": h, "published": published,
             "changed": published and h != (meta["hash"] or content_hash(*publish_files(kind, name, pub)[:2])),
             "updated": meta["updated"] if published else "", "summary": meta["summary"], "tags": meta["tags"],
+            "git": git_in(kind, name, me, meta["hash"] or h) if published else "",
             "ok": not secrets and not taken}
 
 
@@ -685,7 +1134,7 @@ def mine(as_json=False):
                 continue                                   # (added from the Marketplace: not yours to publish)
             p = preview(kind, name, index)
             rows.append({k: p[k] for k in ("id", "kind", "name", "description", "published", "changed", "updated", "summary",
-                                           "tags", "taken_by", "total")}
+                                           "tags", "taken_by", "total", "git")}
                         | {"files": sum(1 for r in p["files"] if r["included"]), "secrets": len(p["secrets"])})
     if as_json:
         return print(json.dumps(rows))
@@ -727,6 +1176,8 @@ def share(ids, summary=None, tags=None):
         if (kind, name) in others and others[(kind, name)] != me:
             who = others[(kind, name)] or "root"
             sys.exit(f"paas-market: {kind}/{name} is already in the marketplace (by {who}); rename yours to share it")
+        if git_taken(name, me) and not os.path.exists(contrib_path(me, kind, name)):
+            sys.exit(f"paas-market: the git marketplace already has '{name}' (by {git_taken(name, me)}); rename yours to share it")
         dst = os.path.join(mine, {"skill": "skills", "agent": "agents", "mcp": "mcp"}[kind],
                            name + {"skill": "", "agent": ".md", "mcp": ".json"}[kind])
         os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -739,6 +1190,7 @@ def share(ids, summary=None, tags=None):
                        "token": mode, "server": cfg}, open(dst, "w"), indent=2)
             shared_meta(mine, f"{kind}/{name}", iso())
             print(f"shared {kind}/{name}")
+            git_kick()
             continue
         p = preview(kind, name)
         if p["secrets"]:
@@ -767,6 +1219,7 @@ def share(ids, summary=None, tags=None):
                                                       for t in tags.split(",")) if t][:8]
         shared_meta(mine, f"{kind}/{name}", iso(), extra)
         print(f"shared {kind}/{name}" + (f" ({sum(1 for r in rows if r['included'])} files)" if kind == "skill" else ""))
+    git_kick()
 
 
 def own_mcp(name):
@@ -911,6 +1364,7 @@ def unshare(ids):
         shutil.rmtree(dst) if os.path.isdir(dst) else os.remove(dst)
         shared_meta(os.path.join(MARKET, "contrib", me), f"{kind}/{name}", None)
         print(f"unshared {kind}/{name} (people who added it keep their copy)")
+    git_kick()
 
 
 def load_state():
@@ -965,7 +1419,7 @@ def view(kind, name):
         sys.exit(f"paas-market: {kind}/{name} is not in the marketplace")
     p = it.get("path") or item_path(kind, name)
     if kind == "mcp":
-        e = json.load(open(p))
+        e = mcp_entry(p)
         e["server"] = {k: v for k, v in e.get("server", {}).items() if k != "headers"}
         return print(json.dumps(e, indent=2))
     print(open(os.path.join(p, "SKILL.md") if kind == "skill" else p).read(), end="")
@@ -1124,16 +1578,16 @@ def listing(words=None):
         if words and not all(w.lower() in f"{it['name']} {it['description']} {it['kind']}".lower() for w in words):
             continue
         have = state.get(key)
-        mcp_entry = json.load(open(it.get("path") or item_path("mcp", it["name"]))) if it["kind"] == "mcp" else {}
-        mcp = mcp_entry.get("server", {})
+        mcp_e = mcp_entry(it.get("path") or item_path("mcp", it["name"])) if it["kind"] == "mcp" else {}
+        mcp = mcp_e.get("server", {})
         from_team = key in provided                            # the team plugin gives it already: added, and not the marketplace's to remove
         out.append({**it, "id": key, "added": from_team or bool(have) or ("@" not in it["name"] and already_have(it["kind"], it["name"])),
                     "update": bool(have and have != it["version"]) and not from_team,
-                    "ready": it["kind"] != "mcp" or mcp_ready(mcp_entry), "risky": risky(it),
+                    "ready": it["kind"] != "mcp" or mcp_ready(mcp_e), "risky": risky(it),
                     "local": it["kind"] == "mcp" and mcp.get("type", "stdio") == "stdio",   # runs on this VM: no address
                     **({"team": team} if from_team else {}),
                     **({"teams": in_teams[key]} if key in in_teams else {}),      # the team plugins that carry it
-                    **({"token_mode": token_mode(mcp_entry), "url": "" if "HOST" in mcp.get("url", "") else mcp.get("url", "")}
+                    **({"token_mode": token_mode(mcp_e), "url": "" if "HOST" in mcp.get("url", "") else mcp.get("url", "")}
                        if it["kind"] == "mcp" else {})})
     return out
 
@@ -1287,6 +1741,9 @@ def plugin_cmd(action, name):
     name, _, src = name.partition("@")
     where = os.path.join(SOURCES, src) if src else PLUGINS
     mk = (source_market(src) if src else plugin_market())["name"]
+    if not src and not any(p.get("name") == name for p in plugin_market().get("plugins", [])) \
+            and any(p.get("name") == name for p in git_market().get("plugins", [])):
+        where, mk = GIT_CLONE, git_market()["name"]        # a plugin of the git marketplace
     if not mk:
         sys.exit(f"paas-market: no plugin marketplace at {where}")
     if action == "install":
@@ -1349,7 +1806,7 @@ def add(ids, quiet=False, token=None):
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy(src, dst)
         else:
-            entry = json.load(open(src))
+            entry = mcp_entry(src)
             cfg = entry["server"]
             if not mcp_ready(entry):
                 sys.exit(f"paas-market: mcp/{name} is not set up yet: root sets its address in the marketplace")
@@ -2113,6 +2570,8 @@ def main(argv):
                 os.remove(p)
         shutil.rmtree(MIRROR, ignore_errors=True)
         return print("back to this VM's own marketplace")
+    if cmd == "git":
+        return git_cmd(args)
     if cmd == "source" and not (REMOTE and args[:1] not in ([], ["list"])):
         return source_cmd(args)
     if cmd == "pull":

@@ -66,6 +66,17 @@ const routes = {
     const input = b.id.startsWith('mcp/') ? JSON.stringify({ description: String(b.description ?? ''), url: String(b.url ?? ''), token: String(b.token ?? ''), token_mode: String(b.token_mode ?? '') }) : String(b.text ?? '');
     return market(['edit', b.id], input);
   },
+  // the Marketplace in git: status for everyone; root sets the repository (the token goes on stdin) and syncs now
+  'GET /git': async () => ({ ...json(await market(['git', 'status', '--json']), 'git'), root: process.getuid?.() === 0 }),
+  'POST /git-setup': async (b) => {
+    if (process.getuid?.() !== 0) return { ok: false, out: 'Only root sets up the git marketplace' };
+    const url = String(b.url || '').trim();
+    if (!/^(https?|ssh|git):\/\/\S+$|^[\w.-]+@[\w.-]+:\S+$/.test(url)) return { ok: false, out: 'A git URL, e.g. https://gitlab.example/ai/marketplace.git' };
+    const branch = String(b.branch || 'main').trim();
+    if (!/^[\w./-]{1,100}$/.test(branch)) return { ok: false, out: 'A branch name' };
+    return market(['git', 'setup', url, '--branch', branch], String(b.token ?? '').trim());
+  },
+  'POST /git-sync': async () => (process.getuid?.() === 0 ? market(['git', 'sync']) : { ok: false, out: 'Only root syncs' }),
   'POST /unshare': async (b) => (ids(b).length ? market(['unshare', ...ids(b)]) : { ok: false, out: 'Nothing to unshare' }),
   // My connections: the MCP servers your Claude loads and your own token for each (yours only, never the team's)
   'GET /connections': async () => connections(false),

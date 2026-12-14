@@ -1,0 +1,9 @@
+[Unit]
+Description=Peleg As A Service: Marketplace in git, right after someone publishes (a file in git-queue)
+
+[Path]
+DirectoryNotEmpty=/opt/paas/marketplace/git-queue
+Unit=paas-market-git.service
+
+[Install]
+WantedBy=paths.target
