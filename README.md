@@ -22,7 +22,7 @@ git clone https://github.com/peleg2312/paas-ui.git && cd paas-ui
 sh install.sh --brain example=$PWD/brains/example --default-brain example
 ```
 
-Then open `https://<vm>:3001` and sign in as root. The installer asks once for the Anthropic API key. Run it again
+Then open `https://<vm>:3001` and sign in as root. The installer asks once for the model gateway (LiteLLM) key. Run it again
 any time (`git pull && sh install.sh`): it remembers its flags.
 
 | Task | Command (or root's tab in the UI) |

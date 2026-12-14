@@ -1,32 +1,46 @@
 // Status backend: health checks that need no model (machine, Claude Code, brains), Claude Code usage (tokens, estimated
 // cost), and the person's model profile (paas-model: pick one, compatibility check). Read-only and local: files under ~/.claude, `claude mcp list`, and the machine's disk / memory / load.
 import http from 'node:http';
+import https from 'node:https';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 
 const HOME = os.homedir();
 const CL = path.join(HOME, '.claude');
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const gb = (n) => `${(n / 1073741824).toFixed(1)} GB`;
+// a command without blocking the tab server: {status (null on timeout / not found), stdout, stderr, error}
+const runAsync = (cmd, args, { input, timeout = 10000, cwd } = {}) => new Promise((resolve) => {
+  const p = execFile(cmd, args, { encoding: 'utf8', timeout, cwd, maxBuffer: 1 << 20 }, (err, stdout, stderr) => resolve({
+    status: err ? (typeof err.code === 'number' ? err.code : null) : 0, stdout, stderr, error: err && typeof err.code !== 'number' ? err : undefined }));
+  p.stdin.on('error', () => {});
+  p.stdin.end(input ?? '');
+});
 
 function machine() {
   const disk = (p) => {
     try { const s = fs.statfsSync(p); return { path: p, total: s.blocks * s.bsize, free: s.bavail * s.bsize }; } catch { return null; }
   };
+  const devs = new Set();   // one row per disk: /, /home, and the person's home when it sits on yet another disk
+  const disks = ['/', '/home', HOME].filter((p) => {
+    try { const d = fs.statSync(p).dev; if (devs.has(d)) return false; devs.add(d); return true; } catch { return false; }
+  }).map(disk).filter(Boolean);
   return { host: os.hostname(), os: `${os.type()} ${os.release()}`, uptime: os.uptime(), load: os.loadavg(),
-    cpus: os.cpus().length, mem: { total: os.totalmem(), free: os.freemem() }, disks: [disk('/'), fs.statSync(HOME).dev !== fs.statSync('/').dev && disk(HOME)].filter(Boolean) };
+    cpus: os.cpus().length, mem: { total: os.totalmem(), free: os.freemem() }, disks };
 }
 
-function brain() {
+async function brain() {
   const out = [];
   const add = (group, name, status, detail, fix, cmd) => out.push({ group, name, status, detail, ...(status !== 'ok' && fix ? { fix, cmd } : {}) });
   const ADMIN = 'Ask your admin to run the installer again (sh install.sh in the paas-ui repository).';
   for (const d of machine().disks) {
-    const pct = 100 - (d.free / d.total) * 100;
-    add('Machine', `Disk ${d.path}`, pct > 95 ? 'fail' : pct > 85 ? 'warn' : 'ok', `${gb(d.free)} free of ${gb(d.total)} (${pct.toFixed(0)}% used)`, 'Free up space on this disk: delete old files, or ask your admin to add disk.');
+    const free = d.total ? (d.free / d.total) * 100 : 100;
+    add('Machine', `Disk ${d.path}`, free < 5 ? 'fail' : free < 10 ? 'warn' : 'ok', `${gb(d.free)} free of ${gb(d.total)} (${free.toFixed(0)}% free)`, 'Free up space on this disk: delete old files, or ask your admin to add disk.');
   }
+  for (const c of tlsChecks()) add('Machine', c.name, c.status, c.detail, c.fix, c.cmd);
   // the UI's own setting, else where installers put it, else anywhere on the PATH
   const found = [process.env.CLAUDE_CLI_PATH, path.join(HOME, '.local', 'bin', 'claude'), '/usr/local/bin/claude', '/usr/bin/claude',
     ...String(process.env.PATH || '').split(':').filter(Boolean).map((d) => path.join(d, 'claude'))].find((p) => p && fs.existsSync(p));
@@ -60,7 +74,7 @@ function brain() {
   if (guard || hooks.includes('block-write-tools.py')) {
     add('Read-only guard', 'Installed', hooks.includes('block-write-tools.py') || !guard ? 'ok' : 'warn', guard ? 'MCP tools and shell commands' : 'from a brain plugin');
     if (guard) {
-      const r = spawnSync('python3', [guard], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'scli --add_volume' } }), timeout: 10000 });
+      const r = await runAsync('python3', [guard], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'scli --add_volume' } }) });
       add('Read-only guard', 'Blocks an infrastructure change', r.status === 2 ? 'ok' : 'fail', r.status === 2 ? 'test "scli --add_volume" was blocked' : `test command not blocked (exit ${r.status ?? 'timeout'})`, ADMIN);
     }
   }
@@ -68,7 +82,7 @@ function brain() {
   add('Memory', 'notes.md', notes ? 'ok' : 'warn', notes ? `${notes.split('\n').length} lines` : 'missing', 'Sign out and in again: it is created at sign-in.');
   const nc = path.join(CL, 'hooks', 'notes-check.py');
   if (fs.existsSync(nc)) {
-    const sc = spawnSync('python3', [nc, '--scan'], { encoding: 'utf8', timeout: 10000, cwd: HOME });
+    const sc = await runAsync('python3', [nc, '--scan'], { cwd: HOME });
     add('Memory', 'No secrets', sc.status === 0 ? 'ok' : 'fail', sc.status === 0 ? 'notes and captures are clean' : (sc.stdout || '').split('\n')[0] || `check failed (exit ${sc.status ?? 'timeout'})`,
       'Open the file in the Brain tab, Memory, and replace the value with <REDACTED>.');
   }
@@ -76,15 +90,71 @@ function brain() {
   if (mk) { try { add('Marketplace', 'Added items', 'ok', `${Object.keys(JSON.parse(mk).installed || {}).length} items`); } catch { /* unreadable: not shown */ } }
   const ui = read('/opt/paas/ui/VERSION')?.trim();
   if (ui) add('Web UI', 'Version', 'ok', ui);
-  for (const c of sandboxChecks()) add('Sandbox', c.name, c.status, c.detail, c.fix, c.cmd);
+  for (const c of await sandboxChecks()) add('Sandbox', c.name, c.status, c.detail, c.fix, c.cmd);
+  const g = await gatewayCheck();
+  add('Model gateway', g.name, g.status, g.detail, g.fix, g.cmd);
   return out;
+}
+
+// ---- the gate's TLS certificate (/etc/paas/tls/*.crt): days left, warn under 30
+const TLS_DIR = process.env.PAAS_TLS_DIR || '/etc/paas/tls';
+export function tlsChecks(dir = TLS_DIR, now = Date.now()) {
+  let names = [];
+  try { names = fs.readdirSync(dir).filter((f) => f.endsWith('.crt')); } catch { return []; }
+  return names.map((f) => {
+    const p = path.join(dir, f);
+    try {
+      const end = Date.parse(new crypto.X509Certificate(fs.readFileSync(p)).validTo);
+      const days = Math.floor((end - now) / 864e5);
+      return { name: `Certificate ${f}`, status: days < 0 ? 'fail' : days < 30 ? 'warn' : 'ok',
+        detail: days < 0 ? `expired on ${new Date(end).toISOString().slice(0, 10)}` : `valid until ${new Date(end).toISOString().slice(0, 10)} (${days} days)`,
+        fix: 'Ask your admin to put a renewed certificate in /etc/paas/tls and restart the gate.', cmd: `openssl x509 -enddate -noout -in ${p}` };
+    } catch (e) {
+      return { name: `Certificate ${f}`, status: 'warn', detail: `cannot read it (${e.code || e.message})` };
+    }
+  });
+}
+
+// ---- the model gateway (LiteLLM) of the profile in force: does it answer, and does it take the key
+const settingsEnv = (p) => { try { return JSON.parse(read(p) || '{}').env || {}; } catch { return {}; } };
+async function gatewayTarget() {
+  let base = '';
+  const env = await runAsync(MODEL_BIN, ['env', '--json'], { cwd: HOME });
+  try { base = JSON.parse(env.stdout).base_url || ''; } catch { /* no paas-model: the settings below */ }
+  base ||= settingsEnv(path.join(CL, 'settings.json')).ANTHROPIC_BASE_URL || settingsEnv(MANAGED_SETTINGS).ANTHROPIC_BASE_URL || '';
+  const k = await runAsync(MODEL_BIN, ['api-key'], { cwd: HOME });
+  const key = (k.status === 0 && k.stdout.trim()) || (read('/etc/paas/api-key') || '').trim();
+  return { base: String(base).replace(/\/+$/, ''), key };
+}
+export function probe(url, key, timeout = 5000) {   // -> {code} or {error}
+  return new Promise((resolve) => {
+    let u;
+    try { u = new URL(url); } catch { resolve({ error: 'not a valid address' }); return; }
+    const headers = key ? { 'x-api-key': key, authorization: `Bearer ${key}` } : {};
+    const req = (u.protocol === 'https:' ? https : http).get(u, { headers, timeout }, (res) => { res.resume(); resolve({ code: res.statusCode }); });
+    req.on('timeout', () => { req.destroy(new Error(`no answer in ${timeout / 1000} s`)); });
+    req.on('error', (e) => resolve({ error: e.code && e.code !== 'ERR_SOCKET_CONNECTION_TIMEOUT' ? `${e.code}: ${e.message}` : e.message }));
+  });
+}
+export async function gatewayCheck(target = gatewayTarget) {
+  const { base, key } = await target();
+  const name = 'Answers and accepts the key';
+  if (!base) return { name, status: 'warn', detail: 'no gateway address set (no model profile, no ANTHROPIC_BASE_URL)', fix: 'Ask your admin to add a model profile (Users tab, Models) or run the installer with the gateway address.' };
+  const curl = `curl -sS -m 5 ${base}/health/liveliness`;
+  const r = await probe(`${base}/v1/models`, key);
+  if (r.error) return { name, status: 'fail', detail: `${base} unreachable: ${r.error}`, fix: 'Check that the gateway runs and this VM can reach it (address, firewall, proxy).', cmd: curl };
+  if (r.code === 401 || r.code === 403) return { name, status: 'fail', detail: `${base} refused the key (HTTP ${r.code})`, fix: 'Ask your admin for a valid gateway key: sh install.sh --api-key-file <file>, or the profile\'s key in Users, Models.' };
+  if (r.code >= 200 && r.code < 300) return { name, status: 'ok', detail: `${base} answers, key accepted` };
+  const h = await probe(`${base}/health/liveliness`, '');   // a gateway with no /v1/models: is it alive at all?
+  if (h.code >= 200 && h.code < 300) return { name, status: 'ok', detail: `${base} is up (health ok; /v1/models gave HTTP ${r.code}, key not checked)` };
+  return { name, status: 'warn', detail: `${base} answered HTTP ${r.code}`, fix: 'Check the gateway address in the model profile (Users tab, Models).', cmd: curl };
 }
 
 // ---- Bash sandbox (install.sh --sandbox on, docs/SANDBOX.md): is it on in the managed settings, are bubblewrap and
 // socat there, and can bubblewrap make its namespaces as this person (run here, as them). On + not working = Claude
 // Code refuses to start (sandbox.failIfUnavailable), so that is a fail; off, a missing bwrap is only worth a look.
 const MANAGED_SETTINGS = process.env.PAAS_MANAGED_SETTINGS || '/etc/claude-code/managed-settings.json';
-export function sandboxChecks({ managed = MANAGED_SETTINGS, PATH = process.env.PATH, run = spawnSync } = {}) {
+export async function sandboxChecks({ managed = MANAGED_SETTINGS, PATH = process.env.PATH, run = runAsync } = {}) {
   let sb = {};
   try { sb = JSON.parse(read(managed) || '{}').sandbox || {}; } catch { /* unreadable: treated as off */ }
   const on = sb.enabled === true;
@@ -100,7 +170,7 @@ export function sandboxChecks({ managed = MANAGED_SETTINGS, PATH = process.env.P
   res.push({ name: 'bubblewrap (bwrap)', status: bwrap ? 'ok' : bad, detail: bwrap || 'not installed', fix: ADMIN });
   res.push({ name: 'socat', status: socat ? 'ok' : bad, detail: socat || 'not installed', fix: ADMIN });
   if (bwrap) {
-    const r = run(bwrap, ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--unshare-all', 'true'], { encoding: 'utf8', timeout: 10000 });
+    const r = await run(bwrap, ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--unshare-all', 'true'], { timeout: 10000 });
     const err = String(r.stderr || r.error?.message || '').trim().split('\n')[0];
     res.push({ name: 'Namespaces', status: r.status === 0 ? 'ok' : bad,
       detail: r.status === 0 ? 'bwrap can start a sandbox for you' : `bwrap failed: ${err || `exit ${r.status ?? 'timeout'}`}`,
@@ -273,7 +343,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   const url = new URL(req.url, 'http://x');
   try {
-    if (req.method === 'GET' && url.pathname === '/status') return res.end(JSON.stringify({ machine: machine(), checks: brain() }));
+    if (req.method === 'GET' && url.pathname === '/status') return res.end(JSON.stringify({ machine: machine(), checks: await brain() }));
     if (req.method === 'GET' && url.pathname === '/summary') {
       const days = Math.min(Math.max(parseInt(url.searchParams.get('days') || '30', 10) || 30, 1), 365);
       return res.end(JSON.stringify(summary(days)));
