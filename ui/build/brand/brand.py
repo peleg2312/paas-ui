@@ -660,4 +660,12 @@ exec(open(os.path.join(HERE, "live.py"), encoding="utf-8").read())    # live sha
 edit("src/modules/project-workspace/hooks/useProjectsState.ts",
      ("const readPersistedTab = (): AppTab => {\n  try {\n",
       "const readPersistedTab = (): AppTab => {\n  try {\n    if (/^#share=[\\w.-]{1,120}$/.test(window.location.hash)) {\n      sessionStorage.setItem('paas-share', window.location.hash.slice(7));\n      return 'plugin:paas-chats' as AppTab;\n    }\n"))
+# omp (Oh My Pi) as a second engine next to Claude: the provider's new files are in overlay/ (server/modules/providers/
+# list/omp, src/shared/ui/OmpLogo.tsx); the edits to upstream files (registry, routes, provider lists, labels) are one
+# patch against the branded tree, applied last so it sees every edit above. A failing patch stops the build.
+import subprocess  # noqa: E402
+_r = subprocess.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "omp-provider.patch")], cwd=SRC,
+                    capture_output=True, text=True)
+if _r.returncode:
+    sys.exit(f"brand: omp-provider.patch does not apply (upstream or brand.py changed: rebuild the patch)\n{_r.stderr}")
 print(f"branded {SRC} as {NAME}")
