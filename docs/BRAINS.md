@@ -68,9 +68,6 @@ rules) stays on beside it; every other brain is a team brain, and switching to o
 - Someone who leaves all of a brain's groups has it switched off at their next sync.
 - Personal extras (Marketplace items, their own MCP servers) stay theirs on top of the team brain.
 
-`paas-brain sync` writes `brain-on` / `brain-off` with `why=group` to the audit log (`paas-audit`) when it does this;
-`paas-brain on` / `off` write them with `why=person`.
-
 ## Updates
 
 `paas-brain update` pulls every brain (a folder brain is copied again). People get the change at their next sign-in,

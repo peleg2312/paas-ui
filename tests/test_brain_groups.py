@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Team brains: a brain with "groups" is offered, defaulted and required only for members of those Linux / AD groups
 (id -nG, compared case-insensitively). Runs as root in a throw-away container or VM: it creates the groups and users
-below (prefixed tbg-) and removes them again. A fake `claude` on PATH records the plugin calls; a fake paas-audit records
-the audit lines; the brains are folders, so no git or network is needed.
+below (prefixed tbg-) and removes them again. A fake `claude` on PATH records the plugin calls; the brains are folders,
+so no git or network is needed.
   python3 tests/test_brain_groups.py
 """
 import json
@@ -26,18 +26,14 @@ shutil.copy(os.path.join(HERE, "..", "server", "paas-brain"), BRAIN)
 LOG = os.path.join(T, "log")
 os.makedirs(LOG)
 os.chmod(LOG, 0o1777)
-for f in ("claude.calls", "audit.log"):                                         # every test account appends
-    open(os.path.join(LOG, f), "w").close()
-    os.chmod(os.path.join(LOG, f), 0o666)
-for name, body in (("claude", 'echo "$(id -un) $*" >> %s/claude.calls\n' % LOG),
-                   ("paas-audit", 'echo "$(id -un) $*" >> %s/audit.log\n' % LOG)):
-    with open(os.path.join(BIN, name), "w") as f:
-        f.write("#!/bin/sh\n" + body)
+open(os.path.join(LOG, "claude.calls"), "w").close()                            # every test account appends
+os.chmod(os.path.join(LOG, "claude.calls"), 0o666)
+with open(os.path.join(BIN, "claude"), "w") as f:
+    f.write("#!/bin/sh\n" + 'echo "$(id -un) $*" >> %s/claude.calls\n' % LOG)
 for f in os.listdir(BIN):
     os.chmod(os.path.join(BIN, f), 0o755)
 ENV = {"PATH": BIN + ":/usr/bin:/bin:/usr/sbin:/sbin", "PAAS_BRAINS": os.path.join(T, "brains"),
-       "PAAS_BRAINS_ETC": os.path.join(T, "etc"), "PAAS_MANAGED_SETTINGS": os.path.join(T, "cc", "managed-settings.json"),
-       "PAAS_AUDIT": os.path.join(BIN, "paas-audit")}
+       "PAAS_BRAINS_ETC": os.path.join(T, "etc"), "PAAS_MANAGED_SETTINGS": os.path.join(T, "cc", "managed-settings.json")}
 os.makedirs(os.path.join(T, "cc"))
 
 USERS = {"tbg-alice": ["Storage-Team"], "tbg-bob": ["tbg-support"], "tbg-carol": ["Storage-Team"], "tbg-dave": []}
@@ -132,12 +128,6 @@ try:
     assert on("tbg-carol") == set(), on("tbg-carol")
     assert "stor" in mine("tbg-carol")
 
-    audit = open(os.path.join(LOG, "audit.log")).read()
-    assert "tbg-alice log brain-on name=stor why=group" in audit, audit
-    assert "tbg-alice log brain-off name=stor why=person" in audit
-    assert "tbg-alice log brain-on name=extra why=person" in audit
-    assert "tbg-carol log brain-off name=stor why=group" in audit
-    assert "tbg-bob log brain-on name=guard why=group" in audit
     calls = open(os.path.join(LOG, "claude.calls")).read()
     assert "tbg-alice plugin install" in calls and "tbg-bob plugin marketplace add" in calls, calls
     print("brain groups ok")

@@ -522,20 +522,7 @@ def rate(kind, name, vote):
     save_feedback(fb)
     if (read_feedback(p, os.geteuid()) or {}).get("ratings", {}).get(key) != fb["ratings"].get(key):
         sys.exit(f"paas-market: could not save your rating ({p})")
-    audit("market-rate", key, vote)
     print(f"rated {key}: {vote}")
-
-
-def audit(event, key, vote=None):
-    """best effort: the platform's audit log (paas-audit), never stops the work"""
-    tool = os.environ.get("PAAS_AUDIT_BIN", "/opt/paas/bin/paas-audit")
-    if not os.path.isfile(tool):
-        return
-    try:
-        subprocess.run([tool, "log", event, f"item={key}"] + ([f"vote={vote}"] if vote else []),
-                       capture_output=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        pass
 
 
 def own_path(kind, name):
@@ -1126,7 +1113,7 @@ def team_guard(ids, action):
     return rest
 
 
-def add(ids, quiet=False, token=None, log=False):
+def add(ids, quiet=False, token=None):
     ids = team_guard(ids, "add")
     index = {(i["kind"], i["name"]): i for i in load_index() + source_items()}
     state = load_state()
@@ -1139,8 +1126,6 @@ def add(ids, quiet=False, token=None, log=False):
                 sys.exit(f"paas-market: plugin/{name} is fetched from the internet by Claude Code; it cannot be added here")
             plugin_cmd("install", name)
             note_installed(f"plugin/{name}", True)
-            if log:
-                audit("market-add", f"plugin/{name}")
             continue
         src = it.get("path") or item_path(kind, name)
         real, from_source = name.split("@")[0], "@" in name
@@ -1176,21 +1161,17 @@ def add(ids, quiet=False, token=None, log=False):
         state["installed"][f"{kind}/{name}"] = it["version"]
         save_state(state)
         note_installed(f"{kind}/{name}", True)
-        if log:
-            audit("market-add", f"{kind}/{name}")
         if not quiet:
             print(f"added {kind}/{name}")
 
 
-def remove(ids, log=False):
+def remove(ids):
     ids = team_guard(ids, "remove")
     state = load_state()
     for kind, name in ids:
         if kind == "plugin":
             plugin_cmd("uninstall", name)
             note_installed(f"plugin/{name}", False)
-            if log:
-                audit("market-remove", f"plugin/{name}")
             continue
         if f"{kind}/{name}" not in state["installed"] and ("@" in name or not already_have(kind, name)):
             sys.exit(f"paas-market: you do not have {kind}/{name}, or you created it yourself (remove it in the Brain tab)")
@@ -1219,8 +1200,6 @@ def remove(ids, log=False):
         state["installed"].pop(key, None)
         save_state(state)
         note_installed(key, False)
-        if log:
-            audit("market-remove", key)
         print(f"removed {key}")
 
 
@@ -1869,7 +1848,6 @@ def conn_connect(ident, token):
         cfg["headers"] = {**hs, "Authorization": with_token((base.get("headers") or {}).get("Authorization", ""), token)}
         set_user_server(name, cfg)
         conn_state(lambda s: s["overrides"].__setitem__(name, r["plugin"]))
-    audit_kv("mcp-connect", name=name)
     print(f"connected {name}: your token is in {r['stored']}, for you only. Start a new chat to use it.")
 
 
@@ -1897,19 +1875,7 @@ def conn_disconnect(ident):
         conn_state(lambda s: s["overrides"].pop(name, None))
     else:
         return print(f"{name}: no token of yours to remove")
-    audit_kv("mcp-disconnect", name=name)
     print(f"disconnected {name}: your token is removed. Start a new chat for it to take effect.")
-
-
-def audit_kv(event, **kv):
-    """best effort: paas-audit log <event> k=v ..."""
-    tool = os.environ.get("PAAS_AUDIT_BIN", "/opt/paas/bin/paas-audit")
-    if not os.path.isfile(tool):
-        return
-    try:
-        subprocess.run([tool, "log", event] + [f"{k}={v}" for k, v in kv.items()], capture_output=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        pass
 
 
 def main(argv):
@@ -1987,9 +1953,9 @@ def main(argv):
     elif cmd == "unshare":
         unshare(parse_ids(args))
     elif cmd == "add":
-        add(parse_ids(args), log=True)
+        add(parse_ids(args))
     elif cmd == "remove":
-        remove(parse_ids(args), log=True)
+        remove(parse_ids(args))
     elif cmd == "rate":
         ids = parse_ids(args[:1])
         if len(ids) != 1 or len(args) != 2:

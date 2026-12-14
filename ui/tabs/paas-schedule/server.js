@@ -24,7 +24,6 @@ const CATCH_UP_MS = 60 * 60 * 1000;
 const RUN_TIMEOUT_MS = 30 * 60 * 1000;
 const TIMER_UNIT = '/etc/systemd/system/paas-schedule.timer';
 const SCHEDULE_ENV = process.env.PAAS_SCHEDULE_ENV || '/etc/paas/schedule.env';
-const AUDIT = '/opt/paas/bin/paas-audit';
 
 // KEY=VALUE lines (# comments, optional quotes); a missing file is {}
 function readEnv(file) {
@@ -190,11 +189,6 @@ function runOne(id, why, slot) {
         return true;
       });
     } finally { try { fs.unlinkSync(lock); } catch { /* ok */ } }
-    // audit, as the person (the journal's _UID is theirs); best effort
-    if (fs.existsSync(AUDIT)) {
-      const a = spawn(AUDIT, ['log', 'schedule-run', `name=${job.name}`, `ok=${ok}`, `seconds=${seconds}`, `report=${file}`], { stdio: 'ignore' });
-      a.on('error', () => {});
-    }
     console.log(`${job.name}: ${ok ? 'finished' : 'failed'} in ${seconds} s, ${file}`);
   };
   try { proc = spawn(claudeBin(), args, { cwd, env }); } catch (e) { err = String(e.message || e); finish(127); return; }

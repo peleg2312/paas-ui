@@ -13,13 +13,8 @@ os.mkdir(scratch)
 os.chmod(scratch, 0o1777)
 mk = os.path.join(base, "marketplace")
 fb = os.path.join(mk, "feedback")
-log = os.path.join(base, "audit.log")
 env = {"PAAS_MARKET": mk, "PAAS_PLUGINS": os.path.join(base, "plugins"), "PAAS_SOURCES": os.path.join(base, "sources"),
-       "PAAS_TEAMS": os.path.join(base, "teams"), "PAAS_AUDIT_BIN": os.path.join(base, "audit"), "PATH": "/usr/bin:/bin"}
-open(env["PAAS_AUDIT_BIN"], "w").write(f'#!/bin/sh\necho "$(id -un) $*" >> {log}\n')
-os.chmod(env["PAAS_AUDIT_BIN"], 0o755)
-open(log, "w").close()
-os.chmod(log, 0o666)
+       "PAAS_TEAMS": os.path.join(base, "teams"), "PATH": "/usr/bin:/bin"}
 USERS = ("mkfa", "mkfb", "mkfc")
 for u in USERS:
     if subprocess.run(["id", u], capture_output=True).returncode:
@@ -81,10 +76,6 @@ try:
 
     run("mkfb", "remove", a)
     assert rows()[a]["users"] == 1
-    lines = open(log).read().splitlines()
-    for want in ("mkfa log market-add item=skill/mcp-builder", "mkfa log market-rate item=skill/mcp-builder vote=up",
-                 "mkfb log market-rate item=skill/theme-factory vote=clear", "mkfb log market-remove item=skill/mcp-builder"):
-        assert want in lines, (want, lines)
 
     # an existing install (state from before feedback existed) is counted at the next list
     data = json.load(open(os.path.join(fb, "mkfa.json")))

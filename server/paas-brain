@@ -49,7 +49,6 @@ STATE = os.path.join(CLAUDE, "paas-brains.json")
 UI_PLUGINS = os.path.join(HOME, ".claude-code-ui", "plugins")
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 ENVKEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-AUDIT = os.environ.get("PAAS_AUDIT", "/opt/paas/bin/paas-audit")
 
 
 def die(msg, code=1):
@@ -133,15 +132,6 @@ def for_me(r):
     """A brain without groups is for everyone; one with groups only for their members (compared case-insensitively)."""
     g = r.get("groups") or []
     return not g or bool({x.lower() for x in g} & my_groups())
-
-
-def audit(event, **kv):
-    """Best effort: an audit hiccup never stops a brain going on or off."""
-    try:
-        subprocess.run([AUDIT, "log", event] + [f"{k}={v}" for k, v in kv.items()], capture_output=True, timeout=10,
-                       stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
 
 
 def names():
@@ -699,7 +689,6 @@ def cmd_on(a):
     st["on"].pop(n, None) if "--force" in a else None
     notes = apply_on(n, st)
     save(STATE, st, 0o600)
-    audit("brain-on", name=n, why="person")
     print(f"{n}: on (start a new chat to use it)")
     for x in notes:
         print("note: " + x)
@@ -717,7 +706,6 @@ def cmd_off(a):
         return
     apply_off(n, st)
     save(STATE, st, 0o600)
-    audit("brain-off", name=n, why="person")
     print(f"{n}: off (start a new chat)")
 
 
@@ -741,27 +729,23 @@ def cmd_sync(a):
         r = reg.get(n, {})
         if r.get("groups") and not for_me(r):
             apply_off(n, st)
-            audit("brain-off", name=n, why="group")
             print(f"{n}: you are no longer in its groups, switched off")
     mine = [n for n in names() if reg.get(n, {}).get("groups") and for_me(reg[n])]
     forced = next((n for n in mine if reg[n].get("required")), None)
     team = [n for n in st["on"] if not guard(n)]
-    pick, why = None, "group"
+    pick = None
     if forced and team != [forced]:
         pick = forced
     elif not team:
         pick = next((n for n in mine if reg[n].get("default") and n not in seeded), None)
         if not pick and first:
             pick = next((n for n in names() if reg.get(n, {}).get("default") and not reg[n].get("groups")), None)
-            why = "default"
     for n in mine:
         if reg[n].get("default") and n not in seeded:
             seeded.append(n)
     if pick:
         for n in [x for x in st["on"] if not guard(x) and x != pick]:
             apply_off(n, st)
-            audit("brain-off", name=n, why="one team brain")
-        audit("brain-on", name=pick, why=why)
     for n in names():
         if n in st["on"] or n == pick or guard(n):
             for x in apply_on(n, st):

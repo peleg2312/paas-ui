@@ -116,27 +116,6 @@ and reclaims their own processes first and, at the hard limit, ends their larges
   instance) creates users with `useradd -m -G paas-users`, sets passwords, creates the `.env` file and enables
   `paas-ui@<user>`. The gate needs no admin screens.
 
-### 4.8 Single sign-on (optional)
-- Off unless `/etc/paas/oidc.json` exists (root 0600; read at most every 60 s; an invalid file keeps it off and is logged).
-  Format, IdP setup and limits: [OIDC.md](OIDC.md). The password sign-in (4.3) is unchanged and stays available.
-- When on, the sign-in page shows "Sign in with <name>" (`GET /paas-gate/oidc/start`). Authorization code flow with PKCE
-  (S256); `state`, `nonce` and the verifier live in the `paas_oidc` cookie (AES-256-GCM with a key derived from `gate.key`,
-  10 minutes, one use, `SameSite=Lax; Path=/paas-gate/oidc`). Discovery from `<issuer>/.well-known/openid-configuration`
-  (cached 1 h), the IdP's TLS checked against the system CAs plus an optional `ca_file`.
-- `GET /paas-gate/oidc/callback`: state must match; code redeemed at the token endpoint; `id_token` verified (JWKS signature
-  RS256/384/512, PS256, ES256/384; `iss`, `aud`/`azp`, `exp`/`nbf`/`iat`, `nonce`; unknown `kid` → JWKS fetched again, at
-  most once a minute). The configured claim (default `preferred_username`, lower-cased, optional `@domain` / `DOMAIN\`
-  strip limited to `allowed_domains`) must name an existing account (`getent passwd`) matching the account-name rule of
-  4.2, not `root` unless `allow_root`, not locked (`users/<user>.locked`), and allowed: by the token's groups claim when
-  `groups_claim` + `allowed_groups` are set, else by 4.2. Then 4.3 step 3 as for a password.
-- Browser token without a password: the gate finds (or makes, as the instance's own first sign-in would) the person's row in
-  the instance's `auth.db`, running `node` as that person, and signs `{userId, username, iat, exp: iat + 7 d}` with HS256 and
-  the instance's `JWT_SECRET` from `users/<user>.env`: the same token as the instance's `generateToken()`. No instance patch.
-- Rate limit: callbacks count against the 30-per-address window and the 4-at-once limit of 4.3.1; a refusal after the IdP
-  said yes (no account, not allowed, locked) gets one text for all and answers after 3.5 s.
-- Audit: `sign-in` with `method: "oidc"`; `sign-in-failed` with `method: "oidc"` and a short reason. Never codes, tokens or
-  the client secret in logs.
-
 ## 5. Security requirements (must all hold)
 
 1. The gate is the only listener reachable from the network; instances bind `127.0.0.1` only.
@@ -148,8 +127,6 @@ and reclaims their own processes first and, at the hard limit, ends their larges
 6. Gate key, `.env` files and TLS key: root only (0600).
 7. No dependency fetched from the internet at install or run time.
 8. Logs: sign-in success / failure with user, client IP and time; never the password or tokens.
-9. Single sign-on (4.8) is off without `/etc/paas/oidc.json`; with it, a browser can only become the account its verified
-   `id_token` names, and only when that account exists on the VM, is not locked and is allowed (4.8).
 
 ## 6. Acceptance tests (Rocky Linux 9 container, x86_64)
 
@@ -179,6 +156,3 @@ Scripts: `ui/test-gate.sh` (a Rocky Linux 9 container with systemd, docker) and 
 | 19 | a member of an AD group in `allowed-groups`, never created with `paas-user add`, signs in | 200; `.env` made, home exists with `.claude/.paas-provisioned`, default brains on |
 | 20 | peleg keeps a WebSocket open (or a `claude` process runs as him) past the timeout | `paas-ui@peleg` is not stopped; after the socket closes it is stopped once idle again |
 | 21 | a second group added to `/etc/paas/allowed-groups` (wait 60 s or restart the gate) | its members sign in; non-members still get the same 401 as test 3 |
-| 22 | `node server/gate.js --self-test` and `node tests/test_gate_oidc.js` (mock IdP, no systemd) | all pass |
-| 23 | with `/etc/paas/oidc.json`: "Sign in with" as peleg at the IdP | 200, cookie set, token page; `/api/projects` works; audit `sign-in` with `method: "oidc"` |
-| 24 | SSO as an IdP user with no VM account, or not in the allowed groups | 401, same text, about 3.5 s; audit `sign-in-failed` |

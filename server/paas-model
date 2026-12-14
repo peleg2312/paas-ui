@@ -41,7 +41,6 @@ BRAINS_ETC = os.environ.get("PAAS_BRAINS_ETC", "/etc/paas/brains")
 MANAGED = os.environ.get("PAAS_MANAGED_SETTINGS", "/etc/claude-code/managed-settings.json")
 BIN = os.environ.get("PAAS_MODEL_BIN", "/opt/paas/bin/paas-model")
 OLD_HELPER = os.environ.get("PAAS_API_KEY_BIN", "/opt/paas/bin/paas-api-key")
-AUDIT = os.environ.get("PAAS_AUDIT_BIN", "/opt/paas/bin/paas-audit")
 GROUP = "paas-users"
 HOME = os.path.expanduser("~")
 CLAUDE = os.environ.get("CLAUDE_HOME") or os.path.join(HOME, ".claude")
@@ -98,17 +97,6 @@ def write_json(p, v, mode=None):
     elif os.path.exists(p):
         os.chmod(tmp, os.stat(p).st_mode & 0o777)
     os.replace(tmp, p)
-
-
-def audit(event, **kv):
-    """Best effort: an audit hiccup never stops the command."""
-    if not os.access(AUDIT, os.X_OK):
-        return
-    try:
-        subprocess.run([AUDIT, "log", event] + [f"{k}={v}" for k, v in kv.items()], timeout=5,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
 
 
 # ---- profiles -------------------------------------------------------------------------------------------------------
@@ -355,7 +343,6 @@ def cmd_add(a, adding):
     validate(p)
     write_profile(p)
     sync_managed()
-    audit("model-add" if adding else "model-set", profile=n)
     print(f"profile {n} {'added' if adding else 'saved'}" + ("" if read_key(p) else f" (no key yet: paas-model key {n} < keyfile)"))
     if not no_apply:
         apply_all(quiet=True)
@@ -379,7 +366,6 @@ def cmd_key(a):
     if p.get("KEY_FILE") != path:
         p["KEY_FILE"] = path
         write_profile(p)
-    audit("model-set", profile=n, key="changed")
     print(f"key saved for {n}")
 
 
@@ -394,7 +380,6 @@ def cmd_remove(a):
     if not os.path.exists(env_path(n)) and vm_default() is None and os.path.lexists(os.path.join(DIR, "default")):
         os.remove(os.path.join(DIR, "default"))
     sync_managed()
-    audit("model-remove", profile=n)
     print(f"profile {n} removed (people using it fall back to the next choice)")
     if "--no-apply" not in a:
         apply_all(quiet=True)
@@ -409,7 +394,6 @@ def cmd_default(a):
     if a[0] == "--clear":
         if os.path.lexists(p):
             os.remove(p)
-        audit("model-set", default="none")
         print("no VM default profile: people without a choice use the VM's own settings")
     else:
         n = check_name(a[0])
@@ -422,7 +406,6 @@ def cmd_default(a):
             f.write(n + "\n")
         chown_group(p + ".new", 0o644)
         os.replace(p + ".new", p)
-        audit("model-set", default=n)
         print(f"VM default profile: {n}")
     if "--no-apply" not in a:
         apply_all(quiet=True)
@@ -486,7 +469,6 @@ def cmd_use(a):
             die(f"no profile {n}; see paas-model list")
         st["profile"] = n
     write_json(MINE, st, 0o600)
-    audit("model-use", profile=n)
     print(f"your model profile: {n}; run paas-model apply (the Status tab does it) and start a new chat")
 
 
@@ -784,11 +766,11 @@ def cmd_check(a):
 
 def self_test():
     import tempfile
-    global DIR, CLAUDE, MINE, SETTINGS, BRAINS, BRAINS_ETC, MANAGED, AUDIT
+    global DIR, CLAUDE, MINE, SETTINGS, BRAINS, BRAINS_ETC, MANAGED
     t = tempfile.mkdtemp()
     DIR, CLAUDE, BRAINS, BRAINS_ETC = (os.path.join(t, x) for x in ("models", "claude", "brains", "brains-etc"))
-    MINE, SETTINGS, MANAGED, AUDIT = os.path.join(CLAUDE, "paas-model.json"), os.path.join(CLAUDE, "settings.json"), \
-        os.path.join(t, "managed.json"), "/nonexistent"
+    MINE, SETTINGS, MANAGED = os.path.join(CLAUDE, "paas-model.json"), os.path.join(CLAUDE, "settings.json"), \
+        os.path.join(t, "managed.json")
     assert parse_env('A=1\n# B=2\nexport C="x y"\nD=\'z\'\n') == {"A": "1", "C": "x y", "D": "z"}
     assert messages_url("http://h:4000/") == "http://h:4000/v1/messages" and messages_url("http://h/v1") == "http://h/v1/messages"
     os.makedirs(DIR)

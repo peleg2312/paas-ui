@@ -43,7 +43,7 @@ paas-model --self-test
 ```
 
 Root: Users tab, Models (add, edit, remove, VM default, Check). A person: Status tab, Health, Model card (switch,
-Check). Each change is in the audit log: `model-use` (person), `model-add`, `model-set`, `model-remove` (root).
+Check).
 
 ## Which profile is in force
 
@@ -117,5 +117,5 @@ uses the model of the person's profile (Claude Code profiles), else `sonnet`.
 ## Tests
 
 `paas-model --self-test`; a real run uses `PAAS_MODELS_DIR`, `PAAS_BRAINS`, `PAAS_BRAINS_ETC`,
-`PAAS_MANAGED_SETTINGS`, `PAAS_MODEL_BIN`, `PAAS_API_KEY_BIN`, `PAAS_AUDIT_BIN`, `PAAS_USERS_ETC` and `CLAUDE_HOME`
+`PAAS_MANAGED_SETTINGS`, `PAAS_MODEL_BIN`, `PAAS_API_KEY_BIN`, `PAAS_USERS_ETC` and `CLAUDE_HOME`
 to work outside `/etc`.

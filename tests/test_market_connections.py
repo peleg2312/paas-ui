@@ -16,10 +16,9 @@ base = tempfile.mkdtemp(prefix="mkcx-")
 os.chmod(base, 0o755)
 home = os.path.join(base, "home")
 mk = os.path.join(base, "marketplace")
-log = os.path.join(base, "audit.log")
 claude = shutil.which("claude") or ""
 env = {"PAAS_MARKET": mk, "PAAS_PLUGINS": os.path.join(base, "plugins"), "PAAS_SOURCES": os.path.join(base, "sources"),
-       "PAAS_TEAMS": os.path.join(base, "teams"), "PAAS_AUDIT_BIN": os.path.join(base, "audit"),
+       "PAAS_TEAMS": os.path.join(base, "teams"),
        "PATH": f"{os.path.dirname(claude) + ':' if claude else ''}/usr/bin:/bin", "HOME": home}
 
 
@@ -80,10 +79,6 @@ def settings():
 
 
 try:
-    open(env["PAAS_AUDIT_BIN"], "w").write(f'#!/bin/sh\necho "$(id -un) $*" >> {log}\n')
-    os.chmod(env["PAAS_AUDIT_BIN"], 0o755)
-    open(log, "w").close()
-    os.chmod(log, 0o666)
     # the marketplace's personal-token item the person added
     os.makedirs(os.path.join(mk, "items", "mcp"))
     json.dump({"description": "x", "token": "personal", "server": {"type": "http", "url": f"{U}/auth"}},
@@ -173,8 +168,6 @@ try:
     for i in (OPSID, "user:market-auth", PLID, "user:tool-stdio"):
         assert r[i]["token_set"] and r[i]["status"] == "ok" and r[i]["can_disconnect"], r[i]
     assert "user:ops-plain" not in r, "the override is shown on the plugin's row"
-    text = open(log).read()
-    assert f"{USER} log mcp-connect name=ops-api" in text and "name=ops-plain" in text, text
 
     # 5. the tab's backend: the token travels in the POST body and on stdin, the answer never has it
     p = subprocess.Popen(["runuser", "-u", USER, "--", "env", "-i"] + [f"{k}={v}" for k, v in env.items()]
@@ -208,7 +201,6 @@ try:
     r, _ = conns("--fresh")
     for i in (OPSID, "user:market-auth", PLID, "user:tool-stdio"):
         assert not r[i]["token_set"] and r[i]["status"] == "needs_token", r[i]
-    assert "name=ops-api" in open(log).read().split("mcp-disconnect", 1)[1]
     assert open(os.path.join(plug, ".mcp.json")).read() == before_plugin
     # the remote-marketplace connect / disconnect still mean what they meant
     assert "https://<vm>:3443" in subprocess.run([sys.executable, tool, "connect", "http://x"], capture_output=True, text=True,

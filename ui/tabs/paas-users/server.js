@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import { execFile } from 'node:child_process';
 
 const BIN = process.env.PAAS_USER_BIN || ['/opt/paas/bin/paas-user', '/usr/local/sbin/paas-user'].find((p) => fs.existsSync(p)) || 'paas-user';
-const AUDIT = process.env.PAAS_AUDIT_BIN || ['/opt/paas/bin/paas-audit'].find((p) => fs.existsSync(p)) || 'paas-audit';
 const NAME = /^[a-z0-9_][a-z0-9_.-]{0,31}$/;
 const run = (args, input) => new Promise((resolve) => {
   const p = execFile(BIN, args, { timeout: 120000, cwd: '/', maxBuffer: 4 << 20 }, (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout}${stderr}`.trim(), stdout: String(stdout) }));
@@ -21,21 +20,6 @@ function body(req) {
 }
 const pw = (b) => String(b.password || '');
 const name = (b) => (NAME.test(String(b.name || '')) ? b.name : null);
-
-// the audit log (paas-audit show): newest first, filtered on the server so a busy VM does not send megabytes
-function activity(q) {
-  const args = ['show', '--json', '--since', /^\d{1,4}[mhd]$/.test(q.get('since') || '') ? q.get('since') : '7d', '-n', '1000'];
-  if (NAME.test(q.get('user') || '')) args.push('--user', q.get('user'));
-  if (/^[a-z][a-z0-9.-]{0,40}$/.test(q.get('event') || '')) args.push('--event', q.get('event'));
-  if ((q.get('grep') || '').trim()) args.push('--grep', q.get('grep').trim().slice(0, 200));
-  return new Promise((resolve) => execFile(AUDIT, args, { timeout: 60000, maxBuffer: 32 << 20 }, (err, stdout, stderr) => {
-    if (err) return resolve({ ok: false, out: String(stderr || err.message).trim() });
-    try { resolve({ ok: true, rows: JSON.parse(stdout || '[]') }); } catch { resolve({ ok: false, out: 'paas-audit gave no JSON' }); }
-  }));
-}
-
-// what root does here goes into the audit log too (the person named, never the password)
-const audited = (event, b, r) => { if (r && r.ok) execFile(AUDIT, ['log', event, `target=${b.name}`], () => {}); return r; };
 
 // model profiles (paas-model): root adds / edits / removes them and sets the VM default; the key goes on stdin only
 const MODEL_BIN = process.env.PAAS_MODEL_BIN || ['/opt/paas/bin/paas-model'].find((p) => fs.existsSync(p)) || 'paas-model';
@@ -75,7 +59,6 @@ const routes = {
     const r = await pm(['check', b.name, '--json'], '', 90000);
     try { return JSON.parse(r.stdout.trim()); } catch { return { ok: false, out: r.out }; }
   },
-  'GET /activity': async (_b, q) => activity(q),
   'GET /list': async () => {
     const r = await run(['list', '--json']);
     if (!r.ok) return r;
@@ -85,11 +68,11 @@ const routes = {
   'POST /add': async (b) => {
     if (!name(b)) return { ok: false, out: 'Name: lower-case letters, digits, . _ - (e.g. dana; a local account cannot start with a digit)' };
     if (pw(b).length < 8 || /[\r\n:]/.test(pw(b))) return { ok: false, out: 'Password: at least 8 characters, no line breaks or colons' };
-    return audited('user-add', b, await run(['add', b.name], pw(b)));
+    return run(['add', b.name], pw(b));
   },
-  'POST /passwd': async (b) => (name(b) && pw(b).length >= 8 && !/[\r\n:]/.test(pw(b)) ? audited('user-password', b, await run(['passwd', b.name], pw(b))) : { ok: false, out: 'Password: at least 8 characters, no line breaks or colons' }),
-  'POST /lock': async (b) => (name(b) ? audited('user-lock', b, await run(['lock', b.name])) : { ok: false, out: 'Unknown user' }),
-  'POST /unlock': async (b) => (name(b) ? audited('user-unlock', b, await run(['unlock', b.name])) : { ok: false, out: 'Unknown user' }),
+  'POST /passwd': async (b) => (name(b) && pw(b).length >= 8 && !/[\r\n:]/.test(pw(b)) ? run(['passwd', b.name], pw(b)) : { ok: false, out: 'Password: at least 8 characters, no line breaks or colons' }),
+  'POST /lock': async (b) => (name(b) ? run(['lock', b.name]) : { ok: false, out: 'Unknown user' }),
+  'POST /unlock': async (b) => (name(b) ? run(['unlock', b.name]) : { ok: false, out: 'Unknown user' }),
   'GET /context': async () => { const r = await run(['context', '--json']); try { return JSON.parse(r.stdout.trim()); } catch { return { ok: false, out: r.out } } },
   'POST /context': async (b) => {
     const v = b.tokens === null || b.tokens === 'default' ? 'default' : String(parseInt(b.tokens, 10));
@@ -97,7 +80,7 @@ const routes = {
     const r = await run(['context', v, '--json']);
     try { return JSON.parse(r.stdout.trim()); } catch { return { ok: false, out: r.out } }
   },
-  'POST /remove': async (b) => (name(b) ? audited('user-remove', b, await run(['remove', b.name, ...(b.deleteHome ? ['--delete-home'] : [])])) : { ok: false, out: 'Unknown user' }),
+  'POST /remove': async (b) => (name(b) ? run(['remove', b.name, ...(b.deleteHome ? ['--delete-home'] : [])]) : { ok: false, out: 'Unknown user' }),
 };
 
 const server = http.createServer(async (req, res) => {
