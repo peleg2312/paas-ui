@@ -316,7 +316,8 @@ What changed:
    multi-session mode: settings, model scope, extensions and rules resolved per folder by omp) and keeps one omp
    session per chat, each with its own folder, session file, model, thinking level and approval mode, but speaks a
    small JSON-lines protocol that carries omp's native events (the ones `omp --mode rpc` prints) tagged with the chat.
-   The web UI starts it on a person's first omp message (`omp-runtime.provider.js`). Each further chat adds ~5-35 MB,
+   The web UI starts it when a chat view shows omp, or else on a person's first omp message (`omp-runtime.provider.js`,
+   "Start time"). Each further chat adds ~5-35 MB,
    not ~420 MB. Prompts of different chats run concurrently (5 chats with a 2 s shell call each finish in 2.9 s),
    each tool runs in its chat's folder, `abort` stops one chat only, a resumed chat reopens its transcript.
    Idle chats close after `OMP_RPC_IDLE_MINUTES` (10), at most `OMP_HOST_MAX_CHATS` (8) idle ones stay open, and
@@ -332,6 +333,43 @@ confirms and ask dialogs show as the chat's permission prompt, as with `omp --mo
 live frames (omp's rpc forwarder with the web UI's event filter). MCP: omp's ACP factory leaves MCP servers to the ACP client, so
 the host passes `enableMCP: true` back in; each chat gets the person's `~/.omp/agent/mcp.json` servers as with
 `omp --mode rpc` (checked: the MCP tool is offered to the model in both), shared through omp's daemon (`mcp.shared`).
+
+## Start time
+
+From pressing Enter on a new chat's first message to its request reaching the model (web UI in headless Chromium,
+`omp-host` with the tuned config and `paas-omp sync`, 12 MCP servers from `scripts/ab/mcp`, the four paas
+extensions, 8 skills; a mock model that logs when each request arrives; 3 runs each, omp 19.6.1):
+
+| | first message | message 2 |
+|---|---|---|
+| before: the host starts with the first message | 1.65-1.82 s | 0.02 s |
+| now, not prewarmed (`OMP_PREWARM=0`, or sent within ~1 s of opening the view) | 1.47-1.89 s | 0.02 s |
+| now, prewarmed (the chat view had omp on screen for ~1.5 s or more) | 0.16-0.21 s | 0.02 s |
+
+Where the 1.7 s went: ~0.85 s Bun loading omp's modules before the host is ready, ~0.3 s making the chat's session
+(settings for the folder, rules, skills, context files, slash commands, tools, extensions loaded, MCP servers attached
+through omp's daemon), ~0.03 s finding a transcript to resume (every session folder is searched), ~0.1 s preparing
+the prompt (the model's key command, compaction check, extension hooks), the rest the web UI.
+
+What changed:
+
+- **Prewarm.** The chat view calls `POST /api/providers/omp/prewarm {projectPath, sessionId?}` when it shows omp: a
+  new chat, an omp chat opened, omp picked as the engine, and again when a message starts being typed. The server
+  (`prewarmOmp`) starts the host if none runs and sends it `prewarm`: the host makes a spare session for that folder
+  and waits for slow MCP servers (up to 5 s, or until a chat takes the spare) and the model's key. The chat's first `open` takes the spare and does only
+  what is per chat: its session id (or resumed transcript), model, thinking level, approval mode, UI and the
+  extensions' `session_start`. Nothing is sent when the chat on screen is already open in the host or the folder got a
+  spare in the last 30 s. One spare at a time (~50 MB); it is dropped after `OMP_HOST_SPARE_MINUTES` (10), and a
+  prewarmed host that gets no chat exits after `OMP_RPC_IDLE_MINUTES` like an idle one (an idle prewarmed host:
+  ~260 MB). Rules and context files are read again by omp at each prompt, so a spare does not carry stale ones; skills
+  and MCP servers are those of when it was made. `OMP_PREWARM=0` in the server's environment turns it off.
+- **A first start sees every MCP server.** omp gives MCP servers 250 ms before a session's first prompt and adds slower
+  ones later; on a first start (omp's daemon has no tool lists cached yet) the first request lacked some servers'
+  tools (35.5 KB request instead of 39.1 KB). A spare waits for them.
+- **New chats skip the transcript search** (`"fresh": true` in `open`: the id was just made up for the chat).
+- Already so, kept: MCP servers run in omp's per-person daemon (`mcp.shared`) with their tool lists cached there, so a
+  session attaches to them in milliseconds; `tools.commands` puts MCP tools in the prompt by name only. omp's
+  LiteLLM model listing (`discovery`) runs in the background at start and does not hold up the first request.
 
 ## Gaps: what carries over, and what does not
 
