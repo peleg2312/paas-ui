@@ -209,8 +209,27 @@ function busy(button, label) {
 
 // Schedule tab: jobs that run a prompt or skill at set times, their next run and run history (data: server.js).
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const WHY = { scheduled: 'Scheduled', 'run now': 'Run by you' };
+const WHY = { scheduled: 'Scheduled', 'run now': 'Run by you', webhook: 'Webhook' };
+// webhook triggers (docs/TRIGGERS.md): the kinds the gate tells apart, as the form offers them
+const EVENTS = [['push', 'Push'], ['merge_request', 'Merge request'], ['issue', 'Issue'], ['note', 'Comment'], ['pipeline', 'Pipeline'], ['alert', 'Monitoring alert (any JSON)']];
+const evName = (k) => (EVENTS.find((e) => e[0] === k) || [k, k])[1];
+function copyText(text, btn) {
+  const ok = () => { const h = btn.innerHTML; btn.textContent = 'Copied'; setTimeout(() => { btn.innerHTML = h; }, 1500); };
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(ok, () => fallback());
+  else fallback();
+  function fallback() {
+    const i = btn.parentElement.querySelector('input');
+    if (i) { i.focus(); i.select(); try { document.execCommand('copy'); ok(); } catch { /* the text stays selected */ } }
+  }
+}
 const dur = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`);
+// a run's conversation in the main Chat: the app's own route /session/<id> (it finds the project from the id);
+// a full page load with the Chat tab chosen, as a tab cannot reach the app's router
+function openChat(session) {
+  try { localStorage.setItem('activeTab', 'chat'); } catch { /* storage blocked: the app opens its last tab */ }
+  const base = (window.__ROUTER_BASENAME__ || window.location.pathname.replace(/\/session\/[^/]*\/?$/, '')).replace(/\/+$/, '');
+  window.location.assign(`${base}/session/${encodeURIComponent(session)}`);
+}
 
 const CSS = `
 .paas .p{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:hsl(var(--muted-foreground));margin-top:4px;white-space:pre-wrap;max-height:60px;overflow:hidden;cursor:pointer}
@@ -223,16 +242,25 @@ const CSS = `
 .paas textarea{font:12.5px/1.55 ui-monospace,Menlo,monospace;min-height:110px}
 .paas pre{white-space:pre-wrap;font:12.5px/1.55 ui-monospace,Menlo,monospace;background:hsl(var(--background));border:1px solid hsl(var(--border));border-radius:10px;padding:12px;max-height:420px;overflow:auto;margin-top:10px}
 .paas .f-st.fail{color:hsl(var(--destructive))}
+.paas .hook{margin-top:10px;display:grid;gap:6px}
+.paas .hook .row input{flex:1 1 320px;min-width:0;min-height:32px;padding:4px 10px;border:1px solid hsl(var(--input));border-radius:8px;background:hsl(var(--background));color:inherit;font:12.5px/1.5 ui-monospace,Menlo,monospace}
+.paas .hook .tok{border:1px solid hsl(var(--primary));border-radius:10px;padding:10px 12px;display:grid;gap:6px}
+.paas .checks{display:flex;gap:6px 16px;flex-wrap:wrap}.paas .checks label{display:flex;gap:6px;align-items:center;font-weight:400;font-size:13px}
 @media (pointer:coarse){.paas .acts .btn.danger{margin-left:auto}}`;
 
 export function mount(container, api) {
   let jobs = [];
   let tz = '';
+  let info = {};          // clock ('system' | 'ui'), model, budget
   let open = null;        // job id whose history is shown
+  let user = '';
+  const revealed = {};    // job id -> a webhook token just made: shown until the tab is left (only its hash is stored)
+  const hookUrl = (j) => `${location.origin}/paas-gate/hook/${encodeURIComponent(user)}/${encodeURIComponent(j.id)}`;
   const fmt = (iso) => (iso ? new Date(iso).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...(tz ? { timeZone: tz } : {}) }) : '—');
-  const when = (j) => (j.repeat === 'weekly' ? `Every ${DAYS[j.day]} at ${j.time}` : j.repeat === 'weekdays' ? `Weekdays at ${j.time}` : `Every day at ${j.time}`);
+  const when = (j) => (j.trigger === 'webhook' ? `On ${(j.hook?.events || []).map(evName).join(', ') || 'no events'}${j.hook?.project ? ` in ${j.hook.project}` : ''}${j.hook?.branch ? `, branch ${j.hook.branch}` : ''}${j.hook?.label ? `, label ${j.hook.label} added` : ''}${j.hook?.status ? `, status ${j.hook.status}` : ''}`
+    : j.repeat === 'weekly' ? `Every ${DAYS[j.day]} at ${j.time}` : j.repeat === 'weekdays' ? `Weekdays at ${j.time}` : `Every day at ${j.time}`);
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">
-    ${header('Schedule', 'Run a question or a skill at set times on this VM. Each run is saved in Reports and appears under Conversations.', '<span class="slot"></span>')}
+    ${header('Schedule', 'Run a question or a skill at set times, or when GitLab or a monitoring alert calls a webhook. Each run is saved in Reports and appears under Conversations.', '<span class="slot"></span>')}
     <div class="body">${skeleton('cards')}</div></div>`;
   const root = container.querySelector('.paas');
   const body = root.querySelector('.body');
@@ -242,7 +270,7 @@ export function mount(container, api) {
   newBtn.addEventListener('click', () => form({}));
 
   async function load() {
-    try { const r = await api.rpc('GET', 'jobs'); jobs = r.jobs; tz = r.tz || ''; } catch (e) {
+    try { const r = await api.rpc('GET', 'jobs'); jobs = r.jobs; tz = r.tz || ''; info = r; user = r.user || ''; } catch (e) {
       body.innerHTML = ''; body.appendChild(errorBlock(e.message || e, load)); return;
     }
     list();
@@ -268,14 +296,18 @@ export function mount(container, api) {
       return `<div class="card" data-id="${esc(j.id)}">
         <div class="spread"><div class="t">${esc(j.name)}</div>${status}</div>
         <div class="p" tabindex="0" role="button" aria-expanded="false" title="Click to show the full prompt">${esc(j.prompt)}</div>
-        <div class="meta"><span><b>${esc(when(j))}</b>${tz ? ` <span class="sub">(${esc(tz)})</span>` : ''}</span><span>Next: ${paused ? 'paused' : esc(fmt(j.next))}</span>
+        <div class="meta"><span><b>${esc(when(j))}</b>${tz ? ` <span class="sub">(${esc(tz)})</span>` : ''}</span><span>Next: ${paused ? 'paused' : j.trigger === 'webhook' ? 'on the next matching event' : esc(fmt(j.next))}</span>
           <span>Last: ${last ? esc(fmt(last.at)) : 'never'}</span><span class="sub">in ${esc(j.folder)}</span></div>
+        ${j.trigger === 'webhook' ? `<div class="hook"><div class="row"><label class="sub" for="u-${esc(j.id)}">Webhook URL</label><input id="u-${esc(j.id)}" readonly value="${esc(hookUrl(j))}"><button class="btn ghost sm" data-copy="url">${icon('copy')} Copy URL</button></div>
+          ${revealed[j.id] ? `<div class="tok"><div class="row"><label class="sub" for="t-${esc(j.id)}">Secret token</label><input id="t-${esc(j.id)}" readonly value="${esc(revealed[j.id])}"><button class="btn ghost sm" data-copy="token">${icon('copy')} Copy token</button></div>
+            <span class="sub">Copy it now: it is shown only this once (only a fingerprint of it is stored). In GitLab: Settings > Webhooks, URL above, Secret token. Tools that cannot set a header may add ?token=… to the URL.</span></div>`
+            : `<div class="row"><span class="sub">${j.hasToken ? 'Secret token: set (shown only when made).' : 'No token yet.'}</span><button class="btn link sm" data-a="token">${icon('key')} Generate new token</button></div>`}</div>` : ''}
         ${last && !last.ok && !j.running ? `<div class="sub" style="color:hsl(var(--destructive))">Last run failed. Open the runs list and View the report to see why.</div>` : ''}
         <div class="acts"><button class="btn ghost" data-a="run">${icon('play')} Run now</button><button class="btn ghost" data-a="toggle">${paused ? `${icon('play')} Resume` : `${icon('pause')} Pause`}</button>
           <button class="btn ghost" data-a="edit">${icon('edit')} Edit</button><button class="btn link" data-a="hist">${open === j.id ? 'Hide runs' : `Runs (${j.runs?.length || 0})`}</button>
           <button class="btn danger" data-a="del">${icon('trash')} Delete</button></div>
-        ${open === j.id ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>Result</th><th>Details</th><th><span class="sr">Report</span></th></tr></thead><tbody>${(j.runs || []).map((r) => `<tr><td>${esc(fmt(r.at))}</td><td>${r.ok ? '<span class="pill ok">OK</span>' : '<span class="pill fail">Failed</span>'}</td>
-          <td class="sub">${esc(WHY[r.why] || r.why)} · ${esc(dur(r.seconds))}</td><td><button class="btn link sm" data-rep="${esc(r.report)}">View</button></td></tr>`).join('') || '<tr><td colspan="4" class="sub">No runs yet</td></tr>'}</tbody></table></div><div class="rep" aria-live="polite"></div>` : ''}
+        ${open === j.id ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>Result</th><th>Details</th><th><span class="sr">Report and chat</span></th></tr></thead><tbody>${(j.runs || []).map((r) => `<tr><td>${esc(fmt(r.at))}</td><td>${r.ok ? '<span class="pill ok">OK</span>' : '<span class="pill fail">Failed</span>'}</td>
+          <td class="sub">${esc(WHY[r.why] || r.why)}${r.event ? `: ${esc(r.event)}` : ''} · ${esc(dur(r.seconds))}</td><td><div class="row"><button class="btn link sm" data-rep="${esc(r.report)}">View</button>${r.session ? `<button class="btn link sm" data-chat="${esc(r.session)}" title="Open this run's conversation in Chat and ask follow-up questions">Continue in Chat</button>` : ''}</div></td></tr>`).join('') || '<tr><td colspan="4" class="sub">No runs yet</td></tr>'}</tbody></table></div><div class="rep" aria-live="polite"></div>` : ''}
       </div>`;
     }).join('');
     body.querySelectorAll('.p').forEach((p) => {
@@ -284,6 +316,8 @@ export function mount(container, api) {
       p.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tog(); } });
     });
     body.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => act(b.closest('.card').dataset.id, b.dataset.a, b)));
+    body.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.parentElement.querySelector('input').value, b)));
+    body.querySelectorAll('[data-chat]').forEach((b) => b.addEventListener('click', () => openChat(b.dataset.chat)));
     body.querySelectorAll('[data-rep]').forEach((b) => b.addEventListener('click', async () => {
       const rep = b.closest('.card').querySelector('.rep');
       rep.innerHTML = skeleton('list');
@@ -299,6 +333,16 @@ export function mount(container, api) {
     const j = jobs.find((x) => x.id === id);
     if (a === 'edit') return form(j);
     if (a === 'hist') { open = open === id ? null : id; return list(); }
+    if (a === 'token') {
+      const c = await confirmInline(btn, { title: 'Make a new secret token?', text: 'The current token stops working at once: paste the new one into GitLab or the alert tool.', confirmLabel: 'Generate new token' });
+      if (!c.ok) return;
+      const r = await api.rpc('POST', 'job-token', { id }).catch((x) => ({ ok: false, out: String(x.message || x) }));
+      if (!r.ok) { st.error(r.out); return; }
+      revealed[id] = r.token;
+      await load();
+      st.say('New token made. Copy it now: it is shown only this once.');
+      return;
+    }
     if (a === 'del') {
       const c = await confirmInline(btn, { title: `Delete "${j.name}"?`, text: 'Past reports stay in Reports.', confirmLabel: 'Delete', danger: true });
       if (!c.ok) return;
@@ -320,18 +364,37 @@ export function mount(container, api) {
         <div class="field"><label for="f-name">Name *</label><input id="f-name" class="f-name" required value="${esc(j.name || '')}" placeholder="Morning check"></div>
         <div class="field"><label for="f-prompt">Prompt *</label><small class="sub" id="h-prompt">What Claude should do: a question, or a skill like /morning-check</small>
           <textarea id="f-prompt" class="f-prompt" required aria-describedby="h-prompt" placeholder="Summarize the open tickets and list the urgent ones">${esc(j.prompt || '')}</textarea></div>
-        <div class="three">
+        <div class="field"><label for="f-trigger">Starts</label><select id="f-trigger" class="f-trigger">
+          <option value="time"${j.trigger !== 'webhook' ? ' selected' : ''}>At set times</option><option value="webhook"${j.trigger === 'webhook' ? ' selected' : ''}>On an event (GitLab or monitoring webhook)</option></select></div>
+        <div class="w-hook">
+          <div class="field"><span id="l-ev" style="font-weight:600;font-size:13px">Events *</span><div class="checks" role="group" aria-labelledby="l-ev">${EVENTS.map(([k, l]) => `<label><input type="checkbox" class="f-ev" value="${k}"${(j.hook?.events || ['merge_request']).includes(k) ? ' checked' : ''}> ${esc(l)}</label>`).join('')}</div></div>
+          <div class="three">
+            <div class="field"><label for="f-project">Project</label><input id="f-project" class="f-project" value="${esc(j.hook?.project || '')}" placeholder="group/* (any when empty)"></div>
+            <div class="field"><label for="f-branch">Branch</label><input id="f-branch" class="f-branch" value="${esc(j.hook?.branch || '')}" placeholder="main, release/*"></div>
+            <div class="field"><label for="f-label">Label added</label><input id="f-label" class="f-label" value="${esc(j.hook?.label || '')}" placeholder="claude"></div>
+            <div class="field"><label for="f-status">Status</label><input id="f-status" class="f-status" value="${esc(j.hook?.status || '')}" placeholder="failed, firing"></div>
+          </div>
+          <small class="sub">Empty filters match everything. Branch: pushes, merge requests (target), comments on them, pipelines. Label: issues and merge requests, only when that label was just added. Status: pipelines (failed…) and alerts (firing, resolved). * and ** work as wildcards; several values with commas. The event is added after your prompt as untrusted data; after saving you get the URL and a secret token.</small>
+        </div>
+        <div class="three w-time">
           <div class="field"><label for="f-repeat">Repeat</label><select id="f-repeat" class="f-repeat">${[['daily', 'Every day'], ['weekdays', 'Weekdays (Mon–Fri)'], ['weekly', 'Once a week']].map(([v, l]) => `<option value="${v}"${(j.repeat || 'weekdays') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
           <div class="field day"><label for="f-day">Day</label><select id="f-day" class="f-day">${DAYS.map((d, i) => `<option value="${i}"${Number(j.day ?? 1) === i ? ' selected' : ''}>${d}</option>`).join('')}</select></div>
           <div class="field"><label for="f-time">Time</label><input id="f-time" class="f-time" type="time" aria-describedby="h-time" value="${esc(j.time || '07:00')}"><small class="sub" id="h-time">VM clock${tz ? ` (${esc(tz)})` : ''}</small></div>
         </div>
         <div class="field"><label for="f-folder">Folder</label><input id="f-folder" class="f-folder" aria-describedby="h-folder" value="${esc(j.folder || '~/chats')}"><small class="sub" id="h-folder">~/chats for a plain chat, or a project folder</small></div>
-        <div class="sub">Runs without anyone watching: anything that would ask for permission is skipped, so keep scheduled prompts to checks and reports. Each run uses the Sonnet model, stops after 30 minutes or about $2, and the last 20 runs are kept.</div>
+        <div class="sub">Runs without anyone watching: anything that would ask for permission is skipped, so keep scheduled prompts to checks and reports. Each run uses the ${esc(info.model || 'sonnet')} model, stops after 30 minutes or about $${esc(info.budget || '2')}, and the last 20 runs are kept.
+          ${info.clock === 'system' ? 'Jobs run on time even when you are signed out.' : 'Jobs run only while your workspace is open (signed in in the last hour); a missed run is caught up within an hour.'}</div>
         <div class="acts"><button type="submit" class="btn f-save">Save</button><button type="button" class="btn ghost f-cancel">Cancel</button><span class="f-st" role="status" aria-live="polite"></span></div>
       </form></div>`;
     const v = (c) => body.querySelector(c).value;
-    const dayVis = () => { body.querySelector('.day').style.display = v('.f-repeat') === 'weekly' ? '' : 'none'; };
+    const dayVis = () => {
+      const hook = v('.f-trigger') === 'webhook';
+      body.querySelector('.w-hook').style.display = hook ? '' : 'none';
+      body.querySelector('.w-time').style.display = hook ? 'none' : '';
+      body.querySelector('.day').style.display = v('.f-repeat') === 'weekly' ? '' : 'none';
+    };
     body.querySelector('.f-repeat').addEventListener('change', dayVis);
+    body.querySelector('.f-trigger').addEventListener('change', dayVis);
     dayVis();
     body.querySelector('.f-name').focus();
     body.querySelector('.f-cancel').addEventListener('click', list);
@@ -342,11 +405,14 @@ export function mount(container, api) {
       let r;
       try {
         r = await api.rpc('POST', 'job', { id: j.id, enabled: j.enabled !== false, name: v('.f-name'), prompt: v('.f-prompt'),
-          repeat: v('.f-repeat'), day: Number(v('.f-day')), time: v('.f-time'), folder: v('.f-folder') });
+          repeat: v('.f-repeat'), day: Number(v('.f-day')), time: v('.f-time'), folder: v('.f-folder'), trigger: v('.f-trigger'),
+          hook: { events: [...body.querySelectorAll('.f-ev:checked')].map((c) => c.value), project: v('.f-project'), branch: v('.f-branch'), label: v('.f-label'), status: v('.f-status') } });
       } catch (x) { r = { out: String(x.message || x) }; } finally { restore(); }
       if (!r.ok) { fst.className = 'f-st fail'; fst.textContent = r.out; return; }
       fst.className = 'f-st';
+      if (r.token) revealed[r.id] = r.token;
       await load();
+      if (r.token) st.say('Saved. Copy the webhook URL and the secret token now: the token is shown only this once.');
     });
   }
 

@@ -1,0 +1,7 @@
+{
+  "object_kind": "note",
+  "user": { "name": "Peleg Cohen", "username": "peleg" },
+  "project": { "path_with_namespace": "platform/billing-api" },
+  "object_attributes": { "note": "@claude please check the migration", "noteable_type": "MergeRequest", "url": "https://gitlab.corp.local/platform/billing-api/-/merge_requests/42#note_9" },
+  "merge_request": { "iid": 42, "title": "Add VAT rates for 2027", "target_branch": "main", "source_branch": "feature/vat-2027" }
+}

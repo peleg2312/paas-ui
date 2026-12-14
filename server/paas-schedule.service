@@ -1,0 +1,8 @@
+[Unit]
+Description=Peleg As A Service: start everyone's due scheduled jobs (Schedule tab)
+After=network.target nss-user-lookup.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/paas/bin/paas-schedule
+TimeoutStartSec=50

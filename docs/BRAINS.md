@@ -58,6 +58,25 @@ The VM's copies are owned by root and readable (never writable) by group `paas-u
   `/etc/claude-code/managed-settings.json`, which people cannot override. Use it for guards (a hook that blocks
   dangerous commands) or house rules.
 
+## Team brains (by Linux / AD group)
+
+A brain can belong to teams: `paas-brain add <name> <url> --groups storage-team,storage-ops` (or later
+`paas-brain set <name> --groups g1,g2`, `--no-groups` to open it to everyone; installer: `--brain-groups name=g1,g2`).
+Group names are the ones `id -nG <person>` prints (local groups, or AD groups as sssd shows them) and are compared
+case-insensitively, like `/etc/paas/allowed-groups` at sign-in.
+
+Each person works with **one team brain at a time**. A required brain without groups (a VM-wide guard, the house
+rules) stays on beside it; every other brain is a team brain, and switching to one replaces the last.
+
+- Only members see a brain with groups (`paas-brain list`, the Brain tab) and only members can switch to it. Root sees
+  every brain; `list --json` and `show --json` carry `groups` and `for_me` (whether the person running it is a member).
+- At sign-in (`paas-brain sync`), a person with no team brain on gets one: their team's **default** brain (once:
+  switching to another brain sticks), else, at their first sign-in, the VM's default brain without groups.
+- **Required** with groups: it is the team brain of every member, at every sync, in place of any other, and
+  `paas-brain off` refuses it for them. It is not written into the managed settings (those apply to everyone on the VM).
+- Someone who leaves all of a brain's groups has it switched off at their next sync.
+- Personal extras (Marketplace items, their own MCP servers) stay theirs on top of the team brain.
+
 ## Updates
 
 `paas-brain update` pulls every brain (a folder brain is copied again). People get the change at their next sign-in,

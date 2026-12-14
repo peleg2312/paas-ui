@@ -21,13 +21,19 @@
    that browser (HTTP and WebSocket) to the person's own instance only.
 4. An instance idle for `GATE_IDLE_MINUTES` (default 60) is stopped, so memory follows the people signed in.
 
+Inside an instance each tab's backend (`server.js`, ~50 MB) starts on the tab's first request and stops after
+`PAAS_PLUGIN_IDLE_MINUTES` (default 15, `0` = never) with none, so an idle UI is about 150 MB instead of 400. A tab
+whose `manifest.json` has `"keepAlive": true`, or named in `PAAS_PLUGIN_KEEP_ALIVE` (default: `paas-schedule`, unless
+root's `paas-schedule.timer` keeps the clock), starts with the UI and stays; `PAAS_PLUGIN_LAZY=0` starts them all
+(`ui/build/brand/lazy_plugins.py`, applied by `ui/install-ui.sh`).
+
 The full contract and its 16 acceptance checks: [GATE-SPEC.md](GATE-SPEC.md).
 
 ## Files on the VM
 
 ```
 /opt/paas/
-  bin/            paas-user  paas-brain  paas-open  paas-git-credential  paas-api-key
+  bin/            paas-user  paas-brain  paas-model  paas-schedule  paas-open  paas-git-credential  paas-api-key
   ui/             the web UI (node + app), from ui/bundle
   ui-tabs/        the platform's tabs, copied to each person
   gate/gate.js
