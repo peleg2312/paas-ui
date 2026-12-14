@@ -78,3 +78,11 @@ omp                                        # interactive, on litellm/<model>
 omp -p --offline "explain this repo"       # one shot
 paas-omp status
 ```
+
+## Compare it with Claude Code on your model
+
+`scripts/ab-engines.py` runs the same 15 small coding tasks through both engines, as an ordinary person on the VM,
+with each engine's own setup (the one the web UI uses), and reports tasks passed, time, turns, tool calls, tokens
+and peak memory: `python3 scripts/ab-engines.py --repeat 3` (`--list` shows the tasks, `--help` the options).
+`scripts/ab-engines-mock.py` plus `--mock` runs it against a stand-in model, which measures only the engines' own
+overhead.
