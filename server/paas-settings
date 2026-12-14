@@ -67,8 +67,9 @@ ROOT_ENV_SKIP = re.compile("KEY|TOKEN|SECRET|PASSWORD|PROXY|HEADERS|AUTH", re.I)
 
 def tool(name, exe=True):
     env = "PAAS_" + name.replace("paas-", "", 1).upper().replace("-", "_") + "_BIN"     # PAAS_BRAIN_BIN, PAAS_MODEL_BIN ...
-    cands = [os.environ[env]] if os.environ.get(env) else [os.path.join(BIN, name), os.path.join(os.path.dirname(ME), name)]
-    for p in cands:                                               # a path given in the environment is the only one tried
+    # an explicit PAAS_*_BIN wins outright (also when it names no file: the tool is then absent)
+    cands = (os.environ[env],) if os.environ.get(env) else (os.path.join(BIN, name), os.path.join(os.path.dirname(ME), name))
+    for p in cands:
         if p and os.path.isfile(p) and (os.access(p, os.X_OK) or not exe):
             return p
     return None
