@@ -2,6 +2,7 @@ import type { AnyRecord, NormalizedMessage } from '@/shared/types.js';
 import { createNormalizedMessage, readObjectRecord, readOptionalString } from '@/shared/utils.js';
 import {
   mapOmpToolCall,
+  ompPartId,
   parsePartialJson,
   readOmpContentText,
   readOmpPartialOutput,
@@ -9,6 +10,7 @@ import {
 } from '@/modules/providers/list/omp/omp-tool-mapping.js';
 
 const PROVIDER = 'omp';
+
 /** Growing rows (reasoning, tool arguments, command output) are re-sent at most this often. */
 const THINKING_INTERVAL_MS = 120;
 const TOOL_ARGS_INTERVAL_MS = 150;
@@ -19,6 +21,9 @@ const MAX_LIVE_OUTPUT_CHARS = 20_000;
 type Throttled = { lastSentAt: number; timer: ReturnType<typeof setTimeout> | null };
 
 type ThinkingBlock = Throttled & { id: string; timestamp: string; content: string; ended: boolean };
+
+/** A reply text block being streamed: its id (the part id) and how much of it was sent. */
+type TextBlock = { id: string; sent: number };
 
 type ToolCallState = {
   toolId: string;
@@ -51,6 +56,13 @@ export class OmpLiveStream {
   private readonly send: (message: NormalizedMessage) => void;
   /** Assistant messages finished so far in this run: with `contentIndex` it names a block. */
   private messageSeq = 0;
+  /**
+   * omp's timestamp of the assistant message being streamed (ms; `start` carries it). The transcript stores the
+   * same value, so live rows and the history rows of one block share an id (`ompPartId`): a refresh after the run,
+   * or a reload during it, replaces the live row instead of showing the reply twice.
+   */
+  private messageTimestamp: number | null = null;
+  private readonly texts = new Map<string, TextBlock>();
   private readonly thinking = new Map<string, ThinkingBlock>();
   private readonly toolsById = new Map<string, ToolCallState>();
   /** Tool calls still being written, by block, for `toolcall_delta` (which carries no call id). */
@@ -70,7 +82,12 @@ export class OmpLiveStream {
       return false;
     }
     switch (type) {
+      case 'message_start':
+        this.readMessageTimestamp(event.message);
+        return false;
       case 'message_update':
+        // full updates (`omp -p --mode json`) carry the whole message; delta mode only its role
+        this.readMessageTimestamp(event.message);
         return this.handleMessageUpdate(readObjectRecord(event.assistantMessageEvent));
       case 'message_end':
         if (readObjectRecord(event.message)?.role === 'assistant') {
@@ -123,10 +140,26 @@ export class OmpLiveStream {
     this.thinking.clear();
     this.toolsById.clear();
     this.toolsByBlock.clear();
+    this.texts.clear();
   }
 
   private blockKey(contentIndex: unknown): string {
     return `${this.messageSeq}:${typeof contentIndex === 'number' ? contentIndex : 0}`;
+  }
+
+  private readMessageTimestamp(rawMessage: unknown): void {
+    const message = readObjectRecord(rawMessage);
+    if (message?.role === 'assistant' && typeof message.timestamp === 'number') {
+      this.messageTimestamp = message.timestamp;
+    }
+  }
+
+  /** The id of a block of the current message: the transcript's id for it when omp said when the message began. */
+  private partId(contentIndex: unknown): string {
+    const index = typeof contentIndex === 'number' ? contentIndex : 0;
+    return this.messageTimestamp !== null
+      ? ompPartId(this.messageTimestamp, index)
+      : `omp_part_${this.salt}_${this.messageSeq}_${index}`;
   }
 
   private now(): string {
@@ -142,13 +175,24 @@ export class OmpLiveStream {
       case 'text_delta': {
         const delta = typeof event.delta === 'string' ? event.delta : '';
         if (delta) {
-          this.emit({ kind: 'stream_delta', content: delta });
+          // A live part (docs/CHAT-EVENTS.md): its pieces carry the part id and where they start
+          const text = this.textBlock(event.contentIndex);
+          this.emit({ kind: 'stream_delta', content: delta, partId: text.id, offset: text.sent });
+          text.sent += delta.length;
         }
         return true;
       }
-      case 'text_end':
-        this.emit({ kind: 'stream_end' });
+      case 'text_end': {
+        const text = this.textBlock(event.contentIndex);
+        this.texts.delete(this.blockKey(event.contentIndex));
+        const content = typeof event.content === 'string' ? event.content : '';
+        // The final message takes the live row's place under the transcript's id, then the part ends
+        if (content.trim()) {
+          this.emit({ id: text.id, kind: 'text', role: 'assistant', content });
+        }
+        this.emit({ kind: 'stream_end', partId: text.id, partKind: 'text' });
         return true;
+      }
       case 'thinking_start':
         this.thinkingBlock(event.contentIndex);
         return true;
@@ -225,7 +269,19 @@ export class OmpLiveStream {
     }
     this.thinking.clear();
     this.toolsByBlock.clear();
+    this.texts.clear();
     this.messageSeq += 1;
+    this.messageTimestamp = null;
+  }
+
+  private textBlock(contentIndex: unknown): TextBlock {
+    const key = this.blockKey(contentIndex);
+    let text = this.texts.get(key);
+    if (!text) {
+      text = { id: this.partId(contentIndex), sent: 0 };
+      this.texts.set(key, text);
+    }
+    return text;
   }
 
   private thinkingBlock(contentIndex: unknown): ThinkingBlock {
@@ -233,7 +289,7 @@ export class OmpLiveStream {
     let block = this.thinking.get(key);
     if (!block) {
       block = {
-        id: `omp_thinking_${this.salt}_${key.replace(':', '_')}`,
+        id: this.partId(contentIndex),
         timestamp: this.now(),
         content: '',
         ended: false,

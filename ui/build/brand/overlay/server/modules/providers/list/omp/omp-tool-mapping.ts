@@ -8,6 +8,14 @@ import { readObjectRecord, readOptionalString } from '@/shared/utils.js';
  * Anything else keeps omp's own name and arguments (the generic tool card).
  */
 
+/**
+ * The id of block `index` of the omp message that began at `timestamp` (ms), live and in the transcript alike.
+ * omp keeps a message's start time in the session file, and its events carry the same value.
+ */
+export function ompPartId(timestamp: number, index: number | string): string {
+  return `omp_${timestamp}_${index}`;
+}
+
 /** The arguments of omp's `edit` in replace mode; any other key means another edit mode. */
 const REPLACE_EDIT_KEYS = new Set(['path', 'old_string', 'new_string', 'replace_all']);
 

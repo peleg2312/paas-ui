@@ -1,0 +1,176 @@
+diff --git a/server/modules/providers/tests/omp-live-ids.test.ts b/server/modules/providers/tests/omp-live-ids.test.ts
+new file mode 100644
+index 0000000..236d844
+--- /dev/null
++++ b/server/modules/providers/tests/omp-live-ids.test.ts
+@@ -0,0 +1,53 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++
++import { OmpLiveStream } from '@/modules/providers/list/omp/omp-live-stream.js';
++import { OmpSessionsProvider } from '@/modules/providers/list/omp/omp-sessions.provider.js';
++import type { NormalizedMessage } from '@/shared/types.js';
++
++const update = (assistantMessageEvent: Record<string, unknown>) => ({ type: 'message_update', message: { role: 'assistant' }, assistantMessageEvent });
++
++test('live rows carry the ids the transcript gives the same blocks', () => {
++  const sent: NormalizedMessage[] = [];
++  const live = new OmpLiveStream('s1', (m) => sent.push(m));
++  [
++    { type: 'message_start', message: { role: 'assistant', timestamp: 1797290005000, content: [] } },
++    update({ type: 'thinking_start', contentIndex: 0 }),
++    update({ type: 'thinking_delta', contentIndex: 0, delta: 'Plan' }),
++    update({ type: 'thinking_end', contentIndex: 0, content: 'Plan it.' }),
++    update({ type: 'text_delta', contentIndex: 1, delta: 'Hel' }),
++    update({ type: 'text_delta', contentIndex: 1, delta: 'lo' }),
++    update({ type: 'text_end', contentIndex: 1, content: 'Hello' }),
++  ].forEach((event) => live.handle(event));
++
++  const text = sent.filter((m) => m.kind === 'stream_delta').map((m) => [m.partId, m.offset, m.content]);
++  assert.deepEqual(text, [['omp_1797290005000_1', 0, 'Hel'], ['omp_1797290005000_1', 3, 'lo']]);
++  const final = sent.find((m) => m.kind === 'text');
++  assert.equal(final?.id, 'omp_1797290005000_1');
++  assert.equal(final?.content, 'Hello');
++  assert.equal(sent.find((m) => m.kind === 'stream_end')?.partId, 'omp_1797290005000_1');
++  const thinkingIds = new Set(sent.filter((m) => m.kind === 'thinking').map((m) => m.id));
++  assert.deepEqual([...thinkingIds], ['omp_1797290005000_0']);
++
++  const history = new OmpSessionsProvider().normalizeHistoryEntries([
++    { id: 'e1', timestamp: '2026-12-14T23:13:24.000Z', message: { role: 'user', timestamp: 1797290004000, content: 'hi' } },
++    { id: 'e2', timestamp: '2026-12-14T23:13:29.000Z', message: { role: 'assistant', timestamp: 1797290005000, stopReason: 'stop',
++      content: [{ type: 'thinking', thinking: 'Plan it.' }, { type: 'text', text: 'Hello' }] } },
++  ], 's1');
++  assert.deepEqual(history.filter((m) => m.role !== 'user').map((m) => m.id), ['omp_1797290005000_0', 'omp_1797290005000_1']);
++  // dated when the message began, as live
++  assert.equal(history[1].timestamp, new Date(1797290005000).toISOString());
++});
++
++test('history: a stop is a marker after the reply, a retried failure is no card', () => {
++  const history = new OmpSessionsProvider().normalizeHistoryEntries([
++    { id: 'a', timestamp: '2026-12-14T23:13:22.000Z', message: { role: 'assistant', timestamp: 1797290001000, stopReason: 'error',
++      errorMessage: 'Overloaded', retryRecovery: { kind: 'auto-retry', status: 'recovered' }, content: [] } },
++    { id: 'b', timestamp: '2026-12-14T23:13:29.000Z', message: { role: 'assistant', timestamp: 1797290003000, stopReason: 'aborted',
++      content: [{ type: 'text', text: 'Partial' }] } },
++  ], 's1');
++  assert.deepEqual(history.map((m) => [m.kind, m.id, m.status, m.timestamp]), [
++    ['text', 'omp_1797290003000_0', undefined, new Date(1797290003000).toISOString()],
++    ['status', 'omp_1797290003000_stopped', 'turn_stopped', new Date(1797290009000).toISOString()],
++  ]);
++});
+diff --git a/src/modules/chat/hooks/useSessionStore.ts b/src/modules/chat/hooks/useSessionStore.ts
+index d68bd86..a80389c 100644
+--- a/src/modules/chat/hooks/useSessionStore.ts
++++ b/src/modules/chat/hooks/useSessionStore.ts
+@@ -369,10 +369,25 @@ function pruneRealtimeSupersededByServer(
+       }
+     }
+ 
++    // The live "Stopped" marker, once the transcript has its own for that stop (omp stores one, dated when the
++    // reply was cut): two markers would stand one under the other.
++    if (message.kind === 'status' && message.status === 'turn_stopped' && hasStoredStopNear(message, serverMessages)) {
++      return false;
++    }
++
+     return true;
+   });
+ }
+ 
++/** A stop marker in the transcript within a minute of `marker`: the same stop, written down. */
++function hasStoredStopNear(marker: NormalizedMessage, serverMessages: NormalizedMessage[]): boolean {
++  const markerTime = readMessageTime(marker);
++  return markerTime !== null && serverMessages.some((serverMessage) => {
++    const time = serverMessage.kind === 'status' && serverMessage.status === 'turn_stopped' ? readMessageTime(serverMessage) : null;
++    return time !== null && Math.abs(time - markerTime) < 60_000;
++  });
++}
++
+ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[]): NormalizedMessage[] {
+   if (realtime.length === 0) {
+     return dedupeAdjacentAssistantEchoes(server);
+@@ -387,6 +402,9 @@ function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[
+     if (serverIds.has(message.id)) {
+       return false;
+     }
++    if (message.kind === 'status' && message.status === 'turn_stopped' && hasStoredStopNear(message, server)) {
++      return false;
++    }
+     return true;
+   });
+ 
+diff --git a/src/modules/chat/tests/stopMarkerOnce.test.tsx b/src/modules/chat/tests/stopMarkerOnce.test.tsx
+new file mode 100644
+index 0000000..e496a7b
+--- /dev/null
++++ b/src/modules/chat/tests/stopMarkerOnce.test.tsx
+@@ -0,0 +1,71 @@
++import assert from 'node:assert/strict';
++
++import { act, renderHook } from '@testing-library/react';
++import { afterEach, beforeEach, describe, it, vi } from 'vitest';
++
++import type { NormalizedMessage } from '@/shared/types';
++
++/**
++ * A stopped reply shows one "Stopped" marker. The live chat adds one when the stop is confirmed; an engine that
++ * writes the stop into its transcript (omp) brings a second one with the next refresh. The live one goes.
++ */
++
++const sessionMessages = vi.fn();
++
++vi.mock('@/shared/api', () => ({
++  api: {
++    providers: {
++      sessionMessages: (...args: unknown[]) => sessionMessages(...args),
++    },
++  },
++}));
++
++const base = { provider: 'omp', sessionId: 'session-1' } as const;
++const HISTORY = [
++  { ...base, id: 'u1_0', kind: 'text', role: 'user', content: 'explain', timestamp: '2026-01-01T00:00:01.000Z' },
++  { ...base, id: 'omp_2000_0', kind: 'text', role: 'assistant', content: 'partial', timestamp: '2026-01-01T00:00:02.000Z' },
++  { ...base, id: 'omp_2000_stopped', kind: 'status', status: 'turn_stopped', timestamp: '2026-01-01T00:00:05.000Z' },
++] as NormalizedMessage[];
++
++const liveMarker = (timestamp: string) => ({ ...base, id: `turn_stopped_${timestamp}`, kind: 'status', status: 'turn_stopped', timestamp }) as NormalizedMessage;
++
++beforeEach(() => {
++  sessionMessages.mockReset();
++  sessionMessages.mockResolvedValue({
++    ok: true,
++    json: async () => ({ data: { messages: HISTORY, total: HISTORY.length, hasMore: false } }),
++  });
++});
++
++afterEach(() => {
++  vi.resetModules();
++});
++
++async function loadedStore() {
++  const { useSessionStore } = await import('@/modules/chat/hooks/useSessionStore');
++  const view = renderHook(() => useSessionStore());
++  await act(async () => {
++    await view.result.current.fetchFromServer('session-1', { limit: 20, offset: 0 });
++  });
++  return view;
++}
++
++const markers = (messages: NormalizedMessage[]) => messages.filter((m) => m.kind === 'status' && m.status === 'turn_stopped').length;
++
++describe('stop marker', () => {
++  it('keeps one marker when the transcript has the same stop', async () => {
++    const { result } = await loadedStore();
++    act(() => {
++      result.current.appendRealtime('session-1', liveMarker('2026-01-01T00:00:05.020Z'));
++    });
++    assert.equal(markers(result.current.getMessages('session-1')), 1);
++  });
++
++  it('keeps the live marker of a later stop', async () => {
++    const { result } = await loadedStore();
++    act(() => {
++      result.current.appendRealtime('session-1', liveMarker('2026-01-01T00:10:00.000Z'));
++    });
++    assert.equal(markers(result.current.getMessages('session-1')), 2);
++  });
++});

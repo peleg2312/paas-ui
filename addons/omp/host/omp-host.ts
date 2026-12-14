@@ -229,6 +229,9 @@ async function openChat(factory: Factory, cmd: Json): Promise<Chat | undefined> 
 
 async function runPrompt(chat: Chat, id: string, message: string) {
 	try {
+		// omp writes a new chat's file only once a reply is complete; written now, a reload during the first reply
+		// (or after a first reply that failed) still shows the question
+		await chat.session.sessionManager?.ensureOnDisk?.()?.catch?.(() => {});
 		await chat.session.prompt(message);
 		await chat.session.waitForIdle();
 		write({ type: "prompt_result", sid: chat.sid, id, status: "completed" });

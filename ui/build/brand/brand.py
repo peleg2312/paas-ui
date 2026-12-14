@@ -747,4 +747,9 @@ if _su.returncode:
 _lz = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "lazyhost.patch")], cwd=SRC, capture_output=True, text=True)
 if _lz.returncode:
     sys.exit(f"brand: lazyhost.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_lz.stderr}")
+# omp in the transcript (after lazyhost.patch; the omp side lives in overlay/.../omp): the transcript keeps one "Stopped"
+# marker when the engine stores its own for the stop (omp does), instead of the live one and the stored one stacked.
+_ou = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "omp-ux.patch")], cwd=SRC, capture_output=True, text=True)
+if _ou.returncode:
+    sys.exit(f"brand: omp-ux.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_ou.stderr}")
 print(f"branded {SRC} as {NAME}")
