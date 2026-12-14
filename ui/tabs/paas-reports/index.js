@@ -416,12 +416,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.
   new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
 }
 // <<< paas shared
-
-// Reports tab: the files Claude saved in ~/reports, newest first, with preview and download (data: server.js).
+// Reports tab: the files Claude saved in ~/reports, newest first and grouped by day, with a preview and download (data: server.js).
 // Scheduled runs (Schedule tab) save theirs in ~/reports/scheduled, so they show here too.
 const ext = (p) => (p.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
-const MIME = { csv: 'text/csv', md: 'text/markdown', html: 'text/html', htm: 'text/html', json: 'application/json', svg: 'image/svg+xml',
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', pdf: 'application/pdf',
+const MIME = { csv: 'text/csv', tsv: 'text/tab-separated-values', md: 'text/markdown', txt: 'text/plain', html: 'text/html', htm: 'text/html', json: 'application/json', svg: 'image/svg+xml',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
 const LAST = 'paas-reports:last';
 const remember = (v) => { try { v == null ? localStorage.removeItem(LAST) : localStorage.setItem(LAST, v); } catch { /* storage may be blocked */ } };
@@ -430,6 +429,47 @@ const isRun = (p) => p.startsWith('scheduled/');
 const baseName = (p) => p.split('/').pop();
 const dirName = (p) => p.split('/').slice(0, -1).join('/');
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const size = (n) => fmtSize(n).replace(' ', ' ');
+// file kinds: the icon on the row, the words in the preview header
+const KIND = { csv: 'sheet', tsv: 'sheet', xlsx: 'sheet', xls: 'sheet', md: 'doc', txt: 'doc', log: 'doc', pdf: 'pdf',
+  json: 'code', yaml: 'code', yml: 'code', xml: 'code', sh: 'code', py: 'code', tf: 'code', html: 'web', htm: 'web',
+  png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', svg: 'image', webp: 'image' };
+const LABEL = { csv: 'CSV', tsv: 'TSV', xlsx: 'Excel', xls: 'Excel', md: 'Markdown', txt: 'Text', log: 'Log', pdf: 'PDF', json: 'JSON', yaml: 'YAML', yml: 'YAML',
+  xml: 'XML', sh: 'Shell script', py: 'Python', tf: 'Terraform', html: 'Web page', htm: 'Web page', svg: 'SVG image' };
+const kindLabel = (e) => LABEL[e] || (KIND[e] === 'image' ? `${e.toUpperCase()} image` : e ? `${e.toUpperCase()} file` : 'File');
+const OWN_ICONS = {
+  sheet: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h8M12 13v4"/>',
+  doc: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
+  code: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M10 13l-2 2 2 2M14 13l2 2-2 2"/>',
+  web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
+  pdf: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M9 15h1.5a1.5 1.5 0 0 0 0-3H9v5"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+};
+const ico = (name) => (OWN_ICONS[name] ? `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${OWN_ICONS[name]}</svg>` : icon(name));
+const typeIcon = (p) => ico(KIND[ext(p)] || 'file');
+
+// "2h ago", "Yesterday", "Dec 3"; the full time goes in the title
+function rel(ms) {
+  const a = Math.round((Date.now() - ms) / 1000);
+  if (a < 60) return 'just now';
+  if (a < 3600) return `${Math.round(a / 60)} min ago`;
+  if (a < 86400) return `${Math.round(a / 3600)}h ago`;
+  if (a < 2 * 86400) return 'Yesterday';
+  const d = new Date(ms);
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+}
+// the day group a file falls in: Today, Yesterday, a weekday this week, then the date
+function dayGroup(ms) {
+  const d = new Date(ms); const t = new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(t) - day(d)) / 86400000);
+  if (diff <= 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  if (diff < 7) return d.toLocaleDateString([], { weekday: 'long' });
+  return d.toLocaleDateString([], { month: 'long', day: 'numeric', ...(d.getFullYear() !== t.getFullYear() ? { year: 'numeric' } : {}) });
+}
 
 // one CSV line -> cells (quoted cells may hold commas and doubled quotes)
 function cells(line, sep) {
@@ -443,61 +483,198 @@ function cells(line, sep) {
   return out;
 }
 
+// a small, safe Markdown renderer: everything is escaped first; links only to http(s) and mailto
+function inline(s) {
+  const codes = [];
+  let h = esc(s).replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  h = h.replace(/\[([^\]]+)\]\(((?:https?:|mailto:)[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/__([^_]+)__/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>').replace(/(^|\W)_([^_\s][^_]*)_(?=\W|$)/g, '$1<em>$2</em>')
+    .replace(/~~([^~]+)~~/g, '<del>$1</del>');
+  return h.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
+}
+function markdown(src) {
+  const lines = src.replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let i = 0;
+  const isTableSep = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
+  const row = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+  while (i < lines.length) {
+    const l = lines[i];
+    if (/^\s*```/.test(l)) {
+      const buf = []; i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
+      i++; out.push(`<pre><code>${esc(buf.join('\n'))}</code></pre>`); continue;
+    }
+    let m;
+    if ((m = /^(#{1,6})\s+(.*)$/.exec(l))) { const n = Math.min(m[1].length + 1, 6); out.push(`<h${n}>${inline(m[2].replace(/\s#+\s*$/, ''))}</h${n}>`); i++; continue; }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out.push('<hr>'); i++; continue; }
+    if (l.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      const head = row(l); i += 2;
+      const body = [];
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) body.push(row(lines[i++]));
+      const num = (c) => /^[-+]?[$€£]?[\d,.]+%?$/.test(c);
+      out.push(`<div class="table-wrap"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${body.map((r) => `<tr>${r.map((c) => `<td${num(c) ? ' class="n"' : ''}>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      continue;
+    }
+    if (/^\s*>/.test(l)) {
+      const buf = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ''));
+      out.push(`<blockquote>${markdown(buf.join('\n'))}</blockquote>`); continue;
+    }
+    if (/^\s*([-*+]|\d+[.)])\s+/.test(l)) {
+      const ordered = /^\s*\d/.test(l);
+      const items = [];
+      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
+        let it = lines[i++].replace(/^\s*([-*+]|\d+[.)])\s+/, '');
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) it += ` ${lines[i++].trim()}`;
+        const task = /^\[([ xX])\]\s+/.exec(it);
+        items.push(task ? `<li class="task"><input type="checkbox" disabled${task[1] !== ' ' ? ' checked' : ''} aria-label="${task[1] !== ' ' ? 'Done' : 'Not done'}"> ${inline(it.slice(task[0].length))}</li>` : `<li>${inline(it)}</li>`);
+      }
+      out.push(ordered ? `<ol>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`); continue;
+    }
+    if (!l.trim()) { i++; continue; }
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,6}\s|>|([-*+]|\d+[.)])\s+)/.test(lines[i]) && !(lines[i].includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1]))) buf.push(lines[i++].trim());
+    out.push(`<p>${inline(buf.join(' '))}</p>`);
+  }
+  return out.join('\n');
+}
+
+// the app's top tab with this name (outside the tab plugins), clicked; false when there is none
+function goTab(name) {
+  const t = [...document.querySelectorAll('[role=tablist] [role=tab]')].find((e) => !e.closest('.paas')
+    && [(e.innerText || '').trim(), e.getAttribute('aria-label'), e.getAttribute('title')].includes(name));
+  if (t) t.click();
+  return !!t;
+}
+
 const CSS = `
 .pr [hidden]{display:none!important}
 .paas.pr{height:100%;display:flex;flex-direction:column}
-.pr .toolbar .stl{margin-left:auto;font-size:var(--fs-xs)}
-.pr .split{display:grid;grid-template-columns:minmax(260px,360px) 1fr;gap:var(--s4);flex:1;min-height:min(60vh,480px)}
-.pr .rl,.pr .view{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:var(--r-lg);overflow:auto;min-height:0;min-width:0}
-.pr .rl .empty,.pr .view .empty{margin:0 auto;padding:var(--s12) var(--s4)}
-.pr .rl .skel,.pr .view .skel{margin:0;padding:var(--s4)}
-.pr .item{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid hsl(var(--border));padding:var(--s3) var(--s4);min-height:44px;color:inherit;font:inherit;cursor:pointer}
-.pr .item:last-child{border-bottom:0}
-.pr .item:hover{background:hsl(var(--accent)/.6)}.pr .item[aria-current=true]{background:var(--tonal)}
-.pr .item:focus-visible{outline:2px solid hsl(var(--ring));outline-offset:-2px}
-.pr .item .n{font-weight:600;overflow-wrap:anywhere}
-.pr .item .m{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;font-size:var(--fs-xs);color:hsl(var(--muted-foreground))}
-.pr .vh{display:flex;gap:var(--s2) var(--s3);flex-wrap:wrap;align-items:center;padding:var(--s3) var(--s4);border-bottom:1px solid hsl(var(--border));position:sticky;top:0;z-index:2;background:hsl(var(--card))}
-.pr .vh .t{flex:1 1 200px;min-width:0}
-.pr .vh .n{font-weight:600;overflow-wrap:anywhere}
-.pr .back{display:none}.pr .back .ico{transform:rotate(180deg)}
-.pr .body{padding:var(--s4)}
-.pr .body pre{margin:0;white-space:pre-wrap;word-break:break-word;max-height:none;background:none;border:0;padding:0}
-.pr .body .callout{margin-top:0}
+.pr .toolbar{margin-bottom:var(--s3)}
+.pr .toolbar .search{flex:1 1 260px;max-width:420px}
+.pr .search kbd{position:absolute;right:8px;top:50%;transform:translateY(-50%);min-width:20px;height:20px;padding:0 5px;border-radius:5px;font:500 11px/18px var(--font);color:var(--tx2);background:hsl(var(--card));text-align:center;pointer-events:none}
+.pr .search input:focus~kbd,.pr .search input:not(:placeholder-shown)~kbd{display:none}
+.pr .toolbar .stl{margin-left:auto;font-size:var(--fs-xs);font-variant-numeric:tabular-nums}
+.pr .split{display:grid;grid-template-columns:minmax(300px,400px) minmax(0,1fr);gap:var(--s4);flex:1;min-height:min(64vh,560px)}
+.pr .rl,.pr .view{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:var(--r-lg);overflow:auto;min-height:0;min-width:0;box-shadow:var(--e1)}
+.pr .view{display:flex;flex-direction:column}
+.pr .grp{position:sticky;top:0;z-index:1;padding:10px var(--s4) 6px;font:600 12px/16px var(--font);color:hsl(var(--muted-foreground));background:hsl(var(--card));border-bottom:1px solid hsl(var(--border))}
+.pr .ri{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;border-bottom:1px solid hsl(var(--border));transition:background-color .12s}
+.pr .ri:last-child{border-bottom:0}
+@media (hover:hover) and (pointer:fine){.pr .ri:hover{background:color-mix(in srgb,hsl(var(--accent)) 60%,transparent)}}
+.pr .ri[aria-current=true]{background:var(--tonal)}
+.pr .rmain{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:var(--s3);align-items:center;min-height:56px;padding:var(--s2) 0 var(--s2) var(--s4);background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer;min-width:0}
+.pr .rmain:focus-visible{outline:2px solid hsl(var(--ring));outline-offset:-2px;border-radius:var(--r-md)}
+.pr .tile32{width:32px;height:32px;border-radius:var(--r-md);background:hsl(var(--accent));color:var(--tx2);display:grid;place-items:center;flex:none}
+.pr .ri[aria-current=true] .tile32{background:hsl(var(--card));color:hsl(var(--primary))}
+.pr .rn{display:flex;flex-direction:column;gap:2px;min-width:0}
+.pr .rn .n{font-size:14px;line-height:20px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pr .ri[aria-current=true] .rn .n{font-weight:600}
+.pr .rn .m{display:flex;gap:6px;align-items:center;font-size:12px;line-height:16px;color:hsl(var(--muted-foreground));min-width:0;white-space:nowrap}
+.pr .rn .m .src{overflow:hidden;text-overflow:ellipsis}
+.pr .rn .m .run{display:inline-flex;gap:4px;align-items:center}.pr .rn .m .run .ico{width:12px;height:12px}
+.pr .sz{font-size:12px;line-height:16px;color:hsl(var(--muted-foreground));font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;min-width:56px}
+.pr .ri .icon-btn{margin:0 var(--s2) 0 var(--s1)}
+.pr .icon-btn .ico{width:16px;height:16px}
+.pr .rl>.empty,.pr .nores{padding:var(--s6) var(--s4);margin:0}
+.pr .nores{font-size:13px;color:var(--tx2)}
+.pr .nores .btn{margin-left:4px;padding:0 4px;min-height:0}
+.pr .rsk{margin:0;padding:0;gap:0}
+.pr .rsk>div{display:flex;gap:var(--s3);align-items:center;height:56px;padding:0 var(--s4);border-bottom:1px solid hsl(var(--border))}
+.pr .rsk .a{width:32px;height:32px;flex:none}.pr .rsk .b{height:12px;width:58%}.pr .rsk .c{height:10px;width:34%;margin-top:8px}
+/* preview */
+.pr .vh{display:flex;gap:var(--s2) var(--s3);align-items:center;padding:var(--s3) var(--s4);border-bottom:1px solid hsl(var(--border));position:sticky;top:0;z-index:2;background:hsl(var(--card))}
+.pr .vh .t{flex:1 1 auto;min-width:0}
+.pr .vh .n{font-size:15px;line-height:20px;font-weight:600;letter-spacing:-.008em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pr .vh .sub{font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pr .vh .acts{display:flex;gap:var(--s2);align-items:center;flex:none}
+.pr .vh .seg button{min-height:26px;padding:0 10px;font-size:12.5px}
+.pr .back{display:none}
+.pr .vbody{padding:var(--s5) var(--s6);flex:1;min-height:0}
+.pr .vbody.flush{padding:0}
+.pr .vbody pre{margin:0;white-space:pre-wrap;word-break:break-word;max-height:none;background:none;border:0;padding:0;font:12.5px/1.65 var(--mono)}
+.pr .vbody .callout{margin-top:0}
+.pr .vfoot{padding:var(--s2) var(--s4);border-top:1px solid hsl(var(--border));font-size:12px;color:hsl(var(--muted-foreground));font-variant-numeric:tabular-nums}
+.pr .csv .table-wrap{max-height:none;overflow:visible}
+.pr .csv table{font-size:13px}
+.pr .csv th{top:0}
+.pr .csv td,.pr .csv th{padding:7px 12px;white-space:nowrap;max-width:360px;overflow:hidden;text-overflow:ellipsis}
+.pr .csv td.n{text-align:right}
+.pr .csv tbody tr:nth-child(even) td{background:color-mix(in srgb,hsl(var(--accent)) 35%,transparent)}
 /* HTML reports are written for a white page, in both themes */
-.pr iframe{width:100%;height:70vh;border:1px solid hsl(var(--border));background:white;border-radius:var(--r-md)}
-.pr img{max-width:100%;border-radius:var(--r-md);background:Canvas}
-@media (max-width:760px){.paas.pr{height:auto}.pr .split{grid-template-columns:1fr;min-height:0}.pr.open .rl,.pr.open .toolbar{display:none}.pr:not(.open) .view{display:none}.pr.open .back{display:inline-flex;grid-column:1/-1;justify-self:start}.pr .vh{display:grid;grid-template-columns:minmax(0,1fr) auto}}`;
+.pr iframe{display:block;width:100%;height:100%;min-height:60vh;border:0;background:white}
+.pr .imgwell{display:grid;place-items:center;min-height:100%;padding:var(--s6);background:repeating-conic-gradient(color-mix(in srgb,hsl(var(--accent)) 55%,transparent) 0 25%,transparent 0 50%) 0 0/16px 16px}
+.pr .imgwell img{max-width:100%;max-height:70vh;border-radius:var(--r-md);box-shadow:var(--e2);background:white}
+.pr object{display:block;width:100%;height:100%;min-height:70vh;border:0}
+.pr .none{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:var(--s10) var(--s6);color:var(--tx2);font-size:13px}
+.pr .none .ei{width:40px;height:40px;border-radius:12px;background:hsl(var(--card));border:1px solid hsl(var(--border));box-shadow:var(--e1);display:grid;place-items:center;margin-bottom:8px}
+.pr .none .ei svg{width:20px;height:20px}
+.pr .none .et{font-size:15px;line-height:20px;font-weight:600;color:hsl(var(--foreground))}
+.pr .none .btn{margin-top:10px}
+/* rendered Markdown */
+.pr .md{max-width:var(--measure);font-size:14.5px;line-height:1.65;color:hsl(var(--foreground))}
+.pr .md>:first-child{margin-top:0}
+.pr .md h2,.pr .md h3,.pr .md h4,.pr .md h5,.pr .md h6{margin:1.6em 0 .5em;letter-spacing:-.01em;text-wrap:balance}
+.pr .md h2{font-size:20px;line-height:26px}.pr .md h3{font-size:16px;line-height:22px}.pr .md h4,.pr .md h5,.pr .md h6{font-size:14px;line-height:20px}
+.pr .md p{margin:0 0 .9em;text-wrap:pretty}
+.pr .md ul,.pr .md ol{margin:0 0 .9em;padding-left:1.4em}.pr .md ul{list-style:disc}.pr .md ol{list-style:decimal}.pr .md li{margin:.2em 0}.pr .md li::marker{color:hsl(var(--muted-foreground))}
+.pr .md li.task{list-style:none;margin-left:-1.4em}.pr .md li.task input{margin:0 6px 0 0;vertical-align:-2px;accent-color:hsl(var(--primary))}
+.pr .md blockquote{margin:0 0 .9em;padding:2px 0 2px 14px;border-left:2px solid hsl(var(--border));color:var(--tx2)}
+.pr .md hr{border:0;height:1px;background:hsl(var(--border));margin:1.6em 0}
+.pr .md pre{font:12.5px/1.6 var(--mono);background:hsl(var(--accent));border:1px solid hsl(var(--border));border-radius:var(--r);padding:var(--s3) var(--s4);margin:0 0 .9em;overflow:auto;white-space:pre}
+.pr .md code{font-size:12.5px;background:hsl(var(--accent))}
+.pr .md .table-wrap{margin:0 0 1em;border:1px solid hsl(var(--border));border-radius:var(--r);max-height:none}
+.pr .md table{font-size:13px}.pr .md td.n{text-align:right}
+@media (max-width:760px){
+.paas.pr{height:auto}
+.pr .split{grid-template-columns:1fr;min-height:0}
+.pr.open .rl,.pr.open .toolbar{display:none}.pr:not(.open) .view{display:none}
+.pr.open .back{display:inline-grid}
+.pr .vh{flex-wrap:wrap}.pr .vh>.tile32{display:none}.pr .vh .t{flex-basis:calc(100% - 56px)}.pr .vh .acts{width:100%;justify-content:flex-end}
+.pr .vbody{padding:var(--s4)}
+.pr .toolbar .search{max-width:none}.pr .toolbar .stl{display:none}}
+@media (pointer:coarse){.pr .icon-btn{width:44px;height:44px}}`;
 
 export function mount(container, api) {
   let files = [];
+  let root = '';         // the reports folder as the server sees it (absolute), for the download route
   let selected = null;
   let kind = 'all';      // all | runs | other
-  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas pr">${header('Reports', 'Files Claude saved for you: exports you asked for, and the results of scheduled runs.', `<button type="button" class="btn ghost" data-r>${icon('refresh')}Refresh</button>`)}
-    <div class="toolbar" hidden>${searchBox('Filter by name')}
+  let loaded = false;
+  let objUrl = '';       // the blob URL of the open image or PDF, let go when another opens
+  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas pr">${header('Reports', 'Files Claude saved for you: exports you asked for in chat, and the results of scheduled runs.', `<button type="button" class="btn ghost" data-r>${icon('refresh')}Refresh</button>`)}
+    <div class="toolbar" hidden><label class="search">${icon('search')}<span class="sr">Search reports</span><input type="search" placeholder="Search reports" autocomplete="off" aria-keyshortcuts="/"><kbd aria-hidden="true">/</kbd></label>
       <div class="seg" role="group" aria-label="Show" hidden><button type="button" data-k="all" aria-pressed="true">All</button><button type="button" data-k="runs" aria-pressed="false">Scheduled runs</button><button type="button" data-k="other" aria-pressed="false">Other files</button></div>
       <div class="stl muted" aria-live="polite"></div></div>
     <div data-empty></div>
-    <div class="split"><div class="rl" aria-label="Reports"></div><div class="view" tabindex="-1" aria-label="Preview"></div></div></div>`;
-  const root = container.querySelector('.pr');
-  const listEl = root.querySelector('.rl');
-  const viewEl = root.querySelector('.view');
-  const toolbar = root.querySelector('.toolbar');
-  const seg = root.querySelector('.seg');
-  const emptyEl = root.querySelector('[data-empty]');
-  const split = root.querySelector('.split');
+    <div class="split"><div class="rl" role="list" aria-label="Reports"></div><div class="view" tabindex="-1" aria-label="Preview"></div></div></div>`;
+  const rootEl = container.querySelector('.pr');
+  const listEl = rootEl.querySelector('.rl');
+  const viewEl = rootEl.querySelector('.view');
+  const toolbar = rootEl.querySelector('.toolbar');
+  const seg = rootEl.querySelector('.seg');
+  const emptyEl = rootEl.querySelector('[data-empty]');
+  const split = rootEl.querySelector('.split');
   const filter = toolbar.querySelector('input');
-  const refreshBtn = root.querySelector('[data-r]');
+  const refreshBtn = rootEl.querySelector('[data-r]');
   const countEl = toolbar.querySelector('.stl');
-  const placeholder = () => { viewEl.replaceChildren(emptyBlock('Choose a report in the list to see it here.', '', null, { icon: 'file', title: 'Nothing open' })); };
+  const wide = () => !matchMedia('(max-width:760px)').matches;
+  const placeholder = () => { viewEl.innerHTML = `<div class="none"><span class="ei">${icon('file')}</span><span class="et">Nothing open</span><span>Choose a report in the list to preview it here.</span></div>`; };
   placeholder();
-  listEl.innerHTML = skeleton('list');
+  // nothing for the first 200 ms, then rows shaped like the list
+  setTimeout(() => { if (!loaded) listEl.innerHTML = `<div class="skel rsk" role="status" aria-busy="true"><span class="sr">Loading reports</span>${'<div><i class="a"></i><span class="grow"><i class="b"></i><i class="c"></i></span></div>'.repeat(6)}</div>`; }, 200);
 
   function renderList() {
-    // no files at all: one empty state for the whole page instead of two empty boxes
+    // no files at all: one first-use state for the whole page instead of two empty boxes
     if (!files.length) {
       toolbar.hidden = true; split.hidden = true;
-      emptyEl.replaceChildren(emptyBlock('Ask Claude to "export this list as Excel" or "save this as CSV". Scheduled runs save their results here too.', 'Check again', load, { icon: 'inbox', title: 'No reports yet' }));
+      const b = el(`<div class="none" style="padding:var(--s2) 0 0"><span class="ei">${icon('inbox')}</span><span class="et">No reports yet</span>
+        <span style="max-width:58ch">Files Claude saves for you show up here: exports you ask for in chat, such as “save this as CSV” or “make it an Excel file”, and the results of scheduled runs.</span>
+        <button type="button" class="btn tonal" data-go>${ico('clock')}Set up a schedule</button></div>`);
+      b.querySelector('[data-go]').addEventListener('click', () => { if (!goTab('Schedule')) toast('Open the Schedule tab to set one up', ''); });
+      emptyEl.replaceChildren(b);
       return;
     }
     emptyEl.replaceChildren(); toolbar.hidden = false; split.hidden = false;
@@ -506,41 +683,62 @@ export function mount(container, api) {
     seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === kind)));
     const q = filter.value.trim().toLowerCase();
     const shown = files.filter((f) => f.path.toLowerCase().includes(q) && (kind === 'all' || (kind === 'runs') === isRun(f.path)));
-    countEl.textContent = shown.length === files.length ? plural(files.length, 'report') : `${shown.length} of ${plural(files.length, 'report')}`;
-    listEl.innerHTML = shown.map((f) => {
-      const dir = dirName(f.path);
-      return `<button type="button" class="item" aria-current="${f.path === selected ? 'true' : 'false'}" data-p="${esc(f.path)}">
-      <span class="n">${esc(baseName(f.path))}</span>
-      <span class="m"><span class="tag">${esc(ext(f.path) || 'file')}</span>${isRun(f.path) ? '<span class="tag">Scheduled run</span>' : dir ? `<span class="truncate" title="${esc(dir)}">in ${esc(dir)}</span>` : ''}<span>${fmtSize(f.size)} · ${fmtTime(f.mtime)}</span></span></button>`;
-    }).join('');
+    countEl.textContent = shown.length === files.length ? plural(files.length, 'file') : `${shown.length} of ${plural(files.length, 'file')}`;
     if (!shown.length) {
-      listEl.appendChild(emptyBlock(q ? 'Try a shorter part of the name.' : 'Choose All to see every report.', 'Show all reports', () => { filter.value = ''; kind = 'all'; renderList(); filter.focus(); }, { icon: 'search', title: 'No report matches' }));
+      listEl.innerHTML = `<p class="nores">${q ? `No matches for “${esc(filter.value.trim())}”.` : 'No files of this kind.'}<button type="button" class="btn link sm" data-clear>Clear filters</button></p>`;
+      listEl.querySelector('[data-clear]').addEventListener('click', () => { filter.value = ''; kind = 'all'; renderList(); filter.focus(); });
+      return;
     }
-    listEl.querySelectorAll('.item').forEach((b) => b.addEventListener('click', () => open(b.dataset.p)));
+    let group = '';
+    listEl.innerHTML = shown.map((f) => {
+      const g = dayGroup(f.mtime);
+      const head = g !== group ? `<div class="grp" role="presentation">${esc(g)}</div>` : '';
+      group = g;
+      const dir = dirName(f.path);
+      const src = isRun(f.path) ? `<span class="run">${ico('clock')}Scheduled run</span>` : dir ? `<span class="src" title="in ${esc(dir)}">${esc(dir)}</span>` : `<span>${esc(kindLabel(ext(f.path)))}</span>`;
+      return `${head}<div class="ri" role="listitem" aria-current="${f.path === selected ? 'true' : 'false'}" data-p="${esc(f.path)}">
+        <button type="button" class="rmain" title="${esc(f.path)}"><span class="tile32">${typeIcon(f.path)}</span>
+          <span class="rn"><span class="n">${esc(baseName(f.path))}</span><span class="m">${src}<span aria-hidden="true">·</span><time datetime="${new Date(f.mtime).toISOString()}" title="${esc(fmtTime(f.mtime))}">${esc(rel(f.mtime))}</time></span></span>
+          <span class="sz">${esc(size(f.size))}</span></button>
+        <button type="button" class="icon-btn" data-dl aria-label="Download ${esc(baseName(f.path))}" title="Download">${icon('download')}</button></div>`;
+    }).join('');
+    listEl.querySelectorAll('.rmain').forEach((b) => b.addEventListener('click', () => open(b.closest('.ri').dataset.p)));
+    listEl.querySelectorAll('[data-dl]').forEach((b) => b.addEventListener('click', () => { void save(b.closest('.ri').dataset.p, null, b); }));
   }
 
-  // up/down/home/end move between reports in the list
+  // up/down/home/end move between reports in the list; on a wide screen the preview follows
   listEl.addEventListener('keydown', (e) => {
-    const items = [...listEl.querySelectorAll('.item')];
+    const items = [...listEl.querySelectorAll('.rmain')];
     const i = items.indexOf(document.activeElement);
     if (i < 0) return;
     const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 }[e.key];
     if (to == null) return;
     e.preventDefault();
-    items[Math.max(0, Math.min(items.length - 1, to))].focus();
+    const b = items[Math.max(0, Math.min(items.length - 1, to))];
+    b.focus();
+    if (wide()) open(b.closest('.ri').dataset.p, true);
   });
+  // "/" jumps to search, as in the rest of the app
+  const onKey = (e) => {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || toolbar.hidden || !container.isConnected || !container.offsetParent) return;
+    if (e.target.closest?.('input,textarea,select,[contenteditable=""],[contenteditable=true]')) return;
+    e.preventDefault(); filter.focus();
+  };
+  document.addEventListener('keydown', onKey);
 
   async function load(manual) {
-    const restore = busy(refreshBtn, 'Refreshing…');
+    const restore = manual === true ? busy(refreshBtn, 'Refreshing…') : () => {};
     const before = files.length;
     try {
       const d = await api.rpc('GET', 'list');
-      files = d.files;
+      files = d.files; root = d.root || '';
     } catch (e) {
+      loaded = true;
       toolbar.hidden = true; split.hidden = true;
       emptyEl.replaceChildren(errorBlock(e.message || e, () => load(true)));
       return false;
     } finally { restore(); }
+    loaded = true;
     renderList();
     if (manual === true) {
       const n = files.length - before;
@@ -558,92 +756,128 @@ export function mount(container, api) {
     return new Blob([bytes], { type });
   };
 
-  // Download through the UI's streaming route (/api/paas/download: any size, straight to disk); the copy already
-  // loaded for the preview is the fallback (a reports folder set elsewhere with PAAS_REPORTS_DIR)
-  async function save(p, loaded) {
-    let token = null;
-    try { token = localStorage.getItem('auth-token'); } catch { /* storage blocked */ }
-    let why = 'the server could not be reached';
+  // Download through the UI's streaming route (/api/paas/download: any size, straight to disk), by the folder's real
+  // path when the server told it (a reports folder set elsewhere with PAAS_REPORTS_DIR works too), else ~/reports;
+  // the copy already loaded for the preview is the fallback, then the file read through this tab's own server
+  async function save(p, loaded0, btn) {
+    const restore = btn ? busy(btn) : () => {};
     try {
-      const r = await fetch(`/api/paas/download/prepare?path=${encodeURIComponent(`~/reports/${p}`)}`, { cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {} });
-      const d = await r.json().catch(() => ({}));
-      if (r.ok && d.url) {
-        const a = document.createElement('a');
-        a.href = d.url; a.download = d.name; a.hidden = true;
-        document.body.appendChild(a); a.click(); a.remove();
-        return toast(`Downloading ${d.name} (${fmtSize(d.size)})`, 'ok');
+      let token = null;
+      try { token = localStorage.getItem('auth-token'); } catch { /* storage blocked */ }
+      let why = 'the server could not be reached';
+      const tries = [...new Set([root && `${root.replace(/\/+$/, '')}/${p}`, `~/reports/${p}`].filter(Boolean))];
+      for (const path of tries) {
+        try {
+          const r = await fetch(`/api/paas/download/prepare?path=${encodeURIComponent(path)}`, { cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {} });
+          const d = await r.json().catch(() => ({}));
+          if (r.ok && d.url) {
+            const a = document.createElement('a');
+            a.href = d.url; a.download = d.name; a.hidden = true;
+            document.body.appendChild(a); a.click(); a.remove();
+            return toast(`Downloading ${d.name} (${fmtSize(d.size)})`, 'ok');
+          }
+          why = d.message || `the server answered ${r.status}`;
+        } catch { /* try the next way */ }
       }
-      why = d.message || `the server answered ${r.status}`;
-    } catch { /* fall back below */ }
-    if (!loaded) return toast(`Could not download ${baseName(p)}: ${why}`, 'bad', 8000);
-    const url = URL.createObjectURL(blobOf(loaded));
-    const a = document.createElement('a');
-    a.href = url; a.download = loaded.name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    toast(`Downloaded ${loaded.name} (${fmtSize(loaded.size)})`, 'ok');
+      let d = loaded0;
+      if (!d) { try { d = await api.rpc('GET', `file?path=${encodeURIComponent(p)}`); } catch { /* over 25 MB or gone */ } }
+      if (!d?.name) return toast(`Could not download ${baseName(p)}: ${why}`, 'bad', 8000);
+      const url = URL.createObjectURL(blobOf(d));
+      const a = document.createElement('a');
+      a.href = url; a.download = d.name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      toast(`Downloaded ${d.name} (${fmtSize(d.size)})`, 'ok');
+    } finally { if (btn?.isConnected) restore(); }
   }
 
-  const backBtn = `<button type="button" class="btn ghost sm back" data-b>${icon('chevron')}All reports</button>`;
+  const backBtn = `<button type="button" class="icon-btn back" data-b aria-label="All reports">${ico('back')}</button>`;
+  const titleOf = (p, f) => `<span class="tile32">${typeIcon(p)}</span><div class="t"><div class="n" title="${esc(p)}">${esc(baseName(p))}</div><div class="sub">${esc(kindLabel(ext(p)))}${f ? ` · ${esc(size(f.size))} · <time title="${esc(fmtTime(f.mtime))}">${esc(fmtTime(f.mtime))}</time>` : ''}${isRun(p) ? ' · Scheduled run' : dirName(p) ? ` · in ${esc(dirName(p))}` : ''}</div></div>`;
   function wireBack() {
     viewEl.querySelector('[data-b]')?.addEventListener('click', () => {
-      root.classList.remove('open');
-      listEl.querySelector(`.item[aria-current=true]`)?.focus();
+      rootEl.classList.remove('open');
+      listEl.querySelector('.ri[aria-current=true] .rmain')?.focus();
     });
+  }
+
+  function csvView(d, e) {
+    const all = d.data.split(/\r?\n/).filter(Boolean);
+    const rows = all.slice(0, 501).map((l) => cells(l, e === 'tsv' ? '\t' : ','));
+    const cols = Math.max(...rows.map((r) => r.length));
+    const num = rows.length > 1 ? Array.from({ length: cols }, (_, c) => rows.slice(1).every((r) => !r[c] || /^[-+]?[$€£]?[\d,. ]+%?$/.test(r[c].trim()))) : [];
+    const body = `<div class="csv"><div class="table-wrap"><table><thead><tr>${(rows[0] || []).map((c, i) => `<th${num[i] ? ' class="n"' : ''} title="${esc(c)}">${esc(c)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.slice(1).map((r) => `<tr>${r.map((c, i) => `<td${num[i] ? ' class="n"' : ''} title="${esc(c)}">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
+    const foot = `${all.length > 501 ? `First 500 of ${(all.length - 1).toLocaleString()} rows. Download it to see them all.` : plural(Math.max(0, all.length - 1), 'row')} · ${plural(cols, 'column')}`;
+    return { body, foot, flush: true };
   }
 
   async function open(p, auto) {
     selected = p;
-    listEl.querySelectorAll('.item').forEach((b) => b.setAttribute('aria-current', String(b.dataset.p === p)));
-    if (!auto) root.classList.add('open');
+    listEl.querySelectorAll('.ri').forEach((b) => b.setAttribute('aria-current', String(b.dataset.p === p)));
+    if (!auto) rootEl.classList.add('open');
     const f = files.find((x) => x.path === p);
-    const title = `<div class="t"><div class="n">${esc(baseName(p))}</div>${f ? `<div class="sub">${isRun(p) ? 'Scheduled run · ' : dirName(p) ? `in ${esc(dirName(p))} · ` : ''}${fmtSize(f.size)} · ${fmtTime(f.mtime)}</div>` : ''}</div>`;
-    viewEl.innerHTML = `<div class="vh">${backBtn}${title}</div>${skeleton('list')}`;
+    const head = (acts = '') => `<div class="vh">${backBtn}${titleOf(p, f)}<div class="acts">${acts}<button type="button" class="btn tonal sm" data-dl>${icon('download')}Download</button></div></div>`;
+    viewEl.innerHTML = `${head()}<div class="vbody">${skeleton('list')}</div>`;
     wireBack();
+    viewEl.querySelector('[data-dl]').addEventListener('click', (ev) => { void save(p, null, ev.currentTarget); });
     let d;
     try { d = await api.rpc('GET', `file?path=${encodeURIComponent(p)}`); } catch (err) {
       if (selected !== p) return;
       const m = String(err.message || err);
       const big = /25 MB/.test(m);
-      const msg = big ? 'It is over 25 MB, too big to preview here. Download it to open it on your computer.'
-        : /not found/i.test(m) ? 'It is no longer in your reports folder. Choose Refresh to update the list.' : `The server said: ${esc(m)}`;
-      viewEl.innerHTML = `<div class="vh">${backBtn}${title}</div><div class="body">${callout('bad', `<b>Could not open this report.</b> ${msg}`)}<div class="form-actions">${big ? `<button type="button" class="btn tonal" data-dl>${icon('download')}Download</button>` : ''}<button type="button" class="btn ghost" data-retry>${icon('refresh')}Try again</button></div></div>`;
+      const gone = /not found/i.test(m);
+      viewEl.innerHTML = `${head()}<div class="none"><span class="ei" style="color:${big ? 'var(--tx2)' : 'var(--c-bad)'}">${big ? icon('download') : icon('warning')}</span>
+        <span class="et">${big ? 'Too big to preview' : gone ? 'This file is gone' : 'Could not open this report'}</span>
+        <span>${big ? 'It is over 25 MB. Download it to open it on your computer.' : gone ? 'It is no longer in your reports folder.' : `The server said: ${esc(m)}`}</span>
+        ${big ? '' : `<button type="button" class="btn tonal" data-retry>${icon('refresh')}${gone ? 'Refresh the list' : 'Try again'}</button>`}</div>`;
       wireBack();
-      viewEl.querySelector('[data-dl]')?.addEventListener('click', () => { void save(p, null); });
-      viewEl.querySelector('[data-retry]').addEventListener('click', () => open(p, auto));
+      viewEl.querySelector('[data-dl]').addEventListener('click', (ev) => { void save(p, null, ev.currentTarget); });
+      viewEl.querySelector('[data-retry]')?.addEventListener('click', () => (gone ? load(true).then(() => { if (!files.some((x) => x.path === p)) { selected = null; remember(null); placeholder(); rootEl.classList.remove('open'); } }) : open(p, auto)));
       return;
     }
     if (selected !== p) return;     // another report was chosen while this one loaded
     remember(p);
+    if (objUrl) { URL.revokeObjectURL(objUrl); objUrl = ''; }
     const e = ext(d.name);
-    let body;
-    if (e === 'csv' || e === 'tsv') {
-      const all = d.data.split(/\r?\n/).filter(Boolean);
-      const rows = all.slice(0, 501).map((l) => cells(l, e === 'tsv' ? '\t' : ','));
-      body = `<div class="table-wrap"><table>${rows.map((r, i) => `<tr>${r.map((c) => (i ? `<td>${esc(c)}</td>` : `<th>${esc(c)}</th>`)).join('')}</tr>`).join('')}</table></div>
-        ${all.length > 501 ? `<p class="sub">Showing the first 500 of ${all.length - 1} rows. Download it to see all of them.</p>` : ''}`;
-    } else if (e === 'html' || e === 'htm') {
-      body = `<iframe sandbox="" title="${esc(d.name)}" srcdoc="${esc(d.data)}"></iframe>`;
-    } else if (['png', 'jpg', 'jpeg', 'gif', 'svg'].includes(e)) {
-      body = `<img alt="${esc(d.name)}" src="${URL.createObjectURL(blobOf(d))}">`;
-    } else if (d.encoding === 'utf8') {
-      body = `<pre>${esc(d.data.length > 400000 ? `${d.data.slice(0, 400000)}\n… preview cut at 400 KB; download it for all of it` : d.data)}</pre>`;
-    } else {
-      body = emptyBlock('Download it to open it in another app, such as Excel or a PDF reader.', '', null, { icon: 'download', title: `No preview for .${e || 'this kind of'} files` }).outerHTML;
-    }
-    viewEl.innerHTML = `<div class="vh">${backBtn}${title}<button type="button" class="btn tonal sm" data-dl>${icon('download')}Download</button></div><div class="body">${body}</div>`;
-    wireBack();
-    viewEl.querySelector('[data-dl]').addEventListener('click', () => { void save(p, d); });
-    if (!auto && matchMedia('(max-width:760px)').matches) { viewEl.scrollIntoView({ block: 'start' }); viewEl.focus({ preventScroll: true }); }
+    let view = 'preview';
+    const render = () => {
+      let body; let foot = ''; let flush = false; let acts = '';
+      const both = (e === 'md' || e === 'html' || e === 'htm') && d.encoding === 'utf8';
+      if (both) acts = `<div class="seg" role="group" aria-label="View"><button type="button" data-v="preview" aria-pressed="${view === 'preview'}">Preview</button><button type="button" data-v="source" aria-pressed="${view === 'source'}">Source</button></div>`;
+      const text = () => `<pre tabindex="0">${esc(d.data.length > 400000 ? `${d.data.slice(0, 400000)}\n… preview cut at 400 KB; download it for all of it` : d.data)}</pre>`;
+      if (both && view === 'source') body = text();
+      else if (e === 'csv' || e === 'tsv') ({ body, foot, flush } = csvView(d, e));
+      else if (e === 'md') body = `<article class="md">${markdown(d.data.slice(0, 400000))}</article>`;
+      else if (e === 'html' || e === 'htm') { body = `<iframe sandbox="" title="${esc(d.name)}" srcdoc="${esc(d.data)}"></iframe>`; flush = true; }
+      else if (KIND[e] === 'image') { objUrl = objUrl || URL.createObjectURL(blobOf(d)); body = `<div class="imgwell"><img alt="${esc(d.name)}" src="${objUrl}"></div>`; flush = true; }
+      else if (e === 'pdf') { objUrl = objUrl || URL.createObjectURL(blobOf(d)); body = `<object data="${objUrl}" type="application/pdf" aria-label="${esc(d.name)}"><div class="none"><span class="et">Your browser cannot show PDFs here</span><span>Download it to read it.</span></div></object>`; flush = true; }
+      else if (e === 'json' && d.encoding === 'utf8') { let t = d.data; try { t = JSON.stringify(JSON.parse(d.data), null, 2); } catch { /* not valid JSON: as it is */ } body = `<pre tabindex="0">${esc(t.slice(0, 400000))}</pre>`; }
+      else if (d.encoding === 'utf8') body = text();
+      else body = `<div class="none" style="padding:var(--s4) 0"><span class="ei">${typeIcon(p)}</span><span class="et">No preview for ${esc(kindLabel(e))} files</span><span>Download it to open it in another app${KIND[e] === 'sheet' ? ', such as Excel' : ''}.</span></div>`;
+      viewEl.innerHTML = `${head(acts)}<div class="vbody${flush ? ' flush' : ''}">${body}</div>${foot ? `<div class="vfoot">${foot}</div>` : ''}`;
+      wireBack();
+      viewEl.querySelector('[data-dl]').addEventListener('click', (ev) => { void save(p, d, ev.currentTarget); });
+      viewEl.querySelectorAll('.vh .seg [data-v]').forEach((b) => b.addEventListener('click', () => { view = b.dataset.v; render(); viewEl.querySelector(`.vh .seg [data-v="${view}"]`)?.focus(); }));
+    };
+    render();
+    if (!auto && !wide()) { viewEl.scrollIntoView({ block: 'start' }); viewEl.focus({ preventScroll: true }); }
   }
 
   filter.addEventListener('input', renderList);
+  filter.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && filter.value) { e.preventDefault(); filter.value = ''; renderList(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); listEl.querySelector('.rmain')?.focus(); }
+  });
   seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { kind = b.dataset.k; renderList(); }));
   refreshBtn.addEventListener('click', () => load(true));
   load().then((ok) => {
+    if (!ok || !files.length) return;
     const saved = recall();
-    if (ok && saved && files.some((f) => f.path === saved)) open(saved, true);
+    // open the last report seen, or on a wide screen the newest, so the preview is never an empty box
+    if (saved && files.some((f) => f.path === saved)) open(saved, true);
+    else if (wide()) open(files[0].path, true);
   });
+  container.addEventListener('paas-unmount', () => { document.removeEventListener('keydown', onKey); if (objUrl) URL.revokeObjectURL(objUrl); }, { once: true });
 }
 
-export function unmount(container) { container.innerHTML = ''; }
+export function unmount(container) { container.dispatchEvent(new Event('paas-unmount')); container.innerHTML = ''; }
