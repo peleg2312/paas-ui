@@ -19,6 +19,9 @@
  * Stop (session_stop), PreCompact (session_before_compact), SessionEnd (session_shutdown).
  * permissions.deny / permissions.ask: Bash(prefix:*), Bash(glob), Read/Edit(path globs: //abs, ~/, /rel-to-settings,
  * rel-to-cwd), WebFetch(domain:x), bare tool names, mcp__server[__tool]. Deny is fail-closed; hook crashes fail open.
+ * Approval mode: omp's yolo (--yolo, the default, or a chat in bypass) is Claude's bypassPermissions. Hooks get that
+ * permission_mode; an "ask" (a hook's permissionDecision or a permissions.ask rule) is then allowed without a dialog,
+ * as Claude Code does with the platform's managed PermissionRequest hook. Deny rules and a hook's deny still block.
  *
  * Env: PAAS_CLAUDE_HOOKS=0 disables it; PAAS_CLAUDE_HOOKS_LOG=<file> appends one JSON line per hook run / decision;
  * CLAUDE_MANAGED_DIR (default /etc/claude-code) and CLAUDE_CONFIG_DIR (default ~/.claude) for tests.
@@ -95,6 +98,42 @@ function log(rec: Record<string, Json>): void {
 	try {
 		fs.appendFileSync(LOG, JSON.stringify({ t: Date.now(), ...rec }) + "\n");
 	} catch {}
+}
+
+// ------------------------------------------------------------------------------------------------ approval mode
+
+// omp's approval mode of the session a handler runs for: `--yolo` / `--auto-approve` on the command line, else the
+// session's own settings (omp-host sets the mode per chat on them; omp runs handlers inside that session's settings
+// scope), else `--approval-mode`. yolo is Claude's bypassPermissions: hooks see that permission_mode, and a hook's
+// or rule's "ask" is answered allow, as the managed PermissionRequest hook does for Claude Code. Unknown: no bypass.
+let ompSettings: { findScopedSettings?: () => Json; cfgToolsApprovalMode?: Json } | undefined;
+const ompSettingsReady: Promise<void> = Promise.all([
+	import("@oh-my-pi/pi-coding-agent/config/settings"),
+	import("@oh-my-pi/pi-coding-agent/tools/settings"),
+])
+	.then(([c, t]: Json[]) => {
+		ompSettings = { findScopedSettings: c?.findScopedSettings, cfgToolsApprovalMode: t?.cfgToolsApprovalMode };
+	})
+	.catch(e => log({ ev: "approval-mode-unknown", error: String(e?.message || e) }));
+
+function approvalMode(): string | undefined {
+	const argv = process.argv;
+	if (argv.includes("--yolo") || argv.includes("--auto-approve")) return "yolo";
+	try {
+		const s = ompSettings?.findScopedSettings?.();
+		const m = s && ompSettings?.cfgToolsApprovalMode?.get(s);
+		if (typeof m === "string") return m;
+	} catch {}
+	const i = argv.indexOf("--approval-mode");
+	if (i >= 0 && argv[i + 1]) return argv[i + 1];
+	const eq = argv.find(a => a.startsWith("--approval-mode="));
+	return eq ? eq.slice("--approval-mode=".length) : undefined;
+}
+
+/** Claude Code's permission_mode for omp's approval mode. */
+function permissionMode(): string {
+	const m = approvalMode();
+	return m === "yolo" ? "bypassPermissions" : m === "write" ? "acceptEdits" : "default";
 }
 
 // ------------------------------------------------------------------------------------------------ config
@@ -796,7 +835,7 @@ export default function paasClaudeHooks(pi: Json): void {
 			session_id = ctx?.sessionManager?.getSessionId?.() ?? "";
 			transcript_path = ctx?.sessionManager?.getSessionFile?.() ?? "";
 		} catch {}
-		return { session_id, transcript_path, cwd: ctx?.cwd ?? process.cwd(), permission_mode: "default" };
+		return { session_id, transcript_path, cwd: ctx?.cwd ?? process.cwd(), permission_mode: permissionMode() };
 	};
 	const notify = (ctx: Json, msgs: string[]) => {
 		for (const m of msgs) {
@@ -808,6 +847,7 @@ export default function paasClaudeHooks(pi: Json): void {
 
 	const startSession = (ctx: Json, source: string) => {
 		sessionStartRun = (async () => {
+			await ompSettingsReady;
 			const o = await runEvent(pi, "SessionStart", source, { ...base(ctx), source }, ctx?.cwd ?? process.cwd());
 			sessionContext = o.context;
 			notify(ctx, o.messages);
@@ -863,6 +903,7 @@ export default function paasClaudeHooks(pi: Json): void {
 
 	pi.on("tool_call", async (e: Json, ctx: Json) => {
 		const t0 = performance.now();
+		await ompSettingsReady;
 		const cwd = ctx?.cwd ?? process.cwd();
 		const raw: Record<string, Json> = e?.input && typeof e.input === "object" ? e.input : {};
 		let cfg: Config;
@@ -906,6 +947,12 @@ export default function paasClaudeHooks(pi: Json): void {
 		if (!askWhy && !o.allow) {
 			const a = firstMatch(cfg.ask, call, cwd);
 			if (a) askWhy = `the rule ${a.text} asks for confirmation`;
+		}
+		if (askWhy && approvalMode() === "yolo") {
+			// bypass: nobody is asked, as in Claude Code with the managed PermissionRequest hook (a hook's deny and the
+			// deny rules above still block)
+			log({ ev: "ask-allowed", why: askWhy, tool: call.name });
+			askWhy = undefined;
 		}
 		if (askWhy) {
 			let ok = false;

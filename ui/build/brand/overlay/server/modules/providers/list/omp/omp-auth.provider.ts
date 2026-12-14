@@ -1,25 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import spawn from 'cross-spawn';
-
 import { getOmpAgentDir } from '@/modules/providers/list/omp/omp-paths.js';
 import { resolveOmpBinary } from '@/modules/providers/list/omp/omp-runtime.provider.js';
 import type { IProviderAuth } from '@/shared/interfaces.js';
-import type { ProviderAuthStatus } from '@/shared/types.js';
+import type { CliVersionProbe, ProviderAuthStatus } from '@/shared/types.js';
+import { probeCliVersion } from '@/shared/utils.js';
 
 /**
  * omp has no account login: it talks to whatever endpoints ~/.omp/agent/models.yml names
  * (here a LiteLLM gateway). "Authenticated" therefore means a model config exists.
  */
 export class OmpProviderAuth implements IProviderAuth {
-  private checkInstalled(): boolean {
-    try {
-      const result = spawn.sync(resolveOmpBinary(), ['--version'], { stdio: 'ignore', timeout: 5000 });
-      return !result.error && result.status === 0;
-    } catch {
-      return false;
-    }
+  /** `omp --version` (the binary the chats run): installed only on a clean exit. */
+  checkInstalled(): CliVersionProbe {
+    const probe = probeCliVersion(resolveOmpBinary());
+    return { ...probe, installed: probe.exitCode === 0 };
   }
 
   private hasModelsFile(): boolean {
@@ -32,11 +28,12 @@ export class OmpProviderAuth implements IProviderAuth {
   }
 
   async getStatus(): Promise<ProviderAuthStatus> {
-    const installed = this.checkInstalled();
+    const { installed, version: installedVersion } = this.checkInstalled();
     if (!installed) {
       return {
         installed,
         provider: 'omp',
+        installedVersion,
         authenticated: false,
         email: null,
         method: null,
@@ -48,6 +45,7 @@ export class OmpProviderAuth implements IProviderAuth {
       return {
         installed,
         provider: 'omp',
+        installedVersion,
         authenticated: false,
         email: null,
         method: null,
@@ -58,6 +56,7 @@ export class OmpProviderAuth implements IProviderAuth {
     return {
       installed,
       provider: 'omp',
+      installedVersion,
       authenticated: true,
       email: 'models.yml',
       method: 'models_file',
