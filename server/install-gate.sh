@@ -44,6 +44,8 @@ same "$HERE/gate.js" /opt/paas/gate/gate.js || CHANGED=1
 same "$HERE/paas-gate.service" /etc/systemd/system/paas-gate.service || CHANGED=1
 [ ! -f "$HERE/../ui/branding.json" ] || same "$HERE/../ui/branding.json" /opt/paas/gate/branding.json || CHANGED=1
 install -m 644 "$HERE/gate.js" /opt/paas/gate/gate.js
+mkdir -p /opt/paas/bin   # each person's own git sign-in, kept at sign-in (paas-git-login) and read by git (paas-git-credential)
+install -m 755 "$HERE/paas-git-login" "$HERE/paas-git-credential" /opt/paas/bin/
 install -m 644 "$HERE/live-viewer.html" /opt/paas/gate/live-viewer.html   # the page colleagues see a live shared chat in
 mkdir -p /etc/paas/live && chmod 700 /etc/paas/live   # live shares (docs/LIVE-SHARE.md), root only
 [ ! -f "$HERE/../ui/branding.json" ] || install -m 644 "$HERE/../ui/branding.json" /opt/paas/gate/branding.json   # the name on the sign-in page

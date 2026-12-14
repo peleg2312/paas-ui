@@ -192,6 +192,22 @@ const MAX_IP_FAILURES = 30; // all names from one address (NAT users share it, s
 const MAX_IP_BUSY = 4; // password checks running at once per address
 const FAIL_MS = 3500; // every failed sign-in answers after at least this long: unknown user looks like a wrong password
 const BAD = 'Wrong username or password';
+/** The person's own git sign-in for the team's git server (paas-git-login: in memory under /run/paas, their file only,
+ *  https brain hosts only), so the git their brain runs pulls and pushes as them. The password goes on stdin, never in
+ *  argv or the environment, and is never logged. Never fatal: without it git falls back to root's team token. */
+const GIT_LOGIN = process.env.PAAS_GIT_LOGIN_BIN || '/opt/paas/bin/paas-git-login';
+function gitLogin(user, password) {
+  if (!fs.existsSync(GIT_LOGIN)) return Promise.resolve();
+  if (password !== null && /[\r\n\0]/.test(password)) password = null; // git cannot take one: an old one is forgotten
+  return new Promise((resolve) => {
+    const p = execFile(GIT_LOGIN, password === null ? ['clear', user] : ['set', user], { timeout: 15000 }, (err, _out, errOut) => {
+      if (err) log(`git sign-in of ${user} not ${password === null ? 'cleared' : 'kept'}: ${String(errOut || err.message).trim().split('\n').pop()}`);
+      resolve();
+    });
+    p.stdin.on('error', () => {});
+    p.stdin.end(password === null ? '' : `${password}\n`);
+  });
+}
 const lockedUser = (min) => `Too many wrong passwords for this username from this computer. Try again in ${min} minute${min === 1 ? '' : 's'}.`;
 const lockedIp = (min) => `Too many sign-in attempts from this computer or network. Wait ${min} minute${min === 1 ? '' : 's'} and try again.`;
 const minutesLeft = (list) => Math.max(1, Math.ceil(((list[0] || Date.now()) + WINDOW_MS - Date.now()) / 60000));
@@ -726,6 +742,7 @@ async function login(req, res, asJson) {
     return fail(503, 'The VM did not answer in time. Try again in a moment.', 'password check timed out');
   }
   if (!ok) return fail(401, BAD, why);
+  await gitLogin(username, password); // refreshed at every sign-in (a password changed in AD is picked up here)
   const first = !fs.existsSync(envPath(username));
   const home = first ? null : await homeOf(username);
   if (first || !home || !fs.existsSync(`${home}/.claude/.paas-provisioned`)) await provisionUser(username);
@@ -1221,7 +1238,7 @@ async function handle(req, res) {
   const user = sessionUser(req);
   if ((post && path === '/api/auth/logout') || (req.method === 'GET' && path === '/paas-gate/logout')) {
     res.setHeader('set-cookie', CLEAR);
-    if (user) log(`sign-out user=${user} ip=${clientIp(req)}`);
+    if (user) { log(`sign-out user=${user} ip=${clientIp(req)}`); gitLogin(user, null); } // their git sign-in is forgotten too
     if (user && post) return proxy(req, res, user); // the instance's own sign-out answer; the UI then shows sign-in
     return sendPage(res, 200);
   }

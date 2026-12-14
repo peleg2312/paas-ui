@@ -497,7 +497,7 @@ def scan_snippet(text, words):
 # ---------------------------------------------------------------- sharing
 
 SECRET_PATHS = re.compile(r"\.claude/\.credentials|\.credentials\.json|\.claude\.json|/etc/paas|api-key|\.git-credentials|"
-                          r"\.ssh/|\.netrc|\.aws/credentials|\.pgpass|(^|[/\s'\"])\.env\b|id_rsa\b|id_ed25519\b|/etc/shadow")
+                          r"\.ssh/|\.netrc|\.aws/credentials|\.pgpass|(^|[/\s'\"])\.env\b|id_rsa\b|id_ed25519\b|/etc/shadow|/run/paas/git-login")
 SECRET_TEXT = [
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
     re.compile(r"\bsk-ant-[A-Za-z0-9_-]{8,}"),

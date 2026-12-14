@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Root helper: keep a person's own git sign-in (their VM / AD username and password) for the team's git server, so the
+git commands their brain runs (a SessionStart git sync, a push from a chat, a schedule) pull and push as them.
+
+  paas-git-login set <user>     the password on stdin (one line; never on the command line or in the environment).
+                                The gate runs it after a sign-in it accepted.
+  paas-git-login clear <user>   forget it now (the gate's sign-out; paas-user lock / remove)
+  paas-git-login hosts          the hosts the sign-in is given to (one per line)
+  paas-git-login status <user>  whether one is kept, for which hosts and until when (never the password)
+
+Where: /run/paas/git-login/<uid>, a file of the person's own (mode 600) in a folder only root can list (mode 711).
+/run is memory (tmpfs): nothing reaches the disk, and a reboot forgets every sign-in. It is good for GIT_LOGIN_HOURS
+(gate.env, default 12, like the gate's cookie) from the last sign-in, then paas-git-credential no longer answers with it.
+
+Which hosts: only https ones (a password is never sent in clear): the host of every brain added with an https url
+(/etc/paas/brains/brains.json), the hosts root has a team token for (/etc/paas/git/<host>.token), and the lines of
+/etc/paas/git/login-hosts (a host or host:port per line, # comments). A line "off" there turns the feature off: then
+`set` stores nothing and clears what was kept.
+
+git reads it through /opt/paas/bin/paas-git-credential (every account's credential helper, added by paas-user
+provision), which answers only for those hosts, before root's team token. When the server refuses it (a password
+changed in AD), git says "erase" and the helper empties the file at once, so a stale password is tried once, not
+until the directory locks the account.
+Python 3.9 standard library.
+"""
+import os
+import pwd
+import re
+import secrets
+import sys
+import time
+
+RUN = os.environ.get("PAAS_GIT_LOGIN_DIR", "/run/paas/git-login")
+BRAINS = os.environ.get("PAAS_BRAINS_ETC", "/etc/paas/brains")
+GITDIR = os.environ.get("PAAS_GIT_DIR", "/etc/paas/git")
+USER_RE = re.compile(r"^[a-z0-9_][a-z0-9_.-]{0,63}$")
+HOST_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,252}(:[0-9]{1,5})?$")
+
+
+def die(msg, code=1):
+    print(f"paas-git-login: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def hours():
+    try:
+        h = float(os.environ.get("GIT_LOGIN_HOURS", "12"))
+    except ValueError:
+        h = 12.0
+    return min(max(h, 0.1), 24 * 30)
+
+
+def hosts():
+    """(hosts, on): the https hosts the sign-in goes to."""
+    out, on = [], True
+
+    def add(h):
+        h = (h or "").strip().lower()
+        if h.endswith(":443"):
+            h = h[:-4]
+        if HOST_RE.match(h) and h not in out:
+            out.append(h)
+
+    try:
+        import json
+        reg = json.load(open(os.path.join(BRAINS, "brains.json")))
+        for b in (reg.values() if isinstance(reg, dict) else []):
+            url = b.get("url", "") if isinstance(b, dict) else ""
+            m = re.match(r"^https://(?:[^@/]*@)?([^/]+)/", url if isinstance(url, str) else "")
+            if m:
+                add(m.group(1))
+    except (OSError, ValueError):
+        pass
+    try:
+        for f in sorted(os.listdir(GITDIR)):
+            if f.endswith(".token"):
+                add(f[:-len(".token")].split("__")[0])
+    except OSError:
+        pass
+    try:
+        for line in open(os.path.join(GITDIR, "login-hosts")):
+            line = line.split("#", 1)[0].strip()
+            if line.lower() == "off":
+                on = False
+            elif line:
+                add(re.sub(r"^https://", "", line).split("/")[0])
+    except OSError:
+        pass
+    return out, on
+
+
+def account(name):
+    if not USER_RE.match(name or ""):
+        die("not a valid user name")
+    try:
+        pw = pwd.getpwnam(name)
+    except KeyError:
+        die(f"no account {name}")
+    if pw.pw_uid == 0:
+        die("not for root")
+    return pw
+
+
+def path_of(pw):
+    return os.path.join(RUN, str(pw.pw_uid))
+
+
+def ensure_dir():
+    os.makedirs(RUN, mode=0o711, exist_ok=True)
+    st = os.lstat(RUN)
+    if not os.path.isdir(RUN) or os.path.islink(RUN) or st.st_uid != 0:
+        die(f"{RUN} is not root's folder")
+    os.chmod(RUN, 0o711)                           # people open their own file by name; nobody lists the others
+
+
+def clear(pw):
+    try:
+        os.unlink(path_of(pw))
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def store(pw, password):
+    hs, on = hosts()
+    if not on or not hs:
+        clear(pw)
+        return None
+    ensure_dir()
+    body = "".join([f"expires={int(time.time() + hours() * 3600)}\n", f"username={pw.pw_name}\n",
+                    f"password={password}\n"] + [f"host={h}\n" for h in hs])
+    tmp = os.path.join(RUN, f".{pw.pw_uid}.{secrets.token_hex(8)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchown(fd, pw.pw_uid, pw.pw_gid)
+        os.fchmod(fd, 0o600)
+        os.write(fd, body.encode())
+    finally:
+        os.close(fd)
+    os.replace(tmp, path_of(pw))
+    return hs
+
+
+def main(argv):
+    if len(argv) < 1:
+        die(__doc__.split("\n\n")[1], 2)
+    cmd = argv[0]
+    if cmd == "hosts":
+        hs, on = hosts()
+        if not on:
+            print("off (a line 'off' in /etc/paas/git/login-hosts)")
+        for h in hs:
+            print(h)
+        return 0
+    if os.geteuid() != 0:
+        die("run as root")
+    if len(argv) != 2:
+        die("usage: paas-git-login set|clear|status <user>", 2)
+    pw = account(argv[1])
+    if cmd == "set":
+        data = sys.stdin.buffer.read(8194).decode("utf-8", "replace")
+        password = data[:-1] if data.endswith("\n") else data          # exactly one line
+        if not password or len(password) > 8192 or any(c in password for c in "\r\n\0"):
+            clear(pw)
+            die("no usable password on stdin (empty, too long, or with a line break): nothing kept")
+        hs = store(pw, password)
+        print(f"git sign-in kept for {pw.pw_name}: {', '.join(hs)} ({hours():g} h)" if hs
+              else f"git sign-in not kept for {pw.pw_name}: no https git host (or turned off)")
+        return 0
+    if cmd == "clear":
+        print(f"git sign-in of {pw.pw_name} {'forgotten' if clear(pw) else 'was not kept'}")
+        return 0
+    if cmd == "status":
+        try:
+            st = os.stat(path_of(pw))
+            kv = {}
+            for line in open(path_of(pw)):
+                k, _, v = line.rstrip("\n").partition("=")
+                if k in ("expires", "host"):
+                    kv.setdefault(k, []).append(v)
+        except OSError:
+            print(f"{pw.pw_name}: no git sign-in kept")
+            return 0
+        if not kv.get("expires") or st.st_size == 0:
+            print(f"{pw.pw_name}: no git sign-in kept (the server refused the last one)")
+            return 0
+        left = int(kv["expires"][0]) - int(time.time())
+        state = f"good for {left // 3600} h {left % 3600 // 60} min" if left > 0 else "expired"
+        print(f"{pw.pw_name}: git sign-in for {', '.join(kv.get('host', []))}, {state}")
+        return 0
+    die(f"unknown command '{cmd}'", 2)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
