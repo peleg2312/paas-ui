@@ -69,7 +69,7 @@ Each person: Brain tab → Brains → Switch on, then start a new chat. In a ter
 | [`tools/`](tools/) | Shared tools in everyone's `~/.claude/tools` (decks, reports, databases server, add-docs, paas-team), the docs engine, the terminal look, the offline dev tools |
 | [`scripts/`](scripts/) | `run_tests.sh` (all quick tests), `update-pack.sh` (an update for a VM without git), `make-paas-kit.sh`, `make-plugin-kit.sh` |
 | [`brains/example`](brains/example/) | A small brain to copy when you start your own |
-| [`docs/`](docs/) | [Brains](docs/BRAINS.md), [architecture](docs/ARCHITECTURE.md), [building the UI](docs/BUILD.md), [the gate's contract](docs/GATE-SPEC.md), [moving from storage-mcp-servers](docs/MIGRATING.md) |
+| [`docs/`](docs/) | [Brains](docs/BRAINS.md), [settings](docs/SETTINGS.md), [architecture](docs/ARCHITECTURE.md), [building the UI](docs/BUILD.md), [the gate's contract](docs/GATE-SPEC.md), [moving from storage-mcp-servers](docs/MIGRATING.md) |
 | [`tests/`](tests/) | `test-install.sh` (53 checks: install, Claude Code, brains, teams, Marketplace, paas-kit, docs service, people, sign-in; Rocky 9 container), `test-gate.sh` (the gate's 16 checks), `test_*.py` (decks, reports, git credentials, UI patches, databases server) |
 
 ## Licenses

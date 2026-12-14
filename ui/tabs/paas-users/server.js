@@ -83,6 +83,28 @@ const routes = {
   'POST /remove': async (b) => (name(b) ? run(['remove', b.name, ...(b.deleteHome ? ['--delete-home'] : [])]) : { ok: false, out: 'Unknown user' }),
 };
 
+// Settings (paas-settings): drift per person against the layers root manages. Separate from routes above on purpose.
+const SETTINGS_BIN = process.env.PAAS_SETTINGS_BIN || ['/opt/paas/bin/paas-settings'].find((p) => fs.existsSync(p)) || 'paas-settings';
+const runSettings = (args, timeout = 120000) => new Promise((resolve) => {
+  const p = execFile(SETTINGS_BIN, args, { timeout, cwd: '/', maxBuffer: 8 << 20 }, (err, stdout, stderr) => {
+    const out = `${stdout}${stderr}`.trim();
+    try {
+      const j = JSON.parse(String(stdout).trim());
+      resolve(j && typeof j === 'object' ? j : { ok: false, out: out.slice(-600) });
+    } catch { resolve({ ok: false, out: out.slice(-600) || String(err?.message || 'paas-settings gave no answer') }); }
+  });
+  p.stdin.end();
+});
+Object.assign(routes, {
+  'GET /settings': async () => runSettings(['status', '--json'], 30000),
+  'POST /settings-check': async () => runSettings(['check', '--all', '--json'], 300000),
+  'POST /settings-fix': async (b) => {
+    if (b.all) return runSettings(['fix', '--all', '--json'], 900000);
+    return name(b) ? runSettings(['fix', b.name, '--json'], 900000) : { ok: false, out: 'Unknown user' };
+  },
+  'POST /settings-show': async (b) => (name(b) ? runSettings(['show', b.name, '--json'], 120000) : { ok: false, out: 'Unknown user' }),
+});
+
 const server = http.createServer(async (req, res) => {
   // only this user's UI may call (it sends the key it gave this process; other users on the VM cannot read it)
   if (process.env.PAAS_PLUGIN_KEY && req.headers['x-paas-key'] !== process.env.PAAS_PLUGIN_KEY) { res.writeHead(403); res.end('{"error":"forbidden"}'); return; }

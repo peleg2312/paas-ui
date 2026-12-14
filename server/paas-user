@@ -121,32 +121,9 @@ P=$1; C=$HOME/.claude
 # reports: an account made before the move keeps its ~/storage-reports, seen as ~/reports
 [ -e "$HOME/reports" ] || [ ! -d "$HOME/storage-reports" ] || ln -s storage-reports "$HOME/reports"
 mkdir -p "$C" "$HOME/reports" "$HOME/chats" "$HOME/.claude-code-ui/plugins"
-# no first-run questions in `claude` (~/.claude.json), and the look of the managed settings in their own settings.json
-# (theme, status line, notifications); root's env for the keys they did not set themselves. Keys they set win.
-[ "$2" = root ] || python3 - "$HOME/.claude.json" "$C/settings.json" /etc/claude-code/managed-settings.json <<'EOP'
-import json, os, sys
-def load(p):                                              # {} when missing, None when unreadable
-    if not os.path.exists(p):
-        return {}
-    try:
-        s = json.load(open(p))
-        return s if isinstance(s, dict) else None
-    except (OSError, ValueError):
-        return None
-managed = load(sys.argv[3]) or {}
-root_env = json.loads(os.environ.get("PAAS_ROOT_ENV") or "{}")
-for p, seed in ((sys.argv[1], {"hasCompletedOnboarding": True}),
-                (sys.argv[2], {k: managed[k] for k in ("theme", "statusLine", "spinnerVerbs", "spinnerTipsOverride",
-                                                       "preferredNotifChannel") if k in managed})):
-    s = load(p)
-    if s is None:                                         # an unreadable file is left alone
-        continue
-    new = {**seed, **s}
-    if p == sys.argv[2] and root_env:
-        new["env"] = {**root_env, **s.get("env", {})}
-    if new != s:
-        json.dump(new, open(p, "w"), indent=2)
-EOP
+# no first-run questions in `claude`, and the VM's copies in their own settings.json (the look of the managed settings,
+# root's shared env): paas-settings sync-user is their one writer and keeps them equal to the source (paas-settings check)
+[ ! -x "$P/bin/paas-settings" ] || "$P/bin/paas-settings" sync-user >/dev/null || echo "note: paas-settings sync-user failed (see paas-settings check)"
 # web UI chats made before the UI said "paas-ui": Claude Code hides sdk-* chats from `claude --resume`.
 # Only files idle for 10 minutes (none being written), replaced whole, dates kept. Once per account.
 [ -e "$C/.paas-entrypoint-migrated" ] || { python3 - "$C/projects" <<'EOP'

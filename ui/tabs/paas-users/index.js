@@ -249,6 +249,7 @@ export function mount(container, api) {
   const slot = container.querySelector('.form-slot');
   const status = statusLine(container.querySelector('.paas'));
   const say = (t) => status.say(t);
+  mountSettings(container, api, say, status);
 
   async function load() {
     const r = await api.rpc('GET', 'list').catch((e) => ({ out: String(e.message || e) }));
@@ -258,11 +259,12 @@ export function mount(container, api) {
       const label = u.locked ? 'Locked' : u.running ? 'Active' : 'Idle';
       return `<tr data-n="${esc(u.name)}"><td><b>${esc(u.name)}</b></td><td class="sub">${esc(u.home)}</td>
       <td><span class="pill ${cls}" title="${esc(tip)}">${label}</span></td>
+      <td class="us-set">${settingsPill(u.name)}</td>
       <td>${u.name === 'root' ? '' : `<div class="us-acts"><button class="btn link sm" data-a="passwd">Password</button>
         <button class="btn link sm" data-a="${u.locked ? 'unlock' : 'lock'}">${u.locked ? 'Unlock' : 'Lock'}</button>
         <button class="btn danger sm" data-a="remove">Remove</button></div>`}</td></tr>`;
     }).join('');
-    list.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Home folder</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
+    list.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Home folder</th><th>Status</th><th>Settings</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="sub us-legend">Active = chat running now. Idle = starts at next sign-in. Locked = cannot sign in.</div>`;
     if (r.users.length <= 1) list.appendChild(emptyBlock('Add a person so they can sign in with their own chats and files.', 'Add person', () => addBtn.click(), { icon: 'users', title: 'Nobody else yet' }));
     list.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => act(b.closest('tr').dataset.n, b.dataset.a, b)));
@@ -445,3 +447,103 @@ export function mount(container, api) {
 }
 
 export function unmount(container) { container.innerHTML = ''; }
+
+// ---- Settings (paas-settings): drift per person against what root manages; status cached here so load() can show it
+let settingsStatus = null;
+
+// the people table's Settings cell for one person (load() calls this; mountSettings refreshes the cells after a check/fix)
+function settingsPill(n) {
+  const r = settingsStatus?.people?.[n];
+  if (!settingsStatus) return '';
+  if (!r) return n === 'root' ? '' : `<button type="button" class="pill us-sp" data-sp="${esc(n)}" title="No check has looked at this person yet">Not checked</button>`;
+  const its = r.items || [];
+  const [cls, label, tip] = r.error ? ['fail', 'Could not check', r.error]
+    : !its.length ? ['ok', 'In sync', 'Same as what root manages']
+    : its.some((i) => !i.fix) ? ['fail', 'Needs you', 'Something here cannot be fixed automatically']
+    : ['warn', `${its.length} to fix`, 'Fixed automatically within 15 minutes, or now with Fix'];
+  return `<button type="button" class="pill ${cls} us-sp" data-sp="${esc(n)}" title="${esc(tip)}">${esc(label)}</button>`;
+}
+
+const SETTINGS_CSS = `
+.paas button.pill{font-family:inherit;cursor:pointer;border:0}.paas button.pill.warn{border:1px dashed hsl(var(--muted-foreground))}
+.paas .st-items{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.paas .st-items li{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.paas .st-layer{margin-top:12px;padding-top:12px;border-top:1px solid hsl(var(--border))}
+.paas .st-vals{margin:6px 0 0;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}`;
+
+function mountSettings(container, api, say, status) {
+  const LAYER = { vm: 'VM', brain: 'Team brain', model: 'Model', omp: 'omp' };
+  const card = el(`<div class="card st"><style>${SETTINGS_CSS}</style>
+    <div class="spread"><h3>Settings for everyone</h3><div class="row"><button type="button" class="btn ghost sm st-check">${icon('refresh')}Check now</button><button type="button" class="btn sm st-fixall">${icon('check')}Fix all</button></div></div>
+    <p class="sub" style="margin:4px 0 0">Settings stack in layers: the VM (managed by root), then the team brain, the model profile and the omp copies, then each person's own MCPs and skills. Anything from the first four that differs in a person's files is drift, fixed automatically every 15 minutes.</p>
+    <div class="sub st-at" style="margin-top:6px"></div><div class="st-vm"></div><div class="st-sum" style="margin-top:12px"></div><div class="st-det"></div></div>`);
+  container.querySelector('.list').closest('.card').after(card);
+  const q = (s) => card.querySelector(s);
+  const list = container.querySelector('.list');
+  let open = null;
+  const rpc = (m, p, b) => api.rpc(m, p, b).catch((e) => ({ ok: false, out: String(e.message || e) }));
+  const itemLine = (i) => `<li><span class="tag">${esc(LAYER[i.layer] || i.layer)}</span><span>${esc(i.what)}</span>${i.detail ? `<span class="sub">${esc(i.detail)}</span>` : ''}${i.fix ? '' : '<span class="pill fail">needs a person</span>'}</li>`;
+  const val = (v) => (Array.isArray(v) ? (v.length ? v.join(', ') : '-') : v && typeof v === 'object' ? (Object.keys(v).length ? JSON.stringify(v) : '-') : v == null || v === '' ? '-' : String(v));
+
+  function render() {
+    const st = settingsStatus;
+    list.querySelectorAll('tr[data-n]').forEach((tr) => { const c = tr.querySelector('.us-set'); if (c) c.innerHTML = settingsPill(tr.dataset.n); });
+    if (!st) return;
+    q('.st-at').textContent = st.at ? `Last check: ${fmtTime(st.at * 1000)}` : 'No check yet. Press Check now.';
+    const vm = st.vm || [];
+    q('.st-vm').replaceChildren(...(vm.length ? [el(`<div class="alert" role="alert"><div><b>The VM itself differs from what it should be</b><ul class="st-items">${vm.map(itemLine).join('')}</ul></div></div>`)] : []));
+    const ppl = Object.entries(st.people || {});
+    const off = ppl.filter(([, r]) => r.error || (r.items || []).length);
+    q('.st-sum').innerHTML = !ppl.length ? '' : off.length
+      ? `<div class="row">${off.map(([n]) => `<span class="row" style="gap:6px"><b>${esc(n)}</b>${settingsPill(n)}</span>`).join('')}</div>`
+      : `<span class="pill ok">Everyone is in sync (${ppl.length})</span>`;
+    if (open) details(open, false);
+  }
+
+  async function refresh(method, path, b, btn, label, done) {
+    const restore = btn ? busy(btn, label) : () => {};
+    const r = await rpc(method, path, b);
+    restore();
+    if (!r.ok) { status.error(r.out || 'paas-settings did not answer'); return false; }
+    if (r.people) settingsStatus = { at: r.at, vm: r.vm || [], people: { ...(b?.name ? settingsStatus?.people : {}), ...r.people } };
+    render();
+    if (done) say(done);
+    return true;
+  }
+
+  async function details(n, focus = true) {
+    open = n;
+    const det = q('.st-det');
+    const r = settingsStatus?.people?.[n] || { items: [] };
+    const its = r.items || [];
+    det.innerHTML = `<div class="st-layer"><div class="spread"><div class="row"><h3>${esc(n)}</h3>${settingsPill(n)}</div>
+      <div class="row">${its.some((i) => i.fix) ? `<button type="button" class="btn sm st-fix1">${icon('check')}Fix ${esc(n)}</button>` : ''}<button type="button" class="btn link sm st-close">Close</button></div></div>
+      ${r.error ? `<p class="sub">Could not check: ${esc(r.error)}</p>` : its.length ? `<ul class="st-items">${its.map(itemLine).join('')}</ul>` : '<p class="sub" style="margin:6px 0 0">Nothing to fix.</p>'}
+      <div class="sec-label">Where their settings come from</div><div class="st-layers">${skeleton('list')}</div></div>`;
+    det.querySelector('.st-close').addEventListener('click', () => { open = null; det.innerHTML = ''; });
+    det.querySelector('.st-fix1')?.addEventListener('click', (e) => refresh('POST', 'settings-fix', { name: n }, e.currentTarget, 'Fixing…', `Fixed ${n}`));
+    if (focus) det.scrollIntoView?.({ block: 'nearest' });
+    const s = await rpc('POST', 'settings-show', { name: n });
+    if (open !== n || !det.isConnected) return;
+    const box = det.querySelector('.st-layers');
+    if (!box) return;
+    if (!s.ok) { box.replaceChildren(errorBlock(s.out || 'paas-settings show failed', () => details(n, false))); return; }
+    box.innerHTML = (s.layers || []).map((L) => {
+      const vals = Object.entries(L.values || {}).map(([k, v]) => `<div><b>${esc(k)}:</b> ${esc(val(v))}</div>`).join('');
+      const copied = L.copied ? `<div><b>copied into their settings:</b> ${esc(val([...(L.copied.look || []), ...(L.copied.env || [])]))}</div>` : '';
+      return `<div class="st-layer"><div class="row"><b>${esc(L.layer === 'personal' ? 'Their own additions' : L.title)}</b>${L.layer === 'personal' ? '<span class="tag">never drift</span>' : ''}</div>
+        <div class="sub">${(L.source || []).map(esc).join(', ')}</div><div class="st-vals">${vals || '-'}${copied}</div></div>`;
+    }).join('') || emptyBlock('No layers reported.').outerHTML;
+  }
+
+  list.addEventListener('click', (e) => { const b = e.target.closest('[data-sp]'); if (b) details(b.dataset.sp); });
+  q('.st-sum').addEventListener('click', (e) => { const b = e.target.closest('[data-sp]'); if (b) details(b.dataset.sp); });
+  q('.st-check').addEventListener('click', (e) => refresh('POST', 'settings-check', null, e.currentTarget, 'Checking…', 'Check done'));
+  q('.st-fixall').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const c = await confirmInline(btn, { title: 'Fix everyone now?', text: 'Re-applies the VM, brain, model and omp layers for each person who drifted. Can take a few minutes.', confirmLabel: 'Fix all' });
+    if (c.ok) refresh('POST', 'settings-fix', { all: true }, btn, 'Fixing…', 'Fix done');
+  });
+  q('.st-at').textContent = 'Reading the last check…';
+  refresh('GET', 'settings').then((ok) => { if (!ok) q('.st-at').textContent = 'Could not read the last check.'; });
+}
