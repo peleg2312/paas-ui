@@ -52,9 +52,12 @@ const OFF = {
  * an engine (Claude Code or omp) with a model; picking one applies to new chats. Hidden when the VM has no profiles.
  */
 type Profile = { name: string; label?: string; engine?: string; model?: string };
-type ModelInfo = { profiles: Profile[]; current?: { name?: string | null; why?: string } };
+type ModelInfo = { profiles: Profile[]; current?: { profile?: string | null; source?: string; name?: string | null; why?: string } };
 const MODEL_RPC = '/api/plugins/paas-status/rpc/model';
-const profileLabel = (p: Profile) => p.label || `${p.engine === 'omp' ? 'omp' : 'Claude Code'} · ${p.model || p.name}`;
+const profileLabel = (p: Profile) => (p.label && p.label !== p.name ? p.label : `${p.engine === 'omp' ? 'omp' : 'Claude Code'} · ${p.model || p.name}`);
+// paas-model current --json: { profile, source: mine | brain | default | none }
+const curName = (m: ModelInfo) => m.current?.profile ?? m.current?.name ?? null;
+const curWhy = (m: ModelInfo) => m.current?.source ?? m.current?.why ?? '';
 
 function useModelProfiles(isOpen: boolean) {
   const [info, setInfo] = useState<ModelInfo | null>(null);
@@ -124,8 +127,8 @@ function ComposerBrainMenu() {
                   key={p.name}
                   icon={<Cpu className="h-4 w-4" />}
                   label={profileLabel(p)}
-                  description={models.current?.name === p.name && models.current?.why !== 'mine' ? (models.current?.why === 'brain' ? 'Set by your brain' : 'The default on this VM') : undefined}
-                  isSelected={models.current?.name === p.name}
+                  description={curName(models) === p.name && curWhy(models) !== 'mine' ? (curWhy(models) === 'brain' ? 'Set by your brain' : 'The default on this VM') : undefined}
+                  isSelected={curName(models) === p.name}
                   onSelect={() => { void pickModel(p.name); }}
                 />
               ))}
