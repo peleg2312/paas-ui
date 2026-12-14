@@ -33,8 +33,10 @@ jobs:
           python -m pip install pyyaml python-pptx openpyxl
           npm install --no-save --no-package-lock playwright      # the Brain tab's headless tests
           npx playwright install --with-deps chromium
-      - name: Quick tests (db_mcp skips without databases)
-        run: PY=python sh scripts/run_tests.sh
+      - name: Let the tests' throwaway users read the checkout (the runner's home is 0750)
+        run: chmod o+rx "$HOME" "$HOME/work" "$GITHUB_WORKSPACE/.." && chmod -R o+rX "$GITHUB_WORKSPACE"
+      - name: Quick tests as root, like on the VM (the Marketplace and settings tests make users; db_mcp skips without databases)
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" PY="$(command -v python)" sh scripts/run_tests.sh
 
   install:
     if: github.event_name != 'pull_request'

@@ -4,7 +4,7 @@
 # their headers; CI runs all of them, .github/workflows/test.yml).
 # Also separate (root, real claude + omp, ~1 min): sh tests/test_bypass_e2e.sh, bypass in both engines.
 # A suite that cannot import its deps, exits 77, or exits 0 with a line that starts "skipped:" / "SKIPPED" (the whole
-# suite did not run) prints SKIP. A passing suite that only mentions a skipped part ("fit check skipped") is a PASS.
+# suite did not run), or ends with a "skip: ..." line (needs root) prints SKIP. A passing suite that only mentions a skipped part ("fit check skipped") is a PASS.
 cd "$(dirname "$0")/.." || exit 1
 PY=${PY:-python3}
 case $PY in */*) PY=$(cd "$(dirname "$PY")" && pwd)/$(basename "$PY") ;; esac   # absolute: run() cds
@@ -12,7 +12,7 @@ P=0; F=0; S=0
 run() { # dir command interpreter
   out=$(cd "$1" && "$3" $2 2>&1); rc=$?
   if [ $rc = 0 ] && ! echo "$out" | grep -q -E "^([^ ]+: )?(skipped:|SKIPPED)"; then echo "PASS  $1/$2"; P=$((P+1))
-  elif [ $rc = 77 ] || [ $rc = 0 ] || echo "$out" | grep -q -E "ModuleNotFoundError|ImportError"; then
+  elif [ $rc = 77 ] || [ $rc = 0 ] || echo "$out" | grep -q -E "ModuleNotFoundError|ImportError|^skip: "; then
     echo "SKIP  $1/$2 ($(echo "$out" | tail -1 | cut -c1-90))"; S=$((S+1))
   else echo "FAIL  $1/$2"; echo "$out" | tail -15; F=$((F+1)); fi
 }
