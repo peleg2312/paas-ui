@@ -67,8 +67,42 @@ form[data-slot="prompt-input"].rounded-t-none { border-top-left-radius: 0; borde
 .paas-dl:hover:not(:disabled) { filter: brightness(1.08); }
 .paas-dl:active:not(:disabled) { transform: scale(.97); }
 .paas-dl:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
-.paas-dl:disabled { opacity: .6; cursor: progress; }
-.paas-dl-note { margin-left: 8px; font-size: 13px; color: hsl(var(--destructive)); }
+.paas-dl:disabled, .paas-dl.is-busy { opacity: .75; cursor: progress; }
+.paas-dl.is-busy > span[aria-hidden] { display: none; }
+.paas-dl.is-busy::before { content: ""; width: 12px; height: 12px; border-radius: 999px; border: 2px solid currentColor; border-right-color: transparent; animation: paas-spin .7s linear infinite; }
+.paas-dl-note { margin-left: 8px; font-size: 13px; color: rgb(var(--bad)); }
+/* download toasts (paasDownload.ts): bottom right, one card per download; the app's popover surface, radius 12,
+   elevation, a 2px gradient hairline on top (the error one in the error colour); readable in light and dark */
+@keyframes paas-spin { to { transform: rotate(360deg); } }
+@keyframes paas-toast-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+.paas-dl-toasts { --e3: 0 2px 4px rgb(30 27 75 / .06), 0 24px 56px -16px rgb(30 27 75 / .28); position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 9999; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: min(380px, calc(100vw - 32px)); pointer-events: none; }
+.paas-toast { position: relative; display: flex; align-items: flex-start; gap: 12px; width: 100%; box-sizing: border-box; padding: 14px 10px 14px 14px; border-radius: 12px; overflow: hidden; pointer-events: auto;
+  background: hsl(var(--popover)); color: hsl(var(--popover-foreground)); border: 1px solid hsl(var(--border));
+  box-shadow: var(--e3); font: 400 13px/1.45 Inter, ui-sans-serif, system-ui, sans-serif; animation: paas-toast-in .18s ease-out; transition: opacity .15s, transform .15s; }
+.dark .paas-dl-toasts { --e3: inset 0 1px 0 rgb(255 255 255 / .06), 0 0 0 1px rgb(0 0 0 / .4), 0 28px 64px -20px rgb(0 0 0 / .75); }
+.paas-toast::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 2px; background: var(--paas-gradient); }
+.paas-toast[data-tone="bad"]::before { background: rgb(var(--bad)); }
+.paas-toast.leaving { opacity: 0; transform: translateY(6px); }
+.paas-toast-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 10px; color: hsl(var(--primary)); background: hsl(var(--primary) / .12); }
+.paas-toast[data-tone="ok"] .paas-toast-icon { color: rgb(var(--ok)); background: rgb(var(--ok) / .14); }
+.paas-toast[data-tone="bad"] .paas-toast-icon { color: rgb(var(--bad)); background: rgb(var(--bad) / .14); }
+.paas-toast-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.paas-spinner { width: 16px; height: 16px; border-radius: 999px; border: 2px solid currentColor; border-right-color: transparent; animation: paas-spin .7s linear infinite; }
+.paas-toast-body { flex: 1 1 auto; min-width: 0; padding-top: 1px; }
+.paas-toast-body p { margin: 0; }
+.paas-toast-title { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+.paas-toast-detail { margin-top: 2px !important; color: hsl(var(--muted-foreground)); }
+.paas-toast-path { margin-top: 6px !important; padding: 4px 8px; border-radius: 6px; background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.paas-toast-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.paas-toast-btn { min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid hsl(var(--border)); background: hsl(var(--background)); color: hsl(var(--foreground)); font: 600 12.5px/1 Inter, ui-sans-serif, system-ui, sans-serif; cursor: pointer; transition: background-color .15s; }
+.paas-toast-btn:first-child { border-color: transparent; background-image: var(--paas-gradient); color: #0b0d1a; }
+.paas-toast-btn:hover { background-color: hsl(var(--accent)); }
+.paas-toast-btn:first-child:hover { filter: brightness(1.08); }
+.paas-toast-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin: -4px 0 0; border: 0; border-radius: 8px; background: none; color: hsl(var(--muted-foreground)); cursor: pointer; }
+.paas-toast-close:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
+.paas-toast-close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+@media (pointer: coarse) { .paas-toast-btn, .paas-toast-close { min-height: 44px; min-width: 44px; } }
+@media (max-width: 640px) { .paas-dl-toasts { left: 12px; right: 12px; width: auto; align-items: stretch; bottom: calc(88px + env(safe-area-inset-bottom, 0px)); } }
 @media (pointer: coarse) { .paas-dl { min-height: 44px; padding: 0 16px; font-size: 14px; } }
 /* prompt bar: no hint row or divider inside the box (Claude desktop has neither) */
 @media (pointer: coarse) { form[data-slot="prompt-input"] .order-last.basis-full { display: none !important; } }   /* phones have no Shift+Enter; desktop keeps the key hints */
