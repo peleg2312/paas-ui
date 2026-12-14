@@ -516,7 +516,11 @@ edit("src/modules/project-workspace/WorkspaceTabs.tsx",
      ("className=\"flex h-3.5 w-3.5 shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full\"",
       "className=\"flex h-4 w-4 shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full\""),
      ("<span className={`${isActive ? 'inline max-w-28' : 'hidden'} truncate sm:max-w-36 lg:inline`}>",
-      "<span className={`${isActive ? 'inline max-w-32' : 'hidden'} truncate sm:inline sm:max-w-40`}>"))
+      "<span className={`${isActive ? 'inline max-w-32' : 'hidden'} truncate sm:inline sm:max-w-40`}>"),
+     # the label is visible (sm and up, and the active tab on phones): no tooltip repeating it; paas.css shows the tip
+     # only on phones for icon-only tabs, after 400 ms (one wrapper either way, so keyboard focus is never remounted)
+     ('<Tooltip content={displayLabel} position="bottom">',
+      "<Tooltip content={displayLabel} position=\"bottom\" delay={400} className={isActive ? 'paas-tab-tip is-active' : 'paas-tab-tip'}>"))
 # Conversations list: reloaded whenever the projects / sessions change (upstream loaded it only on opening the tab,
 # so a new chat did not appear); the refresh button in the sidebar header reloads it too
 edit("src/modules/sidebar/hooks/useSidebarController.ts",

@@ -15,12 +15,20 @@ and builds that from the tokens below, never from raw pixel or colour values.
 | Theme | the host's `hsl(var(--background/--foreground/--card/--muted/--muted-foreground/--border/--input/--primary/--accent/--destructive/--ring))` |
 | Depth | `--e1` (cards, tiles, lists), `--e2` (hovered clickable card, popover), `--e3` (dialog, toast): ink-tinted shadows in light, a top-edge hairline highlight in dark; `--shadow-sm` = `--e1`, `--shadow-md` = `--e2` |
 | Derived | `--tonal` / `--tonal-h` / `--tonal-fg` (accent tint fill and its text), `--tx2` (secondary text), `--border-strong` (hovered clickable card, table header rule), `--well` (input fill: card in light, sunken below the card in dark), `--spectrum` (the gradient) |
-| Other | `--measure` (72ch reading width), `--ease` |
+| Motion | `--ease-out` cubic-bezier(.23,1,.32,1) for anything entering, `--ease` for colour; durations `--d-press` 120 · `--d-hover` 120 · `--d-tooltip` 150 · `--d-popover` 180 · `--d-list` 180 · `--d-dialog` 220 · `--d-toast` 300 ms; exits about 30 % faster: `--d-popover-out` 125 · `--d-list-out` 120 · `--d-dialog-out` 150 · `--d-toast-out` 200 |
+| Other | `--measure` (72ch reading width) |
 
 Rules: primary (violet gradient) is for the one main action of a view; "Add", "Connect", "Download", "Try again" and other
 repeated actions are `.tonal`. The gradient appears only on that button, the 2 px spectrum hairline (active sub-tab, top edge of
 dialogs) and meters. Status colours only for status; never colour alone (pills keep a shape: ok ●, warn ■, bad ▲, off ○).
 Sentence case everywhere, including labels and table headers (12/600, no ALL-CAPS). No coloured left bars.
+
+## Motion
+
+Quiet and fast: only `transform` and `opacity` move, 120–220 ms, never `transition: all` (list the properties). Press is
+`scale(.97)` on `.btn` only. Popovers enter from `scale(.97) translateY(-4px)` with the origin at their trigger, never from 0.
+Hover effects live inside `@media (hover:hover)` so a tap on a phone never leaves a stuck hover. Nothing animates on tab
+switches, list navigation or actions used 100 times a day. Reduced motion drops every animation and transition.
 
 ## Layout
 
@@ -43,8 +51,13 @@ Sentence case everywhere, including labels and table headers (12/600, no ALL-CAP
 | Status | `.pill.ok/.warn/.bad/.info/.off`; `.tag` for quiet labels; `.count` for numbers in tabs |
 | Notes | `callout(kind, html)`: info / ok / warn / bad |
 | On/off | `switchEl(on, label)` (role=switch) |
-| Loading | `skeleton('cards'|'table'|'list')` shaped like the content, never a bare "Loading..." |
-| Empty | `emptyBlock(text, actionLabel, fn, {icon, title})`: left-aligned, 40 px icon tile, title says what is missing, text says how to get it, one tonal button |
+| Loading | `await loading(container, 'cards'|'table'|'list', promise)`: nothing for 200 ms, then `skeleton(kind)`, kept at least 400 ms once shown; render after the await. Never a bare "Loading…" |
+| Background refresh | `refreshing(container, true/false)`: a 2 px spectrum line at the top, old content stays (no skeleton over known data) |
+| New rows | `enterRows(root)` after each render: rows with a new `data-id` fade up 4 px in 180 ms (first load staggers, max 6); rows already shown don't animate again |
+| Row actions | at most one inline action, the rest in `moreButton(name)` + `rowMenu(button, [{label, icon, kbd, onClick, danger, disabled}])` (keyboard: ↑ ↓ Home End Enter Escape; danger items go last behind a divider, in red). Wrap row actions in `.hover-actions`: shown on row hover or focus, always on touch |
+| Shortcuts | `kbd('Mod+K')` → key chips (⌘ on a Mac, Ctrl elsewhere); in tooltips and menus, not as permanent hint lines |
+| Onboarding | `checklist({id, title, steps:[{label, done, action:{label, onClick}}]})`: "2 of 4 done", 4 px meter, Dismiss remembered in localStorage; tick steps from real events only |
+| Empty | `emptyBlock(text, actionLabel, fn, {kind, icon, title, detail})`, three kinds that never mix (see Words) |
 | Error | `errorBlock(message, retry)` with Try again |
 | Busy button | `busy(btn, 'Saving...')` |
 | Confirm | `confirmInline(btn, {title, text, confirmLabel, danger})`, never `confirm()` |
@@ -55,6 +68,16 @@ Sentence case everywhere, including labels and table headers (12/600, no ALL-CAP
 
 Sentence case everywhere ("Add person", not "Add Person"). Buttons are verbs. Say what happened and what to do next,
 in plain words; no internal names, paths only where the person needs them. Times with `fmtTime`, sizes with `fmtSize`.
+
+### Empty-state copy
+
+- **first-use** (default): icon tile, a title that names the thing ("No schedules yet"), one line with the value and how to
+  get it ("Schedules run a prompt on a timer and save the result to Reports."), one tonal action ("New schedule").
+  Starter content (examples) beats prose.
+- **no-results**: one line inside the list area, toolbar kept: `No matches for “x”.` plus a `Clear filters` link. No icon.
+- **error**: ▲ title says what failed ("Could not load schedules"), one line in plain words, `Try again`, the raw error in
+  `detail` (collapsed). No "Oops", no blame.
+- Title at most 5 words, body at most 2 lines / 60ch, sentence case, `…` and curly quotes.
 
 ## Accessibility
 
