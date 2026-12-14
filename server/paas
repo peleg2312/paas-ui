@@ -5,7 +5,8 @@
                                              Later runs: the same as `paas apply --full` (repair, or after an update)
   paas apply [--full] [--dry-run]            make the VM match paas.yaml. The installer runs only when its part of the
                                              file or the code changed (--full: always); then the model, the add-ons and
-                                             everyone who drifted (paas-settings fix)
+                                             everyone who drifted (paas-settings fix). paas-apply.timer runs
+                                             `paas apply --timer` every 15 min: the same, but never the installer
   paas config show | check | path            the file, validated
   paas config import [--force]               write paas.yaml from what this VM has now (install.conf, model profiles,
                                              paas-kit, the schedule timer); for a VM installed before paas.yaml
@@ -59,7 +60,7 @@ SCHEMA = {
     "marketplace": {"git": str, "branch": str},
     "library": {"path": str},
     "addons": {"sandbox": bool, "schedule": bool, "kit": bool, "rtk": bool, "headroom": bool, "omp": bool,
-               "login_banner": bool, "docs_service": dict},
+               "login_banner": bool, "docs_service": dict, "market_server": bool},
     "limits": {"memory_high": str, "memory_max": str, "cpu_weight": int, "tasks_max": int},
 }
 BRAIN_KEYS = {"url": str, "groups": "list"}
@@ -242,6 +243,10 @@ def render_install_conf(c):
         v["MARKET_GIT"] = mk["git"] or ""
     if "branch" in mk:
         v["MARKET_BRANCH"] = mk["branch"] or ""
+    if "market_server" in ad:                    # the read-only Marketplace for other VMs on 3443
+        v["MARKET_SERVE"] = "1" if ad["market_server"] else "0"
+    elif mk.get("git"):
+        v["MARKET_SERVE"] = "0"                  # in git, other VMs and laptops add the git url instead
     if "path" in (c.get("library") or {}):
         v["LIBRARY"] = c["library"]["path"] or ""
     if "kit" in ad:
@@ -265,7 +270,7 @@ def render_install_conf(c):
 
 
 CONF_KEYS = ("BRAINS DEFAULTS REQUIRED BRAIN_GROUPS GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT "
-             "SCHEME LOGIN_BANNER SANDBOX MARKET_GIT MARKET_BRANCH").split()
+             "SCHEME LOGIN_BANNER SANDBOX MARKET_GIT MARKET_BRANCH MARKET_SERVE").split()
 
 
 def read_install_conf(path=INSTALL_CONF):
@@ -347,7 +352,50 @@ def load_state():
         return {}
 
 
-def apply(c, full=False, dry=False):
+def yaml_hash():
+    try:
+        return hashlib.sha256(open(CONFIG, "rb").read()).hexdigest()
+    except OSError:
+        return ""
+
+
+def settings_fix(dry):
+    s = tool("paas-settings")
+    if s:
+        run([s, "fix", "--all", "--quiet"], dry, check=False)
+        note("everyone who drifted was re-applied; the others were left alone")
+
+
+def apply_timer():
+    """paas-apply.timer every 15 min: the settings fix always; the rest only when paas.yaml changed since the last
+    apply, and never the installer (it restarts everyone's UI): that waits for root's own `paas apply`"""
+    need_root()
+    if not os.path.exists(CONFIG):
+        settings_fix(False)
+        return
+    st = load_state()
+    if st.get("yaml") == yaml_hash():
+        settings_fix(False)
+        return
+    with open(CONFIG) as f:
+        c = yaml_mod().safe_load(f) or {}
+    errs = validate(c)
+    if errs:
+        log(f"paas.yaml has {len(errs)} problem(s), not applied: " + "; ".join(errs))
+        settings_fix(False)
+        return
+    apply(c, timer=True)
+
+
+def log(msg):
+    print(msg, flush=True)
+    try:
+        subprocess.run(["logger", "-t", "paas", msg], capture_output=True)
+    except OSError:
+        pass
+
+
+def apply(c, full=False, dry=False, timer=False):
     need_root()
     src = source_dir()
     conf = render_install_conf(c)
@@ -357,8 +405,13 @@ def apply(c, full=False, dry=False):
     h = hashlib.sha256(text.encode()).hexdigest()
     say("paas.yaml checked")
     write_limits(c, dry)
+    installer_due = (full or st.get("install_conf") != h or st.get("source") != rev
+                     or (c.get("limits") and st.get("limits") != c["limits"]))
 
-    if full or st.get("install_conf") != h or st.get("source") != rev or (c.get("limits") and st.get("limits") != c["limits"]):
+    if installer_due and timer:
+        log("paas.yaml or the code changed in a way that needs the installer: run `paas apply` (the timer never "
+            "runs it, since it restarts everyone's UI)")
+    elif installer_due:
         if not src:
             die("cannot find the paas-ui files (install.sh); set PAAS_SOURCE or run from the repository")
         say(f"installer ({src})")
@@ -370,6 +423,7 @@ def apply(c, full=False, dry=False):
             with open(INSTALL_CONF, "w") as f:
                 f.write(text)
             os.chmod(INSTALL_CONF, 0o644)
+        os.environ["PAAS_FROM_APPLY"] = "1"          # install.sh then runs itself, not paas install
         args = ["sh", os.path.join(src, "install.sh")]
         tok = (c.get("git") or {}).get("token")
         if tok and conf.get("GIT_HOST"):
@@ -383,13 +437,13 @@ def apply(c, full=False, dry=False):
     apply_model(c, dry)
     apply_addons(c, dry)
     say("people")
-    s = tool("paas-settings")
-    if s:
-        run([s, "fix", "--all", "--quiet"], dry, check=False)
-        note("everyone who drifted was re-applied; the others were left alone")
+    settings_fix(dry)
     if not dry:
-        json.dump({"install_conf": h, "source": rev, "limits": c.get("limits"), "at": int(time.time())},
-                  open(STATE, "w"))
+        if installer_due and timer:                 # keep the old marks, so root's next apply runs the installer
+            h, rev = st.get("install_conf"), st.get("source")
+        with open(STATE, "w") as f:
+            json.dump({"install_conf": h, "source": rev, "limits": c.get("limits"), "yaml": yaml_hash(),
+                       "at": int(time.time())}, f)
     say("done" if not dry else "dry run: nothing changed")
 
 
@@ -512,6 +566,8 @@ def import_conf():
         pass
     if v.get("SANDBOX") in ("on", "off"):              # unset stays unset (the installer's default)
         ad["sandbox"] = v["SANDBOX"] == "on"
+    if v.get("MARKET_SERVE") in ("0", "1"):
+        ad["market_server"] = v["MARKET_SERVE"] == "1"
     if v.get("LOGIN_BANNER") in ("0", "1"):
         ad["login_banner"] = v["LOGIN_BANNER"] == "1"
     ds = {}
@@ -713,7 +769,7 @@ def cmd_doctor(a):
                 rep["config"].append("install.conf differs from paas.yaml (someone ran install.sh with flags): paas apply")
                 bad += 1
     ad = (c or {}).get("addons") or {}
-    units = ["paas-gate.service", "paas-settings.timer"]
+    units = ["paas-gate.service", "paas-apply.timer"]
     if ad.get("schedule", True):
         units.append("paas-schedule.timer")
     if ad.get("headroom"):
@@ -852,7 +908,10 @@ def main(argv):
     if cmd == "install":
         cmd_install(a)
     elif cmd == "apply":
-        apply(load(), full="--full" in a, dry="--dry-run" in a)
+        if "--timer" in a:
+            apply_timer()
+        else:
+            apply(load(), full="--full" in a, dry="--dry-run" in a)
     elif cmd == "config":
         cmd_config(a)
     elif cmd == "doctor":

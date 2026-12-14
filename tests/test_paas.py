@@ -242,6 +242,37 @@ class Paas(unittest.TestCase):
         self.assertIn(self.etc.lstrip("/") + "/paas.yaml", names)
         self.assertIn(self.etc.lstrip("/") + "/secrets/k", names)
 
+    def test_timer_never_runs_the_installer(self):
+        self.write("site: {people_at_once: 3}\n")
+        self.paas("apply")
+        open(self.log, "w").close()
+        self.paas("apply", "--timer")                       # nothing changed: only the settings fix
+        self.assertEqual(self.calls(), ["paas-settings fix --all --quiet"])
+        self.write("site: {people_at_once: 5}\naddons: {headroom: on}\n")
+        out = self.paas("apply", "--timer").stdout
+        self.assertIn("run `paas apply`", out)
+        calls = self.calls()
+        self.assertFalse([x for x in calls if x.startswith("installer")], "the timer never runs the installer")
+        self.assertIn("paas-kit headroom on", calls)       # the rest of a changed file is applied
+        self.assertEqual(self.conf()["PEOPLE"], "3")
+        open(self.log, "w").close()
+        self.paas("apply")                                 # root's own apply runs the installer it held back
+        self.assertTrue([x for x in self.calls() if x.startswith("installer")])
+        self.assertEqual(self.conf()["PEOPLE"], "5")
+        self.write("site: {people_at_once: nope}\n")
+        open(self.log, "w").close()
+        out = self.paas("apply", "--timer").stdout
+        self.assertIn("not applied", out)
+        self.assertEqual(self.calls(), ["paas-settings fix --all --quiet"])
+
+    def test_marketplace_in_git_turns_the_3443_server_off(self):
+        self.write("marketplace: {git: https://g/m.git}\n")
+        self.paas("apply")
+        self.assertEqual(self.conf()["MARKET_SERVE"], "0")
+        self.write("marketplace: {git: https://g/m.git}\naddons: {market_server: on}\n")
+        self.paas("apply")
+        self.assertEqual(self.conf()["MARKET_SERVE"], "1")
+
     def test_tool_verbs_pass_through(self):
         self.paas("user", "list", "--json")
         self.assertIn("paas-user list --json", self.calls())

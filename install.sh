@@ -50,10 +50,15 @@
 # terminal) or read from the --*-file flags; they are never printed.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
+# The usual way is paas (server/paas): one settings file, /etc/paas/paas.yaml (docs/ADMIN.md). Run with no flags, this
+# hands over to `paas install`; paas then runs this script itself (PAAS_FROM_APPLY=1). Flags still work as before.
+if [ $# = 0 ] && [ -z "${PAAS_FROM_APPLY:-}" ] && python3 -c 'import yaml' 2>/dev/null; then
+  exec python3 "$HERE/server/paas" install
+fi
 P=/opt/paas
 ETC=/etc/paas
 CONF=$ETC/install.conf
-DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; BRAIN_GROUPS=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""; DOCS_PORT=""; SCHEME=""; LOGIN_BANNER=""; SANDBOX=""; MARKET_GIT=""; MARKET_BRANCH=""
+DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; BRAIN_GROUPS=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""; DOCS_PORT=""; SCHEME=""; LOGIN_BANNER=""; SANDBOX=""; MARKET_GIT=""; MARKET_BRANCH=""; MARKET_SERVE=""
 [ -f "$CONF" ] && . "$CONF"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -112,7 +117,7 @@ if [ -n "$CLAUDE" ]; then note "claude: $CLAUDE ($("$CLAUDE" --version 2>/dev/nu
 else todo "Claude Code is missing: sh addons/claude-code/install.sh"; fi
 mkdir -p "$ETC"; chmod 755 "$ETC"
 { echo "# written by install.sh; run it again without flags to reuse these"
-  for v in BRAINS DEFAULTS REQUIRED BRAIN_GROUPS GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT SCHEME LOGIN_BANNER SANDBOX MARKET_GIT MARKET_BRANCH; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
+  for v in BRAINS DEFAULTS REQUIRED BRAIN_GROUPS GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT SCHEME LOGIN_BANNER SANDBOX MARKET_GIT MARKET_BRANCH MARKET_SERVE; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
 chmod 644 "$CONF"
 
 say "[2/11] accounts group, folders, tools"
@@ -332,9 +337,14 @@ if [ -f "$ETC/tls/paas-ui.crt" ]; then
   cp "$ETC/tls/paas-ui.crt" "$ETC/tls/paas-ui.key" "$ETC/market/"
   [ "${SCHEME:-https}" = http ] && echo PAAS_MARKET_TLS=0 > "$ETC/market/market.env" || echo PAAS_MARKET_TLS=1 > "$ETC/market/market.env"
   chown root:paas-market "$ETC/market"/*; chmod 640 "$ETC/market"/*
-  systemctl daemon-reload; systemctl enable -q paas-market-serve; systemctl restart paas-market-serve
-  if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then firewall-cmd -q --permanent --add-port=3443/tcp && firewall-cmd -q --reload; fi
-  note "Marketplace for other VMs: ${SCHEME:-https}://$FQ:3443 (token: cat $ETC/market/token)"
+  if [ "$MARKET_SERVE" = 0 ]; then           # paas.yaml: off once the Marketplace is in git (other VMs add the git url)
+    systemctl disable -q --now paas-market-serve 2>/dev/null || true
+    note "Marketplace server on 3443: off (other VMs and laptops add the Marketplace's git url)"
+  else
+    systemctl daemon-reload; systemctl enable -q paas-market-serve; systemctl restart paas-market-serve
+    if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then firewall-cmd -q --permanent --add-port=3443/tcp && firewall-cmd -q --reload; fi
+    note "Marketplace for other VMs: ${SCHEME:-https}://$FQ:3443 (token: cat $ETC/market/token)"
+  fi
   # the docs service for laptops and other VMs: the library and every team's knowledge over MCP, one token for everyone
   [ -s "$ETC/docs-token" ] || { umask 077; head -c 24 /dev/urandom | base64 | tr -d '/+=' > "$ETC/docs-token"; umask 022; }
   chown root:paas-market "$ETC/docs-token"; chmod 640 "$ETC/docs-token"
@@ -371,10 +381,11 @@ command -v restorecon >/dev/null 2>&1 && restorecon -R "$P" "$ETC" 2>/dev/null |
 chmod -R a+rx "$P/bin" "$P/ui/node/bin" 2>/dev/null || true
 "$P/bin/paas-user" add root >/dev/null && note "root: its UI behind the gate"
 "$P/bin/paas-user" provision --all >/dev/null && note "every account re-provisioned (tabs, brains)"
-install -m 644 "$HERE/server/paas-settings.service" "$HERE/server/paas-settings.timer" /etc/systemd/system/
-systemctl daemon-reload; systemctl enable -q --now paas-settings.timer 2>/dev/null || todo "systemctl enable --now paas-settings.timer"
+install -m 644 "$HERE/server/paas-settings.service" "$HERE/server/paas-apply.service" "$HERE/server/paas-apply.timer" /etc/systemd/system/
+systemctl disable -q --now paas-settings.timer 2>/dev/null || true; rm -f /etc/systemd/system/paas-settings.timer   # paas-apply.timer does it now
+systemctl daemon-reload; systemctl enable -q --now paas-apply.timer 2>/dev/null || todo "systemctl enable --now paas-apply.timer"
 SD=$("$P/bin/paas-settings" check --all --json 2>/dev/null | python3 -c 'import json,sys; r=json.load(sys.stdin); print(sum(1 for p in r["people"].values() if p["items"]) + (1 if r["vm"] else 0))' 2>/dev/null || echo "?")
-note "settings: ${SD} with differences from what root manages (paas-settings check --all; fixed every 15 min)"
+note "settings: ${SD} with differences from what root manages (paas doctor; paas-apply.timer fixes it every 15 min)"
 systemctl try-restart 'paas-ui@*' 2>/dev/null || true
 
 GP=$(sed -n 's/^GATE_PORT=//p' "$ETC/gate.env" 2>/dev/null | head -1); GP=${GP:-3001}

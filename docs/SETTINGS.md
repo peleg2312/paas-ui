@@ -84,7 +84,7 @@ marked "needs a person" are shown but not touched.
 
 ## The timer and the Users tab
 
-`paas-settings.timer` runs `paas-settings fix --all --quiet` 5 minutes after boot and then every 15 minutes, so a change
+`paas-apply.timer` runs `paas apply --timer` (which runs `paas-settings fix --all --quiet`) 5 minutes after boot and then every 15 minutes, so a change
 root makes reaches everyone without a sign-in. Only one fix runs at a time: the timer skips a run while another holds the
 lock. The result of the last check is in `/var/lib/paas/settings-status.json` (root only).
 
@@ -111,7 +111,7 @@ paas-brain env <name> KEY=VALUE       a setting a brain's plugins read; KEY= rem
 paas-brain set <name> --required      a brain on for everyone (written into the VM managed settings)
 paas-user context <tokens>|default    the context window for everyone
 paas-user provision <user>|--all      re-apply the VM pieces for people
-systemctl list-timers paas-settings.timer
+systemctl list-timers paas-apply.timer
 ```
 
 ## How do I change X for everyone
