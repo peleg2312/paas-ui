@@ -29,8 +29,9 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .btn.ghost:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
 .paas .btn.link{background:none;border-color:transparent;color:hsl(var(--primary));font-weight:500;padding:0 8px}
 .paas .btn.link:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
-.paas .btn.danger{background:none;color:hsl(var(--destructive));border-color:hsl(var(--destructive))}
-.paas .btn.danger.solid{background:hsl(var(--destructive));color:hsl(var(--background))}
+.paas .btn.danger{background:none;color:var(--c-bad);border-color:var(--c-bad)}
+.paas .btn.danger.solid{background:var(--c-bad);color:#fff;border-color:transparent}
+.dark .paas .btn.danger.solid{color:hsl(232 28% 7%)}
 .paas .btn.sm{min-height:30px;padding:0 12px;font-size:12px}
 .paas .btn.link.sm{padding:0 8px}
 .paas .btn:disabled,.paas .btn[aria-busy=true]{opacity:.55;cursor:not-allowed}
@@ -41,8 +42,8 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .field input,.paas .field select,.paas .field textarea{width:100%;min-height:36px;padding:7px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:hsl(var(--background));color:inherit;font:inherit}
 .paas .field textarea{min-height:90px;resize:vertical}
 .paas .field .hint{font-size:12px;color:hsl(var(--muted-foreground))}
-.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea{border-color:hsl(var(--destructive))}
-.paas .field .error{font-size:12px;color:hsl(var(--destructive))}
+.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea,.paas .field.invalid input:focus-visible,.paas .field.invalid textarea:focus-visible,.paas .field.invalid select:focus-visible{border-color:var(--c-bad)}
+.paas .field .error,.paas .form-actions .error,.paas .err{font-size:12px;color:var(--c-bad)}
 .paas .tag,.paas .badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;border-radius:999px;padding:0 8px;color:hsl(var(--muted-foreground));background:none;border:1px solid hsl(var(--border));white-space:nowrap}
 .paas .tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .paas .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;line-height:20px;border-radius:999px;padding:0 10px;color:hsl(var(--foreground));background:hsl(var(--muted))}
@@ -81,8 +82,8 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .gauge.warn i{background:hsl(var(--foreground)/.55)}.paas .gauge.fail i{background:hsl(var(--destructive))}
 .paas .live{min-height:20px;font-size:13px;color:hsl(var(--muted-foreground))}
 .paas .live:empty{min-height:0}
-.paas .live.err,.paas .alert{color:hsl(var(--destructive))}
-.paas .alert{border:1px solid hsl(var(--destructive));border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.paas .live.err,.paas .alert{color:var(--c-bad)}
+.paas .alert{border:1px solid var(--c-bad);border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
 .paas .empty{padding:48px 16px;margin-top:16px;text-align:center;color:hsl(var(--muted-foreground));display:flex;flex-direction:column;gap:8px;align-items:center;max-width:46ch;margin-inline:auto}
 .paas .empty .ei{width:48px;height:48px;border-radius:50%;background:hsl(var(--muted));color:hsl(var(--muted-foreground));display:grid;place-items:center;margin-bottom:4px}
 .paas .empty .ei svg{width:22px;height:22px}
@@ -95,7 +96,7 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .skel .sk-row{height:36px}.paas .skel .sk-head{height:14px;width:100%;opacity:.7}
 @keyframes paas-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
 .paas .confirm{border:1px solid hsl(var(--border));border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:hsl(var(--card))}
-.paas .confirm.danger{border-color:hsl(var(--destructive))}
+.paas .confirm.danger{border-color:var(--c-bad)}
 .paas .confirm label{display:flex;gap:8px;align-items:flex-start;font-size:13px}
 .paas .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .paas :focus-visible{outline:2px solid hsl(var(--ring));outline-offset:2px}
@@ -171,8 +172,25 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas table.rwd td{display:flex;gap:var(--s3);justify-content:space-between;align-items:center;border:0;padding:4px 0;text-align:right}
 .paas table.rwd td::before{content:attr(data-label);color:hsl(var(--muted-foreground));font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;text-align:left}
 .paas table.rwd td:not([data-label])::before{display:none}.paas table.rwd td:not([data-label]){justify-content:flex-start}
-.paas .head .actions{width:100%}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
+.paas .head .actions{flex:0 1 auto}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
 .paas .toolbar>*{flex:1 1 100%}.paas .toolbar .seg{max-width:100%}}
+.paas [hidden]{display:none!important}
+.dark .paas input,.dark .paas select,.dark .paas textarea{color-scheme:dark}
+.paas input[type=checkbox],.paas input[type=radio]{accent-color:hsl(var(--primary));width:16px;height:16px;margin:0;flex:none}
+.paas .check{display:flex;gap:var(--s2);align-items:flex-start;font-size:var(--fs-sm);cursor:pointer}.paas .check input{margin-top:2px}
+.paas fieldset{border:0;padding:0;margin:0 0 var(--s3);min-width:0}.paas legend{font-weight:600;font-size:var(--fs-sm);padding:0;margin-bottom:var(--s1)}
+.paas mark{background:hsl(var(--primary)/.22);color:inherit;border-radius:3px;padding:0 1px}
+.paas .chip .count{height:18px;min-width:18px;font-size:10px}.paas .chip[aria-pressed=true] .count{background:hsl(var(--background))}
+.paas button.pill{border:0;cursor:pointer;white-space:nowrap;min-height:24px}.paas button.pill:hover{box-shadow:0 0 0 2px hsl(var(--ring)/.3)}
+.paas details.fold>summary{list-style:none;cursor:pointer;display:flex;gap:var(--s2);align-items:center;font-weight:600;padding:var(--s2) 0}
+.paas details.fold>summary::-webkit-details-marker{display:none}
+.paas details.fold>summary::before{content:'';width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s;margin:0 4px}
+.paas details.fold[open]>summary::before{transform:rotate(45deg)}
+.paas .sticky{position:sticky;bottom:0;z-index:2;background:hsl(var(--background));padding:var(--s3) 0;border-top:1px solid hsl(var(--border));display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+.paas .card .sticky{background:hsl(var(--card))}
+.paas .steps{list-style:none;padding:0;margin:var(--s3) 0;display:flex;flex-direction:column;gap:var(--s2)}.paas .steps>li{display:flex;gap:var(--s3);align-items:baseline}
+.paas .subtabs.more{mask-image:linear-gradient(90deg,#000 calc(100% - 40px),transparent)}
+.paas .list.rows>.li{flex-wrap:nowrap}.paas .list.rows>.li .pill{flex:none}
 @media (pointer:coarse){.paas .btn,.paas .btn.sm,.paas .seg button,.paas .subtabs button,.paas .field input,.paas .field select{min-height:44px}.paas .confirm input[type=checkbox]{width:24px;height:24px}}
 @media (max-width:640px){.paas{padding:var(--s3) var(--s4) var(--s8)}.paas .tiles{grid-template-columns:1fr 1fr;gap:10px}.paas .tile .v{font-size:24px}}
 @media (prefers-reduced-motion:reduce){.paas *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}`;
@@ -294,6 +312,15 @@ function busy(button, label) {
   if (label) button.textContent = label;
   return () => { button.disabled = false; button.removeAttribute('aria-busy'); button.innerHTML = html; };
 }
+// the modal and toast live on document.body, outside the tab: give them their styles once, in <head>, with low priority
+function paasGlobalCss() {
+  if (document.getElementById('paas-global-css')) return;
+  const st = document.createElement('style');
+  st.id = 'paas-global-css';
+  st.textContent = `@layer paas-global{${PAAS_CSS}}`;
+  document.head.append(st);
+}
+
 // modal({title, body: element|markup, actions: [{label, kind:'ghost'|'danger'|'', onClick(close)}], onClose}) -> {el, close}
 // a native <dialog>: Escape and the X close it, focus returns to whatever had it. Use for forms that would crowd the page.
 function modal(o = {}) {
@@ -313,8 +340,7 @@ function modal(o = {}) {
     foot.append(b);
   });
   if (!foot.children.length) foot.remove();
-  const style = el(`<style>${PAAS_CSS}</style>`);
-  d.prepend(style);
+  paasGlobalCss();
   document.body.append(d);
   d.showModal();
   (body.querySelector('input,select,textarea,button') || foot.querySelector('button'))?.focus();
@@ -326,7 +352,8 @@ function toast(text, kind = '', ms = 3600) {
   let box = document.querySelector('.paas-toasts');
   if (!box) {
     box = el('<div class="paas-toasts" role="status" aria-live="polite"></div>');
-    document.body.append(box, el(`<style>${PAAS_CSS}</style>`));
+    paasGlobalCss();
+    document.body.append(box);
   }
   const t = el(`<div class="toast ${kind}">${esc(text)}</div>`);
   box.append(t);
@@ -341,116 +368,165 @@ const switchEl = (on, label, attrs = '') => `<button type="button" class="switch
 
 // callout('info'|'ok'|'warn'|'bad', 'markup (trusted)') -> markup: a tinted note with an icon
 const callout = (kind, html) => `<div class="callout ${kind}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'warning')}<div>${html}</div></div>`;
+// sub-tab strips that scroll sideways on a phone fade at the right edge while more tabs are hidden (runs once per page)
+if (!window.__paasSubtabs) {
+  window.__paasSubtabs = true;
+  const mark = () => document.querySelectorAll('.paas .subtabs').forEach((t) => t.classList.toggle('more', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
+  let q = 0;
+  const soon = () => { if (!q) q = requestAnimationFrame(() => { q = 0; mark(); }); };
+  addEventListener('resize', soon);
+  document.addEventListener('scroll', soon, true);
+  new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
+}
 // <<< paas shared
 
 // Users tab (root only): the people on this VM, add / password / lock / remove (data: server.js -> paas-user), and the
 // model profiles (paas-model: Models subtab).
 
 const CSS = `
-.paas .us-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 12px;padding:14px 0}
-.paas .us-form .field{margin:0 0 8px}
-.paas .us-acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.paas .us-acts .danger{margin-left:8px}
-.paas .us-legend{padding:10px 0 4px}
-.paas .us-show{display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:8px}`;
+.paas .us-status{margin:0 0 var(--s3)}
+.paas .us-name{display:inline-flex;gap:var(--s2);align-items:center;white-space:nowrap}
+.paas .us-acts{display:flex;gap:var(--s1) var(--s2);flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.paas .us-acts .confirm{order:9;flex:1 1 100%;min-width:min(100%,280px);text-align:left}
+.paas .btn[hidden]{display:none}
+.paas .us-legend{margin-top:var(--s3)}
+.paas .us-show{display:inline-flex;align-items:center;gap:var(--s2);font-size:var(--fs-sm);margin:0 0 var(--s3);cursor:pointer}
+.paas .us-inline{display:flex;gap:var(--s2) var(--s3);flex-wrap:wrap;align-items:flex-end}
+.paas .us-inline .field{margin:0;flex:0 1 280px;min-width:0}
+.paas .us-inline .btn{flex:none}
+.paas .us-note{flex:1 1 220px;min-width:0;align-self:center}
+.paas .form-actions .error,.paas .us-err{font-size:var(--fs-sm);color:var(--c-bad)}
+.paas .us-url{font-family:var(--mono);font-size:var(--fs-xs);overflow-wrap:anywhere}
+.paas .mo-res>td{background:hsl(var(--muted)/.4)}
+.paas .mo-res .table-wrap{max-height:none}
+.paas .mo-meta{margin-top:var(--s2)}
+@media (max-width:640px){
+.paas table.rwd td{min-width:0;overflow-wrap:anywhere}
+.paas table.rwd td>*{min-width:0}
+.paas table.rwd td.us-actcell{justify-content:flex-end}
+.paas table.rwd td.us-actcell:empty{display:none}
+.paas table.rwd tr.mo-res>td{display:block;text-align:left;padding:var(--s2)}
+.paas .us-inline .field,.paas .us-inline .btn{flex:1 1 100%}
+}`;
 
-const NAME_RULE = 'Lower-case letters, digits, . _ - ; up to 32 (a local account cannot start with a digit; an AD one may)';
+const NAME_RULE = 'Lower-case letters, digits, dot, dash or underscore, up to 32. A local account cannot start with a digit.';
 // one compatibility result (paas-model check --json) as table rows; the Status tab has the same renderer
 const ms = (n) => (n == null ? '' : n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${n} ms`);
 const checkRows = (r) => {
-  if (!r.plain) return `<div class="alert">${esc(r.error || r.out || 'Check failed')}</div>`;
-  const pl = (ok) => `<span class="pill ${ok ? 'ok' : 'fail'}">${ok ? 'OK' : 'Problem'}</span>`;
-  const row = (name, x, detail) => `<tr><td>${name}<div class="sub">${esc(x.ok ? detail : x.error || 'failed')}</div></td><td class="n">${ms(x.ms)}</td><td>${pl(x.ok)}</td></tr>`;
-  return `<div class="table-wrap"><table>
-    ${row('Tool call', r.plain, `tool_use came back${r.plain.input ? `: ${JSON.stringify(r.plain.input)}` : ''}${r.plain.model ? ` · model ${r.plain.model}` : ''}`)}
-    ${row('Streaming', r.stream, `SSE parsed, ${r.stream.events} events, tool input rebuilt${r.stream.first_byte_ms != null ? ` · first byte ${ms(r.stream.first_byte_ms)}` : ''}`)}
-    <tr><td>Engine<div class="sub">${esc(r.engine_version)}</div></td><td></td><td></td></tr></table></div>
-    <div class="sub" style="margin-top:6px">${esc(r.url)}${r.has_key ? '' : ' · no key set'} · checked ${new Date(r.at).toLocaleTimeString()}</div>`;
+  if (!r.plain) return callout('bad', `<b>The check did not finish.</b> ${esc(r.error || r.out || 'No answer from the model server.')}`);
+  const pl = (ok) => `<span class="pill ${ok ? 'ok' : 'bad'}">${ok ? 'Works' : 'Problem'}</span>`;
+  const row = (name, x, detail) => `<tr><td data-label="Check"><b>${name}</b><div class="sub">${esc(x.ok ? detail : x.error || 'Failed')}</div></td><td class="n" data-label="Time">${ms(x.ms)}</td><td data-label="Result">${pl(x.ok)}</td></tr>`;
+  return `<div class="table-wrap"><table class="rwd"><tbody>
+    ${row('Tool call', r.plain, `The model called a tool${r.plain.input ? `: ${JSON.stringify(r.plain.input)}` : ''}${r.plain.model ? ` · model ${r.plain.model}` : ''}`)}
+    ${row('Streaming', r.stream, `${r.stream.events} events streamed and the tool input rebuilt${r.stream.first_byte_ms != null ? ` · first byte after ${ms(r.stream.first_byte_ms)}` : ''}`)}
+    <tr><td data-label="Engine"><b>Engine</b><div class="sub">${esc(r.engine_version)}</div></td><td></td><td></td></tr></tbody></table></div>
+    <div class="sub mo-meta">${esc(r.url)}${r.has_key ? '' : ' · no key saved'} · checked ${new Date(r.at).toLocaleTimeString()}</div>`;
 };
-const STATE = { Locked: ['fail', 'Cannot sign in'], Active: ['ok', 'Their chat is running now'], Idle: ['warn', 'Idle; starts at their next sign-in'] };
+// person status: shape + colour (never colour alone), with the plain-words meaning as a tooltip
+const STATE = { Locked: ['warn', 'Cannot sign in until you unlock them'], Active: ['ok', 'Their chat is running now'], Idle: ['off', 'Starts at their next sign-in'] };
 
 export function mount(container, api) {
-  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Users', 'Each person signs in with their own VM account and gets their own chats, files and brains. You (root) can see everything.', '<span class="slot"></span>')}
-    <div class="subtabs" role="tablist"><button role="tab" aria-selected="true" data-pane="people">People</button><button role="tab" aria-selected="false" data-pane="models">Models</button></div>
-    <div class="pane-models" hidden><div class="mo-form"></div><div class="card"><div class="mo-list">${skeleton('table')}</div></div></div>
-    <div class="pane-people"><div class="form-slot"></div><div class="card"><div class="list">${skeleton('table')}</div></div>
-    <form class="card ctx" novalidate><h3>Chat context window</h3>
-      <p class="sub" style="margin:4px 0 12px">How many tokens a chat on the regular model (Opus) holds before Claude summarises it (auto-compact runs at about 80-85% of this). For everyone, web UI and terminal, from their next session. Opus (1M context) in the model picker keeps its 1M window. Set it no higher than the model behind your gateway really accepts.</p>
-      <div class="row" style="align-items:flex-end"><div class="field" style="margin:0;max-width:220px"><label for="f-ctx">Window (tokens)</label><input id="f-ctx" class="f-ctx" inputmode="numeric" placeholder="200000"></div>
-      <button type="submit" class="btn f-cs">Save</button><button type="button" class="btn ghost f-cd">Use default (200000)</button><span class="sub f-cst" role="status"></span></div></form></div></div>`;
-  const head = container.querySelector('.actions');
-  const addBtn = el('<button class="btn add">' + icon('plus') + ' Add person</button>');
+  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Users', 'Who can sign in to this VM and which models they use. Each person has their own chats and files; only you (root) see this tab.', '<span class="slot"></span>')}
+    <div class="subtabs" role="tablist" aria-label="Users sections"><button type="button" role="tab" id="us-t-people" aria-controls="us-p-people" aria-selected="true" tabindex="0" data-pane="people">People</button><button type="button" role="tab" id="us-t-models" aria-controls="us-p-models" aria-selected="false" tabindex="-1" data-pane="models">Models</button></div>
+    <div class="us-status"></div>
+    <div class="pane-models" id="us-p-models" role="tabpanel" aria-labelledby="us-t-models" hidden><div class="mo-form"></div><div class="card"><div class="mo-list">${skeleton('table')}</div></div></div>
+    <div class="pane-people" id="us-p-people" role="tabpanel" aria-labelledby="us-t-people"><div class="form-slot"></div><div class="card"><div class="us-list">${skeleton('table')}</div></div>
+    <form class="card ctx" novalidate><div class="card-head"><div><h3>Chat context window</h3>
+      <div class="sub">How many tokens a chat on the regular model holds before Claude summarises it (at about 80–85% of this). Applies to everyone, in the web UI and the terminal, from their next session. Set it no higher than the model behind your gateway accepts; the 1M option in the model picker keeps its own window.</div></div></div>
+      <div class="us-inline" style="margin-top:var(--s3)"><div class="field"><label for="f-ctx">Window (tokens)</label><input id="f-ctx" class="f-ctx" inputmode="numeric" placeholder="200000" aria-describedby="f-cst f-cer"></div>
+      <button type="submit" class="btn ghost f-cs">Save</button><button type="button" class="btn link f-cd">Use default (200,000)</button></div>
+      <div class="sub f-cst" id="f-cst" role="status" style="margin-top:var(--s2)"></div><div class="us-err f-cer" id="f-cer" role="alert"></div></form></div></div>`;
+  const head = container.querySelector('.head .actions');
+  const addBtn = el(`<button type="button" class="btn add">${icon('plus')}Add person</button>`);
   head.appendChild(addBtn);
-  const list = container.querySelector('.list');
+  const list = container.querySelector('.us-list');
   const slot = container.querySelector('.form-slot');
-  const status = statusLine(container.querySelector('.paas'));
+  const status = statusLine(container.querySelector('.us-status'));
   const say = (t) => status.say(t);
+  const done = (t) => { say(t); toast(t, 'ok'); };
   mountSettings(container, api, say, status);
 
   async function load() {
     const r = await api.rpc('GET', 'list').catch((e) => ({ out: String(e.message || e) }));
-    if (!r.ok) { list.replaceChildren(errorBlock(r.out, load)); return; }
+    if (!r.ok) { list.replaceChildren(errorBlock(r.out || 'no answer', load)); return; }
     const rows = r.users.map((u) => {
-      const [cls, tip] = STATE[u.locked ? 'Locked' : u.running ? 'Active' : 'Idle'];
       const label = u.locked ? 'Locked' : u.running ? 'Active' : 'Idle';
-      return `<tr data-n="${esc(u.name)}"><td><b>${esc(u.name)}</b></td><td class="sub">${esc(u.home)}</td>
-      <td><span class="pill ${cls}" title="${esc(tip)}">${label}</span></td>
-      <td class="us-set">${settingsPill(u.name)}</td>
-      <td>${u.name === 'root' ? '' : `<div class="us-acts"><button class="btn link sm" data-a="passwd">Password</button>
-        <button class="btn link sm" data-a="${u.locked ? 'unlock' : 'lock'}">${u.locked ? 'Unlock' : 'Lock'}</button>
-        <button class="btn danger sm" data-a="remove">Remove</button></div>`}</td></tr>`;
+      const [cls, tip] = STATE[label];
+      const me = u.name === 'root';
+      return `<tr data-n="${esc(u.name)}"><td data-label="Name"><span class="us-name"><b>${esc(u.name)}</b>${me ? '<span class="tag">You</span>' : ''}</span></td>
+      <td data-label="Home folder"><span class="mono small muted">${esc(u.home)}</span></td>
+      <td data-label="Status"><span class="pill ${cls}" title="${esc(tip)}">${label}</span></td>
+      <td data-label="Settings" class="us-set">${settingsPill(u.name)}</td>
+      <td class="us-actcell">${me ? '' : `<div class="us-acts"><button type="button" class="btn link sm" data-a="passwd" aria-label="Change password for ${esc(u.name)}">Change password</button>
+        <button type="button" class="btn link sm" data-a="${u.locked ? 'unlock' : 'lock'}" aria-label="${u.locked ? 'Unlock' : 'Lock'} ${esc(u.name)}">${icon(u.locked ? 'unlock' : 'lock')}${u.locked ? 'Unlock' : 'Lock'}</button>
+        <button type="button" class="btn danger sm" data-a="remove" aria-label="Remove ${esc(u.name)}">Remove</button></div>`}</td></tr>`;
     }).join('');
-    list.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Home folder</th><th>Status</th><th>Settings</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
-      <div class="sub us-legend">Active = chat running now. Idle = starts at next sign-in. Locked = cannot sign in.</div>`;
+    list.innerHTML = `<div class="table-wrap"><table class="rwd"><thead><tr><th scope="col">Name</th><th scope="col">Home folder</th><th scope="col">Status</th><th scope="col">Settings</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="sub small us-legend">Active: their chat is running now. Idle: it starts at their next sign-in. Locked: they cannot sign in.</div>`;
     if (r.users.length <= 1) list.appendChild(emptyBlock('Add a person so they can sign in with their own chats and files.', 'Add person', () => addBtn.click(), { icon: 'users', title: 'Nobody else yet' }));
     list.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => act(b.closest('tr').dataset.n, b.dataset.a, b)));
   }
 
-  function passwordForm(title, name) {
+  // close a form and put focus back where it makes sense
+  const closeForm = (box, back) => { box.innerHTML = ''; (back && back.isConnected ? back : addBtn).focus(); };
+
+  function passwordForm(title, name, back) {
     const adding = !name;
-    slot.innerHTML = `<form class="card" novalidate><h3 style="margin:12px 0 0">${esc(title)}</h3><div class="us-form">
-      <div class="field"><label for="f-n">Name</label><input id="f-n" class="f-n" value="${esc(name || '')}" ${adding ? '' : 'readonly'} autocomplete="off">${adding ? `<span class="hint">${NAME_RULE}</span>` : ''}</div>
-      <div class="field"><label for="f-p">Password</label><input id="f-p" class="f-p" type="password" autocomplete="new-password"><span class="hint">At least 8 characters, no colons</span></div>
-      <div class="field"><label for="f-p2">Password again</label><input id="f-p2" class="f-p2" type="password" autocomplete="new-password"></div></div>
+    slot.innerHTML = `<form class="card" novalidate aria-labelledby="f-title"><h3 id="f-title">${esc(title)}</h3><div class="fields" style="margin-top:var(--s3)">
+      <div class="field"><label for="f-n">Name</label><input id="f-n" class="f-n" value="${esc(name || '')}" ${adding ? 'required' : 'readonly'} autocomplete="off" autocapitalize="none" spellcheck="false"${adding ? ' aria-describedby="f-n-h"' : ''}>${adding ? `<span class="hint" id="f-n-h">${NAME_RULE}</span>` : ''}</div>
+      <div class="field"><label for="f-p">Password</label><input id="f-p" class="f-p" type="password" required autocomplete="new-password" aria-describedby="f-p-h"><span class="hint" id="f-p-h">At least 8 characters, no colons</span></div>
+      <div class="field"><label for="f-p2">Repeat password</label><input id="f-p2" class="f-p2" type="password" required autocomplete="new-password"></div></div>
       <label class="us-show"><input type="checkbox" class="f-show"> Show passwords</label>
-      <div class="row" style="padding-bottom:14px;justify-content:flex-start"><button type="submit" class="btn f-s">Save</button><button type="button" class="btn ghost f-c">Cancel</button><span class="sub f-st" role="alert" style="color:hsl(var(--destructive))"></span></div></form>`;
+      <div class="form-actions"><button type="submit" class="btn f-s">${adding ? `${icon('plus')}Add person` : 'Save password'}</button><button type="button" class="btn ghost f-c">Cancel</button><span class="error f-st" role="alert"></span></div></form>`;
     const q = (s) => slot.querySelector(s);
-    const err = (t) => { q('.f-st').textContent = t; };
-    q('.f-c').addEventListener('click', () => { slot.innerHTML = ''; addBtn.focus(); });
+    const err = (t, field) => {
+      q('.f-st').textContent = t;
+      slot.querySelectorAll('.field').forEach((f) => f.classList.remove('invalid'));
+      if (field) { q(field).closest('.field').classList.add('invalid'); q(field).focus(); }
+    };
+    const cancel = () => closeForm(slot, back);
+    q('.f-c').addEventListener('click', cancel);
+    q('form').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } });
     q('.f-show').addEventListener('change', (e) => { q('.f-p').type = q('.f-p2').type = e.target.checked ? 'text' : 'password'; });
-    q('form').addEventListener('input', () => err(''));
+    q('form').addEventListener('input', () => { if (q('.f-st').textContent) err(''); });
     q('form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const n = q('.f-n').value.trim();
       const p = q('.f-p').value;
-      if (adding && !n) return err('Enter a name');
-      if (adding && !/^[a-z0-9_][a-z0-9_.-]{0,31}$/.test(n)) return err(`Name: ${NAME_RULE}`);
-      if (p.length < 8 || /[\r\n:]/.test(p)) return err('Password: at least 8 characters, no colons');
-      if (p !== q('.f-p2').value) return err('The two passwords differ');
-      const restore = busy(q('.f-s'), 'Saving…');
+      if (adding && !n) return err('Enter a name.', '.f-n');
+      if (adding && !/^[a-z0-9_][a-z0-9_.-]{0,31}$/.test(n)) return err(`Name: ${NAME_RULE}`, '.f-n');
+      if (p.length < 8 || /[\r\n:]/.test(p)) return err('The password needs at least 8 characters and no colons.', '.f-p');
+      if (p !== q('.f-p2').value) return err('The two passwords are different.', '.f-p2');
+      const restore = busy(q('.f-s'), adding ? 'Adding…' : 'Saving…');
       const r = await api.rpc('POST', adding ? 'add' : 'passwd', { name: n, password: p }).catch((x) => ({ out: String(x.message || x) }));
       restore();
-      if (!r.ok) return err(r.out);
+      if (!r.ok) return err(r.out || 'That did not work. Try again.');
       slot.innerHTML = '';
-      say(adding ? `Added ${n}` : `Password changed for ${n}`);
+      done(adding ? `Added ${n}. They can sign in now.` : `Password changed for ${n}.`);
+      addBtn.focus();
       load();
     });
+    slot.scrollIntoView?.({ block: 'nearest' });
     q(adding ? '.f-n' : '.f-p').focus();
   }
 
   async function act(n, a, btn) {
     say('');
-    if (a === 'passwd') return passwordForm(`New password for ${n}`, n);
+    if (a === 'passwd') return passwordForm(`New password for ${n}`, n, btn);
     let deleteHome = false;
     if (a === 'remove') {
-      const c = await confirmInline(btn, { title: `Remove ${n}?`, text: 'Their account and web UI are removed.', confirmLabel: 'Remove person', danger: true, checkbox: 'Also permanently delete their home folder (chats, files, notes). Cannot be undone.' });
+      const c = await confirmInline(btn, { title: `Remove ${n}?`, text: 'Their account and web UI are removed. They cannot sign in again.', confirmLabel: 'Remove person', danger: true, checkbox: 'Also delete their home folder (chats, files, notes). This cannot be undone.' });
       if (!c.ok) return;
       deleteHome = c.checked;
     }
-    const restore = busy(btn, a === 'remove' ? 'Removing…' : 'Working…');
+    if (a === 'lock') {
+      const c = await confirmInline(btn, { title: `Lock ${n}?`, text: 'They cannot sign in until you unlock them. Their files stay.', confirmLabel: 'Lock', danger: true });
+      if (!c.ok) return;
+    }
+    const restore = busy(btn, { remove: 'Removing…', lock: 'Locking…', unlock: 'Unlocking…' }[a] || 'Working…');
     const r = await api.rpc('POST', a, { name: n, deleteHome }).catch((x) => ({ out: String(x.message || x) }));
     restore();
-    if (r.ok) say(`${n} ${{ lock: 'locked', unlock: 'unlocked', remove: 'removed' }[a]}`); else status.error(r.out);
+    if (r.ok) done(`${n} ${{ lock: 'is locked', unlock: 'is unlocked', remove: 'was removed' }[a]}.`); else status.error(r.out || 'That did not work. Try again.');
     load();
   }
 
@@ -458,22 +534,25 @@ export function mount(container, api) {
   const ctx = container.querySelector('.ctx');
   const cin = ctx.querySelector('.f-ctx');
   const cst = ctx.querySelector('.f-cst');
-  const showCtx = (r) => { cin.value = r.tokens || ''; cst.textContent = r.tokens ? `Now ${Number(r.tokens).toLocaleString()} tokens` : 'Now the default, 200,000 tokens'; cst.style.color = ''; };
-  const ctxErr = (t) => { cst.textContent = t; cst.style.color = 'hsl(var(--destructive))'; };
+  const cer = ctx.querySelector('.f-cer');
+  const ctxErr = (t) => { cer.textContent = t; cin.closest('.field').classList.toggle('invalid', !!t); };
+  const showCtx = (r) => { cin.value = r.tokens || ''; cst.textContent = r.tokens ? `Now ${Number(r.tokens).toLocaleString()} tokens.` : 'Now the default, 200,000 tokens.'; ctxErr(''); };
+  cin.addEventListener('input', () => ctxErr(''));
   async function saveCtx(tokens, btn) {
     const restore = busy(btn, 'Saving…');
     const r = await api.rpc('POST', 'context', { tokens }).catch((x) => ({ out: String(x.message || x) }));
     restore();
-    if (r.ok) { showCtx(r); say('Context window saved: new sessions use it'); } else ctxErr(r.out);
+    if (r.ok) { showCtx(r); done('Context window saved. New sessions use it.'); } else ctxErr(r.out || 'Could not save. Try again.');
   }
   ctx.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const n = parseInt(cin.value.replace(/[\s,_]/g, '').replace(/k$/i, '000'), 10);
-    if (!(n >= 100000 && n <= 1000000)) return ctxErr('Between 100,000 and 1,000,000 tokens');
+    if (!(n >= 100000 && n <= 1000000)) { ctxErr('Enter a number between 100,000 and 1,000,000.'); cin.focus(); return; }
     saveCtx(n, ctx.querySelector('.f-cs'));
   });
   ctx.querySelector('.f-cd').addEventListener('click', (e) => saveCtx(null, e.currentTarget));
-  api.rpc('GET', 'context').then((r) => (r.ok ? showCtx(r) : ctxErr(r.out || 'Could not read the setting'))).catch(() => {});
+  cst.textContent = 'Reading the current value…';
+  api.rpc('GET', 'context').then((r) => (r.ok ? showCtx(r) : (cst.textContent = '', ctxErr(r.out || 'Could not read the current value.')))).catch(() => { cst.textContent = ''; ctxErr('Could not read the current value.'); });
 
   addBtn.addEventListener('click', () => (container.querySelector('.pane-models').hidden ? passwordForm('Add a person', '') : modelForm(null)));
 
@@ -485,24 +564,24 @@ export function mount(container, api) {
   async function loadModels() {
     moLoaded = true;
     const r = await api.rpc('GET', 'models').catch((e) => ({ out: String(e.message || e) }));
-    if (!r.ok) { moList.replaceChildren(errorBlock(r.out, loadModels)); return; }
+    if (!r.ok) { moList.replaceChildren(errorBlock(r.out || 'no answer', loadModels)); return; }
     models = r;
-    const opts = `<option value=""${r.default ? '' : ' selected'}>None (the VM's own settings)</option>${r.profiles.map((p) => `<option value="${esc(p.name)}"${p.default ? ' selected' : ''}>${esc(p.label)} (${esc(p.name)})</option>`).join('')}`;
-    moList.innerHTML = `<div class="row mo-def" style="align-items:flex-end;flex-wrap:wrap;margin-bottom:10px"><div class="field" style="margin:0;min-width:260px"><label for="mo-d">VM default (people with no choice of their own)</label><select id="mo-d" class="mo-d">${opts}</select></div>
-      <button type="button" class="btn mo-ds">Set default</button><span class="sub">A person's own choice (Status tab) wins, then a team brain's, then this.</span></div>
-      ${r.profiles.length ? `<div class="table-wrap"><table><thead><tr><th>Profile</th><th>Model</th><th>Server</th><th>Engine</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${r.profiles.map((p) => `<tr data-n="${esc(p.name)}">
-        <td><b>${esc(p.label)}</b> <span class="sub">${esc(p.name)}</span>${p.default ? ' <span class="pill ok">VM default</span>' : ''}${p.has_key ? '' : ' <span class="pill warn" title="No API key saved">No key</span>'}</td>
-        <td>${esc(p.model)}${p.small_model && p.small_model !== p.model ? `<div class="sub">small: ${esc(p.small_model)}</div>` : ''}<div class="sub">${p.context ? `${Number(p.context).toLocaleString()} tokens` : 'default window'}${p.effort ? ` · effort ${esc(p.effort)}` : ''}${p.tool_search ? '' : ' · tool search off'}</div></td>
-        <td class="sub" style="overflow-wrap:anywhere">${esc(p.base_url)}</td><td>${esc(p.engine)}</td>
-        <td><div class="us-acts"><button class="btn link sm" data-m="check">Check</button><button class="btn link sm" data-m="edit">Edit</button><button class="btn danger sm" data-m="remove">Remove</button></div></td></tr>
-        <tr class="mo-res" data-for="${esc(p.name)}" hidden><td colspan="5"></td></tr>`).join('')}</tbody></table></div>`
+    const opts = `<option value=""${r.default ? '' : ' selected'}>None (this VM's own settings)</option>${r.profiles.map((p) => `<option value="${esc(p.name)}"${p.default ? ' selected' : ''}>${esc(p.label)} (${esc(p.name)})</option>`).join('')}`;
+    moList.innerHTML = `<div class="us-inline mo-def"><div class="field"><label for="mo-d">Default model for everyone</label><select id="mo-d" class="mo-d" aria-describedby="mo-d-h">${opts}</select></div>
+      <button type="button" class="btn ghost mo-ds">Set default</button><span class="sub us-note" id="mo-d-h">Used by people who have not picked a model. A person's own choice (Status tab) comes first, then their team brain's, then this.</span></div>
+      ${r.profiles.length ? `<div class="table-wrap" style="margin-top:var(--s4)"><table class="rwd"><thead><tr><th scope="col">Profile</th><th scope="col">Model</th><th scope="col">Server</th><th scope="col">Engine</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${r.profiles.map((p) => `<tr data-n="${esc(p.name)}">
+        <td data-label="Profile"><div><b>${esc(p.label)}</b> <span class="sub mono">${esc(p.name)}</span></div>${p.default || !p.has_key ? `<div class="tags" style="margin-top:var(--s1)">${p.default ? '<span class="pill info">Default</span>' : ''}${p.has_key ? '' : '<span class="pill warn" title="No API key saved: edit the profile to add one">No key</span>'}</div>` : ''}</td>
+        <td data-label="Model"><div>${esc(p.model)}${p.small_model && p.small_model !== p.model ? `<div class="sub">Small: ${esc(p.small_model)}</div>` : ''}<div class="sub">${p.context ? `${Number(p.context).toLocaleString()} tokens` : 'Default window'}${p.effort ? ` · effort ${esc(p.effort)}` : ''}${p.tool_search ? '' : ' · tool search off'}</div></div></td>
+        <td data-label="Server"><span class="us-url">${esc(p.base_url)}</span></td><td data-label="Engine">${esc(p.engine === 'omp' ? 'omp' : 'Claude Code')}</td>
+        <td class="us-actcell"><div class="us-acts"><button type="button" class="btn link sm" data-m="check" aria-label="Check ${esc(p.label)}">Check</button><button type="button" class="btn link sm" data-m="edit" aria-label="Edit ${esc(p.label)}">${icon('edit')}Edit</button><button type="button" class="btn danger sm" data-m="remove" aria-label="Remove ${esc(p.label)}">Remove</button></div></td></tr>
+        <tr class="mo-res" data-for="${esc(p.name)}" hidden><td colspan="5" aria-live="polite"></td></tr>`).join('')}</tbody></table></div>`
         : ''}`;
-    if (!r.profiles.length) moList.appendChild(emptyBlock('A profile points everyone\'s Claude Code (or the omp engine) at a model server, e.g. DeepSeek behind LiteLLM.', 'Add profile', () => modelForm(null), { icon: 'box', title: 'No model profiles yet' }));
+    if (!r.profiles.length) moList.appendChild(emptyBlock('A profile points everyone\'s Claude Code (or the omp engine) at a model server, for example DeepSeek behind LiteLLM.', 'Add profile', () => modelForm(null), { icon: 'box', title: 'No model profiles yet' }));
     moList.querySelector('.mo-ds').addEventListener('click', async (e) => {
       const restore = busy(e.currentTarget, 'Saving…');
       const x = await api.rpc('POST', 'model-default', { name: moList.querySelector('.mo-d').value || null }).catch((y) => ({ out: String(y.message || y) }));
       restore();
-      if (x.ok) { say(`${x.out}; applied for everyone, new chats use it`); loadModels(); } else status.error(x.out);
+      if (x.ok) { done(`${x.out}. Applied for everyone; new chats use it.`); loadModels(); } else status.error(x.out || 'Could not set the default. Try again.');
     });
     moList.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => modelAct(b.closest('tr').dataset.n, b.dataset.m, b)));
   }
@@ -510,75 +589,98 @@ export function mount(container, api) {
   async function modelAct(n, a, btn) {
     say('');
     const p = models.profiles.find((x) => x.name === n);
-    if (a === 'edit') return modelForm(p);
+    if (a === 'edit') return modelForm(p, btn);
     if (a === 'check') {
       const tr = [...moList.querySelectorAll('tr.mo-res')].find((x) => x.dataset.for === n);
+      tr.hidden = false;
+      tr.firstElementChild.innerHTML = `<span class="sub">Checking ${esc(p?.label || n)}: a tool call and a streamed reply. This can take up to a minute…</span>`;
       const restore = busy(btn, 'Checking…');
       const r = await api.rpc('POST', 'model-check', { name: n }).catch((x) => ({ out: String(x.message || x) }));
       restore();
-      tr.hidden = false;
       tr.firstElementChild.innerHTML = checkRows(r);
       return;
     }
-    const c = await confirmInline(btn, { title: `Remove ${n}?`, text: 'People using it fall back to their team brain\'s profile or the VM default.', confirmLabel: 'Remove profile', danger: true });
+    const c = await confirmInline(btn, { title: `Remove ${p?.label || n}?`, text: 'People using it move to their team brain\'s profile or the default.', confirmLabel: 'Remove profile', danger: true });
     if (!c.ok) return;
     const restore = busy(btn, 'Removing…');
     const r = await api.rpc('POST', 'model-remove', { name: n }).catch((x) => ({ out: String(x.message || x) }));
     restore();
-    if (r.ok) say(`${n} removed`); else status.error(r.out);
+    if (r.ok) done(`${p?.label || n} was removed.`); else status.error(r.out || 'Could not remove it. Try again.');
     loadModels();
   }
 
-  function modelForm(p) {
+  function modelForm(p, back) {
     const adding = !p;
     p = p || { engine: 'claude', tool_search: true };
-    const f = (id, label, v, hint, extra = '') => `<div class="field"><label for="mf-${id}">${label}</label><input id="mf-${id}" class="mf-${id}" value="${esc(v ?? '')}" autocomplete="off" ${extra}>${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
+    const opt = (o) => (o ? ' <span class="opt">optional</span>' : '');
+    const f = (id, label, v, hint, extra = '', o = false) => `<div class="field"><label for="mf-${id}">${label}${opt(o)}</label><input id="mf-${id}" class="mf-${id}" value="${esc(v ?? '')}" autocomplete="off" spellcheck="false" ${hint ? `aria-describedby="mf-${id}-h"` : ''} ${extra}>${hint ? `<span class="hint" id="mf-${id}-h">${hint}</span>` : ''}</div>`;
     const sel = (id, label, v, options, hint) => `<div class="field"><label for="mf-${id}">${label}</label><select id="mf-${id}" class="mf-${id}">${options.map(([k, t]) => `<option value="${k}"${String(v ?? '') === k ? ' selected' : ''}>${t}</option>`).join('')}</select>${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
-    moForm.innerHTML = `<form class="card" novalidate><h3 style="margin:12px 0 0">${adding ? 'Add a model profile' : `Edit ${esc(p.name)}`}</h3><div class="us-form">
-      ${f('name', 'Name', p.name, adding ? 'a-z 0-9 _ -, e.g. deepseek-flash' : '', adding ? '' : 'readonly')}
-      ${f('label', 'Label', p.label, 'What people see, e.g. DeepSeek V4.1 Flash')}
+    moForm.innerHTML = `<form class="card" novalidate aria-labelledby="mf-title"><h3 id="mf-title">${adding ? 'Add a model profile' : `Edit ${esc(p.label || p.name)}`}</h3><div class="fields" style="margin-top:var(--s3)">
+      ${f('name', 'Name', p.name, adding ? 'a-z, 0-9, _ and -, for example deepseek-flash' : 'The name cannot change', adding ? 'required autocapitalize="none"' : 'readonly')}
+      ${f('label', 'Label', p.label, 'What people see, for example DeepSeek V4.1 Flash')}
       ${sel('engine', 'Engine', p.engine, [['claude', 'Claude Code'], ['omp', 'omp']], 'Which agent runs chats with it')}
-      ${f('base_url', 'Server URL', p.base_url, 'LiteLLM (Anthropic /v1/messages), e.g. http://litellm:4000', 'inputmode="url"')}
-      ${f('model', 'Model', p.model, 'As LiteLLM names it; add [1m] for a 1M window in Claude Code')}
-      ${f('small_model', 'Small model', p.small_model, 'Quick tasks (titles, summaries); empty = Model')}
-      ${f('context', 'Context window (tokens)', p.context, 'Auto-compact window, e.g. 786432 for a 1M model', 'inputmode="numeric"')}
+      ${f('base_url', 'Server URL', p.base_url, 'A LiteLLM (Anthropic messages API) address, for example http://litellm:4000', 'inputmode="url" required')}
+      ${f('model', 'Model', p.model, 'As LiteLLM names it; add [1m] for a 1M window in Claude Code', 'required')}
+      ${f('small_model', 'Small model', p.small_model, 'For quick tasks (titles, summaries). Empty uses Model.', '', true)}
+      ${f('context', 'Context window (tokens)', p.context, 'When chats get summarised, for example 786432 for a 1M model', 'inputmode="numeric"', true)}
       ${sel('effort', 'Effort', p.effort, [['', 'Engine default'], ['low', 'Low'], ['high', 'High'], ['max', 'Max']])}
       ${sel('tool_search', 'Tool search', String(p.tool_search), [['true', 'On'], ['false', 'Off (server lacks tool_reference)']])}
-      ${f('extra_env', 'Extra environment', p.extra_env, 'Space-separated KEY=VALUE, e.g. API_TIMEOUT_MS=600000')}
-      <div class="field"><label for="mf-key">API key</label><input id="mf-key" class="mf-key" type="password" autocomplete="new-password" placeholder="${p.has_key ? 'saved; type to replace' : ''}"><span class="hint">Kept in /etc/paas/models/&lt;name&gt;.key, never shown again</span></div></div>
-      <div class="row" style="padding-bottom:14px;justify-content:flex-start"><button type="submit" class="btn mf-s">Save</button><button type="button" class="btn ghost mf-c">Cancel</button><span class="sub mf-st" role="alert" style="color:hsl(var(--destructive))"></span></div></form>`;
+      ${f('extra_env', 'Extra environment', p.extra_env, 'KEY=VALUE pairs separated by spaces, for example API_TIMEOUT_MS=600000', '', true)}
+      <div class="field"><label for="mf-key">API key${adding ? '' : opt(true)}</label><input id="mf-key" class="mf-key" type="password" autocomplete="new-password" aria-describedby="mf-key-h" placeholder="${p.has_key ? 'Saved. Type to replace it.' : ''}"><span class="hint" id="mf-key-h">Stored on the server and never shown again</span></div></div>
+      <div class="form-actions"><button type="submit" class="btn mf-s">${adding ? `${icon('plus')}Add profile` : 'Save changes'}</button><button type="button" class="btn ghost mf-c">Cancel</button><span class="error mf-st" role="alert"></span></div></form>`;
     const q = (x) => moForm.querySelector(x);
-    const err = (t) => { q('.mf-st').textContent = t; };
-    q('.mf-c').addEventListener('click', () => { moForm.innerHTML = ''; addBtn.focus(); });
-    q('form').addEventListener('input', () => err(''));
+    const err = (t, field) => {
+      q('.mf-st').textContent = t;
+      moForm.querySelectorAll('.field').forEach((x) => x.classList.remove('invalid'));
+      if (field) { q(field).closest('.field').classList.add('invalid'); q(field).focus(); }
+    };
+    const cancel = () => closeForm(moForm, back);
+    q('.mf-c').addEventListener('click', cancel);
+    q('form').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } });
+    q('form').addEventListener('input', () => { if (q('.mf-st').textContent) err(''); });
     q('form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const v = (k) => q(`.mf-${k}`).value.trim();
       const b = { adding, name: v('name'), key: q('.mf-key').value.trim() };
       for (const k of ['label', 'engine', 'base_url', 'model', 'small_model', 'context', 'effort', 'tool_search', 'extra_env']) b[k] = v(k);
-      if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(b.name) || b.name === 'default') return err('Name: a-z 0-9 _ -, up to 32, starts with a letter or digit');
-      if (!/^https?:\/\/\S+$/.test(b.base_url)) return err('Server URL: http:// or https://');
-      if (!b.model) return err('Enter the model name');
-      if (b.context && !/^\d+$/.test(b.context)) return err('Context window: a number of tokens');
-      if (adding && !b.key) return err('Enter the API key (LiteLLM virtual key or master key)');
+      if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(b.name) || b.name === 'default') return err('Name: a-z, 0-9, _ and -, up to 32, starting with a letter or digit.', '.mf-name');
+      if (!/^https?:\/\/\S+$/.test(b.base_url)) return err('The server URL starts with http:// or https://.', '.mf-base_url');
+      if (!b.model) return err('Enter the model name.', '.mf-model');
+      if (b.context && !/^\d+$/.test(b.context)) return err('The context window is a number of tokens.', '.mf-context');
+      if (adding && !b.key) return err('Enter the API key (a LiteLLM virtual key or the master key).', '.mf-key');
       const restore = busy(q('.mf-s'), 'Saving…');
       const r = await api.rpc('POST', 'model-save', b).catch((x) => ({ out: String(x.message || x) }));
       restore();
-      if (!r.ok) return err(r.out);
+      if (!r.ok) return err(r.out || 'Could not save. Try again.');
       moForm.innerHTML = '';
-      say(`${r.out}. New chats use it.`);
+      done(`${r.out}. New chats use it.`);
+      addBtn.focus();
       loadModels();
     });
+    moForm.scrollIntoView?.({ block: 'nearest' });
     q(adding ? '.mf-name' : '.mf-label').focus();
   }
 
-  container.querySelectorAll('.subtabs [data-pane]').forEach((t) => t.addEventListener('click', () => {
-    container.querySelectorAll('.subtabs [data-pane]').forEach((o) => o.setAttribute('aria-selected', String(o === t)));
+  // sub-sections: click, or arrow keys / Home / End move between the tabs (roving tabindex)
+  const tabs = [...container.querySelectorAll('.subtabs [data-pane]')];
+  const show = (t) => {
+    tabs.forEach((o) => { const on = o === t; o.setAttribute('aria-selected', String(on)); o.tabIndex = on ? 0 : -1; });
     container.querySelector('.pane-people').hidden = t.dataset.pane !== 'people';
     container.querySelector('.pane-models').hidden = t.dataset.pane !== 'models';
-    addBtn.innerHTML = icon('plus') + (t.dataset.pane === 'models' ? ' Add profile' : ' Add person');
+    addBtn.innerHTML = icon('plus') + (t.dataset.pane === 'models' ? 'Add profile' : 'Add person');
+    say('');
     if (t.dataset.pane === 'models' && !moLoaded) loadModels();
-  }));
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => show(t));
+    t.addEventListener('keydown', (e) => {
+      const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (j === undefined) return;
+      e.preventDefault();
+      const n = tabs[(j + tabs.length) % tabs.length];
+      n.focus(); show(n);
+    });
+  });
   load();
 }
 
@@ -590,60 +692,69 @@ let settingsStatus = null;
 // the people table's Settings cell for one person (load() calls this; mountSettings refreshes the cells after a check/fix)
 function settingsPill(n) {
   const r = settingsStatus?.people?.[n];
-  if (!settingsStatus) return '';
-  if (!r) return n === 'root' ? '' : `<button type="button" class="pill us-sp" data-sp="${esc(n)}" title="No check has looked at this person yet">Not checked</button>`;
+  if (!settingsStatus) return '<span class="sub">…</span>';
+  if (!r) return n === 'root' ? '<span class="sub">Not needed</span>' : `<button type="button" class="pill off us-sp" data-sp="${esc(n)}" title="No check has looked at this person yet" aria-label="Settings for ${esc(n)}: not checked yet. Show details">Not checked</button>`;
   const its = r.items || [];
-  const [cls, label, tip] = r.error ? ['fail', 'Could not check', r.error]
+  const [cls, label, tip] = r.error ? ['bad', 'Could not check', r.error]
     : !its.length ? ['ok', 'In sync', 'Same as what root manages']
-    : its.some((i) => !i.fix) ? ['fail', 'Needs you', 'Something here cannot be fixed automatically']
+    : its.some((i) => !i.fix) ? ['bad', 'Needs you', 'Something here cannot be fixed automatically']
     : ['warn', `${its.length} to fix`, 'Fixed automatically within 15 minutes, or now with Fix'];
-  return `<button type="button" class="pill ${cls} us-sp" data-sp="${esc(n)}" title="${esc(tip)}">${esc(label)}</button>`;
+  return `<button type="button" class="pill ${cls} us-sp" data-sp="${esc(n)}" title="${esc(tip)}" aria-label="Settings for ${esc(n)}: ${esc(label)}. Show details">${esc(label)}</button>`;
 }
 
 const SETTINGS_CSS = `
-.paas button.pill{font-family:inherit;cursor:pointer;border:0}.paas button.pill.warn{border:1px dashed hsl(var(--muted-foreground))}
-.paas .st-items{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
-.paas .st-items li{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
-.paas .st-layer{margin-top:12px;padding-top:12px;border-top:1px solid hsl(var(--border))}
-.paas .st-vals{margin:6px 0 0;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}`;
+.paas button.pill{font-family:inherit;cursor:pointer;border:0;white-space:nowrap;min-height:24px}
+.paas button.pill:hover{box-shadow:0 0 0 1px currentColor}
+.paas .st-items{list-style:none;margin:var(--s2) 0 0;padding:0;display:flex;flex-direction:column;gap:var(--s2)}
+.paas .st-items li{display:flex;gap:var(--s2);align-items:baseline;flex-wrap:wrap}
+.paas .st-layer{margin-top:var(--s3);padding-top:var(--s3);border-top:1px solid hsl(var(--border))}
+.paas .st-vals{margin:var(--s2) 0 0;font:var(--fs-xs)/1.6 var(--mono);overflow-wrap:anywhere}
+.paas .st-sum{margin-top:var(--s3)}
+.paas .st-sum:empty{display:none}
+@media (max-width:640px){.paas .st .card-head .row{width:100%}.paas .st .card-head .row>.btn{flex:1 1 auto}}`;
 
 function mountSettings(container, api, say, status) {
   const LAYER = { vm: 'VM', brain: 'Team brain', model: 'Model', omp: 'omp' };
-  const card = el(`<div class="card st"><style>${SETTINGS_CSS}</style>
-    <div class="spread"><h3>Settings for everyone</h3><div class="row"><button type="button" class="btn ghost sm st-check">${icon('refresh')}Check now</button><button type="button" class="btn sm st-fixall">${icon('check')}Fix all</button></div></div>
-    <p class="sub" style="margin:4px 0 0">Settings stack in layers: the VM (managed by root), then the team brain, the model profile and the omp copies, then each person's own MCPs and skills. Anything from the first four that differs in a person's files is drift, fixed automatically every 15 minutes.</p>
-    <div class="sub st-at" style="margin-top:6px"></div><div class="st-vm"></div><div class="st-sum" style="margin-top:12px"></div><div class="st-det"></div></div>`);
-  container.querySelector('.list').closest('.card').after(card);
+  const card = el(`<section class="card st" aria-labelledby="st-title"><style>${SETTINGS_CSS}</style>
+    <div class="card-head"><div><h3 id="st-title">Settings for everyone</h3><div class="sub st-at" role="status"></div></div>
+      <div class="row"><button type="button" class="btn ghost sm st-check">${icon('refresh')}Check now</button><button type="button" class="btn ghost sm st-fixall" disabled>${icon('check')}Fix all</button></div></div>
+    <p class="sub" style="margin:0;max-width:var(--measure)">Settings stack in layers: this VM (managed by you), then the team brain, the model profile and the omp copies, then each person's own MCPs and skills. When a person's files differ from the first four, that is drift; it is fixed automatically every 15 minutes.</p>
+    <div class="st-vm"></div><div class="st-sum"></div><div class="st-det"></div></section>`);
+  container.querySelector('.us-list').closest('.card').after(card);
   const q = (s) => card.querySelector(s);
-  const list = container.querySelector('.list');
+  const list = container.querySelector('.us-list');
   let open = null;
   const rpc = (m, p, b) => api.rpc(m, p, b).catch((e) => ({ ok: false, out: String(e.message || e) }));
-  const itemLine = (i) => `<li><span class="tag">${esc(LAYER[i.layer] || i.layer)}</span><span>${esc(i.what)}</span>${i.detail ? `<span class="sub">${esc(i.detail)}</span>` : ''}${i.fix ? '' : '<span class="pill fail">needs a person</span>'}</li>`;
+  const itemLine = (i) => `<li><span class="tag">${esc(LAYER[i.layer] || i.layer)}</span><span>${esc(i.what)}</span>${i.detail ? `<span class="sub">${esc(i.detail)}</span>` : ''}${i.fix ? '' : '<span class="pill bad">Needs a person</span>'}</li>`;
   const val = (v) => (Array.isArray(v) ? (v.length ? v.join(', ') : '-') : v && typeof v === 'object' ? (Object.keys(v).length ? JSON.stringify(v) : '-') : v == null || v === '' ? '-' : String(v));
 
   function render() {
     const st = settingsStatus;
     list.querySelectorAll('tr[data-n]').forEach((tr) => { const c = tr.querySelector('.us-set'); if (c) c.innerHTML = settingsPill(tr.dataset.n); });
     if (!st) return;
-    q('.st-at').textContent = st.at ? `Last check: ${fmtTime(st.at * 1000)}` : 'No check yet. Press Check now.';
+    q('.st-at').textContent = st.at ? `Last check ${fmtTime(st.at * 1000)}` : 'No check yet. Press Check now.';
     const vm = st.vm || [];
-    q('.st-vm').replaceChildren(...(vm.length ? [el(`<div class="alert" role="alert"><div><b>The VM itself differs from what it should be</b><ul class="st-items">${vm.map(itemLine).join('')}</ul></div></div>`)] : []));
+    q('.st-vm').replaceChildren(...(vm.length ? [el(callout('bad', `<b>This VM's own settings differ from what they should be</b><ul class="st-items">${vm.map(itemLine).join('')}</ul>`))] : []));
     const ppl = Object.entries(st.people || {});
     const off = ppl.filter(([, r]) => r.error || (r.items || []).length);
+    const fixable = vm.some((i) => i.fix) || off.some(([, r]) => (r.items || []).some((i) => i.fix));
+    const fa = q('.st-fixall');
+    if (!fa.hasAttribute('aria-busy')) fa.disabled = !fixable;
+    fa.title = fixable ? '' : 'Nothing to fix';
     q('.st-sum').innerHTML = !ppl.length ? '' : off.length
-      ? `<div class="row">${off.map(([n]) => `<span class="row" style="gap:6px"><b>${esc(n)}</b>${settingsPill(n)}</span>`).join('')}</div>`
+      ? `<div class="row">${off.map(([n]) => `<span class="row" style="gap:var(--s2)"><b>${esc(n)}</b>${settingsPill(n)}</span>`).join('')}</div>`
       : `<span class="pill ok">Everyone is in sync (${ppl.length})</span>`;
     if (open) details(open, false);
   }
 
-  async function refresh(method, path, b, btn, label, done) {
+  async function refresh(method, path, b, btn, label, doneText) {
     const restore = btn ? busy(btn, label) : () => {};
     const r = await rpc(method, path, b);
     restore();
-    if (!r.ok) { status.error(r.out || 'paas-settings did not answer'); return false; }
+    if (!r.ok) { status.error(r.out || 'The settings check did not answer. Try again.'); render(); return false; }
     if (r.people) settingsStatus = { at: r.at, vm: r.vm || [], people: { ...(b?.name ? settingsStatus?.people : {}), ...r.people } };
     render();
-    if (done) say(done);
+    if (doneText) { say(doneText); toast(doneText, 'ok'); }
     return true;
   }
 
@@ -652,33 +763,35 @@ function mountSettings(container, api, say, status) {
     const det = q('.st-det');
     const r = settingsStatus?.people?.[n] || { items: [] };
     const its = r.items || [];
-    det.innerHTML = `<div class="st-layer"><div class="spread"><div class="row"><h3>${esc(n)}</h3>${settingsPill(n)}</div>
-      <div class="row">${its.some((i) => i.fix) ? `<button type="button" class="btn sm st-fix1">${icon('check')}Fix ${esc(n)}</button>` : ''}<button type="button" class="btn link sm st-close">Close</button></div></div>
-      ${r.error ? `<p class="sub">Could not check: ${esc(r.error)}</p>` : its.length ? `<ul class="st-items">${its.map(itemLine).join('')}</ul>` : '<p class="sub" style="margin:6px 0 0">Nothing to fix.</p>'}
+    det.innerHTML = `<div class="st-layer" role="region" aria-label="Settings for ${esc(n)}"><div class="spread"><div class="row"><h3>${esc(n)}</h3>${settingsPill(n)}</div>
+      <div class="row">${its.some((i) => i.fix) ? `<button type="button" class="btn ghost sm st-fix1">${icon('check')}Fix ${esc(n)}</button>` : ''}<button type="button" class="icon-btn st-close" aria-label="Close details for ${esc(n)}">${icon('x')}</button></div></div>
+      ${r.error ? `<p class="sub">Could not check: ${esc(r.error)}</p>` : its.length ? `<ul class="st-items">${its.map(itemLine).join('')}</ul>` : '<p class="sub" style="margin:var(--s2) 0 0">Nothing to fix.</p>'}
       <div class="sec-label">Where their settings come from</div><div class="st-layers">${skeleton('list')}</div></div>`;
-    det.querySelector('.st-close').addEventListener('click', () => { open = null; det.innerHTML = ''; });
-    det.querySelector('.st-fix1')?.addEventListener('click', (e) => refresh('POST', 'settings-fix', { name: n }, e.currentTarget, 'Fixing…', `Fixed ${n}`));
-    if (focus) det.scrollIntoView?.({ block: 'nearest' });
+    const close = () => { open = null; det.innerHTML = ''; list.querySelector(`[data-sp="${n}"]`)?.focus(); };
+    det.querySelector('.st-close').addEventListener('click', close);
+    det.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open === n) { e.preventDefault(); close(); } });
+    det.querySelector('.st-fix1')?.addEventListener('click', (e) => refresh('POST', 'settings-fix', { name: n }, e.currentTarget, 'Fixing…', `Fixed ${n}.`));
+    if (focus) { det.scrollIntoView?.({ block: 'nearest' }); det.querySelector('.st-close').focus(); }
     const s = await rpc('POST', 'settings-show', { name: n });
     if (open !== n || !det.isConnected) return;
     const box = det.querySelector('.st-layers');
     if (!box) return;
-    if (!s.ok) { box.replaceChildren(errorBlock(s.out || 'paas-settings show failed', () => details(n, false))); return; }
+    if (!s.ok) { box.replaceChildren(errorBlock(s.out || 'no answer', () => details(n, false))); return; }
     box.innerHTML = (s.layers || []).map((L) => {
       const vals = Object.entries(L.values || {}).map(([k, v]) => `<div><b>${esc(k)}:</b> ${esc(val(v))}</div>`).join('');
       const copied = L.copied ? `<div><b>copied into their settings:</b> ${esc(val([...(L.copied.look || []), ...(L.copied.env || [])]))}</div>` : '';
-      return `<div class="st-layer"><div class="row"><b>${esc(L.layer === 'personal' ? 'Their own additions' : L.title)}</b>${L.layer === 'personal' ? '<span class="tag">never drift</span>' : ''}</div>
+      return `<div class="st-layer"><div class="row"><b>${esc(L.layer === 'personal' ? 'Their own additions' : L.title)}</b>${L.layer === 'personal' ? '<span class="tag">Never drift</span>' : ''}</div>
         <div class="sub">${(L.source || []).map(esc).join(', ')}</div><div class="st-vals">${vals || '-'}${copied}</div></div>`;
-    }).join('') || emptyBlock('No layers reported.').outerHTML;
+    }).join('') || emptyBlock('This person has no settings layers yet.', null, null, { icon: 'settings', title: 'No layers' }).outerHTML;
   }
 
   list.addEventListener('click', (e) => { const b = e.target.closest('[data-sp]'); if (b) details(b.dataset.sp); });
   q('.st-sum').addEventListener('click', (e) => { const b = e.target.closest('[data-sp]'); if (b) details(b.dataset.sp); });
-  q('.st-check').addEventListener('click', (e) => refresh('POST', 'settings-check', null, e.currentTarget, 'Checking…', 'Check done'));
+  q('.st-check').addEventListener('click', (e) => refresh('POST', 'settings-check', null, e.currentTarget, 'Checking…', 'Check done.'));
   q('.st-fixall').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
-    const c = await confirmInline(btn, { title: 'Fix everyone now?', text: 'Re-applies the VM, brain, model and omp layers for each person who drifted. Can take a few minutes.', confirmLabel: 'Fix all' });
-    if (c.ok) refresh('POST', 'settings-fix', { all: true }, btn, 'Fixing…', 'Fix done');
+    const c = await confirmInline(btn, { title: 'Fix everyone now?', text: 'Re-applies the VM, brain, model and omp layers for each person who drifted. This can take a few minutes.', confirmLabel: 'Fix all' });
+    if (c.ok) refresh('POST', 'settings-fix', { all: true }, btn, 'Fixing…', 'Everyone is fixed.');
   });
   q('.st-at').textContent = 'Reading the last check…';
   refresh('GET', 'settings').then((ok) => { if (!ok) q('.st-at').textContent = 'Could not read the last check.'; });

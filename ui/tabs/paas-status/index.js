@@ -29,8 +29,9 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .btn.ghost:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
 .paas .btn.link{background:none;border-color:transparent;color:hsl(var(--primary));font-weight:500;padding:0 8px}
 .paas .btn.link:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
-.paas .btn.danger{background:none;color:hsl(var(--destructive));border-color:hsl(var(--destructive))}
-.paas .btn.danger.solid{background:hsl(var(--destructive));color:hsl(var(--background))}
+.paas .btn.danger{background:none;color:var(--c-bad);border-color:var(--c-bad)}
+.paas .btn.danger.solid{background:var(--c-bad);color:#fff;border-color:transparent}
+.dark .paas .btn.danger.solid{color:hsl(232 28% 7%)}
 .paas .btn.sm{min-height:30px;padding:0 12px;font-size:12px}
 .paas .btn.link.sm{padding:0 8px}
 .paas .btn:disabled,.paas .btn[aria-busy=true]{opacity:.55;cursor:not-allowed}
@@ -41,8 +42,8 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .field input,.paas .field select,.paas .field textarea{width:100%;min-height:36px;padding:7px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:hsl(var(--background));color:inherit;font:inherit}
 .paas .field textarea{min-height:90px;resize:vertical}
 .paas .field .hint{font-size:12px;color:hsl(var(--muted-foreground))}
-.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea{border-color:hsl(var(--destructive))}
-.paas .field .error{font-size:12px;color:hsl(var(--destructive))}
+.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea,.paas .field.invalid input:focus-visible,.paas .field.invalid textarea:focus-visible,.paas .field.invalid select:focus-visible{border-color:var(--c-bad)}
+.paas .field .error,.paas .form-actions .error,.paas .err{font-size:12px;color:var(--c-bad)}
 .paas .tag,.paas .badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;border-radius:999px;padding:0 8px;color:hsl(var(--muted-foreground));background:none;border:1px solid hsl(var(--border));white-space:nowrap}
 .paas .tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .paas .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;line-height:20px;border-radius:999px;padding:0 10px;color:hsl(var(--foreground));background:hsl(var(--muted))}
@@ -81,8 +82,8 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .gauge.warn i{background:hsl(var(--foreground)/.55)}.paas .gauge.fail i{background:hsl(var(--destructive))}
 .paas .live{min-height:20px;font-size:13px;color:hsl(var(--muted-foreground))}
 .paas .live:empty{min-height:0}
-.paas .live.err,.paas .alert{color:hsl(var(--destructive))}
-.paas .alert{border:1px solid hsl(var(--destructive));border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.paas .live.err,.paas .alert{color:var(--c-bad)}
+.paas .alert{border:1px solid var(--c-bad);border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
 .paas .empty{padding:48px 16px;margin-top:16px;text-align:center;color:hsl(var(--muted-foreground));display:flex;flex-direction:column;gap:8px;align-items:center;max-width:46ch;margin-inline:auto}
 .paas .empty .ei{width:48px;height:48px;border-radius:50%;background:hsl(var(--muted));color:hsl(var(--muted-foreground));display:grid;place-items:center;margin-bottom:4px}
 .paas .empty .ei svg{width:22px;height:22px}
@@ -95,7 +96,7 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .skel .sk-row{height:36px}.paas .skel .sk-head{height:14px;width:100%;opacity:.7}
 @keyframes paas-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
 .paas .confirm{border:1px solid hsl(var(--border));border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:hsl(var(--card))}
-.paas .confirm.danger{border-color:hsl(var(--destructive))}
+.paas .confirm.danger{border-color:var(--c-bad)}
 .paas .confirm label{display:flex;gap:8px;align-items:flex-start;font-size:13px}
 .paas .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .paas :focus-visible{outline:2px solid hsl(var(--ring));outline-offset:2px}
@@ -171,8 +172,25 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas table.rwd td{display:flex;gap:var(--s3);justify-content:space-between;align-items:center;border:0;padding:4px 0;text-align:right}
 .paas table.rwd td::before{content:attr(data-label);color:hsl(var(--muted-foreground));font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;text-align:left}
 .paas table.rwd td:not([data-label])::before{display:none}.paas table.rwd td:not([data-label]){justify-content:flex-start}
-.paas .head .actions{width:100%}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
+.paas .head .actions{flex:0 1 auto}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
 .paas .toolbar>*{flex:1 1 100%}.paas .toolbar .seg{max-width:100%}}
+.paas [hidden]{display:none!important}
+.dark .paas input,.dark .paas select,.dark .paas textarea{color-scheme:dark}
+.paas input[type=checkbox],.paas input[type=radio]{accent-color:hsl(var(--primary));width:16px;height:16px;margin:0;flex:none}
+.paas .check{display:flex;gap:var(--s2);align-items:flex-start;font-size:var(--fs-sm);cursor:pointer}.paas .check input{margin-top:2px}
+.paas fieldset{border:0;padding:0;margin:0 0 var(--s3);min-width:0}.paas legend{font-weight:600;font-size:var(--fs-sm);padding:0;margin-bottom:var(--s1)}
+.paas mark{background:hsl(var(--primary)/.22);color:inherit;border-radius:3px;padding:0 1px}
+.paas .chip .count{height:18px;min-width:18px;font-size:10px}.paas .chip[aria-pressed=true] .count{background:hsl(var(--background))}
+.paas button.pill{border:0;cursor:pointer;white-space:nowrap;min-height:24px}.paas button.pill:hover{box-shadow:0 0 0 2px hsl(var(--ring)/.3)}
+.paas details.fold>summary{list-style:none;cursor:pointer;display:flex;gap:var(--s2);align-items:center;font-weight:600;padding:var(--s2) 0}
+.paas details.fold>summary::-webkit-details-marker{display:none}
+.paas details.fold>summary::before{content:'';width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s;margin:0 4px}
+.paas details.fold[open]>summary::before{transform:rotate(45deg)}
+.paas .sticky{position:sticky;bottom:0;z-index:2;background:hsl(var(--background));padding:var(--s3) 0;border-top:1px solid hsl(var(--border));display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+.paas .card .sticky{background:hsl(var(--card))}
+.paas .steps{list-style:none;padding:0;margin:var(--s3) 0;display:flex;flex-direction:column;gap:var(--s2)}.paas .steps>li{display:flex;gap:var(--s3);align-items:baseline}
+.paas .subtabs.more{mask-image:linear-gradient(90deg,#000 calc(100% - 40px),transparent)}
+.paas .list.rows>.li{flex-wrap:nowrap}.paas .list.rows>.li .pill{flex:none}
 @media (pointer:coarse){.paas .btn,.paas .btn.sm,.paas .seg button,.paas .subtabs button,.paas .field input,.paas .field select{min-height:44px}.paas .confirm input[type=checkbox]{width:24px;height:24px}}
 @media (max-width:640px){.paas{padding:var(--s3) var(--s4) var(--s8)}.paas .tiles{grid-template-columns:1fr 1fr;gap:10px}.paas .tile .v{font-size:24px}}
 @media (prefers-reduced-motion:reduce){.paas *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}`;
@@ -294,6 +312,15 @@ function busy(button, label) {
   if (label) button.textContent = label;
   return () => { button.disabled = false; button.removeAttribute('aria-busy'); button.innerHTML = html; };
 }
+// the modal and toast live on document.body, outside the tab: give them their styles once, in <head>, with low priority
+function paasGlobalCss() {
+  if (document.getElementById('paas-global-css')) return;
+  const st = document.createElement('style');
+  st.id = 'paas-global-css';
+  st.textContent = `@layer paas-global{${PAAS_CSS}}`;
+  document.head.append(st);
+}
+
 // modal({title, body: element|markup, actions: [{label, kind:'ghost'|'danger'|'', onClick(close)}], onClose}) -> {el, close}
 // a native <dialog>: Escape and the X close it, focus returns to whatever had it. Use for forms that would crowd the page.
 function modal(o = {}) {
@@ -313,8 +340,7 @@ function modal(o = {}) {
     foot.append(b);
   });
   if (!foot.children.length) foot.remove();
-  const style = el(`<style>${PAAS_CSS}</style>`);
-  d.prepend(style);
+  paasGlobalCss();
   document.body.append(d);
   d.showModal();
   (body.querySelector('input,select,textarea,button') || foot.querySelector('button'))?.focus();
@@ -326,7 +352,8 @@ function toast(text, kind = '', ms = 3600) {
   let box = document.querySelector('.paas-toasts');
   if (!box) {
     box = el('<div class="paas-toasts" role="status" aria-live="polite"></div>');
-    document.body.append(box, el(`<style>${PAAS_CSS}</style>`));
+    paasGlobalCss();
+    document.body.append(box);
   }
   const t = el(`<div class="toast ${kind}">${esc(text)}</div>`);
   box.append(t);
@@ -341,210 +368,316 @@ const switchEl = (on, label, attrs = '') => `<button type="button" class="switch
 
 // callout('info'|'ok'|'warn'|'bad', 'markup (trusted)') -> markup: a tinted note with an icon
 const callout = (kind, html) => `<div class="callout ${kind}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'warning')}<div>${html}</div></div>`;
+// sub-tab strips that scroll sideways on a phone fade at the right edge while more tabs are hidden (runs once per page)
+if (!window.__paasSubtabs) {
+  window.__paasSubtabs = true;
+  const mark = () => document.querySelectorAll('.paas .subtabs').forEach((t) => t.classList.toggle('more', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
+  let q = 0;
+  const soon = () => { if (!q) q = requestAnimationFrame(() => { q = 0; mark(); }); };
+  addEventListener('resize', soon);
+  document.addEventListener('scroll', soon, true);
+  new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
+}
 // <<< paas shared
 
-// Status tab: Health (model profile, machine, brain checks, Bash sandbox, MCP servers) and Usage (tokens, estimated cost); data: server.js.
+// Status tab: Health (model profile, machine, checks, MCP servers) and Usage (tokens, estimated cost); data: server.js.
 const gb = (n) => `${(n / 1073741824).toFixed(1)} GB`;
-const dur = (s) => (s >= 86400 ? `${Math.floor(s / 86400)} d ${Math.floor((s % 86400) / 3600)} h` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`);
-const LABEL = { ok: 'OK', warn: 'Check', fail: 'Problem' };
+const LABEL = { ok: 'OK', warn: 'Warning', fail: 'Problem' };
 const HINT = { ok: 'Working', warn: 'Worth a look, not broken', fail: 'Needs fixing' };
+const RANK = { fail: 0, warn: 1, ok: 2 };
+const SUB = {
+  health: 'This machine, Claude Code, its sandbox and your brains, checked live.',
+  usage: 'Tokens and estimated cost of Claude Code sessions on this VM.',
+};
 
 // Tab-specific rules only; the common look is PAAS_CSS.
 const CSS = `
-.paas td.g{color:hsl(var(--muted-foreground));width:150px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;font-weight:600}.paas td.s{width:100px;white-space:nowrap}
-.paas .fix{margin-top:4px;font-size:13px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.paas .fix code{background:hsl(var(--muted));border-radius:6px;padding:1px 6px;font-size:12px}
 .paas .busy{opacity:.6;transition:opacity .15s}
+.paas .tile .v .u{margin-left:var(--s1)}
+.paas .tile .v .u+b{margin-left:var(--s2)}
+.paas .tile .v b{font-weight:inherit}
+.paas .hostline{margin-top:var(--s3);font-size:var(--fs-sm);color:hsl(var(--muted-foreground));overflow-wrap:anywhere}
+.paas .hostline b{color:hsl(var(--foreground));font-weight:500}
+.paas .probs{display:flex;flex-direction:column;gap:var(--s3)}
+.paas .probs .callout{margin-top:0}
+.paas .probs .callout>div{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:var(--s1)}
+.paas .p-title{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;font-weight:600;font-size:var(--fs-md)}
+.paas .p-det{color:hsl(var(--foreground)/.85);overflow-wrap:anywhere}
+.paas .p-det ul{margin:0;padding-left:var(--s5)}
+.paas .fix{margin-top:var(--s1);overflow-wrap:anywhere}
+.paas .fix>b{font-weight:600}
+.paas .cmd{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin-top:var(--s2)}
+.paas .cmd code{max-width:100%;overflow-wrap:anywhere}
+.paas .checks{margin-top:var(--s2)}
+.paas .passed{margin-top:var(--s4)}
+.paas .passed>summary{cursor:pointer;font-weight:600;font-size:var(--fs-sm);color:hsl(var(--muted-foreground));min-height:32px;display:flex;align-items:center;gap:var(--s2);list-style:none}
+.paas .passed>summary::-webkit-details-marker{display:none}
+.paas .passed>summary::before{content:'';width:6px;height:6px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
+.paas .passed[open]>summary::before{transform:rotate(45deg)}
+.paas .passed>summary:hover{color:hsl(var(--foreground))}
+.paas .checks th{position:static;padding-top:var(--s4);background:none}
+.paas .checks tbody:first-child th{padding-top:var(--s1)}
+.paas .checks td{overflow-wrap:anywhere}
+.paas .checks td.s,.paas .mres td.s{width:1%;white-space:nowrap;text-align:right}
+.paas .mres .li .ms{font-variant-numeric:tabular-nums}
+.paas .list>.li .pill{flex:none}
+.paas .list.rows>.li{flex-wrap:nowrap;align-items:flex-start}.paas .list.rows>.li>.actions{flex:none;padding-top:2px}
 .paas .chart{position:relative;height:200px;display:flex;align-items:flex-end;gap:3px;border-bottom:1px solid hsl(var(--border));overflow-x:auto}
 .paas .bar{flex:1;min-width:2px;border-radius:4px 4px 0 0;background:hsl(var(--primary));opacity:.85}
 .paas .hit{flex:1;min-width:4px;height:100%;display:flex;align-items:flex-end;cursor:pointer}
 .paas .hit:hover .bar,.paas .hit:focus-visible .bar{opacity:1}
 .paas .hit:focus-visible{outline:2px solid hsl(var(--ring));outline-offset:-2px}
-.paas .axis{display:flex;justify-content:space-between;color:hsl(var(--muted-foreground));font-size:12px;margin-top:6px}
-.paas .tip{position:absolute;pointer-events:none;background:hsl(var(--popover));color:hsl(var(--popover-foreground));border:1px solid hsl(var(--border));border-radius:8px;padding:6px 10px;font-size:12px;white-space:nowrap;box-shadow:0 8px 24px hsl(var(--foreground)/.15);display:none;z-index:5}
-.paas .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px}
+.paas .axis{display:flex;justify-content:space-between;gap:var(--s2);color:hsl(var(--muted-foreground));font-size:var(--fs-xs);margin-top:var(--s2)}
+.paas .tip{position:absolute;pointer-events:none;background:hsl(var(--popover));color:hsl(var(--popover-foreground));border:1px solid hsl(var(--border));border-radius:var(--r-md);padding:6px 10px;font-size:var(--fs-xs);white-space:nowrap;box-shadow:var(--shadow-md);display:none;z-index:5}
+.paas .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:0 var(--s4)}
 .paas .meter{height:3px;border-radius:3px;background:var(--paas-gradient,hsl(var(--primary)));margin-top:6px}
 .paas .name{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:640px){.paas td.g{width:auto}.paas .name{max-width:150px}.paas .checks td.g{display:none}.paas .checks td.s{width:auto}.paas .checks .sub,.paas .checks .fix code{overflow-wrap:anywhere}}`;
+@media (max-width:640px){.paas .probs .callout>.ico{display:none}.paas .name{max-width:150px}.paas .usage-t th,.paas .usage-t td{padding-left:var(--s2);padding-right:var(--s2)}}`;
 
 const pill = (s) => `<span class="pill ${s}" title="${HINT[s]}">${LABEL[s]}</span>`;
 const fmtTok = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : `${n}`);
 const fmtUsd = (n) => (n >= 100 ? `$${n.toFixed(0)}` : `$${n.toFixed(2)}`);
 const shortPath = (p) => esc(String(p || '').replace(/^\/home\/[^/]+|^\/Users\/[^/]+|^\/root/, '~'));
-const mcpErr = (m) => (/ENOENT/.test(m) ? 'Claude is not installed for this user: ask your admin.'
-  : /timed out|ETIMEDOUT|killed/i.test(m) ? 'Checking the servers took too long. Press "Run again" to try once more.'
-  : m ? `Could not check MCP servers: ${m}` : 'No MCP servers are set up yet.');
-const copy = async (text, st) => {
-  try { await navigator.clipboard.writeText(text); st.say('Copied.'); } catch { st.error('Could not copy. Select the command and copy it by hand.'); }
+// uptime as a tile value: big numbers, small units
+const upHtml = (s) => {
+  const d = Math.floor(s / 86400); const h = Math.floor((s % 86400) / 3600); const m = Math.floor((s % 3600) / 60);
+  const part = (n, u) => `<b>${n}</b><span class="u">${u}</span>`;
+  return d ? `${part(d, 'd')}${part(h, 'h')}` : h ? `${part(h, 'h')}${part(m, 'min')}` : part(m, 'min');
 };
+const mcpErr = (m) => (/ENOENT/.test(m) ? 'Claude is not installed for this user: ask your admin.'
+  : /timed out|ETIMEDOUT|killed/i.test(m) ? 'Checking the servers took too long. Press Run again to try once more.'
+  : `Could not check MCP servers: ${m}`);
+const copy = async (text, st) => {
+  try { await navigator.clipboard.writeText(text); toast('Command copied', 'ok'); } catch { st.error('Could not copy. Select the command and copy it by hand.'); }
+};
+const level = (frac, warn, fail) => (frac > fail ? 'fail' : frac > warn ? 'warn' : '');
+const tile = (k, v, sub, lvl, gauge) => `<div class="tile${lvl ? ` ${lvl}` : ''}"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${gauge == null ? '' : `<div class="gauge ${lvl}"><i style="width:${Math.min(gauge, 1) * 100}%"></i></div>`}</div>`;
 
 // ---- Model: which model profile my chats use (paas-model), switch it, and check the model server still does tool calls
 const WHY = { mine: 'your choice', brain: 'from team brain', default: 'the VM default', none: '' };
 const ms = (n) => (n == null ? '' : n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${n} ms`);
-// one compatibility result (paas-model check --json) as table rows; the Users tab has the same renderer
+// one compatibility result (paas-model check --json) as a list; the Users tab has a table version of this
 const checkRows = (r) => {
-  if (!r.plain) return `<div class="alert">${esc(r.error || r.out || 'Check failed')}</div>`;
-  const row = (name, x, detail) => `<tr><td>${name}<div class="sub">${esc(x.ok ? detail : x.error || 'failed')}</div></td><td class="n">${ms(x.ms)}</td><td class="s">${pill(x.ok ? 'ok' : 'fail')}</td></tr>`;
-  return `<div class="table-wrap"><table>
-    ${row('Tool call', r.plain, `tool_use came back${r.plain.input ? `: ${JSON.stringify(r.plain.input)}` : ''}${r.plain.model ? ` · model ${r.plain.model}` : ''}`)}
-    ${row('Streaming', r.stream, `SSE parsed, ${r.stream.events} events, tool input rebuilt${r.stream.first_byte_ms != null ? ` · first byte ${ms(r.stream.first_byte_ms)}` : ''}`)}
-    <tr><td>Engine<div class="sub">${esc(r.engine_version)}</div></td><td class="n"></td><td class="s"></td></tr></table></div>
-    <div class="sub" style="margin-top:6px">${esc(r.label)} (${esc(r.profile)}) · ${esc(r.url)}${r.has_key ? '' : ' · no key set'} · checked ${new Date(r.at).toLocaleTimeString()}</div>`;
+  if (!r.plain) return callout('bad', `<b>The check did not run.</b> ${esc(r.error || r.out || 'No answer from the model server.')}`);
+  const row = (name, x, detail) => `<div class="li"><div class="main"><div class="t">${name}</div><div class="sub">${esc(x.ok ? detail : x.error || 'Failed')}</div></div>
+    <div class="actions"><span class="sub ms">${ms(x.ms)}</span>${pill(x.ok ? 'ok' : 'fail')}</div></div>`;
+  return `<div class="list rows mres">
+    ${row('Tool call', r.plain, `Claude asked for a tool and got its input back${r.plain.input ? `: ${JSON.stringify(r.plain.input)}` : ''}${r.plain.model ? ` · model ${r.plain.model}` : ''}`)}
+    ${row('Streaming', r.stream, `Streamed answer read, ${r.stream.events} events, tool input rebuilt${r.stream.first_byte_ms != null ? ` · first byte after ${ms(r.stream.first_byte_ms)}` : ''}`)}
+    <div class="li"><div class="main"><div class="t">Engine</div><div class="sub">${esc(r.engine_version || 'unknown')}</div></div></div></div>
+    <div class="sub" style="margin-top:var(--s2);overflow-wrap:anywhere">${esc(r.label)} (${esc(r.profile)}) · ${esc(r.url)}${r.has_key ? '' : ' · no key set'} · checked ${new Date(r.at).toLocaleTimeString()}</div>`;
 };
 
 function mountModel(box, api) {
   let info = null;
   async function load(said) {
     const r = await api.rpc('GET', 'model').catch((e) => ({ out: String(e.message || e) }));
-    if (!r.ok) { box.hidden = /not installed/.test(r.out || ''); box.innerHTML = `<h3>Model</h3><div class="sub">${esc(r.out || '')}</div>`; return; }
+    if (!r.ok) { box.hidden = /not installed/.test(r.out || ''); box.innerHTML = `<h3>Model</h3><div class="sub">${esc(r.out || 'Could not read the model settings.')}</div>`; return; }
     info = r;
     box.hidden = false;
     render(said);
   }
-  function render(said) {
+  function render(said, isErr) {
     const c = info.current || {};
     const cur = info.profiles.find((p) => p.name === c.profile);
     if (!info.profiles.length) { box.innerHTML = '<h3>Model</h3><div class="sub">No model profiles on this VM: Claude Code uses the VM\'s own model settings.</div>'; return; }
     const opt = (p) => `<option value="${esc(p.name)}"${c.choice === p.name ? ' selected' : ''}>${esc(p.label)} · ${esc(p.model)}${p.default ? ' (VM default)' : ''}</option>`;
-    box.innerHTML = `<h3>Model</h3>
-      <div class="row" style="margin:4px 0 10px;flex-wrap:wrap"><b>${cur ? esc(cur.label) : 'VM settings'}</b>
-        ${cur ? `<span class="sub">${esc(cur.model)} · ${esc(cur.engine === 'omp' ? 'omp engine' : 'Claude Code')} · ${esc(c.source === 'brain' ? `${WHY.brain} ${c.brain}` : WHY[c.source])}</span>` : '<span class="sub">no profile in force</span>'}
-        ${c.stale ? `<span class="pill warn" title="Your settings still hold ${esc(c.applied || 'no profile')}">Not applied yet</span><button type="button" class="btn sm m-apply">Apply</button>` : ''}</div>
-      <div class="row" style="align-items:flex-end;flex-wrap:wrap"><div class="field" style="margin:0;min-width:260px"><label for="m-pick">Use for my chats</label>
+    box.innerHTML = `<div class="card-head"><div><h3>Model</h3><div class="sub">New chats use the model you switch to; open chats keep theirs.</div></div></div>
+      <div class="row" style="margin-bottom:var(--s3)"><span class="sub">In use:</span><b>${cur ? esc(cur.label) : 'VM settings'}</b>
+        ${cur ? `<span class="sub">${esc(cur.model)} · ${esc(cur.engine === 'omp' ? 'omp engine' : 'Claude Code')} · ${esc(c.source === 'brain' ? `${WHY.brain} ${c.brain}` : WHY[c.source] || '')}</span>` : '<span class="sub">no profile in force</span>'}
+        ${c.stale ? `<span class="pill warn" title="Your settings still hold ${esc(c.applied || 'no profile')}">Not applied yet</span><button type="button" class="btn ghost sm m-apply">Apply now</button>` : ''}</div>
+      <div class="row" style="align-items:flex-end"><div class="field grow" style="margin:0;flex-basis:260px"><label for="m-pick">Use for my chats</label>
         <select id="m-pick" class="m-pick"><option value=""${c.choice ? '' : ' selected'}>Automatic (team brain, else VM default)</option>${info.profiles.map(opt).join('')}</select></div>
-        <button type="button" class="btn m-use">Switch</button><button type="button" class="btn ghost m-check">${icon('check')}Check</button></div>
-      <div class="sub m-said" role="status" style="margin-top:8px">${esc(said || 'New chats use the model you switch to; open chats keep theirs.')}</div>
-      <div class="m-res" style="margin-top:8px"></div>`;
+        <div class="row"><button type="button" class="btn m-use">Switch</button><button type="button" class="btn ghost m-check" title="Ask the model server for a tool call, plain and streamed (up to a minute)">${icon('check')}Test tool calls</button></div></div>
+      <div class="m-st" style="margin-top:var(--s2)"></div>
+      <div class="m-res"></div>`;
     const q = (s) => box.querySelector(s);
+    const st = statusLine(q('.m-st'));
+    if (said) (isErr ? st.error : st.say)(said);
+    const pick = q('.m-pick');
+    const use = q('.m-use');
+    const sync = () => { use.disabled = pick.value === (c.choice || ''); use.title = use.disabled ? 'This is already your choice' : ''; };
+    pick.addEventListener('change', sync);
+    sync();
     q('.m-apply')?.addEventListener('click', async (e) => {
       const restore = busy(e.currentTarget, 'Applying…');
       const r = await api.rpc('POST', 'model-apply', {}).catch((x) => ({ out: String(x.message || x) }));
       restore();
-      if (r.ok) { info = r; render('Applied: new chats use it.'); } else q('.m-said').textContent = r.out;
+      if (r.ok) { info = r; render('Applied: new chats use it.'); } else st.error(r.out || 'Could not apply the profile.');
     });
-    q('.m-use').addEventListener('click', async (e) => {
-      const restore = busy(e.currentTarget, 'Switching…');
-      const r = await api.rpc('POST', 'model-use', { name: q('.m-pick').value || null }).catch((x) => ({ out: String(x.message || x) }));
+    use.addEventListener('click', async () => {
+      const restore = busy(use, 'Switching…');
+      const r = await api.rpc('POST', 'model-use', { name: pick.value || null }).catch((x) => ({ out: String(x.message || x) }));
       restore();
-      if (r.ok) { info = r; render(`Switched to ${r.current?.label || r.current?.profile || 'the VM settings'}: new chats use it.`); } else q('.m-said').textContent = r.out;
+      if (r.ok) { info = r; render(`Switched to ${r.current?.label || r.current?.profile || 'the VM settings'}: new chats use it.`); q('.m-pick')?.focus(); } else { sync(); st.error(r.out || 'Could not switch.'); }
     });
     q('.m-check').addEventListener('click', async (e) => {
-      const name = q('.m-pick').value || c.profile;
-      if (!name) { q('.m-res').innerHTML = '<div class="sub">Pick a profile to check.</div>'; return; }
-      const restore = busy(e.currentTarget, 'Checking (up to a minute)…');
+      const name = pick.value || c.profile;
+      if (!name) { st.error('Pick a profile to test.'); pick.focus(); return; }
+      const restore = busy(e.currentTarget, 'Testing (up to a minute)…');
       q('.m-res').innerHTML = '';
+      st.say(`Testing ${name}…`);
       const r = await api.rpc('POST', 'model-check', { name }).catch((x) => ({ out: String(x.message || x) }));
       restore();
       q('.m-res').innerHTML = checkRows(r);
+      st.say(!r.plain ? '' : r.plain.ok && r.stream?.ok ? 'Tool calls work.' : 'Tool calls do not work with this profile: see below.');
     });
   }
   load();
 }
 
-function mountHealth(container, api) {
-  container.innerHTML = `${header('Health', 'This machine, Claude Code, its sandbox and your brains, live', '<span class="slot"></span>')}
-    <div class="card model" hidden></div>
+// problems first: checks with the same fix are merged into one note, worst first, each with how to fix and a command to copy
+function problemsHtml(bad) {
+  const key = (c) => (c.fix ? `${c.fix}\n${c.cmd || ''}` : `\u0000${c.group}\u0000${c.name}`);
+  const byKey = new Map();
+  for (const c of bad) { const k = key(c); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(c); }
+  const items = [...byKey.values()].map((cs) => ({ cs, status: cs.some((c) => c.status === 'fail') ? 'fail' : 'warn' }))
+    .sort((a, b) => RANK[a.status] - RANK[b.status]);
+  return `<div class="probs">${items.map(({ cs, status }) => {
+    const groups = [...new Set(cs.map((c) => c.group))];
+    const one = cs.length === 1;
+    const det = one ? esc(cs[0].detail) : `<ul>${cs.map((c) => `<li>${esc(c.name)}: ${esc(c.detail)}</li>`).join('')}</ul>`;
+    const { fix, cmd } = cs[0];
+    return callout(status === 'fail' ? 'bad' : 'warn', `<div class="p-title">${pill(status)}<span>${esc(cs.map((c) => c.name).join(', '))}</span>${tags(groups, 2)}</div>
+      <div class="p-det">${det}</div>
+      ${fix ? `<div class="fix"><b>How to fix:</b> ${esc(fix)}</div>` : ''}
+      ${cmd ? `<div class="cmd"><code>${esc(cmd)}</code><button type="button" class="btn ghost sm" data-copy="${esc(cmd)}" aria-label="Copy command ${esc(cmd)}">${icon('copy')}Copy</button></div>` : ''}`);
+  }).join('')}</div>`;
+}
+
+function mountHealth(container, api, actions) {
+  container.innerHTML = `<div class="card model" hidden style="margin-top:0"></div>
     <div class="top">${skeleton('cards')}</div>
-    <div class="sec-label">MCP servers</div><div class="card" style="margin-top:0"><div class="mcp sub">Starting each server to test it (up to a minute)…</div></div>`;
-  const head = container.querySelector('.actions');
-  const btn = el(`<button type="button" class="btn">${icon('refresh')}Run again</button>`);
-  head.append(btn);
+    <div class="sec-label mcp-label">MCP servers</div><div class="mcp"></div>`;
+  const btn = el(`<button type="button" class="btn ghost">${icon('refresh')}Run again</button>`);
+  actions.append(btn);
   const st = statusLine(container);
   const top = container.querySelector('.top');
   const mcpEl = container.querySelector('.mcp');
-  let shown = false;   // a finished MCP table is on screen: keep it (dimmed) while re-testing
+  const mcpLabel = container.querySelector('.mcp-label');
+  let passedOpen = null;   // the person opened or closed the passed checks: keep that across Run again
+  let shown = false;   // a finished MCP list is on screen: keep it (dimmed) while re-testing
+  container.addEventListener('click', (e) => { const b = e.target.closest('[data-copy]'); if (b) copy(b.dataset.copy, st); });
 
   async function loadStatus() {
     let d;
     try { d = await api.rpc('GET', 'status'); } catch (e) { console.error(e); top.replaceChildren(errorBlock(e.message || e, loadStatus)); return; }
     const m = d.machine;
     const used = 1 - m.mem.free / m.mem.total;
-    const lvl = used > 0.95 ? 'fail' : used > 0.85 ? 'warn' : '';
-    const rank = (c) => (c.status === 'fail' ? 0 : c.status === 'warn' ? 1 : 2);
-    const groups = [...new Set(d.checks.map((c) => c.group))]
-      .map((g) => d.checks.filter((c) => c.group === g).sort((a, b) => rank(a) - rank(b)))
-      .sort((a, b) => rank(a[0]) - rank(b[0]));
+    const memLvl = level(used, 0.85, 0.95);
+    const loadFrac = m.load[0] / m.cpus;
+    const loadLvl = level(loadFrac, 1, 2);
+    const disk = (m.disks || [])[0];
+    const diskUsed = disk ? 1 - disk.free / disk.total : 0;
+    const diskLvl = level(diskUsed, 0.85, 0.95);
     const bad = d.checks.filter((c) => c.status !== 'ok');
-    const summary = bad.length
-      ? `<span class="pill ${bad.some((c) => c.status === 'fail') ? 'fail' : 'warn'}">${bad.length} need${bad.length === 1 ? 's' : ''} attention</span>`
-      : '<span class="pill ok">All good</span>';
-    const key = (c) => c.fix + '\n' + (c.cmd || '');
-    const dup = new Set(bad.filter((c) => c.fix && bad.filter((o) => key(o) === key(c)).length > 1).map(key));
-    const fixOf = (c, once) => (c.fix && (once || !dup.has(key(c))) ? `<div class="fix"><span>How to fix: ${esc(c.fix)}</span>${c.cmd ? `<code>${esc(c.cmd)}</code><button type="button" class="btn ghost sm" data-copy="${esc(c.cmd)}">${icon('copy')}Copy command</button>` : ''}</div>` : '');
+    const good = d.checks.filter((c) => c.status === 'ok');
+    const groups = [...new Set(good.map((c) => c.group))].map((g) => [g, good.filter((c) => c.group === g)]);
+    const nFail = bad.filter((c) => c.status === 'fail').length;
+    const summary = bad.length ? `<span class="pill ${nFail ? 'fail' : 'warn'}">${bad.length} need${bad.length === 1 ? 's' : ''} attention</span>` : '<span class="pill ok">All good</span>';
+    const nWarn = bad.length - nFail;
+    const counts = [`${good.length} passed`, nFail && `${nFail} problem${nFail === 1 ? '' : 's'}`, nWarn && `${nWarn} warning${nWarn === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
     top.innerHTML = `
       <div class="tiles">
-        <div class="tile"><div class="k">Host</div><div class="v sm">${esc(m.host)}</div><div class="sub">${esc(m.os)}</div></div>
-        <div class="tile"><div class="k">Memory</div><div class="v">${(used * 100).toFixed(0)}<span class="u">%</span>${lvl ? ` <span class="u">${lvl === 'fail' ? 'Critical' : 'High'}</span>` : ''}</div><div class="sub">${gb(m.mem.total - m.mem.free)} of ${gb(m.mem.total)}</div><div class="gauge ${lvl}"><i style="width:${used * 100}%"></i></div></div>
-        <div class="tile"><div class="k">Load (1 min)</div><div class="v">${m.load[0].toFixed(2)}</div><div class="sub">${m.cpus} CPUs, ${m.load[0] / m.cpus > 1 ? 'busy' : 'ok'} (fine while load stays below this)</div></div>
-        <div class="tile"><div class="k">Up</div><div class="v sm">${dur(m.uptime)}</div><div class="sub">since last restart</div></div>
+        ${tile('Memory', `<b>${(used * 100).toFixed(0)}</b><span class="u">%</span>`, `${gb(m.mem.total - m.mem.free)} of ${gb(m.mem.total)}${memLvl ? ` · ${memLvl === 'fail' ? 'critical' : 'high'}` : ''}`, memLvl, used)}
+        ${disk ? tile(`Disk ${esc(disk.path)}`, `<b>${(diskUsed * 100).toFixed(0)}</b><span class="u">%</span>`, `${gb(disk.free)} free of ${gb(disk.total)}`, diskLvl, diskUsed) : ''}
+        ${tile('Load (1 min)', `<b>${m.load[0].toFixed(2)}</b>`, `${m.cpus} CPUs · ${loadLvl ? 'busy' : 'normal'}`, loadLvl === 'fail' ? 'warn' : loadLvl, loadFrac)}
+        ${tile('Up', upHtml(m.uptime), 'since last restart')}
       </div>
-      <div class="sec-label">Checks</div><div class="card" style="margin-top:0"><div class="row" style="margin-bottom:8px">${summary}</div>${[...dup].map((k) => fixOf({ fix: k.split('\n')[0], cmd: k.split('\n')[1] || '' }, true)).join('')}<div class="table-wrap"><table class="checks">
-        ${groups.map((g) => g.map((c, i) => `<tr><td class="g">${i ? '' : esc(c.group)}</td><td>${esc(c.name)}<div class="sub">${esc(c.detail)}</div>${fixOf(c)}</td><td class="s">${pill(c.status)}</td></tr>`).join('')).join('')}
-      </table></div><div class="sub" style="margin-top:8px">Updated ${new Date().toLocaleTimeString()}</div></div>`;
-    top.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copy(b.dataset.copy, st)));
+      <div class="hostline">Host <b>${esc(m.host)}</b> · ${esc(m.os)} · updated ${new Date().toLocaleTimeString()}</div>
+      <div class="card">
+        <div class="card-head"><div><h3>Checks</h3><div class="sub">${counts}</div></div>${summary}</div>
+        ${bad.length ? problemsHtml(bad) : ''}
+        ${good.length ? `<details class="passed"${(passedOpen ?? !bad.length) ? ' open' : ''}><summary>${bad.length ? `Show the ${good.length} ${good.length === 1 ? 'check that' : 'checks that'} passed` : `${good.length} ${good.length === 1 ? 'check' : 'checks'} passed`}</summary><table class="checks"><caption class="sr">Checks that passed</caption>${groups.map(([g, cs]) => `<tbody><tr><th colspan="2" scope="colgroup">${esc(g)}</th></tr>
+          ${cs.map((c) => `<tr><td>${esc(c.name)}<div class="sub">${esc(c.detail)}</div></td><td class="s">${pill(c.status)}</td></tr>`).join('')}</tbody>`).join('')}</table></details>` : ''}
+      </div>`;
+    top.querySelector('.passed')?.addEventListener('toggle', (e) => { passedOpen = e.currentTarget.open; });
   }
 
   async function loadMcp(fresh) {
     if (shown) mcpEl.classList.add('busy');
-    else { mcpEl.className = 'mcp sub'; mcpEl.textContent = 'Starting each server to test it (up to a minute)…'; }
+    else mcpEl.innerHTML = `<div class="sub" role="status">Starting each server to test it (up to a minute)…</div>${skeleton('list').replace('<div class="skel"', '<div class="skel" style="margin-top:var(--s2)"')}`;
     let d;
-    try { d = await api.rpc('GET', `mcp${fresh ? '?fresh=1' : ''}`); } catch (e) { console.error(e); shown = false; mcpEl.className = 'mcp sub'; mcpEl.textContent = mcpErr(String(e.message || e)); return; }
-    if (!d.servers.length) { shown = false; mcpEl.className = 'mcp sub'; mcpEl.textContent = mcpErr(d.error === 'no MCP servers configured' ? '' : d.error); return; }
+    try { d = await api.rpc('GET', `mcp${fresh ? '?fresh=1' : ''}`); } catch (e) { console.error(e); d = { servers: [], error: String(e.message || e) }; }
+    mcpEl.classList.remove('busy');
+    if (!d.servers.length) {
+      shown = false; mcpLabel.textContent = 'MCP servers';
+      mcpEl.innerHTML = !d.error || d.error === 'no MCP servers configured'
+        ? '<div class="card tight flat" style="margin-top:0"><div class="sub">No MCP servers are set up yet. Add one from the Marketplace tab.</div></div>'
+        : callout('warn', esc(mcpErr(d.error)));
+      return;
+    }
     shown = true;
-    mcpEl.className = 'mcp';
-    mcpEl.innerHTML = `<div class="table-wrap"><table>${d.servers.map((s) => `<tr><td>${esc(s.name)}<div class="sub">${esc(s.detail)}${/auth/i.test(s.detail) ? ' Needs sign-in: authorize it in Claude.' : ''}</div></td><td class="s">${pill(s.status)}</td></tr>`).join('')}</table></div>
-      <div class="sub" style="margin:8px 0 2px">Checked ${new Date(d.at).toLocaleTimeString()}</div>`;
+    const servers = [...d.servers].sort((a, b) => RANK[a.status] - RANK[b.status]);
+    mcpLabel.innerHTML = `MCP servers <span class="count">${servers.length}</span>`;
+    mcpEl.innerHTML = `<div class="list rows" style="margin-top:0">${servers.map((s) => `<div class="li"><div class="main"><div class="t">${esc(s.name)}</div><div class="sub" style="overflow-wrap:anywhere">${esc(s.detail)}</div>
+      ${/auth/i.test(s.detail) ? '<div class="sub fix"><b>How to fix:</b> sign in to it: run /mcp in a chat and pick the server.</div>' : ''}</div><div class="actions">${pill(s.status)}</div></div>`).join('')}</div>
+      <div class="sub" style="margin-top:var(--s2)">Checked ${new Date(d.at).toLocaleTimeString()}</div>`;
   }
 
   btn.addEventListener('click', async () => {
     if (btn.disabled) return;
     const restore = busy(btn, 'Checking…');
     top.classList.add('busy');
-    try { await Promise.allSettled([loadStatus(), loadMcp(true)]); } finally { top.classList.remove('busy'); restore(); }
+    st.say('Running the checks again…');
+    try { await Promise.allSettled([loadStatus(), loadMcp(true)]); } finally { top.classList.remove('busy'); restore(); st.say('Checks updated.'); }
   });
   loadStatus();
   loadMcp(false);
   mountModel(container.querySelector('.model'), api);
 }
 
-function mountUsage(container, api) {
+function mountUsage(container, api, actions) {
   let days = 30;
-  container.innerHTML = `${header('Usage', 'Tokens and estimated cost of every Claude Code session on this VM. Estimated at API list prices; on a subscription you are not billed per token, so it shows relative use.', '<span class="slot"></span>')}
-    <div class="body">${skeleton('cards')}</div>`;
+  try { days = [7, 30, 90].includes(Number(localStorage.getItem('paas-status.days'))) ? Number(localStorage.getItem('paas-status.days')) : 30; } catch { /* storage blocked */ }
+  container.innerHTML = `<div class="body">${skeleton('cards')}</div>`;
   const seg = el(`<div class="seg" role="group" aria-label="Range">${[7, 30, 90].map((d) => `<button type="button" data-d="${d}" aria-pressed="${d === days}">${d} days</button>`).join('')}</div>`);
-  container.querySelector('.actions').append(seg);
+  actions.append(seg);
   const body = container.querySelector('.body');
   seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
     days = Number(b.dataset.d);
+    try { localStorage.setItem('paas-status.days', String(days)); } catch { /* storage blocked */ }
     seg.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     load();
   }));
 
   const table = (rows, label, nameFn) => {
     const max = Math.max(...rows.map((r) => r.cost), 1e-9);
-    return `<div class="table-wrap"><table><tr><th>${label}</th><th class="n">Tokens</th><th class="n">Cost (est.)</th></tr>${rows.map((r) => `
+    if (!rows.length) return '<div class="sub">Nothing in this range.</div>';
+    return `<div class="table-wrap"><table class="usage-t"><thead><tr><th>${label}</th><th class="n">Tokens</th><th class="n">Cost (est.)</th></tr></thead><tbody>${rows.map((r) => `
       <tr><td><div class="name" title="${esc(r.key)}">${nameFn(r)}</div><div class="meter" style="width:${(r.cost / max) * 100}%"></div></td>
-      <td class="n">${fmtTok(r.tokens)}</td><td class="n">${fmtUsd(r.cost)}</td></tr>`).join('') || '<tr><td colspan="3" class="sub">Nothing yet</td></tr>'}</table></div>`;
+      <td class="n">${fmtTok(r.tokens)}</td><td class="n">${fmtUsd(r.cost)}</td></tr>`).join('')}</tbody></table></div>`;
   };
 
+  let seq = 0;
   async function load() {
+    const my = ++seq;
+    body.classList.add('busy');
     let d;
-    try { d = await api.rpc('GET', `summary?days=${days}`); } catch (e) { console.error(e); body.replaceChildren(errorBlock(e.message || e, load)); return; }
+    try { d = await api.rpc('GET', `summary?days=${days}`); } catch (e) { console.error(e); if (my === seq) { body.classList.remove('busy'); body.replaceChildren(errorBlock(e.message || e, load)); } return; }
+    if (my !== seq) return;
+    body.classList.remove('busy');
     const t = d.total;
     const max = Math.max(...d.days.map((x) => x.cost), 1e-9);
-    body.innerHTML = `
-      <div class="tiles">
-        <div class="tile"><div class="k">Estimated cost</div><div class="v">${fmtUsd(t.cost)}</div><div class="sub">Estimate from token counts, not a bill</div></div>
-        <div class="tile"><div class="k">Written by Claude (tokens)</div><div class="v">${fmtTok(t.output)}</div><div class="sub">Text Claude wrote</div></div>
-        <div class="tile"><div class="k">Read by Claude (tokens, incl. cached)</div><div class="v">${fmtTok(t.input + t.cacheRead + t.cacheWrite)}</div><div class="sub">Text sent to Claude, incl. re-used context</div></div>
-        <div class="tile"><div class="k">Chats · answers</div><div class="v">${d.sessions} · ${t.messages}</div><div class="sub">Sessions started · Claude replies</div></div>
-      </div>
-      <div class="card"><h3>Estimated cost per day <span class="sub" style="font-weight:400">· peak ${fmtUsd(max)}</span></h3>
+    const tiles = `<div class="tiles" style="margin-top:0">
+        ${tile('Estimated cost', fmtUsd(t.cost), 'At API list prices, not a bill')}
+        ${tile('Written by Claude', `${fmtTok(t.output)}<span class="u">tokens</span>`, 'Text Claude wrote')}
+        ${tile('Read by Claude', `${fmtTok(t.input + t.cacheRead + t.cacheWrite)}<span class="u">tokens</span>`, 'Incl. re-used (cached) context')}
+        ${tile('Chats', `${d.sessions}`, `${t.messages} ${t.messages === 1 ? 'reply' : 'replies'} from Claude`)}
+      </div>`;
+    if (!d.sessions && !t.messages) {
+      body.innerHTML = tiles;
+      body.append(emptyBlock(`Nothing used Claude Code in the last ${days} days. Start a chat and its tokens show up here.`, days < 90 ? 'Show 90 days' : '', days < 90 ? () => seg.querySelector('[data-d="90"]').click() : null, { icon: 'clock', title: 'No sessions in this range' }));
+      return;
+    }
+    body.innerHTML = `${tiles}
+      <div class="sub" style="margin-top:var(--s3)">On a subscription you are not billed per token, so the cost shows relative use.</div>
+      <div class="card"><div class="card-head"><div><h3>Estimated cost per day</h3><div class="sub">Peak ${fmtUsd(max)} · hover or focus a bar for the day</div></div></div>
         <div class="chart" role="group" aria-label="Estimated cost per day">${d.days.map((x) => {
     const t2 = `${x.key}: ${fmtUsd(x.cost)} · ${fmtTok(x.tokens)} tokens · ${x.messages} replies`;
     return `<div class="hit" tabindex="0" role="img" aria-label="${esc(t2)}" data-t="${esc(t2)}"><div class="bar" style="height:${x.cost ? Math.max((x.cost / max) * 100, 1.5) : 0}%"></div></div>`;
-  }).join('')}<div class="tip"></div></div>
-        <div class="axis"><span>${esc(d.days[0].key)}</span><span>$0 to ${fmtUsd(max)}</span><span>${esc(d.days[d.days.length - 1].key)}</span></div></div>
+  }).join('')}<div class="tip" aria-hidden="true"></div></div>
+        <div class="axis"><span>${esc(d.days[0].key)}</span><span>${esc(d.days[d.days.length - 1].key)}</span></div></div>
       <div class="grid2">
         <div class="card"><h3>By project</h3>${table(d.projects, 'Project', (r) => shortPath(r.key))}</div>
         <div class="card"><h3>By model</h3>${table(d.models, 'Model', (r) => esc(String(r.key).replace(/^claude-/, '')))}</div>
@@ -553,11 +686,12 @@ function mountUsage(container, api) {
     const chart = body.querySelector('.chart');
     const tip = chart.querySelector('.tip');
     const hide = () => { tip.style.display = 'none'; };
+    chart.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
     chart.querySelectorAll('.hit').forEach((h) => {
       const show = () => {
         tip.textContent = h.dataset.t; tip.style.display = 'block';
-        const left = h.offsetLeft + h.offsetWidth / 2 - tip.offsetWidth / 2;
-        tip.style.left = `${Math.min(Math.max(left, 0), chart.clientWidth - tip.offsetWidth)}px`; tip.style.top = '-8px';
+        const left = h.offsetLeft + h.offsetWidth / 2 - tip.offsetWidth / 2 - chart.scrollLeft;
+        tip.style.left = `${Math.min(Math.max(left, 0), chart.clientWidth - tip.offsetWidth) + chart.scrollLeft}px`; tip.style.top = '-8px';
       };
       ['mouseenter', 'focus', 'click'].forEach((ev) => h.addEventListener(ev, show));
       ['mouseleave', 'blur'].forEach((ev) => h.addEventListener(ev, hide));
@@ -567,19 +701,34 @@ function mountUsage(container, api) {
 }
 
 export function mount(container, api) {
+  const VIEWS = [['health', 'Health'], ['usage', 'Usage']];
   let view = 'health';
   try { if (localStorage.getItem('paas-status.view') === 'usage') view = 'usage'; } catch { /* storage blocked */ }
-  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas"><div class="pane"></div></div>`;
-  const sw = el('<div class="seg" role="group" aria-label="View"><button type="button" data-v="health">Health</button><button type="button" data-v="usage">Usage</button></div>');
+  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Status', SUB[view], '<span hidden></span>')}
+    <div class="subtabs" role="tablist" aria-label="Status views">${VIEWS.map(([k, l]) => `<button type="button" role="tab" id="pst-${k}" aria-controls="psp" data-v="${k}">${l}</button>`).join('')}</div>
+    <div class="pane" id="psp" role="tabpanel"></div></div>`;
   const pane = container.querySelector('.pane');
-  const btns = sw.querySelectorAll('button');
-  const show = (v) => {
-    btns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+  const actions = container.querySelector('.head .actions');
+  const sub = container.querySelector('.head .sub');
+  const btns = [...container.querySelectorAll('[role=tab]')];
+  const show = (v, focus) => {
+    view = v;
+    btns.forEach((b) => { const on = b.dataset.v === v; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); });
+    pane.setAttribute('aria-labelledby', `pst-${v}`);
+    sub.textContent = SUB[v];
     try { localStorage.setItem('paas-status.view', v); } catch { /* storage blocked */ }
-    (v === 'usage' ? mountUsage : mountHealth)(pane, api);
-    pane.querySelector('.actions')?.prepend(sw);
+    actions.replaceChildren();
+    (v === 'usage' ? mountUsage : mountHealth)(pane, api, actions);
   };
-  btns.forEach((b) => b.addEventListener('click', () => show(b.dataset.v)));
+  btns.forEach((b, i) => {
+    b.addEventListener('click', () => { if (b.dataset.v !== view) show(b.dataset.v); });
+    b.addEventListener('keydown', (e) => {
+      const j = e.key === 'ArrowRight' ? (i + 1) % btns.length : e.key === 'ArrowLeft' ? (i - 1 + btns.length) % btns.length : e.key === 'Home' ? 0 : e.key === 'End' ? btns.length - 1 : -1;
+      if (j < 0) return;
+      e.preventDefault();
+      show(btns[j].dataset.v, true);
+    });
+  });
   show(view);
 }
 

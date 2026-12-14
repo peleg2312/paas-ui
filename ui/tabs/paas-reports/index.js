@@ -29,8 +29,9 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .btn.ghost:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
 .paas .btn.link{background:none;border-color:transparent;color:hsl(var(--primary));font-weight:500;padding:0 8px}
 .paas .btn.link:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
-.paas .btn.danger{background:none;color:hsl(var(--destructive));border-color:hsl(var(--destructive))}
-.paas .btn.danger.solid{background:hsl(var(--destructive));color:hsl(var(--background))}
+.paas .btn.danger{background:none;color:var(--c-bad);border-color:var(--c-bad)}
+.paas .btn.danger.solid{background:var(--c-bad);color:#fff;border-color:transparent}
+.dark .paas .btn.danger.solid{color:hsl(232 28% 7%)}
 .paas .btn.sm{min-height:30px;padding:0 12px;font-size:12px}
 .paas .btn.link.sm{padding:0 8px}
 .paas .btn:disabled,.paas .btn[aria-busy=true]{opacity:.55;cursor:not-allowed}
@@ -41,8 +42,8 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .field input,.paas .field select,.paas .field textarea{width:100%;min-height:36px;padding:7px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:hsl(var(--background));color:inherit;font:inherit}
 .paas .field textarea{min-height:90px;resize:vertical}
 .paas .field .hint{font-size:12px;color:hsl(var(--muted-foreground))}
-.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea{border-color:hsl(var(--destructive))}
-.paas .field .error{font-size:12px;color:hsl(var(--destructive))}
+.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea,.paas .field.invalid input:focus-visible,.paas .field.invalid textarea:focus-visible,.paas .field.invalid select:focus-visible{border-color:var(--c-bad)}
+.paas .field .error,.paas .form-actions .error,.paas .err{font-size:12px;color:var(--c-bad)}
 .paas .tag,.paas .badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;border-radius:999px;padding:0 8px;color:hsl(var(--muted-foreground));background:none;border:1px solid hsl(var(--border));white-space:nowrap}
 .paas .tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .paas .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;line-height:20px;border-radius:999px;padding:0 10px;color:hsl(var(--foreground));background:hsl(var(--muted))}
@@ -81,8 +82,8 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .gauge.warn i{background:hsl(var(--foreground)/.55)}.paas .gauge.fail i{background:hsl(var(--destructive))}
 .paas .live{min-height:20px;font-size:13px;color:hsl(var(--muted-foreground))}
 .paas .live:empty{min-height:0}
-.paas .live.err,.paas .alert{color:hsl(var(--destructive))}
-.paas .alert{border:1px solid hsl(var(--destructive));border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.paas .live.err,.paas .alert{color:var(--c-bad)}
+.paas .alert{border:1px solid var(--c-bad);border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
 .paas .empty{padding:48px 16px;margin-top:16px;text-align:center;color:hsl(var(--muted-foreground));display:flex;flex-direction:column;gap:8px;align-items:center;max-width:46ch;margin-inline:auto}
 .paas .empty .ei{width:48px;height:48px;border-radius:50%;background:hsl(var(--muted));color:hsl(var(--muted-foreground));display:grid;place-items:center;margin-bottom:4px}
 .paas .empty .ei svg{width:22px;height:22px}
@@ -95,7 +96,7 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .skel .sk-row{height:36px}.paas .skel .sk-head{height:14px;width:100%;opacity:.7}
 @keyframes paas-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
 .paas .confirm{border:1px solid hsl(var(--border));border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:hsl(var(--card))}
-.paas .confirm.danger{border-color:hsl(var(--destructive))}
+.paas .confirm.danger{border-color:var(--c-bad)}
 .paas .confirm label{display:flex;gap:8px;align-items:flex-start;font-size:13px}
 .paas .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .paas :focus-visible{outline:2px solid hsl(var(--ring));outline-offset:2px}
@@ -171,8 +172,25 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas table.rwd td{display:flex;gap:var(--s3);justify-content:space-between;align-items:center;border:0;padding:4px 0;text-align:right}
 .paas table.rwd td::before{content:attr(data-label);color:hsl(var(--muted-foreground));font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;text-align:left}
 .paas table.rwd td:not([data-label])::before{display:none}.paas table.rwd td:not([data-label]){justify-content:flex-start}
-.paas .head .actions{width:100%}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
+.paas .head .actions{flex:0 1 auto}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
 .paas .toolbar>*{flex:1 1 100%}.paas .toolbar .seg{max-width:100%}}
+.paas [hidden]{display:none!important}
+.dark .paas input,.dark .paas select,.dark .paas textarea{color-scheme:dark}
+.paas input[type=checkbox],.paas input[type=radio]{accent-color:hsl(var(--primary));width:16px;height:16px;margin:0;flex:none}
+.paas .check{display:flex;gap:var(--s2);align-items:flex-start;font-size:var(--fs-sm);cursor:pointer}.paas .check input{margin-top:2px}
+.paas fieldset{border:0;padding:0;margin:0 0 var(--s3);min-width:0}.paas legend{font-weight:600;font-size:var(--fs-sm);padding:0;margin-bottom:var(--s1)}
+.paas mark{background:hsl(var(--primary)/.22);color:inherit;border-radius:3px;padding:0 1px}
+.paas .chip .count{height:18px;min-width:18px;font-size:10px}.paas .chip[aria-pressed=true] .count{background:hsl(var(--background))}
+.paas button.pill{border:0;cursor:pointer;white-space:nowrap;min-height:24px}.paas button.pill:hover{box-shadow:0 0 0 2px hsl(var(--ring)/.3)}
+.paas details.fold>summary{list-style:none;cursor:pointer;display:flex;gap:var(--s2);align-items:center;font-weight:600;padding:var(--s2) 0}
+.paas details.fold>summary::-webkit-details-marker{display:none}
+.paas details.fold>summary::before{content:'';width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s;margin:0 4px}
+.paas details.fold[open]>summary::before{transform:rotate(45deg)}
+.paas .sticky{position:sticky;bottom:0;z-index:2;background:hsl(var(--background));padding:var(--s3) 0;border-top:1px solid hsl(var(--border));display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+.paas .card .sticky{background:hsl(var(--card))}
+.paas .steps{list-style:none;padding:0;margin:var(--s3) 0;display:flex;flex-direction:column;gap:var(--s2)}.paas .steps>li{display:flex;gap:var(--s3);align-items:baseline}
+.paas .subtabs.more{mask-image:linear-gradient(90deg,#000 calc(100% - 40px),transparent)}
+.paas .list.rows>.li{flex-wrap:nowrap}.paas .list.rows>.li .pill{flex:none}
 @media (pointer:coarse){.paas .btn,.paas .btn.sm,.paas .seg button,.paas .subtabs button,.paas .field input,.paas .field select{min-height:44px}.paas .confirm input[type=checkbox]{width:24px;height:24px}}
 @media (max-width:640px){.paas{padding:var(--s3) var(--s4) var(--s8)}.paas .tiles{grid-template-columns:1fr 1fr;gap:10px}.paas .tile .v{font-size:24px}}
 @media (prefers-reduced-motion:reduce){.paas *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}`;
@@ -294,6 +312,15 @@ function busy(button, label) {
   if (label) button.textContent = label;
   return () => { button.disabled = false; button.removeAttribute('aria-busy'); button.innerHTML = html; };
 }
+// the modal and toast live on document.body, outside the tab: give them their styles once, in <head>, with low priority
+function paasGlobalCss() {
+  if (document.getElementById('paas-global-css')) return;
+  const st = document.createElement('style');
+  st.id = 'paas-global-css';
+  st.textContent = `@layer paas-global{${PAAS_CSS}}`;
+  document.head.append(st);
+}
+
 // modal({title, body: element|markup, actions: [{label, kind:'ghost'|'danger'|'', onClick(close)}], onClose}) -> {el, close}
 // a native <dialog>: Escape and the X close it, focus returns to whatever had it. Use for forms that would crowd the page.
 function modal(o = {}) {
@@ -313,8 +340,7 @@ function modal(o = {}) {
     foot.append(b);
   });
   if (!foot.children.length) foot.remove();
-  const style = el(`<style>${PAAS_CSS}</style>`);
-  d.prepend(style);
+  paasGlobalCss();
   document.body.append(d);
   d.showModal();
   (body.querySelector('input,select,textarea,button') || foot.querySelector('button'))?.focus();
@@ -326,7 +352,8 @@ function toast(text, kind = '', ms = 3600) {
   let box = document.querySelector('.paas-toasts');
   if (!box) {
     box = el('<div class="paas-toasts" role="status" aria-live="polite"></div>');
-    document.body.append(box, el(`<style>${PAAS_CSS}</style>`));
+    paasGlobalCss();
+    document.body.append(box);
   }
   const t = el(`<div class="toast ${kind}">${esc(text)}</div>`);
   box.append(t);
@@ -341,9 +368,20 @@ const switchEl = (on, label, attrs = '') => `<button type="button" class="switch
 
 // callout('info'|'ok'|'warn'|'bad', 'markup (trusted)') -> markup: a tinted note with an icon
 const callout = (kind, html) => `<div class="callout ${kind}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'warning')}<div>${html}</div></div>`;
+// sub-tab strips that scroll sideways on a phone fade at the right edge while more tabs are hidden (runs once per page)
+if (!window.__paasSubtabs) {
+  window.__paasSubtabs = true;
+  const mark = () => document.querySelectorAll('.paas .subtabs').forEach((t) => t.classList.toggle('more', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
+  let q = 0;
+  const soon = () => { if (!q) q = requestAnimationFrame(() => { q = 0; mark(); }); };
+  addEventListener('resize', soon);
+  document.addEventListener('scroll', soon, true);
+  new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
+}
 // <<< paas shared
 
 // Reports tab: the files Claude saved in ~/reports, newest first, with preview and download (data: server.js).
+// Scheduled runs (Schedule tab) save theirs in ~/reports/scheduled, so they show here too.
 const ext = (p) => (p.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
 const MIME = { csv: 'text/csv', md: 'text/markdown', html: 'text/html', htm: 'text/html', json: 'application/json', svg: 'image/svg+xml',
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', pdf: 'application/pdf',
@@ -351,6 +389,10 @@ const MIME = { csv: 'text/csv', md: 'text/markdown', html: 'text/html', htm: 'te
 const LAST = 'paas-reports:last';
 const remember = (v) => { try { v == null ? localStorage.removeItem(LAST) : localStorage.setItem(LAST, v); } catch { /* storage may be blocked */ } };
 const recall = () => { try { return localStorage.getItem(LAST); } catch { return null; } };
+const isRun = (p) => p.startsWith('scheduled/');
+const baseName = (p) => p.split('/').pop();
+const dirName = (p) => p.split('/').slice(0, -1).join('/');
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 // one CSV line -> cells (quoted cells may hold commas and doubled quotes)
 function cells(line, sep) {
@@ -365,73 +407,108 @@ function cells(line, sep) {
 }
 
 const CSS = `
-.paas.pr{height:100%;box-sizing:border-box;display:flex;flex-direction:column}
-.pr .tools{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}
-.pr .tools .field{margin:0;flex:1 1 280px;max-width:420px}
-.pr .tools{margin-bottom:16px}
-.pr .split{display:grid;grid-template-columns:minmax(260px,360px) 1fr;gap:16px;flex:1;min-height:0}
-.pr .list,.pr .view{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;overflow:auto;min-height:0}
-.pr .list .empty,.pr .view .empty{margin:0 auto;padding:48px 16px}
-.pr .list .skel,.pr .view .skel{margin:0;padding:16px}
-.pr .item{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid hsl(var(--border));padding:12px 16px;min-height:44px;color:inherit;font:inherit;cursor:pointer}
+.pr [hidden]{display:none!important}
+.paas.pr{height:100%;display:flex;flex-direction:column}
+.pr .toolbar .stl{margin-left:auto;font-size:var(--fs-xs)}
+.pr .split{display:grid;grid-template-columns:minmax(260px,360px) 1fr;gap:var(--s4);flex:1;min-height:min(60vh,480px)}
+.pr .rl,.pr .view{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:var(--r-lg);overflow:auto;min-height:0;min-width:0}
+.pr .rl .empty,.pr .view .empty{margin:0 auto;padding:var(--s12) var(--s4)}
+.pr .rl .skel,.pr .view .skel{margin:0;padding:var(--s4)}
+.pr .item{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid hsl(var(--border));padding:var(--s3) var(--s4);min-height:44px;color:inherit;font:inherit;cursor:pointer}
+.pr .item:last-child{border-bottom:0}
 .pr .item:hover{background:hsl(var(--accent)/.6)}.pr .item[aria-current=true]{background:hsl(var(--accent));box-shadow:inset 3px 0 0 hsl(var(--primary))}
-.pr .item .n{font-size:14px;font-weight:600;margin-bottom:2px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
 .pr .item:focus-visible{outline:2px solid hsl(var(--ring));outline-offset:-2px}
-.pr .badge{margin-right:8px}
-.pr .vh{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid hsl(var(--border));position:sticky;top:0;z-index:2;background:hsl(var(--card))}
-.pr .vh .n{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
-.pr .back{display:none}
-.pr .body{padding:16px}
-.pr pre{margin:0;white-space:pre-wrap;word-break:break-word;font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
-.pr iframe{width:100%;height:70vh;border:0;background:#fff;border-radius:8px}
-.pr img{max-width:100%;border-radius:8px;background:Canvas}
-@media (max-width:760px){.paas.pr{height:auto}.pr .split{grid-template-columns:1fr}.pr.open .list{display:none}.pr:not(.open) .view{display:none}.pr.open .back{display:inline-flex}}`;
+.pr .item .n{font-weight:600;overflow-wrap:anywhere}
+.pr .item .m{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;font-size:var(--fs-xs);color:hsl(var(--muted-foreground))}
+.pr .vh{display:flex;gap:var(--s2) var(--s3);flex-wrap:wrap;align-items:center;padding:var(--s3) var(--s4);border-bottom:1px solid hsl(var(--border));position:sticky;top:0;z-index:2;background:hsl(var(--card))}
+.pr .vh .t{flex:1 1 200px;min-width:0}
+.pr .vh .n{font-weight:600;overflow-wrap:anywhere}
+.pr .back{display:none}.pr .back .ico{transform:rotate(180deg)}
+.pr .body{padding:var(--s4)}
+.pr .body pre{margin:0;white-space:pre-wrap;word-break:break-word;max-height:none;background:none;border:0;padding:0}
+.pr .body .callout{margin-top:0}
+/* HTML reports are written for a white page, in both themes */
+.pr iframe{width:100%;height:70vh;border:1px solid hsl(var(--border));background:white;border-radius:var(--r-md)}
+.pr img{max-width:100%;border-radius:var(--r-md);background:Canvas}
+@media (max-width:760px){.paas.pr{height:auto}.pr .split{grid-template-columns:1fr;min-height:0}.pr.open .rl,.pr.open .toolbar{display:none}.pr:not(.open) .view{display:none}.pr.open .back{display:inline-flex;grid-column:1/-1;justify-self:start}.pr .vh{display:grid;grid-template-columns:minmax(0,1fr) auto}}`;
 
 export function mount(container, api) {
   let files = [];
-  let missing = false;
   let selected = null;
-  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas pr">${header('Reports', 'Files Claude saved in ~/reports. Ask it to "export this as CSV / Excel / HTML".', `<button class="btn ghost" data-r>${icon('refresh')} Refresh</button>`)}
-    <div class="tools"><div class="field"><label for="pr-q">Filter reports by name</label><input id="pr-q" type="search" placeholder="Part of a name"></div></div>
-    <div data-st></div>
-    <div class="split"><div class="list" aria-label="Reports"></div><div class="view"></div></div></div>`;
+  let kind = 'all';      // all | runs | other
+  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas pr">${header('Reports', 'Files Claude saved for you: exports you asked for, and the results of scheduled runs.', `<button type="button" class="btn ghost" data-r>${icon('refresh')}Refresh</button>`)}
+    <div class="toolbar" hidden>${searchBox('Filter by name')}
+      <div class="seg" role="group" aria-label="Show" hidden><button type="button" data-k="all" aria-pressed="true">All</button><button type="button" data-k="runs" aria-pressed="false">Scheduled runs</button><button type="button" data-k="other" aria-pressed="false">Other files</button></div>
+      <div class="stl muted" aria-live="polite"></div></div>
+    <div data-empty></div>
+    <div class="split"><div class="rl" aria-label="Reports"></div><div class="view" tabindex="-1" aria-label="Preview"></div></div></div>`;
   const root = container.querySelector('.pr');
-  const listEl = container.querySelector('.list');
-  const viewEl = container.querySelector('.view');
-  const filter = container.querySelector('input');
-  const refreshBtn = container.querySelector('[data-r]');
-  const st = statusLine(container.querySelector('[data-st]'));
-  const placeholder = () => { viewEl.replaceChildren(emptyBlock('Choose a report on the left to see it here.', '', null, { icon: 'file', title: 'Nothing open' })); };
+  const listEl = root.querySelector('.rl');
+  const viewEl = root.querySelector('.view');
+  const toolbar = root.querySelector('.toolbar');
+  const seg = root.querySelector('.seg');
+  const emptyEl = root.querySelector('[data-empty]');
+  const split = root.querySelector('.split');
+  const filter = toolbar.querySelector('input');
+  const refreshBtn = root.querySelector('[data-r]');
+  const countEl = toolbar.querySelector('.stl');
+  const placeholder = () => { viewEl.replaceChildren(emptyBlock('Choose a report in the list to see it here.', '', null, { icon: 'file', title: 'Nothing open' })); };
   placeholder();
   listEl.innerHTML = skeleton('list');
 
   function renderList() {
+    // no files at all: one empty state for the whole page instead of two empty boxes
+    if (!files.length) {
+      toolbar.hidden = true; split.hidden = true;
+      emptyEl.replaceChildren(emptyBlock('Ask Claude to "export this list as Excel" or "save this as CSV". Scheduled runs save their results here too.', 'Check again', load, { icon: 'inbox', title: 'No reports yet' }));
+      return;
+    }
+    emptyEl.replaceChildren(); toolbar.hidden = false; split.hidden = false;
+    seg.hidden = !files.some((f) => isRun(f.path)) || files.every((f) => isRun(f.path));
+    if (seg.hidden) kind = 'all';
+    seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === kind)));
     const q = filter.value.trim().toLowerCase();
-    const shown = files.filter((f) => f.path.toLowerCase().includes(q));
-    listEl.innerHTML = shown.map((f) => `<button class="item" aria-current="${f.path === selected ? 'true' : 'false'}" data-p="${esc(f.path)}">
-      <div class="n" title="${esc(f.path)}">${esc(f.path)}</div>
-      <div class="sub"><span class="badge">${esc(ext(f.path) || 'file')}</span>${fmtSize(f.size)} · ${fmtTime(f.mtime)}</div></button>`).join('');
+    const shown = files.filter((f) => f.path.toLowerCase().includes(q) && (kind === 'all' || (kind === 'runs') === isRun(f.path)));
+    countEl.textContent = shown.length === files.length ? plural(files.length, 'report') : `${shown.length} of ${plural(files.length, 'report')}`;
+    listEl.innerHTML = shown.map((f) => {
+      const dir = dirName(f.path);
+      return `<button type="button" class="item" aria-current="${f.path === selected ? 'true' : 'false'}" data-p="${esc(f.path)}">
+      <span class="n">${esc(baseName(f.path))}</span>
+      <span class="m"><span class="tag">${esc(ext(f.path) || 'file')}</span>${isRun(f.path) ? '<span class="tag">Scheduled run</span>' : dir ? `<span class="truncate" title="${esc(dir)}">in ${esc(dir)}</span>` : ''}<span>${fmtSize(f.size)} · ${fmtTime(f.mtime)}</span></span></button>`;
+    }).join('');
     if (!shown.length) {
-      listEl.appendChild(files.length ? emptyBlock('Try a shorter part of the name.', '', null, { icon: 'search', title: 'No file matches' })
-        : emptyBlock(missing ? 'The folder ~/reports is created the first time Claude saves a report.'
-          : 'Ask Claude to save one, e.g. "export this list as Excel".', 'Refresh', load, { icon: 'inbox', title: 'No reports yet' }));
+      listEl.appendChild(emptyBlock(q ? 'Try a shorter part of the name.' : 'Choose All to see every report.', 'Show all reports', () => { filter.value = ''; kind = 'all'; renderList(); filter.focus(); }, { icon: 'search', title: 'No report matches' }));
     }
     listEl.querySelectorAll('.item').forEach((b) => b.addEventListener('click', () => open(b.dataset.p)));
   }
 
-  async function load() {
+  // up/down/home/end move between reports in the list
+  listEl.addEventListener('keydown', (e) => {
+    const items = [...listEl.querySelectorAll('.item')];
+    const i = items.indexOf(document.activeElement);
+    if (i < 0) return;
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 }[e.key];
+    if (to == null) return;
+    e.preventDefault();
+    items[Math.max(0, Math.min(items.length - 1, to))].focus();
+  });
+
+  async function load(manual) {
     const restore = busy(refreshBtn, 'Refreshing…');
+    const before = files.length;
     try {
       const d = await api.rpc('GET', 'list');
       files = d.files;
-      missing = d.exists === false;
     } catch (e) {
-      listEl.innerHTML = '';
-      listEl.appendChild(errorBlock(e.message || e, load));
+      toolbar.hidden = true; split.hidden = true;
+      emptyEl.replaceChildren(errorBlock(e.message || e, () => load(true)));
       return false;
     } finally { restore(); }
     renderList();
-    st.say(`Updated ${new Date().toLocaleTimeString([], { timeStyle: 'short' })}`);
+    if (manual === true) {
+      const n = files.length - before;
+      toast(n > 0 ? `${plural(n, 'new report')}` : 'Up to date: no new reports', 'ok');
+    }
     return true;
   }
 
@@ -444,20 +521,34 @@ export function mount(container, api) {
     return new Blob([bytes], { type });
   };
 
+  const backBtn = `<button type="button" class="btn ghost sm back" data-b>${icon('chevron')}All reports</button>`;
+  function wireBack() {
+    viewEl.querySelector('[data-b]')?.addEventListener('click', () => {
+      root.classList.remove('open');
+      listEl.querySelector(`.item[aria-current=true]`)?.focus();
+    });
+  }
+
   async function open(p, auto) {
     selected = p;
-    renderList();
+    listEl.querySelectorAll('.item').forEach((b) => b.setAttribute('aria-current', String(b.dataset.p === p)));
     if (!auto) root.classList.add('open');
-    viewEl.innerHTML = `<div class="vh"><button class="btn ghost back" data-b>${icon('chevron')} All reports</button></div>${skeleton('cards')}`;
-    viewEl.querySelector('[data-b]').addEventListener('click', () => root.classList.remove('open'));
+    const f = files.find((x) => x.path === p);
+    const title = `<div class="t"><div class="n">${esc(baseName(p))}</div>${f ? `<div class="sub">${isRun(p) ? 'Scheduled run · ' : dirName(p) ? `in ${esc(dirName(p))} · ` : ''}${fmtSize(f.size)} · ${fmtTime(f.mtime)}</div>` : ''}</div>`;
+    viewEl.innerHTML = `<div class="vh">${backBtn}${title}</div>${skeleton('list')}`;
+    wireBack();
     let d;
     try { d = await api.rpc('GET', `file?path=${encodeURIComponent(p)}`); } catch (err) {
-      const msg = /25 MB/.test(err.message || '') ? 'This file is over 25 MB and cannot be previewed here. Ask Claude to split it, or ask your admin to copy it.' : (err.message || err);
-      viewEl.innerHTML = `<div class="vh"><button class="btn ghost back" data-b>${icon('chevron')} All reports</button></div>`;
-      viewEl.querySelector('[data-b]').addEventListener('click', () => root.classList.remove('open'));
-      viewEl.appendChild(errorBlock(`Could not open ${p}: ${msg}`, () => open(p)));
+      if (selected !== p) return;
+      const m = String(err.message || err);
+      const msg = /25 MB/.test(m) ? 'It is over 25 MB, too big to preview or download here. Ask Claude to split it into smaller files.'
+        : /not found/i.test(m) ? 'It is no longer in your reports folder. Choose Refresh to update the list.' : `The server said: ${esc(m)}`;
+      viewEl.innerHTML = `<div class="vh">${backBtn}${title}</div><div class="body">${callout('bad', `<b>Could not open this report.</b> ${msg}`)}<div class="form-actions"><button type="button" class="btn ghost" data-retry>${icon('refresh')}Try again</button></div></div>`;
+      wireBack();
+      viewEl.querySelector('[data-retry]').addEventListener('click', () => open(p, auto));
       return;
     }
+    if (selected !== p) return;     // another report was chosen while this one loaded
     remember(p);
     const e = ext(d.name);
     let body;
@@ -465,31 +556,32 @@ export function mount(container, api) {
       const all = d.data.split(/\r?\n/).filter(Boolean);
       const rows = all.slice(0, 501).map((l) => cells(l, e === 'tsv' ? '\t' : ','));
       body = `<div class="table-wrap"><table>${rows.map((r, i) => `<tr>${r.map((c) => (i ? `<td>${esc(c)}</td>` : `<th>${esc(c)}</th>`)).join('')}</tr>`).join('')}</table></div>
-        ${all.length > 501 ? `<div class="sub" style="margin-top:8px">Showing the first 500 of ${all.length - 1} rows. Download it to see all of it.</div>` : ''}`;
+        ${all.length > 501 ? `<p class="sub">Showing the first 500 of ${all.length - 1} rows. Download it to see all of them.</p>` : ''}`;
     } else if (e === 'html' || e === 'htm') {
       body = `<iframe sandbox="" title="${esc(d.name)}" srcdoc="${esc(d.data)}"></iframe>`;
     } else if (['png', 'jpg', 'jpeg', 'gif', 'svg'].includes(e)) {
       body = `<img alt="${esc(d.name)}" src="${URL.createObjectURL(blobOf(d))}">`;
     } else if (d.encoding === 'utf8') {
-      body = `<pre>${esc(d.data.length > 400000 ? `${d.data.slice(0, 400000)}\n… preview cut at 400 KB; download for all of it` : d.data)}</pre>`;
+      body = `<pre>${esc(d.data.length > 400000 ? `${d.data.slice(0, 400000)}\n… preview cut at 400 KB; download it for all of it` : d.data)}</pre>`;
     } else {
-      body = emptyBlock(`Download it to open it in another app.`, '', null, { icon: 'download', title: `No preview for .${e} files` }).outerHTML;
+      body = emptyBlock('Download it to open it in another app, such as Excel or a PDF reader.', '', null, { icon: 'download', title: `No preview for .${e || 'this kind of'} files` }).outerHTML;
     }
-    viewEl.innerHTML = `<div class="vh"><button class="btn ghost back" data-b>${icon('chevron')} All reports</button><div class="n" title="${esc(p)}">${esc(p)}</div><button class="btn" data-dl>${icon('download')} Download</button></div><div class="body">${body}</div>`;
-    viewEl.querySelector('[data-b]').addEventListener('click', () => root.classList.remove('open'));
-    viewEl.querySelector('[data-dl]').addEventListener('click', (ev) => {
+    viewEl.innerHTML = `<div class="vh">${backBtn}${title}<button type="button" class="btn sm" data-dl>${icon('download')}Download</button></div><div class="body">${body}</div>`;
+    wireBack();
+    viewEl.querySelector('[data-dl]').addEventListener('click', () => {
       const url = URL.createObjectURL(blobOf(d));
       const a = document.createElement('a');
       a.href = url; a.download = d.name;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
-      st.say(`Saved ${d.name} (${fmtSize(d.size)})`);
+      toast(`Downloaded ${d.name} (${fmtSize(d.size)})`, 'ok');
     });
-    if (!auto && matchMedia('(max-width:760px)').matches) viewEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!auto && matchMedia('(max-width:760px)').matches) { viewEl.scrollIntoView({ block: 'start' }); viewEl.focus({ preventScroll: true }); }
   }
 
   filter.addEventListener('input', renderList);
-  refreshBtn.addEventListener('click', load);
+  seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { kind = b.dataset.k; renderList(); }));
+  refreshBtn.addEventListener('click', () => load(true));
   load().then((ok) => {
     const saved = recall();
     if (ok && saved && files.some((f) => f.path === saved)) open(saved, true);

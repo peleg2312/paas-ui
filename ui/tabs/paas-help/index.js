@@ -29,8 +29,9 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .btn.ghost:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
 .paas .btn.link{background:none;border-color:transparent;color:hsl(var(--primary));font-weight:500;padding:0 8px}
 .paas .btn.link:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
-.paas .btn.danger{background:none;color:hsl(var(--destructive));border-color:hsl(var(--destructive))}
-.paas .btn.danger.solid{background:hsl(var(--destructive));color:hsl(var(--background))}
+.paas .btn.danger{background:none;color:var(--c-bad);border-color:var(--c-bad)}
+.paas .btn.danger.solid{background:var(--c-bad);color:#fff;border-color:transparent}
+.dark .paas .btn.danger.solid{color:hsl(232 28% 7%)}
 .paas .btn.sm{min-height:30px;padding:0 12px;font-size:12px}
 .paas .btn.link.sm{padding:0 8px}
 .paas .btn:disabled,.paas .btn[aria-busy=true]{opacity:.55;cursor:not-allowed}
@@ -41,8 +42,8 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .field input,.paas .field select,.paas .field textarea{width:100%;min-height:36px;padding:7px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:hsl(var(--background));color:inherit;font:inherit}
 .paas .field textarea{min-height:90px;resize:vertical}
 .paas .field .hint{font-size:12px;color:hsl(var(--muted-foreground))}
-.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea{border-color:hsl(var(--destructive))}
-.paas .field .error{font-size:12px;color:hsl(var(--destructive))}
+.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea,.paas .field.invalid input:focus-visible,.paas .field.invalid textarea:focus-visible,.paas .field.invalid select:focus-visible{border-color:var(--c-bad)}
+.paas .field .error,.paas .form-actions .error,.paas .err{font-size:12px;color:var(--c-bad)}
 .paas .tag,.paas .badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;border-radius:999px;padding:0 8px;color:hsl(var(--muted-foreground));background:none;border:1px solid hsl(var(--border));white-space:nowrap}
 .paas .tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .paas .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;line-height:20px;border-radius:999px;padding:0 10px;color:hsl(var(--foreground));background:hsl(var(--muted))}
@@ -81,8 +82,8 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .gauge.warn i{background:hsl(var(--foreground)/.55)}.paas .gauge.fail i{background:hsl(var(--destructive))}
 .paas .live{min-height:20px;font-size:13px;color:hsl(var(--muted-foreground))}
 .paas .live:empty{min-height:0}
-.paas .live.err,.paas .alert{color:hsl(var(--destructive))}
-.paas .alert{border:1px solid hsl(var(--destructive));border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.paas .live.err,.paas .alert{color:var(--c-bad)}
+.paas .alert{border:1px solid var(--c-bad);border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
 .paas .empty{padding:48px 16px;margin-top:16px;text-align:center;color:hsl(var(--muted-foreground));display:flex;flex-direction:column;gap:8px;align-items:center;max-width:46ch;margin-inline:auto}
 .paas .empty .ei{width:48px;height:48px;border-radius:50%;background:hsl(var(--muted));color:hsl(var(--muted-foreground));display:grid;place-items:center;margin-bottom:4px}
 .paas .empty .ei svg{width:22px;height:22px}
@@ -95,7 +96,7 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .skel .sk-row{height:36px}.paas .skel .sk-head{height:14px;width:100%;opacity:.7}
 @keyframes paas-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
 .paas .confirm{border:1px solid hsl(var(--border));border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:hsl(var(--card))}
-.paas .confirm.danger{border-color:hsl(var(--destructive))}
+.paas .confirm.danger{border-color:var(--c-bad)}
 .paas .confirm label{display:flex;gap:8px;align-items:flex-start;font-size:13px}
 .paas .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .paas :focus-visible{outline:2px solid hsl(var(--ring));outline-offset:2px}
@@ -171,8 +172,25 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas table.rwd td{display:flex;gap:var(--s3);justify-content:space-between;align-items:center;border:0;padding:4px 0;text-align:right}
 .paas table.rwd td::before{content:attr(data-label);color:hsl(var(--muted-foreground));font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;text-align:left}
 .paas table.rwd td:not([data-label])::before{display:none}.paas table.rwd td:not([data-label]){justify-content:flex-start}
-.paas .head .actions{width:100%}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
+.paas .head .actions{flex:0 1 auto}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
 .paas .toolbar>*{flex:1 1 100%}.paas .toolbar .seg{max-width:100%}}
+.paas [hidden]{display:none!important}
+.dark .paas input,.dark .paas select,.dark .paas textarea{color-scheme:dark}
+.paas input[type=checkbox],.paas input[type=radio]{accent-color:hsl(var(--primary));width:16px;height:16px;margin:0;flex:none}
+.paas .check{display:flex;gap:var(--s2);align-items:flex-start;font-size:var(--fs-sm);cursor:pointer}.paas .check input{margin-top:2px}
+.paas fieldset{border:0;padding:0;margin:0 0 var(--s3);min-width:0}.paas legend{font-weight:600;font-size:var(--fs-sm);padding:0;margin-bottom:var(--s1)}
+.paas mark{background:hsl(var(--primary)/.22);color:inherit;border-radius:3px;padding:0 1px}
+.paas .chip .count{height:18px;min-width:18px;font-size:10px}.paas .chip[aria-pressed=true] .count{background:hsl(var(--background))}
+.paas button.pill{border:0;cursor:pointer;white-space:nowrap;min-height:24px}.paas button.pill:hover{box-shadow:0 0 0 2px hsl(var(--ring)/.3)}
+.paas details.fold>summary{list-style:none;cursor:pointer;display:flex;gap:var(--s2);align-items:center;font-weight:600;padding:var(--s2) 0}
+.paas details.fold>summary::-webkit-details-marker{display:none}
+.paas details.fold>summary::before{content:'';width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s;margin:0 4px}
+.paas details.fold[open]>summary::before{transform:rotate(45deg)}
+.paas .sticky{position:sticky;bottom:0;z-index:2;background:hsl(var(--background));padding:var(--s3) 0;border-top:1px solid hsl(var(--border));display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+.paas .card .sticky{background:hsl(var(--card))}
+.paas .steps{list-style:none;padding:0;margin:var(--s3) 0;display:flex;flex-direction:column;gap:var(--s2)}.paas .steps>li{display:flex;gap:var(--s3);align-items:baseline}
+.paas .subtabs.more{mask-image:linear-gradient(90deg,#000 calc(100% - 40px),transparent)}
+.paas .list.rows>.li{flex-wrap:nowrap}.paas .list.rows>.li .pill{flex:none}
 @media (pointer:coarse){.paas .btn,.paas .btn.sm,.paas .seg button,.paas .subtabs button,.paas .field input,.paas .field select{min-height:44px}.paas .confirm input[type=checkbox]{width:24px;height:24px}}
 @media (max-width:640px){.paas{padding:var(--s3) var(--s4) var(--s8)}.paas .tiles{grid-template-columns:1fr 1fr;gap:10px}.paas .tile .v{font-size:24px}}
 @media (prefers-reduced-motion:reduce){.paas *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}`;
@@ -294,6 +312,15 @@ function busy(button, label) {
   if (label) button.textContent = label;
   return () => { button.disabled = false; button.removeAttribute('aria-busy'); button.innerHTML = html; };
 }
+// the modal and toast live on document.body, outside the tab: give them their styles once, in <head>, with low priority
+function paasGlobalCss() {
+  if (document.getElementById('paas-global-css')) return;
+  const st = document.createElement('style');
+  st.id = 'paas-global-css';
+  st.textContent = `@layer paas-global{${PAAS_CSS}}`;
+  document.head.append(st);
+}
+
 // modal({title, body: element|markup, actions: [{label, kind:'ghost'|'danger'|'', onClick(close)}], onClose}) -> {el, close}
 // a native <dialog>: Escape and the X close it, focus returns to whatever had it. Use for forms that would crowd the page.
 function modal(o = {}) {
@@ -313,8 +340,7 @@ function modal(o = {}) {
     foot.append(b);
   });
   if (!foot.children.length) foot.remove();
-  const style = el(`<style>${PAAS_CSS}</style>`);
-  d.prepend(style);
+  paasGlobalCss();
   document.body.append(d);
   d.showModal();
   (body.querySelector('input,select,textarea,button') || foot.querySelector('button'))?.focus();
@@ -326,7 +352,8 @@ function toast(text, kind = '', ms = 3600) {
   let box = document.querySelector('.paas-toasts');
   if (!box) {
     box = el('<div class="paas-toasts" role="status" aria-live="polite"></div>');
-    document.body.append(box, el(`<style>${PAAS_CSS}</style>`));
+    paasGlobalCss();
+    document.body.append(box);
   }
   const t = el(`<div class="toast ${kind}">${esc(text)}</div>`);
   box.append(t);
@@ -341,6 +368,16 @@ const switchEl = (on, label, attrs = '') => `<button type="button" class="switch
 
 // callout('info'|'ok'|'warn'|'bad', 'markup (trusted)') -> markup: a tinted note with an icon
 const callout = (kind, html) => `<div class="callout ${kind}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'warning')}<div>${html}</div></div>`;
+// sub-tab strips that scroll sideways on a phone fade at the right edge while more tabs are hidden (runs once per page)
+if (!window.__paasSubtabs) {
+  window.__paasSubtabs = true;
+  const mark = () => document.querySelectorAll('.paas .subtabs').forEach((t) => t.classList.toggle('more', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
+  let q = 0;
+  const soon = () => { if (!q) q = requestAnimationFrame(() => { q = 0; mark(); }); };
+  addEventListener('resize', soon);
+  document.addEventListener('scroll', soon, true);
+  new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
+}
 // <<< paas shared
 
 // Help tab: how to use this UI - chats, commands, modes, every tab, the terminal, the safety rules, common fixes.
@@ -435,12 +472,12 @@ const SECTIONS = [
 
   { id: 'modes', title: 'How much Claude may do on its own', body: `
     <p>Next to the send button: the <b>model</b> and the <b>approval mode</b>. ${k('Tab')} in the message box switches mode.</p>
-    <table><tr><th>Mode</th><th>Claude does on its own</th><th>Good for</th></tr>
-    <tr><td><b>Default</b></td><td>Reading and looking things up; asks before anything else</td><td>Everyday use</td></tr>
-    <tr><td><b>Auto</b></td><td>Each step is checked and allowed or refused for you, no questions</td><td>Long investigations without clicking "allow"</td></tr>
-    <tr><td><b>Accept edits</b></td><td>Edits and commands inside your project</td><td>Coding</td></tr>
-    <tr><td><b>Plan</b></td><td>Nothing: it only plans</td><td>Thinking a change through first</td></tr>
-    <tr><td><b>Bypass</b></td><td>Everything on the server with no questions: files, installs, service restarts, cluster changes (oc / kubectl / helm), database writes, terraform</td><td>When you trust the task and want no interruptions</td></tr></table>
+    <div class="table-wrap"><table class="rwd"><thead><tr><th scope="col">Mode</th><th scope="col">Claude does on its own</th><th scope="col">Good for</th></tr></thead><tbody>
+    <tr><td><b>Default</b></td><td data-label="Does on its own">Reading and looking things up; asks before anything else</td><td data-label="Good for">Everyday use</td></tr>
+    <tr><td><b>Auto</b></td><td data-label="Does on its own">Each step is checked and allowed or refused for you, no questions</td><td data-label="Good for">Long investigations without clicking "allow"</td></tr>
+    <tr><td><b>Accept edits</b></td><td data-label="Does on its own">Edits and commands inside your project</td><td data-label="Good for">Coding</td></tr>
+    <tr><td><b>Plan</b></td><td data-label="Does on its own">Nothing: it only plans</td><td data-label="Good for">Thinking a change through first</td></tr>
+    <tr><td><b>Bypass</b></td><td data-label="Does on its own">Everything on the server with no questions: files, installs, service restarts, cluster changes (oc / kubectl / helm), database writes, terraform</td><td data-label="Good for">When you trust the task and want no interruptions</td></tr></tbody></table></div>
     <p class="note">Whatever the mode, a brain's guard (when one is on) can still block a step: Claude then gives you the step to run yourself.
     In the other modes, when Claude asks to run something, read it, then <b>Allow</b> or <b>Deny</b> (and say why).</p>` },
 
@@ -514,7 +551,7 @@ const SECTIONS = [
     <ul><li><b>What it may change depends on your brains</b>: a guard brain can keep systems read-only; then you get the steps to run yourself.</li>
     <li>Kubernetes / OpenShift changes, service restarts and database writes: it asks you first, except in <b>Bypass</b> mode.</li>
     <li>Your own code and apps: it builds, runs and tests them with you.</li>
-        <li>Passwords and tokens never go into notes, reports or shared items.</li></ul>` },
+    <li>Passwords and tokens never go into notes, reports or shared items.</li></ul>` },
 
   { id: 'trouble', title: 'Something is wrong', body: `
     <dl>
@@ -524,71 +561,170 @@ const SECTIONS = [
     <dt>"System unavailable"</dt><dd>Check ${tab('Status')}. If a system is red, tell your admin.</dd>
     <dt>The chat got slow or forgets things</dt><dd>Run <code>/compact</code>, or start a new chat for a new topic.</dd>
     <dt>Too many "allow?" questions</dt><dd>Switch to <b>Auto</b>, or <b>Bypass</b> for no questions at all. A step a brain's guard blocks cannot be allowed in any mode: run it yourself.</dd>
-    <dt>Browser tab: "Nothing of yours on port..."</dt><dd>The app is not running yet. Start it and press reload.</dd>
+    <dt>Browser tab: "Nothing of yours on port..."</dt><dd>The app is not running yet. Start it and press <b>Reload</b>.</dd>
     </dl>
     <p>Anything else: ask Claude in a chat, e.g. "how do I schedule a daily report?"</p>` },
 ];
 
+// "<p class="note">…</p>" in the content above -> the shared info callout
+const noteToCallout = (html) => html.replace(/<p class="note">([\s\S]*?)<\/p>/g, (_, inner) => callout('info', inner));
+
 const CSS = `
-.ph .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.ph nav a:focus-visible,.ph nav input:focus-visible{outline:2px solid hsl(var(--ring,var(--foreground)));outline-offset:1px}
-.ph{font:14px/1.6 Inter,ui-sans-serif,system-ui,sans-serif;color:hsl(var(--foreground));height:100%;display:grid;grid-template-columns:230px 1fr;min-height:0}
-.ph nav{border-right:1px solid hsl(var(--border));padding:24px 12px;overflow:auto}
-.ph nav input{width:100%;box-sizing:border-box;background:hsl(var(--background));border:1px solid hsl(var(--border));border-radius:10px;padding:7px 11px;color:inherit;font:inherit;margin-bottom:12px}
-.ph nav a{display:block;padding:6px 12px;border-radius:8px;color:hsl(var(--muted-foreground));text-decoration:none;font-size:13.5px}
-.ph nav a[hidden]{display:none}
-.ph nav a:hover{background:hsl(var(--accent)/.6);color:hsl(var(--foreground))}.ph nav a.on{background:hsl(var(--accent));color:hsl(var(--foreground));font-weight:600}
-.ph main{overflow:auto;padding:0 32px 60px;min-height:0}.ph .in{max-width:820px}
-.ph section{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:20px 24px;margin-bottom:16px;scroll-margin-top:12px}
-.ph ul{list-style:disc}.ph ol{list-style:decimal}.ph ul ul{list-style:circle}
-.ph section h2{font-size:17px;font-weight:600;margin:0 0 12px}.ph h3{font-size:14px;margin:14px 0 6px}.ph p{margin:0 0 10px}.ph ul,.ph ol{margin:0 0 10px;padding-left:20px}.ph li{margin:3px 0}
-.ph code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;background:hsl(var(--muted));border-radius:6px;padding:1px 6px}
-.ph kbd{font:600 11.5px ui-monospace,SFMono-Regular,Menlo,monospace;border:1px solid hsl(var(--border));border-bottom-width:2px;border-radius:6px;padding:0 6px;background:hsl(var(--background))}
-.ph .tb{font-weight:600;border-radius:6px;padding:0 6px;background:hsl(var(--primary)/.15)}
-.ph .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:12px 0}
-.ph .card{border:1px solid hsl(var(--border));border-radius:12px;padding:16px;margin:0;background:hsl(var(--background))}.ph .card h3{margin:0 0 4px}.ph .card p{margin:0;font-size:13px;color:hsl(var(--muted-foreground))}
-.ph table{border-collapse:collapse;width:100%;font-size:13px;margin:6px 0 12px}.ph td,.ph th{border:0;border-bottom:1px solid hsl(var(--border));padding:10px 12px;text-align:left;vertical-align:top}.ph th{position:static;background:none;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:hsl(var(--muted-foreground))}
-.ph .note{border-left:3px solid hsl(var(--primary));padding:6px 12px;background:hsl(var(--muted)/.4);border-radius:0 8px 8px 0}
-.ph dt{font-weight:600;margin-top:10px}.ph dd{margin:2px 0 0;color:hsl(var(--muted-foreground))}.ph .ex li{font-style:italic}
-.ph .none{color:hsl(var(--muted-foreground));padding:30px 0}
-@media (max-width:760px){.ph{grid-template-columns:1fr;grid-template-rows:auto 1fr}.ph nav{border-right:0;border-bottom:1px solid hsl(var(--border));padding:10px;display:flex;gap:6px;overflow-x:auto;flex-wrap:nowrap}
-.ph nav input{min-width:150px;margin:0}.ph nav a{white-space:nowrap;padding:10px 12px}.ph main{padding:0 14px 40px}.ph section{padding:16px}}`;
+.paas.ph{height:100%;min-height:0;max-width:1180px;padding:0 var(--s8);display:grid;grid-template-columns:232px minmax(0,1fr);gap:var(--s8);line-height:1.6}
+.ph .nav{display:flex;flex-direction:column;gap:var(--s3);min-height:0;overflow:auto;padding:var(--s6) var(--s1) var(--s6) 0;border-right:1px solid hsl(var(--border));padding-right:var(--s4)}
+.ph .nav .search{flex:none}
+.ph .jump{display:none}
+.ph .toc{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
+.ph .toc a{display:block;padding:var(--s1) var(--s3);border-radius:var(--r-md);color:hsl(var(--muted-foreground));text-decoration:none;font-size:var(--fs-sm);line-height:1.45;border-left:2px solid transparent}
+.ph .toc a:hover{background:hsl(var(--accent));color:hsl(var(--foreground))}
+.ph .toc a[aria-current=true]{color:hsl(var(--foreground));font-weight:600;background:hsl(var(--accent));border-left-color:hsl(var(--primary))}
+.ph .toc li[hidden]{display:none}
+.ph main{min-height:0;overflow:auto;padding:var(--s6) 0 var(--s12);scroll-padding-top:var(--s4)}
+.ph .in{max-width:var(--measure)}
+.ph section{padding:var(--s8) 0 var(--s2);border-top:1px solid hsl(var(--border))}
+.ph .head+section{border-top:0;padding-top:var(--s2)}
+.ph section[hidden]{display:none}
+.ph section>h2{font-size:var(--fs-xl);margin:0 0 var(--s3);outline:none}
+.ph section h3{font-size:var(--fs-md);font-weight:600;margin:var(--s5) 0 var(--s2)}
+.ph section p{margin:0 0 var(--s3)}
+.ph section ul,.ph section ol{margin:0 0 var(--s3);padding-left:var(--s5)}
+.ph section ul{list-style:disc}.ph section ol{list-style:decimal}
+.ph section li{margin:var(--s1) 0;padding-left:2px}
+.ph section li::marker{color:hsl(var(--muted-foreground))}
+.ph .tb{display:inline-block;font-weight:600;font-size:.95em;line-height:1.4;border:1px solid hsl(var(--border));background:hsl(var(--accent));border-radius:var(--r-sm);padding:0 var(--s2)}
+.ph .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:var(--s3);margin:var(--s4) 0 var(--s2)}
+.ph .grid .card{margin:0;padding:var(--s4)}
+.ph .grid .card h3{margin:0 0 var(--s1)}.ph .grid .card p{margin:0;font-size:var(--fs-sm);color:hsl(var(--muted-foreground))}
+.ph .callout{margin:var(--s4) 0}
+.ph .table-wrap{max-height:none;margin:var(--s2) 0 var(--s4);border:1px solid hsl(var(--border));border-radius:var(--r-lg)}
+.ph table{font-size:var(--fs-sm)}.ph td{vertical-align:top}.ph th{background:hsl(var(--muted))}
+.ph dl{margin:0 0 var(--s3)}
+.ph dt{font-weight:600;margin-top:var(--s4)}.ph dt:first-child{margin-top:0}
+.ph dd{margin:var(--s1) 0 0}
+.ph .ex li{font-style:italic}
+.ph mark{background:hsl(var(--primary)/.22);color:inherit;border-radius:2px;padding:0 1px}
+@media (max-width:760px){
+.paas.ph{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:0;padding:0}
+.ph .nav{flex-direction:row;flex-wrap:wrap;overflow:visible;border-right:0;border-bottom:1px solid hsl(var(--border));padding:var(--s3) var(--s4)}
+.ph .nav .search{flex:1 1 150px}
+.ph .toc{display:none}
+.ph .jump{display:block;position:relative;flex:1 1 150px;min-width:0}
+.ph .jump select{appearance:none;width:100%;min-height:36px;padding:7px var(--s8) 7px var(--s3);border:1px solid hsl(var(--input));border-radius:var(--r);background:hsl(var(--background));color:inherit;font:inherit;text-overflow:ellipsis}
+.ph .jump select:focus-visible{outline:none;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.22)}
+.ph .jump>.ico{position:absolute;right:var(--s3);top:50%;transform:translateY(-50%) rotate(90deg);color:hsl(var(--muted-foreground));pointer-events:none}
+.ph main{padding:var(--s4) var(--s4) var(--s10)}
+.ph section{padding-top:var(--s6)}
+.ph table.rwd td{display:block;text-align:left;padding:2px 0}
+.ph table.rwd td::before{display:block;margin-bottom:2px}
+.ph .table-wrap{border:0;border-radius:0}}
+@media (pointer:coarse){.ph .jump select,.ph .search>input{min-height:44px}.ph .toc a{padding:var(--s2) var(--s3)}}`;
 
 export function mount(container) {
-  container.innerHTML = `<style>${PAAS_CSS}</style><style>${CSS}</style><div class="paas ph"><nav><input type="search" placeholder="Search help…" aria-label="Search help"><div class="sr" role="status" aria-live="polite"></div>
-    ${SECTIONS.map((s) => `<a href="#" data-s="${s.id}">${s.title}</a>`).join('')}</nav>
-    <main><div class="in">${header('How to use Peleg As A Service', 'What every part does and how to get the most out of it.')}
-    ${SECTIONS.map((s) => `<section id="ph-${s.id}"><h2>${s.title}</h2>${s.body}</section>`).join('')}
-    <div class="none" role="status" hidden>Nothing matches. Try another word, or just ask Claude in a chat.</div></div></main></div>`;
+  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas ph">
+    <nav class="nav" aria-label="Help sections">
+      ${searchBox('Search help')}
+      <label class="jump"><span class="sr">Go to section</span><select></select>${icon('chevron')}</label>
+      <ol class="toc">${SECTIONS.map((s) => `<li><a href="#ph-${s.id}" data-s="${s.id}">${esc(s.title)}</a></li>`).join('')}</ol>
+      <div class="sr" role="status" aria-live="polite"></div>
+    </nav>
+    <main tabindex="-1"><div class="in">${header('How to use Peleg As A Service', 'What every part does and how to get the most out of it.')}
+    ${SECTIONS.map((s) => `<section id="ph-${s.id}" aria-labelledby="ph-${s.id}-t"><h2 id="ph-${s.id}-t" tabindex="-1">${esc(s.title)}</h2>${noteToCallout(s.body)}</section>`).join('')}
+    <div class="none" hidden></div></div></main></div>`;
   const main = container.querySelector('main');
-  const links = [...container.querySelectorAll('nav a')];
+  const links = [...container.querySelectorAll('.toc a')];
   const secs = [...container.querySelectorAll('section')];
+  const orig = secs.map((s) => s.innerHTML);
   const none = container.querySelector('.none');
-  const live = container.querySelector('nav .sr');
-  const mark = (id) => links.forEach((a) => a.classList.toggle('on', a.dataset.s === id));
+  const live = container.querySelector('.nav .sr');
+  const jump = container.querySelector('.jump select');
+  const input = container.querySelector('.nav .search input');
+  const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+  let current = SECTIONS[0].id;
 
-  links.forEach((a) => a.addEventListener('click', (e) => {
-    e.preventDefault();
-    container.querySelector(`#ph-${a.dataset.s}`)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-    mark(a.dataset.s);
-  }));
+  function mark(id) {
+    current = id;
+    links.forEach((a) => {
+      const on = a.dataset.s === id;
+      if (on) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+      if (on && a.offsetParent) a.scrollIntoView({ block: 'nearest' });
+    });
+    if (jump.value !== id && [...jump.options].some((o) => o.value === id)) jump.value = id;
+  }
+  function fillJump() {           // the phone menu lists the sections that are shown (all, or those that match the search)
+    const shown = SECTIONS.filter((_, i) => !secs[i].hidden);
+    jump.innerHTML = shown.map((s) => `<option value="${s.id}">${esc(s.title)}</option>`).join('') || '<option>No matching sections</option>';
+    jump.disabled = !shown.length;
+    if (shown.some((s) => s.id === current)) jump.value = current;
+  }
+  function go(id, focus) {
+    const s = container.querySelector(`#ph-${id}`);
+    if (!s) return;
+    s.scrollIntoView({ behavior: smooth(), block: 'start' });
+    mark(id);
+    if (focus) s.querySelector('h2').focus({ preventScroll: true });   // keyboard and screen readers land on the section
+  }
+
+  links.forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); go(a.dataset.s, true); }));
+  jump.addEventListener('change', () => go(jump.value, false));
+  let ticking = false;
   main.addEventListener('scroll', () => {           // the section at the top is the one marked in the menu
-    const top = main.getBoundingClientRect().top + 40;
-    const cur = secs.filter((s) => !s.hidden && s.getBoundingClientRect().top <= top).pop() || secs.find((s) => !s.hidden);
-    if (cur) mark(cur.id.slice(3));
-  });
-  container.querySelector('nav input').addEventListener('input', (e) => {
-    const words = e.target.value.toLowerCase().split(/\s+/).filter(Boolean);
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      const top = main.getBoundingClientRect().top + 48;
+      const vis = secs.filter((s) => !s.hidden);
+      const atEnd = main.scrollTop + main.clientHeight >= main.scrollHeight - 4;
+      const cur = atEnd ? vis[vis.length - 1] : vis.filter((s) => s.getBoundingClientRect().top <= top).pop() || vis[0];
+      if (cur) mark(cur.id.slice(3));
+    });
+  }, { passive: true });
+
+  // search: every word must appear in the section; matches are highlighted
+  function highlight(sec, words) {
+    const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+    const walk = document.createTreeWalker(sec, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walk.nextNode()) if (re.test(walk.currentNode.nodeValue)) nodes.push(walk.currentNode);
+    nodes.forEach((n) => {
+      const f = document.createDocumentFragment();
+      n.nodeValue.split(re).forEach((part, i) => {
+        if (!part) return;
+        if (i % 2) { const m = document.createElement('mark'); m.textContent = part; f.append(m); } else f.append(part);
+      });
+      n.replaceWith(f);
+    });
+  }
+  function search() {
+    const q = input.value.trim();
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     let shown = 0;
     secs.forEach((s, i) => {
+      s.innerHTML = orig[i];
       const hit = words.every((w) => s.textContent.toLowerCase().includes(w));
-      s.hidden = !hit; links[i].hidden = !hit; shown += hit;
+      s.hidden = !hit; links[i].parentElement.hidden = !hit; shown += hit;
+      if (hit && words.length) highlight(s, words);
     });
     none.hidden = shown > 0;
-    live.textContent = words.length ? `${shown} section${shown === 1 ? '' : 's'} match` : '';
+    none.replaceChildren();
+    if (!shown) {
+      none.append(emptyBlock('Try another word, or just ask Claude in a chat.', 'Clear search', clear, { icon: 'search', title: `Nothing matches "${q}"` }));
+    }
+    live.textContent = words.length ? `${shown} of ${SECTIONS.length} sections match` : '';
+    fillJump();
     main.scrollTop = 0;
+    const first = secs.find((s) => !s.hidden);
+    if (first) mark(first.id.slice(3));
+  }
+  function clear() { input.value = ''; search(); input.focus(); }
+  input.addEventListener('input', search);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && input.value) { e.preventDefault(); e.stopPropagation(); clear(); }
+    if (e.key === 'Enter') { e.preventDefault(); const first = secs.find((s) => !s.hidden); if (first) go(first.id.slice(3), true); }
   });
-  mark(SECTIONS[0].id);
+
+  fillJump();
+  mark(current);
 }
 
 export function unmount(container) { container.innerHTML = ''; }

@@ -29,8 +29,9 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .btn.ghost:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
 .paas .btn.link{background:none;border-color:transparent;color:hsl(var(--primary));font-weight:500;padding:0 8px}
 .paas .btn.link:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
-.paas .btn.danger{background:none;color:hsl(var(--destructive));border-color:hsl(var(--destructive))}
-.paas .btn.danger.solid{background:hsl(var(--destructive));color:hsl(var(--background))}
+.paas .btn.danger{background:none;color:var(--c-bad);border-color:var(--c-bad)}
+.paas .btn.danger.solid{background:var(--c-bad);color:#fff;border-color:transparent}
+.dark .paas .btn.danger.solid{color:hsl(232 28% 7%)}
 .paas .btn.sm{min-height:30px;padding:0 12px;font-size:12px}
 .paas .btn.link.sm{padding:0 8px}
 .paas .btn:disabled,.paas .btn[aria-busy=true]{opacity:.55;cursor:not-allowed}
@@ -41,8 +42,8 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .field input,.paas .field select,.paas .field textarea{width:100%;min-height:36px;padding:7px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:hsl(var(--background));color:inherit;font:inherit}
 .paas .field textarea{min-height:90px;resize:vertical}
 .paas .field .hint{font-size:12px;color:hsl(var(--muted-foreground))}
-.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea{border-color:hsl(var(--destructive))}
-.paas .field .error{font-size:12px;color:hsl(var(--destructive))}
+.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea,.paas .field.invalid input:focus-visible,.paas .field.invalid textarea:focus-visible,.paas .field.invalid select:focus-visible{border-color:var(--c-bad)}
+.paas .field .error,.paas .form-actions .error,.paas .err{font-size:12px;color:var(--c-bad)}
 .paas .tag,.paas .badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;border-radius:999px;padding:0 8px;color:hsl(var(--muted-foreground));background:none;border:1px solid hsl(var(--border));white-space:nowrap}
 .paas .tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .paas .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;line-height:20px;border-radius:999px;padding:0 10px;color:hsl(var(--foreground));background:hsl(var(--muted))}
@@ -81,8 +82,8 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .gauge.warn i{background:hsl(var(--foreground)/.55)}.paas .gauge.fail i{background:hsl(var(--destructive))}
 .paas .live{min-height:20px;font-size:13px;color:hsl(var(--muted-foreground))}
 .paas .live:empty{min-height:0}
-.paas .live.err,.paas .alert{color:hsl(var(--destructive))}
-.paas .alert{border:1px solid hsl(var(--destructive));border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.paas .live.err,.paas .alert{color:var(--c-bad)}
+.paas .alert{border:1px solid var(--c-bad);border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
 .paas .empty{padding:48px 16px;margin-top:16px;text-align:center;color:hsl(var(--muted-foreground));display:flex;flex-direction:column;gap:8px;align-items:center;max-width:46ch;margin-inline:auto}
 .paas .empty .ei{width:48px;height:48px;border-radius:50%;background:hsl(var(--muted));color:hsl(var(--muted-foreground));display:grid;place-items:center;margin-bottom:4px}
 .paas .empty .ei svg{width:22px;height:22px}
@@ -95,7 +96,7 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .skel .sk-row{height:36px}.paas .skel .sk-head{height:14px;width:100%;opacity:.7}
 @keyframes paas-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
 .paas .confirm{border:1px solid hsl(var(--border));border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:hsl(var(--card))}
-.paas .confirm.danger{border-color:hsl(var(--destructive))}
+.paas .confirm.danger{border-color:var(--c-bad)}
 .paas .confirm label{display:flex;gap:8px;align-items:flex-start;font-size:13px}
 .paas .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .paas :focus-visible{outline:2px solid hsl(var(--ring));outline-offset:2px}
@@ -171,8 +172,25 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas table.rwd td{display:flex;gap:var(--s3);justify-content:space-between;align-items:center;border:0;padding:4px 0;text-align:right}
 .paas table.rwd td::before{content:attr(data-label);color:hsl(var(--muted-foreground));font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;text-align:left}
 .paas table.rwd td:not([data-label])::before{display:none}.paas table.rwd td:not([data-label]){justify-content:flex-start}
-.paas .head .actions{width:100%}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
+.paas .head .actions{flex:0 1 auto}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
 .paas .toolbar>*{flex:1 1 100%}.paas .toolbar .seg{max-width:100%}}
+.paas [hidden]{display:none!important}
+.dark .paas input,.dark .paas select,.dark .paas textarea{color-scheme:dark}
+.paas input[type=checkbox],.paas input[type=radio]{accent-color:hsl(var(--primary));width:16px;height:16px;margin:0;flex:none}
+.paas .check{display:flex;gap:var(--s2);align-items:flex-start;font-size:var(--fs-sm);cursor:pointer}.paas .check input{margin-top:2px}
+.paas fieldset{border:0;padding:0;margin:0 0 var(--s3);min-width:0}.paas legend{font-weight:600;font-size:var(--fs-sm);padding:0;margin-bottom:var(--s1)}
+.paas mark{background:hsl(var(--primary)/.22);color:inherit;border-radius:3px;padding:0 1px}
+.paas .chip .count{height:18px;min-width:18px;font-size:10px}.paas .chip[aria-pressed=true] .count{background:hsl(var(--background))}
+.paas button.pill{border:0;cursor:pointer;white-space:nowrap;min-height:24px}.paas button.pill:hover{box-shadow:0 0 0 2px hsl(var(--ring)/.3)}
+.paas details.fold>summary{list-style:none;cursor:pointer;display:flex;gap:var(--s2);align-items:center;font-weight:600;padding:var(--s2) 0}
+.paas details.fold>summary::-webkit-details-marker{display:none}
+.paas details.fold>summary::before{content:'';width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s;margin:0 4px}
+.paas details.fold[open]>summary::before{transform:rotate(45deg)}
+.paas .sticky{position:sticky;bottom:0;z-index:2;background:hsl(var(--background));padding:var(--s3) 0;border-top:1px solid hsl(var(--border));display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+.paas .card .sticky{background:hsl(var(--card))}
+.paas .steps{list-style:none;padding:0;margin:var(--s3) 0;display:flex;flex-direction:column;gap:var(--s2)}.paas .steps>li{display:flex;gap:var(--s3);align-items:baseline}
+.paas .subtabs.more{mask-image:linear-gradient(90deg,#000 calc(100% - 40px),transparent)}
+.paas .list.rows>.li{flex-wrap:nowrap}.paas .list.rows>.li .pill{flex:none}
 @media (pointer:coarse){.paas .btn,.paas .btn.sm,.paas .seg button,.paas .subtabs button,.paas .field input,.paas .field select{min-height:44px}.paas .confirm input[type=checkbox]{width:24px;height:24px}}
 @media (max-width:640px){.paas{padding:var(--s3) var(--s4) var(--s8)}.paas .tiles{grid-template-columns:1fr 1fr;gap:10px}.paas .tile .v{font-size:24px}}
 @media (prefers-reduced-motion:reduce){.paas *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}`;
@@ -294,6 +312,15 @@ function busy(button, label) {
   if (label) button.textContent = label;
   return () => { button.disabled = false; button.removeAttribute('aria-busy'); button.innerHTML = html; };
 }
+// the modal and toast live on document.body, outside the tab: give them their styles once, in <head>, with low priority
+function paasGlobalCss() {
+  if (document.getElementById('paas-global-css')) return;
+  const st = document.createElement('style');
+  st.id = 'paas-global-css';
+  st.textContent = `@layer paas-global{${PAAS_CSS}}`;
+  document.head.append(st);
+}
+
 // modal({title, body: element|markup, actions: [{label, kind:'ghost'|'danger'|'', onClick(close)}], onClose}) -> {el, close}
 // a native <dialog>: Escape and the X close it, focus returns to whatever had it. Use for forms that would crowd the page.
 function modal(o = {}) {
@@ -313,8 +340,7 @@ function modal(o = {}) {
     foot.append(b);
   });
   if (!foot.children.length) foot.remove();
-  const style = el(`<style>${PAAS_CSS}</style>`);
-  d.prepend(style);
+  paasGlobalCss();
   document.body.append(d);
   d.showModal();
   (body.querySelector('input,select,textarea,button') || foot.querySelector('button'))?.focus();
@@ -326,7 +352,8 @@ function toast(text, kind = '', ms = 3600) {
   let box = document.querySelector('.paas-toasts');
   if (!box) {
     box = el('<div class="paas-toasts" role="status" aria-live="polite"></div>');
-    document.body.append(box, el(`<style>${PAAS_CSS}</style>`));
+    paasGlobalCss();
+    document.body.append(box);
   }
   const t = el(`<div class="toast ${kind}">${esc(text)}</div>`);
   box.append(t);
@@ -341,6 +368,16 @@ const switchEl = (on, label, attrs = '') => `<button type="button" class="switch
 
 // callout('info'|'ok'|'warn'|'bad', 'markup (trusted)') -> markup: a tinted note with an icon
 const callout = (kind, html) => `<div class="callout ${kind}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'warning')}<div>${html}</div></div>`;
+// sub-tab strips that scroll sideways on a phone fade at the right edge while more tabs are hidden (runs once per page)
+if (!window.__paasSubtabs) {
+  window.__paasSubtabs = true;
+  const mark = () => document.querySelectorAll('.paas .subtabs').forEach((t) => t.classList.toggle('more', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
+  let q = 0;
+  const soon = () => { if (!q) q = requestAnimationFrame(() => { q = 0; mark(); }); };
+  addEventListener('resize', soon);
+  document.addEventListener('scroll', soon, true);
+  new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
+}
 // <<< paas shared
 
 // Browser tab: web apps running on this VM (by port) and files under the home folder, shown through the UI server's
@@ -368,50 +405,61 @@ export function toPreview(s) {
 const toShort = (p) => (p.startsWith('/preview/~/') ? `~/${p.slice(11)}` : p.replace(/^\/preview\/(\d+)/, 'localhost:$1'));
 
 const CSS = `
-.paas.pb{height:100%;display:flex;flex-direction:column;gap:8px;padding:10px 16px 12px;max-width:none}
-.pb .head{margin-bottom:0;padding-bottom:8px}
-.pb .bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-.pb .bar label{font-weight:600;font-size:13px;flex:none}
-.pb .bar input{flex:1;min-width:0;min-height:36px;background:hsl(var(--background));border:1px solid hsl(var(--input));border-radius:10px;padding:7px 12px;color:inherit;font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-.pb .ic{width:36px;height:36px;padding:0;flex:none}
-.pb .ic:disabled{opacity:.4;cursor:default}
+.paas.pb{height:100%;display:flex;flex-direction:column;gap:var(--s2);padding:var(--s3) var(--s4);max-width:none}
+.pb .head{margin-bottom:var(--s1);padding-bottom:var(--s2)}
+.pb .bar{display:flex;gap:var(--s2);align-items:center}
+.pb .bar input{flex:1;min-width:0;min-height:36px;background:hsl(var(--background));border:1px solid hsl(var(--input));border-radius:var(--r);padding:7px var(--s3);color:inherit;font:var(--fs-sm)/1.4 var(--mono)}
+.pb .bar input:focus-visible{outline:none;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.22)}
+.pb .bar input::placeholder{color:hsl(var(--muted-foreground)/.8)}
+.pb .navs{display:flex;gap:var(--s1);flex:none}
+.pb .ic{width:36px;padding:0;flex:none}
 .pb [data-b] svg{transform:scaleX(-1)}
-.pb .chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px;color:hsl(var(--muted-foreground))}
-.pb .chip{min-height:32px;padding:4px 12px;font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
-.pb .st{margin:0}
-.pb .frame{flex:1;min-height:200px;border:1px solid hsl(var(--border));border-radius:12px;overflow:hidden;background:hsl(var(--card))}
-.pb iframe{width:100%;height:100%;border:0;display:block}
-.pb .intro{padding:40px 24px;color:hsl(var(--muted-foreground));height:100%;line-height:1.8;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
-.pb .intro .ei{width:48px;height:48px;border-radius:50%;background:hsl(var(--muted));display:grid;place-items:center;margin-bottom:12px}.pb .intro .ei svg{width:22px;height:22px}
-.pb .intro .et{font-size:15px;font-weight:600;color:hsl(var(--foreground))}.pb .intro p{margin:6px 0 0;max-width:62ch}
-.pb .intro code{background:hsl(var(--muted));border-radius:6px;padding:1px 6px}
-.pb .cr{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:7px 10px}
+.pb .apps{display:flex;gap:var(--s2);align-items:center;font-size:var(--fs-sm);color:hsl(var(--muted-foreground))}
+.pb .apps>.lbl{flex:none;font-weight:600;font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.06em}
+.pb .chips{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;min-width:0}
+.pb .chips .chip{font-family:var(--mono);font-size:var(--fs-xs)}
+.pb .live{min-height:0}
+.pb .frame{flex:1;min-height:240px;border:1px solid hsl(var(--border));border-radius:var(--r-lg);overflow:hidden;background:hsl(var(--card))}
+.pb iframe{width:100%;height:100%;border:0;display:block;background:white}
+.pb .frame>.empty{margin:0 auto;height:100%;max-width:64ch;justify-content:center;overflow:auto;padding:var(--s10) var(--s6)}
+.pb .frame>.empty p{margin:0}
+.pb .cr{display:flex;gap:var(--s2) var(--s3);align-items:center;flex-wrap:wrap;font-size:var(--fs-sm);border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:var(--r-lg);padding:var(--s2) var(--s3)}
 .pb .cr[hidden],.pb .howto[hidden]{display:none}
-.pb .cr .dot{width:8px;height:8px;border-radius:50%;background:hsl(var(--muted-foreground));flex:none}
-.pb .cr .dot.on{background:hsl(var(--primary));box-shadow:0 0 0 3px hsl(var(--primary)/.25)}
+.pb .cr .dot{width:8px;height:8px;border-radius:50%;border:1.5px solid var(--c-off);flex:none}
+.pb .cr .dot.on{background:var(--c-ok);border-color:var(--c-ok);box-shadow:0 0 0 3px var(--t-ok)}
 .pb .cr b{font-weight:600}
-.pb .cr select{min-height:36px;background:hsl(var(--background));border:1px solid hsl(var(--input));border-radius:8px;padding:4px 8px;color:inherit;font:inherit;max-width:260px}
+.pb .cr select{min-height:32px;background:hsl(var(--background));border:1px solid hsl(var(--input));border-radius:var(--r-md);padding:var(--s1) var(--s2);color:inherit;font:inherit;max-width:260px}
 .pb .cr [data-connect]{margin-left:auto}
-.pb .howto{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:14px 16px;font-size:13px;line-height:1.6}
-.pb .howto ol{margin:6px 0 10px;padding-left:20px;list-style:decimal}
-.pb .howto pre{margin:0;white-space:pre-wrap;word-break:break-all;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:hsl(var(--muted));border-radius:8px;padding:10px 12px;max-height:120px;overflow:auto}
-@media (pointer:coarse){.pb .ic{width:44px;height:44px}.pb .bar input,.pb .cr select,.pb .chip{min-height:44px}}
+.pb .howto{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:var(--r-lg);padding:var(--s3) var(--s4);font-size:var(--fs-sm)}
+.pb .howto ol{margin:var(--s2) 0 var(--s3);padding-left:var(--s5);list-style:decimal}
+.pb .howto li{margin:2px 0}
+.pb .howto pre{white-space:pre-wrap;word-break:break-all;font-size:var(--fs-xs);max-height:120px;margin:0 0 var(--s2)}
+@media (pointer:coarse){.pb .ic{width:44px}.pb .bar input,.pb .cr select{min-height:44px}}
 @media (max-width:760px){.pb .cr select{max-width:100%}}
-@media (max-width:560px){.pb .bar input{flex:1 1 100%;order:-1}.pb .bar label{order:-2;flex:1 1 100%}}`;
+@media (max-width:560px){.pb .head .sub{display:none}
+.pb .bar{flex-wrap:wrap}.pb .bar input{flex:1 1 100%;order:-1}.pb .navs{flex:1 1 auto}
+.pb .apps{align-items:center}.pb .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:2px;margin:-2px}
+.pb .chips::-webkit-scrollbar{display:none}.pb .chips>*{flex:none}
+.pb .frame>.empty{padding:var(--s6) var(--s4)}}`;
 
 // Chrome DevTools plugin: which PC's Chrome this chat drives, a switch between the connected PCs, how to connect one
 function chromeBar(box, howto, api, status) {
   let stopped = false;
   let data = null;
+  let shown = '';               // what is on screen now: only redraw when it changes (keeps focus and text selection)
   const session = () => api?.context?.session?.id || '';
   function render() {
-    if (!data || !data.installed) { box.hidden = true; howto.hidden = true; return; }
+    if (!data || !data.installed) { box.hidden = true; howto.hidden = true; shown = ''; return; }
+    const sig = JSON.stringify([data, session(), howto.hidden]);
+    if (sig === shown) return;
+    shown = sig;
+    const hadFocus = box.contains(document.activeElement) ? (document.activeElement.matches('[data-connect]') ? '[data-connect]' : 'select') : '';
     box.hidden = false;
     const pcs = data.pcs || [];
     const cur = pcs.find((p) => p.port === data.chosen);
     const label = (p) => `${p.pc}${p.user ? ` (${p.user})` : ''}`;
     let line;
-    if (data.error) line = `<span class="sub">Chrome: ${esc(data.error)}</span>`;
+    if (data.error) line = `<span class="dot"></span><span><b>Chrome on your PC:</b> <span class="sub">${esc(data.error)}</span></span>`;
     else if (!pcs.length) line = '<span class="dot"></span><span><b>Chrome on your PC:</b> <span class="sub">no PC connected</span></span>';
     else if (!session()) line = `<span class="dot on"></span><span><b>Chrome on your PC:</b> ${pcs.length} connected <span class="sub">· open a chat to choose its PC</span></span>`;
     else {
@@ -420,7 +468,7 @@ function chromeBar(box, howto, api, status) {
         ${pcs.map((p) => `<option value="${p.port}" ${p.port === data.chosen ? 'selected' : ''}>${esc(label(p))}</option>`).join('')}</select>
         ${pcs.length === 1 && !cur ? '<span class="sub">(used automatically)</span>' : ''}`;
     }
-    box.innerHTML = `${line}<button class="btn link sm" data-connect aria-expanded="${!howto.hidden}">${howto.hidden ? 'Connect a PC' : 'Close'}</button>`;
+    box.innerHTML = `${line}<button type="button" class="btn link sm" data-connect aria-controls="pb-howto" aria-expanded="${!howto.hidden}">${howto.hidden ? 'Connect a PC' : 'Hide steps'}</button>`;
     box.querySelector('select')?.addEventListener('change', async (e) => {
       const pc = e.target.value;
       if (!pc) return;
@@ -429,20 +477,22 @@ function chromeBar(box, howto, api, status) {
         const r = await fetch('/preview/_chrome', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: session(), pc }) });
         if (!r.ok) throw new Error((await r.json()).error || r.status);
         data.chosen = Number(pc);
+        toast(`This chat now uses Chrome on ${label(pcs.find((p) => String(p.port) === pc) || { pc })}`, 'ok');
       } catch (err) { status.error(`Could not switch PC: ${err.message || err}`); }
-      render();
+      shown = ''; render();
     });
-    box.querySelector('[data-connect]').addEventListener('click', () => { howto.hidden = !howto.hidden; render(); });
+    box.querySelector('[data-connect]').addEventListener('click', () => { howto.hidden = !howto.hidden; shown = ''; render(); });
+    if (hadFocus) box.querySelector(hadFocus)?.focus();
     howto.innerHTML = `<b>Connect the Chrome on your Windows PC</b>
       <ol><li>Copy the line below and paste it into <b>PowerShell</b> on your PC.</li>
       <li>Sign in with your server password. A separate Chrome window opens (its own empty profile, not your everyday Chrome).</li>
       <li>Keep that PowerShell window open while you work; close it to disconnect. Your PC then appears above.</li></ol>
-      <pre>${esc(data.line || '')}</pre><div class="row"><button class="btn ghost sm" data-copy>Copy</button>
+      <pre>${esc(data.line || '')}</pre><div class="row"><button type="button" class="btn ghost sm" data-copy>${icon('copy')}Copy command</button>
       <span class="sub">Claude may open any site in that Chrome except the hosts your admin blocked.</span></div>`;
-    howto.querySelector('[data-copy]').addEventListener('click', async (e) => {
-      try { await navigator.clipboard.writeText(data.line || ''); status.say('Command copied: paste it into PowerShell'); } catch {
+    howto.querySelector('[data-copy]').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(data.line || ''); toast('Command copied: paste it into PowerShell on your PC', 'ok'); } catch {
         const range = document.createRange(); range.selectNodeContents(howto.querySelector('pre'));
-        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range); status.say('Select the command and copy it (Ctrl+C or Cmd+C)');
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range); status.say('Command selected: press Ctrl+C (or Cmd+C) to copy it');
       }
     });
   }
@@ -461,53 +511,67 @@ function chromeBar(box, howto, api, status) {
 export function mount(container, api) {
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas pb">
     ${header('Browser', 'Web apps you run on this VM and files in your home folder, shown inside the UI.')}
-    <div class="bar"><button class="btn ghost ic" data-b disabled title="Back" aria-label="Back">${icon('chevron')}</button><button class="btn ghost ic" data-f disabled title="Forward" aria-label="Forward">${icon('chevron')}</button>
-      <button class="btn ghost ic" data-r disabled title="Reload" aria-label="Reload">${icon('refresh')}</button>
-      <label for="pb-addr">Address</label>
+    <div class="bar"><span class="navs"><button type="button" class="btn ghost ic" data-b disabled title="Back" aria-label="Back">${icon('chevron')}</button><button type="button" class="btn ghost ic" data-f disabled title="Forward" aria-label="Forward">${icon('chevron')}</button>
+      <button type="button" class="btn ghost ic" data-r title="Reload" aria-label="Reload">${icon('refresh')}</button></span>
+      <label for="pb-addr" class="sr">Address: a port and path, or a file path</label>
       <input id="pb-addr" type="text" inputmode="url" enterkeyhint="go" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="8000/docs  ·  ~/reports/…/report.html">
-      <button class="btn" data-go>Open</button><button class="btn ghost ic" data-w title="Open in a new browser tab" aria-label="Open in a new browser tab">${icon('external')}</button></div>
+      <button type="button" class="btn" data-go>Open</button><button type="button" class="btn ghost ic" data-w title="Open in a new browser tab" aria-label="Open in a new browser tab">${icon('external')}</button></div>
     <div class="stwrap"></div>
-    <div class="chips" role="group" aria-label="Your apps"></div>
-    <div class="cr" hidden></div><div class="howto" hidden></div>
-    <div class="frame"><div class="intro"><span class="ei">${icon('globe')}</span><span class="et">Your own pages, inside the UI</span>
+    <div class="apps"><span class="lbl" id="pb-apps">Your apps</span><div class="chips" role="group" aria-labelledby="pb-apps"></div></div>
+    <div class="cr" hidden></div><div class="howto" id="pb-howto" hidden></div>
+    <div class="frame"><div class="empty"><span class="ei">${icon('globe')}</span><span class="et">Your own pages, inside the UI</span>
       <p>Apps you run (a FastAPI service at <code>8000/docs</code>, a Vite dev server, a dashboard) and files in your home folder such as <code>~/reports/</code>.</p>
       <p>Type a port (<code>8000</code>) or a path (<code>~/</code>) above, or ask Claude: "show me the API docs in the Browser tab".</p>
       <p>Want Claude to click through your app in a real Chrome? Use <b>Connect a PC</b> above.</p></div></div></div>`;
   const input = container.querySelector('#pb-addr');
   const status = statusLine(container.querySelector('.stwrap'));
-  const nav = ['[data-b]', '[data-f]', '[data-r]'].map((q) => container.querySelector(q));
+  const nav = ['[data-b]', '[data-f]'].map((q) => container.querySelector(q));
   const frameBox = container.querySelector('.frame');
   const chips = container.querySelector('.chips');
   let frame = null;
   let stopped = false;
+  let here = '';               // the address of the page on show, for Escape in the address bar
 
   function open(url) {
     const p = toPreview(url);
-    if (!p) { status.error('Type a port such as 8000/docs, or a path such as ~/reports/'); return; }
+    if (!p) { status.error('Type a port such as 8000/docs, or a path such as ~/reports/'); input.focus(); return; }
     status.say(`Opening ${toShort(p)}…`);
     if (!frame) {
-      frameBox.innerHTML = '<iframe title="Browser"></iframe>';
+      frameBox.innerHTML = '<iframe title="Page preview"></iframe>';
       frame = frameBox.querySelector('iframe');
       nav.forEach((b) => { b.disabled = false; });
       frame.addEventListener('load', () => {     // same origin: follow the page's own navigation in the address bar
         status.say('');
         try {
           const l = frame.contentWindow.location;
-          if (l.pathname.startsWith('/preview/')) { input.value = toShort(l.pathname + l.search + l.hash); keep(l.pathname + l.search + l.hash); }
+          if (l.pathname.startsWith('/preview/')) {
+            here = toShort(l.pathname + l.search + l.hash);
+            if (document.activeElement !== input) input.value = here;
+            keep(l.pathname + l.search + l.hash);
+          }
+          frame.title = `Page preview: ${frame.contentDocument?.title || here}`;
         } catch { /* left /preview: nothing to show */ }
       });
     }
     frame.src = p;
-    input.value = toShort(p);
+    here = toShort(p);
+    input.value = here;
     keep(p);
   }
 
+  let portsSig = null;
   async function ports() {
     let d = {};
     try { d = await (await fetch('/preview/_ports', { credentials: 'same-origin' })).json(); } catch { /* signed out */ }
-    const list = (d.ports || []).map((p) => `<button class="btn ghost chip" data-u="${p}/">App on port ${p}</button>`).join('');
-    chips.innerHTML = `<span>Your apps:</span> ${list || '<span>No app is running yet. Start one in the Shell tab, then press Reload.</span>'}<button class="btn ghost chip" data-u="~/reports/">~/reports</button>`;
+    const list = d.ports || [];
+    const sig = list.join(',');
+    if (sig === portsSig) return;       // same list: leave it (keeps keyboard focus on a chip)
+    portsSig = sig;
+    const had = chips.contains(document.activeElement) ? document.activeElement.dataset.u : null;
+    chips.innerHTML = `${list.map((p) => `<button type="button" class="chip" data-u="${p}/" title="Open the app on port ${p}">Port ${p}</button>`).join('')
+      || '<span>No app is running yet. Start one in the Shell tab, then press Reload.</span>'}<button type="button" class="chip" data-u="~/reports/" title="Open your reports folder">~/reports</button>`;
     chips.querySelectorAll('[data-u]').forEach((b) => b.addEventListener('click', () => open(b.dataset.u)));
+    if (had) chips.querySelector(`[data-u="${had}"]`)?.focus();
   }
 
   // paas-open (Claude or the person in a terminal) writes the page to open; take each one once
@@ -525,11 +589,23 @@ export function mount(container, api) {
 
   const go = () => open(input.value);
   container.querySelector('[data-go]').addEventListener('click', go);
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); go(); }
+    if (e.key === 'Escape' && input.value !== here) { e.preventDefault(); e.stopPropagation(); input.value = here; status.say(''); input.select(); }
+  });
+  input.addEventListener('focus', () => input.select());
+  input.addEventListener('input', () => status.say(''));
   container.querySelector('[data-b]').addEventListener('click', () => frame?.contentWindow.history.back());
   container.querySelector('[data-f]').addEventListener('click', () => frame?.contentWindow.history.forward());
-  container.querySelector('[data-r]').addEventListener('click', () => { if (frame) frame.contentWindow.location.reload(); ports(); });
-  container.querySelector('[data-w]').addEventListener('click', () => { const p = toPreview(input.value); if (p) window.open(p, '_blank', 'noopener'); });
+  container.querySelector('[data-r]').addEventListener('click', () => {
+    if (frame) { status.say(`Reloading ${here}…`); frame.contentWindow.location.reload(); }
+    portsSig = null; ports();
+  });
+  container.querySelector('[data-w]').addEventListener('click', () => {
+    const p = toPreview(input.value);
+    if (!p) { status.error('Type a port such as 8000/docs, or a path such as ~/reports/, then open it in a new tab'); input.focus(); return; }
+    window.open(p, '_blank', 'noopener');
+  });
   const stopChrome = chromeBar(container.querySelector('.cr'), container.querySelector('.howto'), api, status);
   container._paasStop = () => { stopped = true; stopChrome(); };
 

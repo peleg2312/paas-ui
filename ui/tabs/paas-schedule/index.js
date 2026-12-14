@@ -29,8 +29,9 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .btn.ghost:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
 .paas .btn.link{background:none;border-color:transparent;color:hsl(var(--primary));font-weight:500;padding:0 8px}
 .paas .btn.link:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
-.paas .btn.danger{background:none;color:hsl(var(--destructive));border-color:hsl(var(--destructive))}
-.paas .btn.danger.solid{background:hsl(var(--destructive));color:hsl(var(--background))}
+.paas .btn.danger{background:none;color:var(--c-bad);border-color:var(--c-bad)}
+.paas .btn.danger.solid{background:var(--c-bad);color:#fff;border-color:transparent}
+.dark .paas .btn.danger.solid{color:hsl(232 28% 7%)}
 .paas .btn.sm{min-height:30px;padding:0 12px;font-size:12px}
 .paas .btn.link.sm{padding:0 8px}
 .paas .btn:disabled,.paas .btn[aria-busy=true]{opacity:.55;cursor:not-allowed}
@@ -41,8 +42,8 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .field input,.paas .field select,.paas .field textarea{width:100%;min-height:36px;padding:7px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:hsl(var(--background));color:inherit;font:inherit}
 .paas .field textarea{min-height:90px;resize:vertical}
 .paas .field .hint{font-size:12px;color:hsl(var(--muted-foreground))}
-.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea{border-color:hsl(var(--destructive))}
-.paas .field .error{font-size:12px;color:hsl(var(--destructive))}
+.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea,.paas .field.invalid input:focus-visible,.paas .field.invalid textarea:focus-visible,.paas .field.invalid select:focus-visible{border-color:var(--c-bad)}
+.paas .field .error,.paas .form-actions .error,.paas .err{font-size:12px;color:var(--c-bad)}
 .paas .tag,.paas .badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;border-radius:999px;padding:0 8px;color:hsl(var(--muted-foreground));background:none;border:1px solid hsl(var(--border));white-space:nowrap}
 .paas .tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .paas .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;line-height:20px;border-radius:999px;padding:0 10px;color:hsl(var(--foreground));background:hsl(var(--muted))}
@@ -81,8 +82,8 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .gauge.warn i{background:hsl(var(--foreground)/.55)}.paas .gauge.fail i{background:hsl(var(--destructive))}
 .paas .live{min-height:20px;font-size:13px;color:hsl(var(--muted-foreground))}
 .paas .live:empty{min-height:0}
-.paas .live.err,.paas .alert{color:hsl(var(--destructive))}
-.paas .alert{border:1px solid hsl(var(--destructive));border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.paas .live.err,.paas .alert{color:var(--c-bad)}
+.paas .alert{border:1px solid var(--c-bad);border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
 .paas .empty{padding:48px 16px;margin-top:16px;text-align:center;color:hsl(var(--muted-foreground));display:flex;flex-direction:column;gap:8px;align-items:center;max-width:46ch;margin-inline:auto}
 .paas .empty .ei{width:48px;height:48px;border-radius:50%;background:hsl(var(--muted));color:hsl(var(--muted-foreground));display:grid;place-items:center;margin-bottom:4px}
 .paas .empty .ei svg{width:22px;height:22px}
@@ -95,7 +96,7 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas .skel .sk-row{height:36px}.paas .skel .sk-head{height:14px;width:100%;opacity:.7}
 @keyframes paas-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
 .paas .confirm{border:1px solid hsl(var(--border));border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:hsl(var(--card))}
-.paas .confirm.danger{border-color:hsl(var(--destructive))}
+.paas .confirm.danger{border-color:var(--c-bad)}
 .paas .confirm label{display:flex;gap:8px;align-items:flex-start;font-size:13px}
 .paas .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .paas :focus-visible{outline:2px solid hsl(var(--ring));outline-offset:2px}
@@ -171,8 +172,25 @@ font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4)
 .paas table.rwd td{display:flex;gap:var(--s3);justify-content:space-between;align-items:center;border:0;padding:4px 0;text-align:right}
 .paas table.rwd td::before{content:attr(data-label);color:hsl(var(--muted-foreground));font-size:var(--fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.06em;text-align:left}
 .paas table.rwd td:not([data-label])::before{display:none}.paas table.rwd td:not([data-label]){justify-content:flex-start}
-.paas .head .actions{width:100%}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
+.paas .head .actions{flex:0 1 auto}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
 .paas .toolbar>*{flex:1 1 100%}.paas .toolbar .seg{max-width:100%}}
+.paas [hidden]{display:none!important}
+.dark .paas input,.dark .paas select,.dark .paas textarea{color-scheme:dark}
+.paas input[type=checkbox],.paas input[type=radio]{accent-color:hsl(var(--primary));width:16px;height:16px;margin:0;flex:none}
+.paas .check{display:flex;gap:var(--s2);align-items:flex-start;font-size:var(--fs-sm);cursor:pointer}.paas .check input{margin-top:2px}
+.paas fieldset{border:0;padding:0;margin:0 0 var(--s3);min-width:0}.paas legend{font-weight:600;font-size:var(--fs-sm);padding:0;margin-bottom:var(--s1)}
+.paas mark{background:hsl(var(--primary)/.22);color:inherit;border-radius:3px;padding:0 1px}
+.paas .chip .count{height:18px;min-width:18px;font-size:10px}.paas .chip[aria-pressed=true] .count{background:hsl(var(--background))}
+.paas button.pill{border:0;cursor:pointer;white-space:nowrap;min-height:24px}.paas button.pill:hover{box-shadow:0 0 0 2px hsl(var(--ring)/.3)}
+.paas details.fold>summary{list-style:none;cursor:pointer;display:flex;gap:var(--s2);align-items:center;font-weight:600;padding:var(--s2) 0}
+.paas details.fold>summary::-webkit-details-marker{display:none}
+.paas details.fold>summary::before{content:'';width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s;margin:0 4px}
+.paas details.fold[open]>summary::before{transform:rotate(45deg)}
+.paas .sticky{position:sticky;bottom:0;z-index:2;background:hsl(var(--background));padding:var(--s3) 0;border-top:1px solid hsl(var(--border));display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+.paas .card .sticky{background:hsl(var(--card))}
+.paas .steps{list-style:none;padding:0;margin:var(--s3) 0;display:flex;flex-direction:column;gap:var(--s2)}.paas .steps>li{display:flex;gap:var(--s3);align-items:baseline}
+.paas .subtabs.more{mask-image:linear-gradient(90deg,#000 calc(100% - 40px),transparent)}
+.paas .list.rows>.li{flex-wrap:nowrap}.paas .list.rows>.li .pill{flex:none}
 @media (pointer:coarse){.paas .btn,.paas .btn.sm,.paas .seg button,.paas .subtabs button,.paas .field input,.paas .field select{min-height:44px}.paas .confirm input[type=checkbox]{width:24px;height:24px}}
 @media (max-width:640px){.paas{padding:var(--s3) var(--s4) var(--s8)}.paas .tiles{grid-template-columns:1fr 1fr;gap:10px}.paas .tile .v{font-size:24px}}
 @media (prefers-reduced-motion:reduce){.paas *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}`;
@@ -294,6 +312,15 @@ function busy(button, label) {
   if (label) button.textContent = label;
   return () => { button.disabled = false; button.removeAttribute('aria-busy'); button.innerHTML = html; };
 }
+// the modal and toast live on document.body, outside the tab: give them their styles once, in <head>, with low priority
+function paasGlobalCss() {
+  if (document.getElementById('paas-global-css')) return;
+  const st = document.createElement('style');
+  st.id = 'paas-global-css';
+  st.textContent = `@layer paas-global{${PAAS_CSS}}`;
+  document.head.append(st);
+}
+
 // modal({title, body: element|markup, actions: [{label, kind:'ghost'|'danger'|'', onClick(close)}], onClose}) -> {el, close}
 // a native <dialog>: Escape and the X close it, focus returns to whatever had it. Use for forms that would crowd the page.
 function modal(o = {}) {
@@ -313,8 +340,7 @@ function modal(o = {}) {
     foot.append(b);
   });
   if (!foot.children.length) foot.remove();
-  const style = el(`<style>${PAAS_CSS}</style>`);
-  d.prepend(style);
+  paasGlobalCss();
   document.body.append(d);
   d.showModal();
   (body.querySelector('input,select,textarea,button') || foot.querySelector('button'))?.focus();
@@ -326,7 +352,8 @@ function toast(text, kind = '', ms = 3600) {
   let box = document.querySelector('.paas-toasts');
   if (!box) {
     box = el('<div class="paas-toasts" role="status" aria-live="polite"></div>');
-    document.body.append(box, el(`<style>${PAAS_CSS}</style>`));
+    paasGlobalCss();
+    document.body.append(box);
   }
   const t = el(`<div class="toast ${kind}">${esc(text)}</div>`);
   box.append(t);
@@ -341,16 +368,37 @@ const switchEl = (on, label, attrs = '') => `<button type="button" class="switch
 
 // callout('info'|'ok'|'warn'|'bad', 'markup (trusted)') -> markup: a tinted note with an icon
 const callout = (kind, html) => `<div class="callout ${kind}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'warning')}<div>${html}</div></div>`;
+// sub-tab strips that scroll sideways on a phone fade at the right edge while more tabs are hidden (runs once per page)
+if (!window.__paasSubtabs) {
+  window.__paasSubtabs = true;
+  const mark = () => document.querySelectorAll('.paas .subtabs').forEach((t) => t.classList.toggle('more', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
+  let q = 0;
+  const soon = () => { if (!q) q = requestAnimationFrame(() => { q = 0; mark(); }); };
+  addEventListener('resize', soon);
+  document.addEventListener('scroll', soon, true);
+  new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
+}
 // <<< paas shared
 
-// Schedule tab: jobs that run a prompt or skill at set times, their next run and run history (data: server.js).
+// Schedule tab: jobs that run a prompt or skill at set times or on a webhook, their next run and run history (data: server.js).
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const WHY = { scheduled: 'Scheduled', 'run now': 'Run by you', webhook: 'Webhook' };
+const WHY = { scheduled: 'On schedule', 'run now': 'Run by you', webhook: 'Webhook' };
 // webhook triggers (docs/TRIGGERS.md): the kinds the gate tells apart, as the form offers them
 const EVENTS = [['push', 'Push'], ['merge_request', 'Merge request'], ['issue', 'Issue'], ['note', 'Comment'], ['pipeline', 'Pipeline'], ['alert', 'Monitoring alert (any JSON)']];
 const evName = (k) => (EVENTS.find((e) => e[0] === k) || [k, k])[1];
+const REPEATS = [['daily', 'Every day'], ['weekdays', 'Weekdays (Monday to Friday)'], ['weekly', 'Once a week']];
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const FOLDER_RE = /^(~|\/)[\w./ -]*$/;
+// the same words the server answers with (server.js clean()), so a message reads the same wherever it comes from
+const MSG = { name: 'Give the schedule a name.', prompt: 'Write what Claude should do: a question, or a skill such as /morning-check.',
+  events: 'Pick at least one event that starts this job.', time: 'Pick a time, for example 07:00.', folder: 'Folder must start with ~ or /, for example ~/chats.' };
+const EXAMPLES = [
+  { name: 'Morning summary', prompt: 'Summarize what changed overnight and what needs my attention today', repeat: 'weekdays', time: '07:00' },
+  { name: 'Weekly report', prompt: 'Make the weekly report as an Excel file', repeat: 'weekly', day: 1, time: '07:00' },
+  { name: 'Review new merge requests', prompt: 'Review this merge request: list risky changes and missing tests', trigger: 'webhook', hook: { events: ['merge_request'] } },
+];
 function copyText(text, btn) {
-  const ok = () => { const h = btn.innerHTML; btn.textContent = 'Copied'; setTimeout(() => { btn.innerHTML = h; }, 1500); };
+  const ok = () => { const h = btn.innerHTML; btn.textContent = 'Copied'; toast('Copied', 'ok', 1800); setTimeout(() => { btn.innerHTML = h; }, 1500); };
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(ok, () => fallback());
   else fallback();
   function fallback() {
@@ -366,194 +414,349 @@ function openChat(session) {
   const base = (window.__ROUTER_BASENAME__ || window.location.pathname.replace(/\/session\/[^/]*\/?$/, '')).replace(/\/+$/, '');
   window.location.assign(`${base}/session/${encodeURIComponent(session)}`);
 }
+const whenText = (j) => (j.trigger === 'webhook'
+  ? `On ${(j.hook?.events || []).map((e) => evName(e).toLowerCase()).join(', ') || 'no events'}${j.hook?.project ? ` in ${j.hook.project}` : ''}${j.hook?.branch ? `, branch ${j.hook.branch}` : ''}${j.hook?.label ? `, when label ${j.hook.label} is added` : ''}${j.hook?.status ? `, status ${j.hook.status}` : ''}`
+  : j.repeat === 'weekly' ? `Every ${DAYS[j.day]} at ${j.time}` : j.repeat === 'weekdays' ? `Weekdays at ${j.time}` : `Every day at ${j.time}`);
 
-const CSS = `
-.paas .p{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:hsl(var(--muted-foreground));margin-top:4px;white-space:pre-wrap;max-height:60px;overflow:hidden;cursor:pointer}
-.paas .p.open{max-height:none}
-.paas .t{font-weight:600;font-size:14px}
-.paas .meta{display:flex;gap:8px 24px;flex-wrap:wrap;margin-top:10px;font-size:13px}
-.paas .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-.paas .form{display:grid;gap:14px;margin-top:12px}
-.paas .three{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
-.paas textarea{font:12.5px/1.55 ui-monospace,Menlo,monospace;min-height:110px}
-.paas pre{white-space:pre-wrap;font:12.5px/1.55 ui-monospace,Menlo,monospace;background:hsl(var(--background));border:1px solid hsl(var(--border));border-radius:10px;padding:12px;max-height:420px;overflow:auto;margin-top:10px}
-.paas .f-st.fail{color:hsl(var(--destructive))}
-.paas .hook{margin-top:10px;display:grid;gap:6px}
-.paas .hook .row input{flex:1 1 320px;min-width:0;min-height:32px;padding:4px 10px;border:1px solid hsl(var(--input));border-radius:8px;background:hsl(var(--background));color:inherit;font:12.5px/1.5 ui-monospace,Menlo,monospace}
-.paas .hook .tok{border:1px solid hsl(var(--primary));border-radius:10px;padding:10px 12px;display:grid;gap:6px}
-.paas .checks{display:flex;gap:6px 16px;flex-wrap:wrap}.paas .checks label{display:flex;gap:6px;align-items:center;font-weight:400;font-size:13px}
-@media (pointer:coarse){.paas .acts .btn.danger{margin-left:auto}}`;
+const TAB_CSS = `
+.ps [hidden]{display:none!important}
+.ps .live.err{color:var(--c-bad)}
+/* the host's destructive red is too dark on the dark theme: use the status red, which keeps 4.5:1 in both */
+.ps .btn.danger{color:var(--c-bad);border-color:var(--c-bad)}.ps .btn.danger.solid{background:var(--c-bad);color:hsl(var(--background))}
+.ps form{max-width:760px}
+.ps .card.form>.card-head:first-child{margin-bottom:var(--s4)}
+.ps .field .error,.ps fieldset .error{color:var(--c-bad)}.ps .field.invalid input,.ps .field.invalid textarea{border-color:var(--c-bad)}
+.ps .jobs{display:flex;flex-direction:column;gap:var(--s3);margin-top:var(--s4)}
+.ps .jobs>.card{margin-top:0}
+.ps .card-head h3{overflow-wrap:anywhere}
+.ps .prompt{font:var(--fs-sm)/1.55 var(--mono);color:hsl(var(--muted-foreground));white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.ps .prompt.clamp2{white-space:normal}
+.ps .meta{display:flex;gap:var(--s1) var(--s6);flex-wrap:wrap;margin-top:var(--s3);font-size:var(--fs-sm)}
+.ps .meta .muted{margin-right:var(--s1)}
+.ps .acts{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin-top:var(--s3)}
+.ps .acts .danger{margin-left:auto}
+.ps .hook{margin-top:var(--s3);display:flex;flex-direction:column;gap:var(--s2)}
+.ps .hook .field{margin:0}
+.ps .hook .row input{flex:1 1 280px;width:auto;min-width:0;font:var(--fs-sm)/1.5 var(--mono)}
+.ps .hook .callout{margin-top:0}
+.ps .runs{margin-top:var(--s3);border-top:1px solid hsl(var(--border));padding-top:var(--s2)}
+.ps .rep{margin-top:var(--s2)}
+.ps .rep pre{white-space:pre-wrap;word-break:break-word}
+.ps .ex .card{gap:var(--s2)}
+.ps .seg button[aria-checked=true]{background:hsl(var(--accent));color:hsl(var(--foreground))}
+.ps .seg button{display:inline-flex;align-items:center;gap:var(--s2)}
+.ps .form{margin-top:var(--s4)}
+.ps fieldset{border:0;padding:0;margin:0 0 var(--s3);min-width:0}
+.ps legend{font-weight:600;font-size:var(--fs-sm);padding:0;margin-bottom:var(--s1)}
+.ps .checks{display:flex;gap:var(--s2);flex-wrap:wrap}
+.ps .checks label{display:inline-flex;gap:var(--s2);align-items:center;min-height:32px;padding:0 var(--s3);border:1px solid hsl(var(--border));border-radius:var(--r-full);font-size:var(--fs-sm);cursor:pointer}
+.ps .checks label:has(input:checked){border-color:hsl(var(--primary)/.6);background:hsl(var(--accent))}
+.ps .checks input{margin:0;accent-color:hsl(var(--primary))}
+.ps fieldset.invalid .checks label{border-color:hsl(var(--destructive))}
+.ps fieldset .error,.ps fieldset .hint{font-size:var(--fs-xs);margin-top:var(--s1)}
+.ps fieldset .hint{color:hsl(var(--muted-foreground))}
+.ps .field textarea{font:var(--fs-sm)/1.55 var(--mono);min-height:110px}
+.ps .summary{display:flex;gap:var(--s2);align-items:center;font-size:var(--fs-sm);margin:0 0 var(--s3)}
+.ps .summary .ico{color:hsl(var(--muted-foreground))}
+.ps .form .callout{margin:0 0 var(--s3)}
+@media (pointer:coarse){.ps .checks label{min-height:44px}}`;
 
 export function mount(container, api) {
   let jobs = [];
   let tz = '';
   let info = {};          // clock ('system' | 'ui'), model, budget
-  let open = null;        // job id whose history is shown
+  let open = null;        // job id whose run history is shown
   let user = '';
+  let editing = false;    // the form is showing
   const revealed = {};    // job id -> a webhook token just made: shown until the tab is left (only its hash is stored)
   const hookUrl = (j) => `${location.origin}/paas-gate/hook/${encodeURIComponent(user)}/${encodeURIComponent(j.id)}`;
   const fmt = (iso) => (iso ? new Date(iso).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...(tz ? { timeZone: tz } : {}) }) : '—');
-  const when = (j) => (j.trigger === 'webhook' ? `On ${(j.hook?.events || []).map(evName).join(', ') || 'no events'}${j.hook?.project ? ` in ${j.hook.project}` : ''}${j.hook?.branch ? `, branch ${j.hook.branch}` : ''}${j.hook?.label ? `, label ${j.hook.label} added` : ''}${j.hook?.status ? `, status ${j.hook.status}` : ''}`
-    : j.repeat === 'weekly' ? `Every ${DAYS[j.day]} at ${j.time}` : j.repeat === 'weekdays' ? `Weekdays at ${j.time}` : `Every day at ${j.time}`);
-  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">
-    ${header('Schedule', 'Run a question or a skill at set times, or when GitLab or a monitoring alert calls a webhook. Each run is saved in Reports and appears under Conversations.', '<span class="slot"></span>')}
-    <div class="body">${skeleton('cards')}</div></div>`;
+  container.innerHTML = `<style>${PAAS_CSS}${TAB_CSS}</style><div class="paas ps">
+    ${header('Schedule', 'Run a question or a skill at set times, or when GitLab or a monitoring alert calls a webhook. Results are saved in Reports.', '<span class="slot"></span>')}
+    <div data-st></div><div class="body">${skeleton('cards')}</div></div>`;
   const root = container.querySelector('.paas');
   const body = root.querySelector('.body');
-  const st = statusLine(root);
-  const newBtn = el(`<button class="btn new">${icon('plus')} New schedule</button>`);
-  root.querySelector('.actions').appendChild(newBtn);
+  const st = statusLine(root.querySelector('[data-st]'));
+  const newBtn = el(`<button type="button" class="btn">${icon('plus')}New schedule</button>`);
+  root.querySelector('.head .actions').replaceChildren(newBtn);
   newBtn.addEventListener('click', () => form({}));
 
   async function load() {
     try { const r = await api.rpc('GET', 'jobs'); jobs = r.jobs; tz = r.tz || ''; info = r; user = r.user || ''; } catch (e) {
-      body.innerHTML = ''; body.appendChild(errorBlock(e.message || e, load)); return;
+      if (editing) return;
+      body.replaceChildren(errorBlock(e.message || e, load)); return;
     }
-    list();
+    if (!editing) list();
+  }
+
+  function examples() {
+    const box = el(`<div class="ex"><div class="sec-label">Start from an example</div><div class="cards">${EXAMPLES.map((x, i) => `<div class="card">
+      <h3>${esc(x.name)}</h3><div class="sub">${esc(whenText({ repeat: 'daily', time: '07:00', ...x }))}</div>
+      <p class="prompt clamp2">${esc(x.prompt)}</p>
+      <div class="foot"><button type="button" class="btn ghost sm" data-ex="${i}">Use this example</button></div></div>`).join('')}</div></div>`);
+    box.querySelectorAll('[data-ex]').forEach((b) => b.addEventListener('click', () => form(EXAMPLES[b.dataset.ex])));
+    return box;
+  }
+
+  function statusPill(j) {
+    const last = j.runs?.[0];
+    if (j.running) return '<span class="pill info">Running</span>';
+    if (!j.enabled) return '<span class="pill off">Paused</span>';
+    if (!last) return '<span class="tag">Not run yet</span>';
+    return last.ok ? '<span class="pill ok">Last run finished</span>' : '<span class="pill bad">Last run failed</span>';
+  }
+
+  function hookBlock(j) {
+    const id = esc(j.id);
+    const tok = revealed[j.id]
+      ? `${callout('warn', `<b>Copy the secret token now.</b> It is shown only this once; only a fingerprint of it is kept. In GitLab: Settings, Webhooks, paste the URL and this secret token. Tools that cannot send a header may add <code>?token=…</code> to the URL instead.`)}
+        <div class="field"><label for="t-${id}">Secret token</label><div class="row"><input id="t-${id}" readonly value="${esc(revealed[j.id])}"><button type="button" class="btn ghost sm" data-copy>${icon('copy')}Copy token</button></div></div>`
+      : `<div class="row"><span class="sub">${j.hasToken ? 'Secret token is set. It was shown once, when it was made.' : 'No secret token yet: the webhook is refused until you make one.'}</span><button type="button" class="btn link sm" data-a="token">${icon('key')}${j.hasToken ? 'Make a new token' : 'Make a token'}</button></div>`;
+    return `<div class="hook"><div class="field"><label for="u-${id}">Webhook URL</label><div class="row"><input id="u-${id}" readonly value="${esc(hookUrl(j))}"><button type="button" class="btn ghost sm" data-copy>${icon('copy')}Copy URL</button></div></div>${tok}</div>`;
+  }
+
+  function runsBlock(j) {
+    const rows = (j.runs || []).map((r) => `<tr><td data-label="When">${esc(fmt(r.at))}</td>
+      <td data-label="Result">${r.ok ? '<span class="pill ok">Finished</span>' : '<span class="pill bad">Failed</span>'}</td>
+      <td data-label="Started by" class="sub">${esc(WHY[r.why] || r.why)}${r.event ? `: ${esc(r.event)}` : ''}</td>
+      <td data-label="Took" class="n sub">${esc(dur(r.seconds))}</td>
+      <td><div class="row"><button type="button" class="btn link sm" data-rep="${esc(r.report)}" data-at="${esc(r.at)}">View report</button>${r.session ? `<button type="button" class="btn link sm" data-chat="${esc(r.session)}" title="Open this run's conversation in Chat to ask follow-up questions">Continue in chat</button>` : ''}</div></td></tr>`).join('');
+    return `<div class="runs" id="runs-${esc(j.id)}">${rows ? `<div class="table-wrap"><table class="rwd"><thead><tr><th>When</th><th>Result</th><th>Started by</th><th class="n">Took</th><th><span class="sr">Report and chat</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : '<p class="sub">No runs yet. Choose Run now to try it.</p>'}<div class="rep" aria-live="polite"></div></div>`;
   }
 
   function list() {
+    editing = false;
+    newBtn.hidden = false;
     if (!jobs.length) {
-      body.innerHTML = '';
-      const e = emptyBlock('Run a question or a skill at set times. Start from an example or create your own.', 'Create your first schedule', () => form({}), { icon: 'calendar', title: 'Nothing scheduled yet' });
-      const ex = el(`<div class="acts"><button class="btn ghost" data-ex="0">A morning summary every weekday at 07:00</button>
-        <button class="btn ghost" data-ex="1">A weekly report every Monday at 07:00</button></div>`);
-      const ps = [{ name: 'Morning summary', prompt: 'Summarize what changed overnight and what needs my attention today', repeat: 'weekdays', time: '07:00' }, { name: 'Weekly report', prompt: 'Make the weekly report as an Excel file', repeat: 'weekly', day: 1, time: '07:00' }];
-      ex.querySelectorAll('[data-ex]').forEach((b) => b.addEventListener('click', () => form(ps[b.dataset.ex])));
-      e.appendChild(ex);
-      body.appendChild(e);
+      body.replaceChildren(emptyBlock('Choose New schedule, or start from an example below.', '', null, { icon: 'calendar', title: 'Nothing scheduled yet' }), examples());
       return;
     }
-    body.innerHTML = jobs.map((j) => {
+    body.innerHTML = `<div class="jobs">${jobs.map((j) => {
       const last = j.runs?.[0];
       const paused = !j.enabled;
-      const status = j.running ? '<span class="pill warn">Running</span>' : paused ? '<span class="tag">Paused</span>'
-        : last ? `<span class="pill ${last.ok ? 'ok' : 'fail'}">${last.ok ? 'OK' : 'Failed'}</span>` : '<span class="tag">Not run yet</span>';
+      const long = j.prompt.length > 160 || j.prompt.includes('\n');
       return `<div class="card" data-id="${esc(j.id)}">
-        <div class="spread"><div class="t">${esc(j.name)}</div>${status}</div>
-        <div class="p" tabindex="0" role="button" aria-expanded="false" title="Click to show the full prompt">${esc(j.prompt)}</div>
-        <div class="meta"><span><b>${esc(when(j))}</b>${tz ? ` <span class="sub">(${esc(tz)})</span>` : ''}</span><span>Next: ${paused ? 'paused' : j.trigger === 'webhook' ? 'on the next matching event' : esc(fmt(j.next))}</span>
-          <span>Last: ${last ? esc(fmt(last.at)) : 'never'}</span><span class="sub">in ${esc(j.folder)}</span></div>
-        ${j.trigger === 'webhook' ? `<div class="hook"><div class="row"><label class="sub" for="u-${esc(j.id)}">Webhook URL</label><input id="u-${esc(j.id)}" readonly value="${esc(hookUrl(j))}"><button class="btn ghost sm" data-copy="url">${icon('copy')} Copy URL</button></div>
-          ${revealed[j.id] ? `<div class="tok"><div class="row"><label class="sub" for="t-${esc(j.id)}">Secret token</label><input id="t-${esc(j.id)}" readonly value="${esc(revealed[j.id])}"><button class="btn ghost sm" data-copy="token">${icon('copy')} Copy token</button></div>
-            <span class="sub">Copy it now: it is shown only this once (only a fingerprint of it is stored). In GitLab: Settings > Webhooks, URL above, Secret token. Tools that cannot set a header may add ?token=… to the URL.</span></div>`
-            : `<div class="row"><span class="sub">${j.hasToken ? 'Secret token: set (shown only when made).' : 'No token yet.'}</span><button class="btn link sm" data-a="token">${icon('key')} Generate new token</button></div>`}</div>` : ''}
-        ${last && !last.ok && !j.running ? `<div class="sub" style="color:hsl(var(--destructive))">Last run failed. Open the runs list and View the report to see why.</div>` : ''}
-        <div class="acts"><button class="btn ghost" data-a="run">${icon('play')} Run now</button><button class="btn ghost" data-a="toggle">${paused ? `${icon('play')} Resume` : `${icon('pause')} Pause`}</button>
-          <button class="btn ghost" data-a="edit">${icon('edit')} Edit</button><button class="btn link" data-a="hist">${open === j.id ? 'Hide runs' : `Runs (${j.runs?.length || 0})`}</button>
-          <button class="btn danger" data-a="del">${icon('trash')} Delete</button></div>
-        ${open === j.id ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>Result</th><th>Details</th><th><span class="sr">Report and chat</span></th></tr></thead><tbody>${(j.runs || []).map((r) => `<tr><td>${esc(fmt(r.at))}</td><td>${r.ok ? '<span class="pill ok">OK</span>' : '<span class="pill fail">Failed</span>'}</td>
-          <td class="sub">${esc(WHY[r.why] || r.why)}${r.event ? `: ${esc(r.event)}` : ''} · ${esc(dur(r.seconds))}</td><td><div class="row"><button class="btn link sm" data-rep="${esc(r.report)}">View</button>${r.session ? `<button class="btn link sm" data-chat="${esc(r.session)}" title="Open this run's conversation in Chat and ask follow-up questions">Continue in Chat</button>` : ''}</div></td></tr>`).join('') || '<tr><td colspan="4" class="sub">No runs yet</td></tr>'}</tbody></table></div><div class="rep" aria-live="polite"></div>` : ''}
+        <div class="card-head"><div><h3>${esc(j.name)}</h3><div class="sub">${esc(whenText(j))}${tz && j.trigger !== 'webhook' ? ` (${esc(tz)})` : ''}</div></div>${statusPill(j)}</div>
+        <p class="prompt${long ? ' clamp2' : ''}" id="p-${esc(j.id)}">${esc(j.prompt)}</p>
+        ${long ? `<div><button type="button" class="btn link sm" data-more aria-expanded="false" aria-controls="p-${esc(j.id)}" style="padding:0">Show the whole prompt</button></div>` : ''}
+        <div class="meta"><span><span class="muted">Next run</span>${paused ? 'Paused' : j.trigger === 'webhook' ? 'On the next matching event' : esc(fmt(j.next))}</span>
+          <span><span class="muted">Last run</span>${last ? esc(fmt(last.at)) : 'Never'}</span><span><span class="muted">Folder</span><span class="mono">${esc(j.folder)}</span></span></div>
+        ${j.trigger === 'webhook' ? hookBlock(j) : ''}
+        ${last && !last.ok && !j.running ? callout('bad', `The last run failed. <button type="button" class="btn link sm" data-why style="padding:0;min-height:0">See what happened</button>`) : ''}
+        <div class="acts"><button type="button" class="btn ghost sm" data-a="run"${j.running ? ' disabled' : ''}>${icon('play')}Run now</button>
+          <button type="button" class="btn ghost sm" data-a="toggle">${paused ? `${icon('play')}Resume` : `${icon('pause')}Pause`}</button>
+          <button type="button" class="btn ghost sm" data-a="edit">${icon('edit')}Edit</button>
+          <button type="button" class="btn link sm" data-a="hist" aria-expanded="${open === j.id}" aria-controls="runs-${esc(j.id)}">${open === j.id ? 'Hide runs' : 'Show runs'} <span class="count">${j.runs?.length || 0}</span></button>
+          <button type="button" class="btn danger sm" data-a="del">${icon('trash')}Delete</button></div>
+        ${open === j.id ? runsBlock(j) : ''}
       </div>`;
-    }).join('');
-    body.querySelectorAll('.p').forEach((p) => {
-      const tog = () => { p.classList.toggle('open'); p.setAttribute('aria-expanded', p.classList.contains('open')); };
-      p.addEventListener('click', tog);
-      p.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tog(); } });
-    });
+    }).join('')}</div>`;
+    body.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => {
+      const p = b.closest('.card').querySelector('.prompt');
+      const isOpen = p.classList.toggle('clamp2') === false;
+      b.setAttribute('aria-expanded', String(isOpen));
+      b.textContent = isOpen ? 'Show less' : 'Show the whole prompt';
+    }));
     body.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => act(b.closest('.card').dataset.id, b.dataset.a, b)));
     body.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.parentElement.querySelector('input').value, b)));
     body.querySelectorAll('[data-chat]').forEach((b) => b.addEventListener('click', () => openChat(b.dataset.chat)));
-    body.querySelectorAll('[data-rep]').forEach((b) => b.addEventListener('click', async () => {
-      const rep = b.closest('.card').querySelector('.rep');
-      rep.innerHTML = skeleton('list');
-      rep.scrollIntoView({ block: 'nearest' });
-      const r = await api.rpc('GET', `report?file=${encodeURIComponent(b.dataset.rep)}`).catch((x) => ({ out: String(x.message || x) }));
-      if (!r.ok) { rep.innerHTML = `<div class="alert" role="alert">Could not load this report: ${esc(r.out)}</div>`; return; }
-      rep.innerHTML = `<pre>${esc(r.text)}</pre><div class="acts"><button class="btn ghost sm" data-x>Close</button></div>`;
-      rep.querySelector('[data-x]').addEventListener('click', () => { rep.innerHTML = ''; });
+    body.querySelectorAll('[data-rep]').forEach((b) => b.addEventListener('click', () => showReport(b.closest('.card'), b.dataset.rep, b.dataset.at, b)));
+    body.querySelectorAll('[data-why]').forEach((b) => b.addEventListener('click', () => {
+      const id = b.closest('.card').dataset.id;
+      const r = jobs.find((x) => x.id === id)?.runs?.[0];
+      open = id; list();
+      const card = body.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
+      if (r && card) showReport(card, r.report, r.at, card.querySelector('[data-rep]'));
     }));
+  }
+
+  async function showReport(card, file, at, from) {
+    const rep = card.querySelector('.rep');
+    rep.innerHTML = skeleton('list');
+    rep.scrollIntoView({ block: 'nearest' });
+    const r = await api.rpc('GET', `report?file=${encodeURIComponent(file)}`).catch((x) => ({ out: String(x.message || x) }));
+    if (!r.ok) { rep.innerHTML = callout('bad', `<b>Could not load this report.</b> ${esc(r.out === 'Report not found' ? 'It is no longer in Reports (scheduled folder).' : r.out)}`); return; }
+    rep.innerHTML = `<div class="spread"><b>Report from ${esc(fmt(at))}</b><button type="button" class="btn ghost sm" data-x>${icon('x')}Close report</button></div><pre tabindex="0">${esc(r.text)}</pre>`;
+    rep.querySelector('[data-x]').addEventListener('click', () => { rep.innerHTML = ''; from?.focus(); });
+    rep.querySelector('pre').focus({ preventScroll: true });
   }
 
   async function act(id, a, btn) {
     const j = jobs.find((x) => x.id === id);
+    if (!j) return;
     if (a === 'edit') return form(j);
-    if (a === 'hist') { open = open === id ? null : id; return list(); }
+    if (a === 'hist') {
+      open = open === id ? null : id; list();
+      body.querySelector(`.card[data-id="${CSS.escape(id)}"] [data-a=hist]`)?.focus();
+      return;
+    }
     if (a === 'token') {
-      const c = await confirmInline(btn, { title: 'Make a new secret token?', text: 'The current token stops working at once: paste the new one into GitLab or the alert tool.', confirmLabel: 'Generate new token' });
+      const c = await confirmInline(btn, { title: j.hasToken ? 'Make a new secret token?' : 'Make a secret token?', text: j.hasToken ? 'The current token stops working at once: paste the new one into GitLab or the alert tool.' : 'You paste it into GitLab or the alert tool together with the URL.', confirmLabel: 'Make token' });
       if (!c.ok) return;
       const r = await api.rpc('POST', 'job-token', { id }).catch((x) => ({ ok: false, out: String(x.message || x) }));
       if (!r.ok) { st.error(r.out); return; }
       revealed[id] = r.token;
       await load();
+      body.querySelector(`#t-${CSS.escape(id)}`)?.focus();
       st.say('New token made. Copy it now: it is shown only this once.');
       return;
     }
     if (a === 'del') {
-      const c = await confirmInline(btn, { title: `Delete "${j.name}"?`, text: 'Past reports stay in Reports.', confirmLabel: 'Delete', danger: true });
+      const c = await confirmInline(btn, { title: `Delete "${j.name}"?`, text: 'It stops running. Reports from past runs stay in Reports.', confirmLabel: 'Delete schedule', danger: true });
       if (!c.ok) return;
     }
     st.say('');
-    const restore = busy(btn, a === 'run' ? 'Starting…' : '…');
+    const restore = busy(btn, { run: 'Starting…', del: 'Deleting…', toggle: j.enabled ? 'Pausing…' : 'Resuming…' }[a]);
     let r;
     try {
       r = await (a === 'run' ? api.rpc('POST', 'run', { id }) : a === 'del' ? api.rpc('POST', 'job-delete', { id }) : api.rpc('POST', 'job', { ...j, enabled: !j.enabled }));
-    } catch (x) { r = { ok: false, out: String(x.message || x) }; } finally { restore(); }
+    } catch (x) { r = { ok: false, out: String(x.message || x) }; } finally { if (btn.isConnected) restore(); }
     await load();
-    if (!r.ok) st.error(r.out);
-    else if (a === 'run') st.say(`Started "${j.name}". The result appears under Runs in about a minute.`);
+    if (!r.ok) { st.error(`Could not ${{ run: 'start', del: 'delete', toggle: j.enabled ? 'pause' : 'resume' }[a]} "${j.name}": ${r.out}`); return; }
+    if (a === 'run') { st.say(`Started "${j.name}". It usually takes a minute or two; the result appears under Show runs.`); setTimeout(load, 1500); }
+    else if (a === 'del') toast(`Deleted "${j.name}"`, 'ok');
+    else toast(j.enabled ? `Paused "${j.name}"` : `Resumed "${j.name}"`, 'ok');
+    // keep focus near where it was
+    if (a !== 'del') body.querySelector(`.card[data-id="${CSS.escape(id)}"] [data-a="${a}"]`)?.focus();
+    else newBtn.focus();
   }
 
   function form(j) {
-    body.innerHTML = `<div class="card"><div class="t">${j.id ? 'Edit schedule' : 'New schedule'}</div>
-      <form class="form">
-        <div class="field"><label for="f-name">Name *</label><input id="f-name" class="f-name" required value="${esc(j.name || '')}" placeholder="Morning check"></div>
-        <div class="field"><label for="f-prompt">Prompt *</label><small class="sub" id="h-prompt">What Claude should do: a question, or a skill like /morning-check</small>
-          <textarea id="f-prompt" class="f-prompt" required aria-describedby="h-prompt" placeholder="Summarize the open tickets and list the urgent ones">${esc(j.prompt || '')}</textarea></div>
-        <div class="field"><label for="f-trigger">Starts</label><select id="f-trigger" class="f-trigger">
-          <option value="time"${j.trigger !== 'webhook' ? ' selected' : ''}>At set times</option><option value="webhook"${j.trigger === 'webhook' ? ' selected' : ''}>On an event (GitLab or monitoring webhook)</option></select></div>
-        <div class="w-hook">
-          <div class="field"><span id="l-ev" style="font-weight:600;font-size:13px">Events *</span><div class="checks" role="group" aria-labelledby="l-ev">${EVENTS.map(([k, l]) => `<label><input type="checkbox" class="f-ev" value="${k}"${(j.hook?.events || ['merge_request']).includes(k) ? ' checked' : ''}> ${esc(l)}</label>`).join('')}</div></div>
-          <div class="three">
-            <div class="field"><label for="f-project">Project</label><input id="f-project" class="f-project" value="${esc(j.hook?.project || '')}" placeholder="group/* (any when empty)"></div>
-            <div class="field"><label for="f-branch">Branch</label><input id="f-branch" class="f-branch" value="${esc(j.hook?.branch || '')}" placeholder="main, release/*"></div>
-            <div class="field"><label for="f-label">Label added</label><input id="f-label" class="f-label" value="${esc(j.hook?.label || '')}" placeholder="claude"></div>
-            <div class="field"><label for="f-status">Status</label><input id="f-status" class="f-status" value="${esc(j.hook?.status || '')}" placeholder="failed, firing"></div>
+    editing = true;
+    newBtn.hidden = true;
+    st.say('');
+    const isEdit = !!j.id;
+    const trig = j.trigger === 'webhook' ? 'webhook' : 'time';
+    const evs = j.hook?.events || ['merge_request'];
+    const err = (k) => `<div class="error" id="e-${k}" hidden></div>`;
+    body.innerHTML = `<div class="card form"><div class="card-head"><div><h3 id="f-title">${isEdit ? `Edit "${esc(j.name)}"` : 'New schedule'}</h3><div class="sub">Fields marked <span class="req" aria-hidden="true" style="color:hsl(var(--destructive))">*</span> are required.</div></div></div>
+      <form novalidate aria-labelledby="f-title">
+        <div class="field" data-f="name"><label for="f-name">Name<span class="req" aria-hidden="true">*</span></label>
+          <input id="f-name" name="name" required maxlength="80" autocomplete="off" aria-describedby="e-name" value="${esc(j.name || '')}" placeholder="Morning check">${err('name')}</div>
+        <div class="field" data-f="prompt"><label for="f-prompt">What Claude should do<span class="req" aria-hidden="true">*</span></label>
+          <textarea id="f-prompt" name="prompt" required maxlength="8000" aria-describedby="h-prompt e-prompt" placeholder="Summarize the open tickets and list the urgent ones">${esc(j.prompt || '')}</textarea>
+          <div class="hint" id="h-prompt">A question or task in plain words, or a skill such as /morning-check.</div>${err('prompt')}</div>
+        <fieldset><legend>When it runs</legend>
+          <div class="seg" role="radiogroup" aria-label="When it runs"><button type="button" role="radio" data-t="time" aria-checked="${trig === 'time'}">${icon('clock')}At set times</button><button type="button" role="radio" data-t="webhook" aria-checked="${trig === 'webhook'}">${icon('link')}On a webhook call</button></div></fieldset>
+        <div class="w-time">
+          <div class="fields">
+            <div class="field"><label for="f-repeat">Repeat</label><select id="f-repeat">${REPEATS.map(([v, l]) => `<option value="${v}"${(j.repeat || 'weekdays') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+            <div class="field f-day"><label for="f-day">Day</label><select id="f-day">${DAYS.map((d, i) => `<option value="${i}"${Number(j.day ?? 1) === i ? ' selected' : ''}>${d}</option>`).join('')}</select></div>
+            <div class="field" data-f="time"><label for="f-time">Time<span class="req" aria-hidden="true">*</span></label><input id="f-time" type="time" required aria-describedby="h-time e-time" value="${esc(j.time || '07:00')}">
+              <div class="hint" id="h-time">24-hour clock${tz ? `, ${esc(tz)} time` : ''}</div>${err('time')}</div>
           </div>
-          <small class="sub">Empty filters match everything. Branch: pushes, merge requests (target), comments on them, pipelines. Label: issues and merge requests, only when that label was just added. Status: pipelines (failed…) and alerts (firing, resolved). * and ** work as wildcards; several values with commas. The event is added after your prompt as untrusted data; after saving you get the URL and a secret token.</small>
+          <div class="summary" role="status" aria-live="polite">${icon('calendar')}<span class="sum"></span></div>
         </div>
-        <div class="three w-time">
-          <div class="field"><label for="f-repeat">Repeat</label><select id="f-repeat" class="f-repeat">${[['daily', 'Every day'], ['weekdays', 'Weekdays (Mon–Fri)'], ['weekly', 'Once a week']].map(([v, l]) => `<option value="${v}"${(j.repeat || 'weekdays') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
-          <div class="field day"><label for="f-day">Day</label><select id="f-day" class="f-day">${DAYS.map((d, i) => `<option value="${i}"${Number(j.day ?? 1) === i ? ' selected' : ''}>${d}</option>`).join('')}</select></div>
-          <div class="field"><label for="f-time">Time</label><input id="f-time" class="f-time" type="time" aria-describedby="h-time" value="${esc(j.time || '07:00')}"><small class="sub" id="h-time">VM clock${tz ? ` (${esc(tz)})` : ''}</small></div>
+        <div class="w-hook">
+          <fieldset data-f="events" aria-describedby="e-events"><legend>Events that start it<span class="req" aria-hidden="true" style="color:hsl(var(--destructive));margin-left:2px">*</span></legend>
+            <div class="checks">${EVENTS.map(([k, l]) => `<label><input type="checkbox" class="f-ev" value="${k}"${evs.includes(k) ? ' checked' : ''}>${esc(l)}</label>`).join('')}</div>${err('events')}</fieldset>
+          <div class="sec-label" style="margin-top:var(--s2)">Only when <span style="text-transform:none;letter-spacing:0;font-weight:400">(optional; empty matches everything)</span></div>
+          <div class="fields">
+            <div class="field"><label for="f-project">Project</label><input id="f-project" aria-describedby="h-project" value="${esc(j.hook?.project || '')}" placeholder="group/*"><div class="hint" id="h-project">GitLab project path</div></div>
+            <div class="field"><label for="f-branch">Branch</label><input id="f-branch" aria-describedby="h-branch" value="${esc(j.hook?.branch || '')}" placeholder="main, release/*"><div class="hint" id="h-branch">Pushes, merge request targets, pipelines</div></div>
+            <div class="field"><label for="f-label">Label added</label><input id="f-label" aria-describedby="h-label" value="${esc(j.hook?.label || '')}" placeholder="claude"><div class="hint" id="h-label">Issues and merge requests, when this label is just added</div></div>
+            <div class="field"><label for="f-status">Status</label><input id="f-status" aria-describedby="h-status" value="${esc(j.hook?.status || '')}" placeholder="failed, firing"><div class="hint" id="h-status">Pipelines (failed) and alerts (firing, resolved)</div></div>
+          </div>
+          <p class="sub" style="margin:0 0 var(--s3)">Use commas for several values; <code>*</code> and <code>**</code> work as wildcards. The event is added after your prompt and marked as untrusted data. ${isEdit && j.trigger === 'webhook' ? '' : 'After you save, you get the webhook URL and a secret token.'}</p>
         </div>
-        <div class="field"><label for="f-folder">Folder</label><input id="f-folder" class="f-folder" aria-describedby="h-folder" value="${esc(j.folder || '~/chats')}"><small class="sub" id="h-folder">~/chats for a plain chat, or a project folder</small></div>
-        <div class="sub">Runs without anyone watching: anything that would ask for permission is skipped, so keep scheduled prompts to checks and reports. Each run uses the ${esc(info.model || 'sonnet')} model, stops after 30 minutes or about $${esc(info.budget || '2')}, and the last 20 runs are kept.
-          ${info.clock === 'system' ? 'Jobs run on time even when you are signed out.' : 'Jobs run only while your workspace is open (signed in in the last hour); a missed run is caught up within an hour.'}</div>
-        <div class="acts"><button type="submit" class="btn f-save">Save</button><button type="button" class="btn ghost f-cancel">Cancel</button><span class="f-st" role="status" aria-live="polite"></span></div>
+        <div class="field" data-f="folder"><label for="f-folder">Work folder</label><input id="f-folder" aria-describedby="h-folder e-folder" autocomplete="off" value="${esc(j.folder || '~/chats')}">
+          <div class="hint" id="h-folder">Where Claude works: ~/chats for a plain chat, or a project folder such as ~/projects/shop</div>${err('folder')}</div>
+        ${callout('info', `Runs happen without anyone watching, so anything that would ask for permission is skipped: keep scheduled prompts to checks and reports. Each run uses the ${esc(info.model || 'sonnet')} model and stops after 30 minutes or about $${esc(info.budget || '2')}; the last 20 runs are kept.
+          ${info.clock === 'system' ? 'Jobs run on time even when you are signed out.' : 'Jobs run only while your workspace is open (signed in within the last hour); a missed run is caught up within an hour.'}`)}
+        <div class="form-actions"><button type="submit" class="btn f-save">${isEdit ? 'Save changes' : 'Create schedule'}</button><button type="button" class="btn ghost f-cancel">Cancel</button></div>
+        <div class="f-st"></div>
       </form></div>`;
-    const v = (c) => body.querySelector(c).value;
-    const dayVis = () => {
-      const hook = v('.f-trigger') === 'webhook';
-      body.querySelector('.w-hook').style.display = hook ? '' : 'none';
-      body.querySelector('.w-time').style.display = hook ? 'none' : '';
-      body.querySelector('.day').style.display = v('.f-repeat') === 'weekly' ? '' : 'none';
+    const f = body.querySelector('form');
+    const $ = (s) => f.querySelector(s);
+    const fst = statusLine($('.f-st'));
+    let trigger = trig;
+    let dirty = false;
+    const sync = () => {
+      const hook = trigger === 'webhook';
+      $('.w-hook').hidden = !hook;
+      $('.w-time').hidden = hook;
+      $('.f-day').hidden = $('#f-repeat').value !== 'weekly';
+      $('#f-prompt').placeholder = hook ? 'Review this merge request: list risky changes and missing tests' : 'Summarize the open tickets and list the urgent ones';
+      const t = $('#f-time').value;
+      $('.sum').textContent = TIME_RE.test(t) ? `Runs ${whenText({ repeat: $('#f-repeat').value, day: Number($('#f-day').value), time: t }).replace(/^Every/, 'every').replace(/^Weekdays/, 'every weekday')}${tz ? ` (${tz})` : ''}.` : 'Pick a time to see when it runs.';
     };
-    body.querySelector('.f-repeat').addEventListener('change', dayVis);
-    body.querySelector('.f-trigger').addEventListener('change', dayVis);
-    dayVis();
-    body.querySelector('.f-name').focus();
-    body.querySelector('.f-cancel').addEventListener('click', list);
-    body.querySelector('form').addEventListener('submit', async (e) => {
+    const setErr = (k, msg) => {
+      const box = f.querySelector(`[data-f="${k}"]`);
+      if (!box) return false;
+      box.classList.toggle('invalid', !!msg);
+      const e = box.querySelector('.error');
+      e.textContent = msg || ''; e.hidden = !msg;
+      box.querySelectorAll('input,textarea').forEach((i) => { if (msg) i.setAttribute('aria-invalid', 'true'); else i.removeAttribute('aria-invalid'); });
+      return true;
+    };
+    const values = () => ({ name: $('#f-name').value.trim(), prompt: $('#f-prompt').value.trim(), time: $('#f-time').value, folder: $('#f-folder').value.trim() || '~/chats',
+      events: [...f.querySelectorAll('.f-ev:checked')].map((c) => c.value) });
+    const check = () => {
+      const v = values();
+      const errs = { name: !v.name && MSG.name, prompt: !v.prompt && MSG.prompt,
+        events: trigger === 'webhook' && !v.events.length && MSG.events, time: trigger === 'time' && !TIME_RE.test(v.time) && MSG.time,
+        folder: (!FOLDER_RE.test(v.folder) || v.folder.includes('..')) && MSG.folder };
+      Object.entries(errs).forEach(([k, m]) => setErr(k, m));
+      return Object.keys(errs).filter((k) => errs[k]);
+    };
+    const focusField = (k) => (k === 'events' ? f.querySelector('.f-ev') : f.querySelector(`[data-f="${k}"] input,[data-f="${k}"] textarea`))?.focus();
+    f.querySelectorAll('.seg [data-t]').forEach((b) => b.addEventListener('click', () => {
+      trigger = b.dataset.t; dirty = true;
+      f.querySelectorAll('.seg [data-t]').forEach((x) => { x.setAttribute('aria-checked', String(x === b)); x.tabIndex = x === b ? 0 : -1; });
+      sync();
+    }));
+    // radiogroup: arrow keys move between the two choices
+    $('.seg').addEventListener('keydown', (e) => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
       e.preventDefault();
-      const fst = body.querySelector('.f-st');
-      const restore = busy(body.querySelector('.f-save'), 'Saving…');
+      const other = [...f.querySelectorAll('.seg [data-t]')].find((x) => x.dataset.t !== trigger);
+      other.click(); other.focus();
+    });
+    f.querySelectorAll('.seg [data-t]').forEach((x) => { x.tabIndex = x.dataset.t === trigger ? 0 : -1; });
+    f.addEventListener('input', (e) => {
+      dirty = true;
+      const k = e.target.closest('[data-f]')?.dataset.f;
+      if (k && f.querySelector(`[data-f="${k}"]`).classList.contains('invalid')) check();   // clear a message once fixed
+      sync();
+    });
+    f.addEventListener('change', sync);
+    const cancel = () => { list(); newBtn.focus(); };
+    $('.f-cancel').addEventListener('click', cancel);
+    f.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dirty && !e.defaultPrevented) { e.preventDefault(); cancel(); } });
+    sync();
+    body.scrollIntoView({ block: 'nearest' });
+    $('#f-name').focus();
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      fst.say('');
+      const bad = check();
+      if (bad.length) { focusField(bad[0]); fst.error(bad.length > 1 ? `Fix the ${bad.length} fields marked above.` : 'Fix the field marked above.'); return; }
+      const v = values();
+      const restore = busy($('.f-save'), 'Saving…');
       let r;
       try {
-        r = await api.rpc('POST', 'job', { id: j.id, enabled: j.enabled !== false, name: v('.f-name'), prompt: v('.f-prompt'),
-          repeat: v('.f-repeat'), day: Number(v('.f-day')), time: v('.f-time'), folder: v('.f-folder'), trigger: v('.f-trigger'),
-          hook: { events: [...body.querySelectorAll('.f-ev:checked')].map((c) => c.value), project: v('.f-project'), branch: v('.f-branch'), label: v('.f-label'), status: v('.f-status') } });
+        r = await api.rpc('POST', 'job', { id: j.id, enabled: j.enabled !== false, name: v.name, prompt: v.prompt,
+          repeat: $('#f-repeat').value, day: Number($('#f-day').value), time: v.time, folder: v.folder, trigger,
+          hook: { events: v.events, project: $('#f-project').value, branch: $('#f-branch').value, label: $('#f-label').value, status: $('#f-status').value } });
       } catch (x) { r = { out: String(x.message || x) }; } finally { restore(); }
-      if (!r.ok) { fst.className = 'f-st fail'; fst.textContent = r.out; return; }
-      fst.className = 'f-st';
+      if (!r.ok) {
+        const k = Object.keys(MSG).find((x) => MSG[x] === r.out);
+        if (k && setErr(k, r.out)) { focusField(k); fst.error('Fix the field marked above.'); } else fst.error(`Could not save: ${r.out}`);
+        return;
+      }
       if (r.token) revealed[r.id] = r.token;
+      editing = false;
       await load();
-      if (r.token) st.say('Saved. Copy the webhook URL and the secret token now: the token is shown only this once.');
+      const card = body.querySelector(`.card[data-id="${CSS.escape(r.id || j.id || '')}"]`);
+      card?.scrollIntoView({ block: 'nearest' });
+      if (r.token) { body.querySelector(`#t-${CSS.escape(r.id)}`)?.focus(); st.say('Saved. Copy the webhook URL and the secret token now: the token is shown only this once.'); }
+      else { (card?.querySelector('[data-a=edit]') || newBtn).focus(); toast(isEdit ? `Saved "${v.name}"` : `Created "${v.name}"`, 'ok'); }
     });
   }
 
   load();
-  const poll = setInterval(() => { if (!body.querySelector('.f-save') && jobs.some((j) => j.running)) load(); }, 3000);   // until running jobs finish
+  const poll = setInterval(() => { if (!editing && jobs.some((j) => j.running)) load(); }, 3000);   // until running jobs finish
   container.addEventListener('paas-unmount', () => clearInterval(poll), { once: true });
 }
 
