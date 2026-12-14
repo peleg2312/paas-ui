@@ -255,6 +255,8 @@ const CSS = `
 .paas .bx-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.paas .bx-name h3{margin:0}.paas .bx-name code{font-size:11.5px}
 .paas .bx-tog{display:flex;align-items:center;gap:8px;flex:none;font-size:12.5px;font-weight:600;cursor:pointer}.paas .bx-tog .bx-st{color:hsl(var(--muted-foreground))}.paas .bx.on .bx-st{color:hsl(var(--foreground))}
 .paas .bx-tags:empty{display:none}.paas .bx-act{flex:none}.paas .bx-sum b{display:block;font-size:17px;color:hsl(var(--foreground));margin:0}.paas .bx.on{box-shadow:0 0 0 1px hsl(var(--primary)/.6)}
+.paas .mk summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.paas .mk summary::-webkit-details-marker{display:none}.paas .mk summary b{display:inline-flex;align-items:center;gap:6px}.paas .mk summary .ico{width:16px;height:16px}
+.paas .mk-row{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid hsl(var(--border))}.paas .mk-row:last-child{border:0}.paas .mk-t{min-width:0}.paas .mk-d{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.paas .mk-q{width:100%;min-height:36px;padding:6px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:hsl(var(--background));color:inherit;font:inherit}
 .paas .linkish{align-self:flex-start;background:none;border:0;padding:4px 0;font:inherit;font-size:12.5px;color:hsl(var(--muted-foreground));text-decoration:underline;cursor:pointer}.paas .linkish:hover{color:hsl(var(--foreground))}.paas .bx-counts{font-weight:500}
 .paas .bx-l{margin-top:6px}.paas .bx-l ul{margin:4px 0 0;padding-left:18px}.paas .bx-p{margin-top:8px}
 .paas .bx-admin{margin-top:6px;padding-top:10px;border-top:1px solid hsl(var(--border));gap:8px 12px}.paas .bx-admin .btn{padding:0 10px}
@@ -363,6 +365,7 @@ export function mount(container, api) {
       const r = await api.rpc('GET', 'mcp-status').catch((x) => ({ out: String(x) }));
       pre.textContent = r.out || '(no output)'; done();
     });
+    pane.prepend(marketPicker(['mcp'], 'tool servers (MCP)'));
   }
 
 
@@ -900,6 +903,44 @@ export function mount(container, api) {
   }
 
   // Skills: edit any (whole file); create and delete yours (never touched by an install)
+  // Add from the Marketplace, inside the section it fills: search, one click, it is in your own Claude (new chats)
+  let marketCache = null;
+  let mkKeep = null;                                         // re-opened after an add re-renders the section
+  function marketPicker(kinds, what) {
+    const box = el(`<details class="card mk"><summary><b>${icon('plus')} Add ${esc(what)} from the Marketplace</b> <span class="sub">to your own Claude, in one click</span></summary>
+      <input class="mk-q" type="search" placeholder="Search ${esc(what)}…" aria-label="Search the Marketplace" style="margin-top:10px">
+      <div class="mk-list">${skeleton('list')}</div><div class="mk-st"></div></details>`);
+    const st = statusLine(box.querySelector('.mk-st'));
+    const draw = () => {
+      const q = box.querySelector('.mk-q').value.trim().toLowerCase();
+      const xs = (marketCache.items || []).filter((x) => kinds.includes(x.kind) && !x.added && (!q || `${x.name} ${x.description}`.toLowerCase().includes(q)));
+      box.querySelector('.mk-list').innerHTML = xs.length ? xs.slice(0, 8).map((x) => `<div class="mk-row"><div class="mk-t"><b>${esc(x.kind === 'skill' ? '/' : '')}${esc(x.name.split('@')[0])}</b> <span class="tag">${esc(x.kind)}</span>${x.source ? ` <span class="sub">from ${esc(x.source)}</span>` : ''}<div class="sub mk-d">${esc(x.description)}</div></div>
+        <button type="button" class="btn sm mk-add" data-id="${esc(x.id)}">${icon('plus')}Add</button></div>`).join('') + (xs.length > 8 ? `<div class="sub" style="margin-top:6px">${xs.length - 8} more: search to narrow it down, or open the Marketplace tab.</div>` : '')
+        : `<div class="sub" style="padding:8px 0">${q ? 'Nothing matches.' : `Everything here is already added.`}</div>`;
+      box.querySelectorAll('.mk-add').forEach((b) => b.addEventListener('click', async () => {
+        const done = busy(b, 'Adding…');
+        const r = await api.rpc('POST', 'market-add', { id: b.dataset.id }).catch((e) => ({ ok: false, out: String(e.message || e) }));
+        done();
+        if (!r.ok) { st.error(r.out || 'Not added'); return; }
+        const it = marketCache.items.find((x) => x.id === b.dataset.id); if (it) it.added = true;
+        mkKeep = { what, at: Date.now(), q: box.querySelector('.mk-q').value, msg: `Added ${b.dataset.id.split('/')[1].split('@')[0]}. Start a new chat to use it.` };
+        await refresh(); render();
+      }));
+    };
+    box.addEventListener('toggle', async () => {
+      if (!box.open) return;
+      if (!marketCache) marketCache = await api.rpc('GET', 'market').catch((e) => ({ ok: false, out: String(e.message || e) }));
+      if (!marketCache.ok) { box.querySelector('.mk-list').innerHTML = `<div class="sub bad">${esc(marketCache.out || 'The Marketplace did not answer')}</div>`; marketCache = null; return; }
+      draw();
+    });
+    box.querySelector('.mk-q').addEventListener('input', () => marketCache && draw());
+    if (mkKeep && mkKeep.what === what && Date.now() - mkKeep.at < 8000) {   // every render in the next seconds (refresh renders too)
+      const k = mkKeep;
+      box.querySelector('.mk-q').value = k.q; box.open = true; setTimeout(() => st.say(k.msg), 0);   // open: the toggle handler lists again
+    }
+    return box;
+  }
+
   function renderSkills(editing = null) {
     dirty = false;
     const mine = data.skills.filter((x) => x.mine);
@@ -915,9 +956,10 @@ export function mount(container, api) {
       <div class="d" title="${esc(x.description)}">${esc(x.description)}</div><div class="row">${actions('skill', x.dir, x)}</div></div>`;
     pane.innerHTML = `<div class="row spread"><span class="sub">${data.skills.length} skills · ${mine.length} of them yours</span>
       ${editing ? '' : '<button class="btn new">New skill</button>'}</div>
-      <div class="sub" style="margin-top:6px">Team skills come and go with the team; your own and marketplace skills stay. Add more in the Market tab.${data.pluginName ? ` In Claude they are called /${esc(data.pluginName)}:&lt;skill&gt;.` : ''}</div>${form}
+      <div class="sub" style="margin-top:6px">Team skills come and go with the team; your own and marketplace skills stay. Add more below, from the Marketplace.${data.pluginName ? ` In Claude they are called /${esc(data.pluginName)}:&lt;skill&gt;.` : ''}</div>${form}
       ${mine.length ? `<div class="sec-label">Your skills</div><div class="grid">${mine.map(card).join('')}</div><div class="sec-label">${data.pluginTeam ? `From your team (${esc(data.pluginTeam.toUpperCase())})` : 'Built in'}</div>` : '<div style="height:12px"></div>'}
       <div class="grid">${data.skills.filter((x) => !x.mine).map(card).join('')}</div>`;
+    if (!editing) pane.querySelector('.grid, .sec-label')?.before(marketPicker(['skill', 'plugin'], 'skills and plugins'));
     pane.querySelector('.new')?.addEventListener('click', () => renderSkills({}));
     pane.querySelector('.f-cancel')?.addEventListener('click', () => renderSkills());
     const fst = pane.querySelector('.f-stbox') ? statusLine(pane.querySelector('.f-stbox')) : null;
@@ -942,6 +984,7 @@ export function mount(container, api) {
     pane.innerHTML = `<div class="row spread"><span class="sub">${data.agents.length} agents: helpers Claude hands a task to (they run with their own instructions and tools)</span>
       <button class="btn new">New agent</button></div><div style="height:12px"></div>${data.agents.length ? `<div class="grid">${data.agents.map(card).join('')}</div>`
       : emptyBlock('Add a helper Claude can hand a task to: click New agent above.', '', null, { icon: 'box', title: 'No agents yet' }).outerHTML}`;
+    pane.querySelector('.row.spread').after(marketPicker(['agent'], 'agents'));
     pane.querySelector('.new').addEventListener('click', () => editFile('agent', '', true, renderAgents));
     pane.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => editFile('agent', b.dataset.edit, false, renderAgents)));
     wireShare(renderAgents);

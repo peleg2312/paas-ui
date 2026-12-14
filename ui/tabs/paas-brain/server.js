@@ -590,6 +590,20 @@ const bnamed = (n, fn) => (BNAME.test(String(n || '')) ? fn(n) : { ok: false, ou
 const broot = (fn) => (ROOT ? fn() : { ok: false, out: 'Only root manages the brains of this VM' });
 
 const routes = {
+  // the Marketplace from inside the Brain tab: what can be added to this person's own Claude, and adding it (paas-market,
+  // as this user, the same as the Marketplace tab does)
+  'GET /market': async () => {
+    if (!MARKET_BIN) return { ok: false, out: 'The Marketplace is not installed on this VM' };
+    const r = await run('python3', [MARKET_BIN, 'list', '--json'], 60000);
+    if (!r.ok) return { ok: false, out: r.out };
+    try {
+      return { ok: true, items: JSON.parse(r.out).filter((x) => x && x.id && !x.team).map((x) => ({ id: x.id, kind: x.kind, name: x.name, description: x.description || '', added: !!x.added, source: x.source_title || x.source || '' })) };
+    } catch { return { ok: false, out: 'Could not read the Marketplace' }; }
+  },
+  'POST /market-add': async (_q, b) => {
+    if (!MARKET_BIN || !/^(skill|agent|mcp|plugin)\/[a-z0-9][a-z0-9_.-]{0,60}(@[a-z0-9][a-z0-9_.-]{0,40})?$/.test(String(b.id || ''))) return { ok: false, out: 'Unknown item' };
+    return run('python3', [MARKET_BIN, 'add', b.id], 120000);
+  },
   'GET /brains-list': () => brainJson(['list', '--json']),
   'GET /brains-show': (q) => bnamed(q.get('name'), (n) => brainJson(['show', n, '--json'])),
   'POST /brains-on': (_q, b) => bnamed(b.name, (n) => brainRun(['on', n])),

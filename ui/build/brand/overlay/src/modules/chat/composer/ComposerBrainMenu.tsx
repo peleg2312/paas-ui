@@ -1,6 +1,8 @@
-import { memo, useCallback, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Brain, MessageCircle } from 'lucide-react';
+import { Brain, Cpu, MessageCircle } from 'lucide-react';
+
+import { authenticatedFetch } from '@/shared/api';
 
 import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
 import { ComposerMenuHeading, ComposerMenuItem, ComposerMenuSurface } from '@/modules/chat/composer/ComposerMenuPrimitives';
@@ -45,6 +47,33 @@ const OFF = {
   title: 'Brain off: a plain chat, no tools or library. Click to switch the brain on.',
 };
 
+/**
+ * Engine and model, under the brain pick: the VM's model profiles (paas-model, the Status tab's backend). Each profile is
+ * an engine (Claude Code or omp) with a model; picking one applies to new chats. Hidden when the VM has no profiles.
+ */
+type Profile = { name: string; label?: string; engine?: string; model?: string };
+type ModelInfo = { profiles: Profile[]; current?: { name?: string | null; why?: string } };
+const MODEL_RPC = '/api/plugins/paas-status/rpc/model';
+const profileLabel = (p: Profile) => p.label || `${p.engine === 'omp' ? 'omp' : 'Claude Code'} · ${p.model || p.name}`;
+
+function useModelProfiles(isOpen: boolean) {
+  const [info, setInfo] = useState<ModelInfo | null>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    let live = true;
+    authenticatedFetch(MODEL_RPC).then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (live) setInfo(d && Array.isArray(d.profiles) && d.profiles.length ? d : null);
+    }).catch(() => { if (live) setInfo(null); });
+    return () => { live = false; };
+  }, [isOpen]);
+  const use = useCallback(async (name: string | null) => {
+    const r = await authenticatedFetch(`${MODEL_RPC}-use`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+    const d = r.ok ? await r.json().catch(() => null) : null;
+    if (d && Array.isArray(d.profiles)) setInfo(d);
+  }, []);
+  return { info, use };
+}
+
 function ComposerBrainMenu() {
   const on = useBrain();
   const [isOpen, setIsOpen] = useState(false);
@@ -53,6 +82,7 @@ function ComposerBrainMenu() {
   const active = on ? ON : OFF;
   const Icon = active.icon;
   const heading = 'What should the next message use?';
+  const { info: models, use: pickModel } = useModelProfiles(isOpen);
   return (
     <>
       <button
@@ -86,6 +116,21 @@ function ComposerBrainMenu() {
             onSelect={() => { setBrain(false); setIsOpen(false); }}
             className="text-amber-700 dark:text-amber-300"
           />
+          {models && (
+            <>
+              <ComposerMenuHeading>Engine · model (new chats)</ComposerMenuHeading>
+              {models.profiles.map((p) => (
+                <ComposerMenuItem
+                  key={p.name}
+                  icon={<Cpu className="h-4 w-4" />}
+                  label={profileLabel(p)}
+                  description={models.current?.name === p.name && models.current?.why !== 'mine' ? (models.current?.why === 'brain' ? 'Set by your brain' : 'The default on this VM') : undefined}
+                  isSelected={models.current?.name === p.name}
+                  onSelect={() => { void pickModel(p.name); }}
+                />
+              ))}
+            </>
+          )}
         </ComposerMenuSurface>,
         document.body,
       )}
