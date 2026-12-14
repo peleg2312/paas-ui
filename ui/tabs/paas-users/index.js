@@ -400,7 +400,20 @@ const CSS = `
 .paas .mo-res>td{background:hsl(var(--muted)/.4)}
 .paas .mo-res .table-wrap{max-height:none}
 .paas .mo-meta{margin-top:var(--s2)}
+.paas .us-sep{width:1px;align-self:stretch;min-height:var(--s5);background:hsl(var(--border))}
+.paas .us-out pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.paas .us-out .callout{margin:0 0 var(--s3)}
+.paas .field textarea.vm-text{min-height:320px;font:var(--fs-sm)/1.55 var(--mono);tab-size:2}
+.paas .vm-file [hidden]{display:none}
+.paas .vm-probs .callout{margin:0 0 var(--s3)}
+.paas .vm-probs ul{margin:var(--s1) 0 0;padding-left:var(--s5)}
+.paas .vm-swcell{display:flex;gap:var(--s2);align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.paas .vm-swcell .confirm{flex:1 1 100%;text-align:left}
+.paas .vm-state{min-width:5.5em;text-align:right}
+.paas .vm-svc{font-family:var(--mono);font-size:var(--fs-sm)}
 @media (max-width:640px){
+.paas .us-sep{display:none}
+.paas .vm-state{min-width:0}
 .paas table.rwd td{min-width:0;overflow-wrap:anywhere}
 .paas table.rwd td>*{min-width:0}
 .paas table.rwd td.us-actcell{justify-content:flex-end}
@@ -427,10 +440,11 @@ const STATE = { Locked: ['warn', 'Cannot sign in until you unlock them'], Active
 
 export function mount(container, api) {
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Users', 'Who can sign in to this VM and which models they use. Each person has their own chats and files; only you (root) see this tab.', '<span class="slot"></span>')}
-    <div class="subtabs" role="tablist" aria-label="Users sections"><button type="button" role="tab" id="us-t-people" aria-controls="us-p-people" aria-selected="true" tabindex="0" data-pane="people">People</button><button type="button" role="tab" id="us-t-models" aria-controls="us-p-models" aria-selected="false" tabindex="-1" data-pane="models">Models</button></div>
+    <div class="subtabs" role="tablist" aria-label="Users sections"><button type="button" role="tab" id="us-t-people" aria-controls="us-p-people" aria-selected="true" tabindex="0" data-pane="people">People</button><button type="button" role="tab" id="us-t-models" aria-controls="us-p-models" aria-selected="false" tabindex="-1" data-pane="models">Models</button><button type="button" role="tab" id="us-t-vm" aria-controls="us-p-vm" aria-selected="false" tabindex="-1" data-pane="vm">This VM</button></div>
     <div class="us-status"></div>
+    <div class="pane-vm" id="us-p-vm" role="tabpanel" aria-labelledby="us-t-vm" hidden></div>
     <div class="pane-models" id="us-p-models" role="tabpanel" aria-labelledby="us-t-models" hidden><div class="mo-form"></div><div class="card"><div class="mo-list">${skeleton('table')}</div></div></div>
-    <div class="pane-people" id="us-p-people" role="tabpanel" aria-labelledby="us-t-people"><div class="form-slot"></div><div class="card"><div class="us-list">${skeleton('table')}</div></div>
+    <div class="pane-people" id="us-p-people" role="tabpanel" aria-labelledby="us-t-people"><div class="form-slot"></div><div class="out-slot"></div><div class="card"><div class="us-list">${skeleton('table')}</div></div>
     <form class="card ctx" novalidate><div class="card-head"><div><h3>Chat context window</h3>
       <div class="sub">How many tokens a chat on the regular model holds before Claude summarises it (at about 80–85% of this). Applies to everyone, in the web UI and the terminal, from their next session. Set it no higher than the model behind your gateway accepts; the 1M option in the model picker keeps its own window.</div></div></div>
       <div class="us-inline" style="margin-top:var(--s3)"><div class="field"><label for="f-ctx">Window (tokens)</label><input id="f-ctx" class="f-ctx" inputmode="numeric" placeholder="200000" aria-describedby="f-cst f-cer"></div>
@@ -457,9 +471,12 @@ export function mount(container, api) {
       <td data-label="Home folder"><span class="mono small muted">${esc(u.home)}</span></td>
       <td data-label="Status"><span class="pill ${cls}" title="${esc(tip)}">${label}</span></td>
       <td data-label="Settings" class="us-set">${settingsPill(u.name)}</td>
-      <td class="us-actcell">${me ? '' : `<div class="us-acts"><button type="button" class="btn link sm" data-a="passwd" aria-label="Change password for ${esc(u.name)}">Change password</button>
+      <td class="us-actcell"><div class="us-acts"><button type="button" class="btn link sm" data-a="status" aria-label="Status of ${esc(u.name)}">Status</button>
+        <button type="button" class="btn link sm" data-a="logs" aria-label="Web UI log of ${esc(u.name)}">Logs</button>
+        <button type="button" class="btn link sm" data-a="restart" aria-label="Restart the web UI of ${esc(u.name)}">${icon('refresh')}Restart</button>
+        ${me ? '' : `<span class="us-sep" aria-hidden="true"></span><button type="button" class="btn link sm" data-a="passwd" aria-label="Change password for ${esc(u.name)}">${icon('key')}Password</button>
         <button type="button" class="btn link sm" data-a="${u.locked ? 'unlock' : 'lock'}" aria-label="${u.locked ? 'Unlock' : 'Lock'} ${esc(u.name)}">${icon(u.locked ? 'unlock' : 'lock')}${u.locked ? 'Unlock' : 'Lock'}</button>
-        <button type="button" class="btn danger sm" data-a="remove" aria-label="Remove ${esc(u.name)}">Remove</button></div>`}</td></tr>`;
+        <button type="button" class="btn danger sm" data-a="remove" aria-label="Remove ${esc(u.name)}">Remove</button>`}</div></td></tr>`;
     }).join('');
     list.innerHTML = `<div class="table-wrap"><table class="rwd"><thead><tr><th scope="col">Name</th><th scope="col">Home folder</th><th scope="col">Status</th><th scope="col">Settings</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="sub small us-legend">Active: their chat is running now. Idle: it starts at their next sign-in. Locked: they cannot sign in.</div>`;
@@ -510,9 +527,38 @@ export function mount(container, api) {
     q(adding ? '.f-n' : '.f-p').focus();
   }
 
+  // Status / Logs: the plain text in a card above the table; Close (or Escape) puts focus back on the row's button
+  const outSlot = container.querySelector('.out-slot');
+  function showOutput(title, sub, text, failed, back) {
+    outSlot.innerHTML = `<section class="card us-out" aria-labelledby="us-out-t"><div class="card-head"><div><h3 id="us-out-t">${esc(title)}</h3><div class="sub">${esc(sub)}</div></div>
+      <button type="button" class="icon-btn o-c" aria-label="Close ${esc(title)}">${icon('x')}</button></div>
+      ${failed ? callout('bad', '<b>The command reported a problem.</b> Its output is below.') : ''}<pre tabindex="0" aria-label="${esc(title)}"></pre></section>`;
+    const pre = outSlot.querySelector('pre');
+    pre.textContent = text || '(no output)';
+    const close = () => { outSlot.innerHTML = ''; if (back?.isConnected) back.focus(); };
+    outSlot.querySelector('.o-c').addEventListener('click', close);
+    outSlot.querySelector('.us-out').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
+    outSlot.scrollIntoView?.({ block: 'nearest' });
+    pre.scrollTop = pre.scrollHeight;
+    outSlot.querySelector('.o-c').focus();
+  }
+
   async function act(n, a, btn) {
     say('');
     if (a === 'passwd') return passwordForm(`New password for ${n}`, n, btn);
+    if (a === 'status' || a === 'logs') {
+      const restore = busy(btn, 'Loading…');
+      const r = await api.rpc('POST', a, { name: n, lines: 200 }).catch((x) => ({ out: String(x.message || x) }));
+      restore();
+      if (!r.ok && !r.out) return status.error(`Could not load the ${a === 'status' ? 'status' : 'log'} of ${n}. Try again.`);
+      // the row was redrawn while loading: put focus back on the same action in the new row
+      const back = btn.isConnected ? btn : [...list.querySelectorAll('tr[data-n]')].find((t) => t.dataset.n === n)?.querySelector(`[data-a="${a}"]`);
+      return showOutput(a === 'status' ? `Status of ${n}` : `Web UI log of ${n}`, a === 'status' ? 'Their web UI service and account' : 'The last 200 lines, newest at the bottom', r.out, !r.ok, back);
+    }
+    if (a === 'restart') {
+      const c = await confirmInline(btn, { title: `Restart ${n}'s web UI?`, text: n === 'root' ? 'Their open chats reconnect. This page reconnects too.' : 'Their open chats reconnect.', confirmLabel: 'Restart' });
+      if (!c.ok) return;
+    }
     let deleteHome = false;
     if (a === 'remove') {
       const c = await confirmInline(btn, { title: `Remove ${n}?`, text: 'Their account and web UI are removed. They cannot sign in again.', confirmLabel: 'Remove person', danger: true, checkbox: 'Also delete their home folder (chats, files, notes). This cannot be undone.' });
@@ -523,10 +569,10 @@ export function mount(container, api) {
       const c = await confirmInline(btn, { title: `Lock ${n}?`, text: 'They cannot sign in until you unlock them. Their files stay.', confirmLabel: 'Lock', danger: true });
       if (!c.ok) return;
     }
-    const restore = busy(btn, { remove: 'Removing…', lock: 'Locking…', unlock: 'Unlocking…' }[a] || 'Working…');
+    const restore = busy(btn, { remove: 'Removing…', lock: 'Locking…', unlock: 'Unlocking…', restart: 'Restarting…' }[a] || 'Working…');
     const r = await api.rpc('POST', a, { name: n, deleteHome }).catch((x) => ({ out: String(x.message || x) }));
     restore();
-    if (r.ok) done(`${n} ${{ lock: 'is locked', unlock: 'is unlocked', remove: 'was removed' }[a]}.`); else status.error(r.out || 'That did not work. Try again.');
+    if (r.ok) done(a === 'remove' ? (r.out || `${n} was removed.`) : `${n} ${{ lock: 'is locked', unlock: 'is unlocked', restart: 'web UI restarted; their chats reconnect' }[a]}.`); else status.error(r.out || 'That did not work. Try again.');
     load();
   }
 
@@ -667,10 +713,14 @@ export function mount(container, api) {
     tabs.forEach((o) => { const on = o === t; o.setAttribute('aria-selected', String(on)); o.tabIndex = on ? 0 : -1; });
     container.querySelector('.pane-people').hidden = t.dataset.pane !== 'people';
     container.querySelector('.pane-models').hidden = t.dataset.pane !== 'models';
+    container.querySelector('.pane-vm').hidden = t.dataset.pane !== 'vm';
+    addBtn.hidden = t.dataset.pane === 'vm';
     addBtn.innerHTML = icon('plus') + (t.dataset.pane === 'models' ? 'Add profile' : 'Add person');
     say('');
     if (t.dataset.pane === 'models' && !moLoaded) loadModels();
+    if (t.dataset.pane === 'vm' && !vmLoaded) { vmLoaded = true; mountVm(container.querySelector('.pane-vm'), api, say, status); }
   };
+  let vmLoaded = false;
   tabs.forEach((t, i) => {
     t.addEventListener('click', () => show(t));
     t.addEventListener('keydown', (e) => {
@@ -685,6 +735,120 @@ export function mount(container, api) {
 }
 
 export function unmount(container) { container.innerHTML = ''; }
+
+// ---- This VM: paas doctor, the add-ons, and /etc/paas/paas.yaml itself (server/paas). Saving writes the file only
+// when it validates, then starts paas-apply.service (it never runs the installer, which would restart this UI) ----
+const ADDONS = [
+  ['headroom', 'Headroom', 'Smaller model input (lossless profile), in front of the model'],
+  ['rtk', 'rtk', 'Shorter shell output for Claude'],
+  ['schedule', 'Schedules', 'The Schedule tab\'s clock'],
+  ['sandbox', 'Sandbox', 'Claude\'s shell commands in bubblewrap', true],
+  ['login_banner', 'Login banner', 'A system card at SSH and console logins', true],
+  ['market_server', 'Marketplace on 3443', 'The old read-only Marketplace for other VMs', true],
+];
+const NEEDS_APPLY = '<span class="tag" title="Finish with paas apply in a terminal; it restarts everyone\'s web UI">Needs paas apply</span>';
+
+function mountVm(pane, api, say, status) {
+  pane.innerHTML = `<section class="card" aria-labelledby="vm-h-t"><div class="card-head"><div><h3 id="vm-h-t">Health</h3><div class="sub">What <span class="mono">paas doctor</span> reports for this VM</div></div>
+      <button type="button" class="btn ghost sm vm-re">${icon('refresh')}Check again</button></div><div class="vm-health" aria-live="polite">${skeleton('table')}</div></section>
+    <section class="card" aria-labelledby="vm-a-t"><div class="card-head"><div><h3 id="vm-a-t">Add-ons</h3><div class="sub">Saved in /etc/paas/paas.yaml and applied within a minute. Those that say <b>Needs paas apply</b> finish when you run <span class="mono">paas apply</span> in a terminal (it restarts everyone's web UI).</div></div></div>
+      <div class="vm-addons">${skeleton('list')}</div></section>
+    <form class="card vm-file" novalidate aria-labelledby="vm-f-t"><div class="card-head"><div><h3 id="vm-f-t">Settings file</h3><div class="sub"><span class="mono">/etc/paas/paas.yaml</span>: everything root sets on this VM (docs/ADMIN.md). Nothing is saved unless the whole file is valid.</div></div></div>
+      <p class="sub vm-off" hidden style="margin:0">Shown once this VM's state can be read.</p><div class="field"><label for="vm-text">paas.yaml</label><textarea id="vm-text" class="vm-text" spellcheck="false" autocapitalize="none" autocomplete="off" disabled aria-describedby="vm-st"></textarea></div>
+      <div class="vm-probs" role="alert"></div>
+      <div class="form-actions"><button type="submit" class="btn vm-save" disabled>Save and apply</button><button type="button" class="btn ghost vm-check" disabled>Check</button><span class="sub vm-st" id="vm-st" role="status"></span></div></form>`;
+  const q = (x) => pane.querySelector(x);
+  const txt = q('.vm-text');
+  const st = (html) => { q('.vm-st').innerHTML = html; };
+  const probs = (list) => {
+    q('.vm-probs').innerHTML = list && list.length ? callout('bad', `<b>${list.length} problem${list.length > 1 ? 's' : ''}, nothing saved</b><ul>${list.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`) : '';
+    txt.closest('.field').classList.toggle('invalid', !!(list && list.length));
+  };
+  // Check again (in the card head) is the retry
+  const failed = (out) => el(callout('bad', `<b>Could not read this VM's state.</b> ${esc(out || 'No answer from paas.')}`));
+  // the file editor only makes sense once the file was read
+  const fileShown = (on) => {
+    q('.vm-file .field').hidden = q('.vm-file .form-actions').hidden = !on;
+    q('.vm-off').hidden = on;
+  };
+  const stateWord = (v) => (v === true ? 'On' : v === false ? 'Off' : 'Not set');
+
+  function health(d) {
+    const rows = [['Settings file', d.config && d.config.length ? d.config.join('; ') : 'Valid', !(d.config && d.config.length)]];
+    for (const [u, s] of Object.entries(d.services || {})) rows.push([u, s, s === 'active', true]);
+    if (d.drift && typeof d.drift === 'object') {
+      const people = Object.entries(d.drift.people || {});
+      const clean = !d.drift.vm && !people.length;
+      rows.push(['People\'s settings', clean ? 'Everyone matches' : `${people.map(([u, n]) => `${u} ${n}`).join(', ')}${d.drift.vm ? `${people.length ? ' · ' : ''}VM ${d.drift.vm}` : ''} (fixed within 15 min)`, clean ? true : 'warn']);
+    }
+    const pill = (ok) => `<span class="pill ${ok === 'warn' ? 'warn' : ok ? 'ok' : 'bad'}">${ok === 'warn' ? 'Fixing' : ok ? 'OK' : 'Problem'}</span>`;
+    return `<div class="table-wrap"><table class="rwd"><thead><tr><th scope="col">Check</th><th scope="col">Detail</th><th scope="col"><span class="sr">Result</span></th></tr></thead><tbody>${rows.map(([a, b, ok, svc]) => `<tr><td data-label="Check"><b class="${svc ? 'vm-svc' : ''}">${esc(a)}</b></td><td data-label="Detail" class="sub">${esc(b)}</td><td data-label="Result">${pill(ok)}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+
+  function addons(ad) {
+    q('.vm-addons').innerHTML = `<div class="table-wrap"><table class="rwd"><tbody>${ADDONS.map(([k, label, sub, inst]) => `<tr><td><div><b>${esc(label)}</b>${inst ? ` ${NEEDS_APPLY}` : ''}<div class="sub">${esc(sub)}</div></div></td>
+      <td data-label="${esc(label)}"><div class="vm-swcell"><span class="sub vm-state" id="vm-s-${k}">${stateWord(ad[k])}</span>${switchEl(ad[k] === true, label, `data-k="${k}" aria-describedby="vm-s-${k}"`)}</div></td></tr>`).join('')}</tbody></table></div>`;
+    q('.vm-addons').querySelectorAll('[data-k]').forEach((b) => b.addEventListener('click', () => toggle(b, ADDONS.find((x) => x[0] === b.dataset.k))));
+  }
+
+  async function toggle(b, [k, label, , inst]) {
+    const on = b.getAttribute('aria-checked') !== 'true';
+    if (inst) {
+      const c = await confirmInline(b, { title: `Turn ${label} ${on ? 'on' : 'off'}?`, text: 'It is saved now and finishes when you run paas apply in a terminal, which restarts everyone\'s web UI.', confirmLabel: on ? 'Turn on' : 'Turn off' });
+      if (!c.ok) return;
+    }
+    const word = q(`#vm-s-${k}`);
+    const was = word.textContent;
+    b.setAttribute('aria-checked', String(on)); b.disabled = true; b.setAttribute('aria-busy', 'true'); word.textContent = 'Saving…';
+    const x = await api.rpc('POST', 'vm-addon', { name: k, on }).catch((e) => ({ out: String(e.message || e) }));
+    b.disabled = false; b.removeAttribute('aria-busy');
+    if (!x.ok) { b.setAttribute('aria-checked', String(!on)); word.textContent = was; status.error(x.out || `Could not turn ${label} ${on ? 'on' : 'off'}. Try again.`); return; }
+    word.textContent = stateWord(on);
+    say(x.out); toast(x.out || `${label} ${on ? 'on' : 'off'}`, 'ok');
+    load(true);
+  }
+
+  // quiet: a refresh after a change (keeps what is on screen until the answer comes)
+  async function load(quiet) {
+    if (!quiet) { q('.vm-health').innerHTML = skeleton('table'); }
+    const r = await api.rpc('GET', 'vm').catch((e) => ({ out: String(e.message || e) }));
+    if (!pane.isConnected) return;
+    if (!r.ok) {
+      if (quiet) return;
+      q('.vm-health').replaceChildren(failed(r.out));
+      q('.vm-addons').innerHTML = '<p class="sub" style="margin:0">Shown once the health check answers.</p>';
+      fileShown(false);
+      return;
+    }
+    fileShown(true);
+    q('.vm-health').innerHTML = health(r.doctor || {});
+    addons(r.addons || {});
+    if (!txt.dataset.dirty) txt.value = r.text || '';
+    [txt, q('.vm-check'), q('.vm-save')].forEach((x) => { x.disabled = false; });
+    if (!quiet && !txt.dataset.dirty) st('');
+  }
+
+  q('.vm-re').addEventListener('click', async (e) => { const restore = busy(e.currentTarget, 'Checking…'); await load(); restore(); });
+  txt.addEventListener('input', () => { txt.dataset.dirty = '1'; probs(null); st('Unsaved changes'); });
+  q('.vm-check').addEventListener('click', async (e) => {
+    const restore = busy(e.currentTarget, 'Checking…');
+    const r = await api.rpc('POST', 'vm-check', { text: txt.value }).catch((x) => ({ problems: [String(x.message || x)] }));
+    restore();
+    probs(r.problems);
+    st(r.ok ? `<span class="pill ok">Valid</span> ${txt.dataset.dirty ? 'Not saved yet' : ''}` : '');
+  });
+  q('.vm-file').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const restore = busy(q('.vm-save'), 'Saving…');
+    const r = await api.rpc('POST', 'vm-save', { text: txt.value }).catch((x) => ({ problems: [String(x.message || x)] }));
+    restore();
+    probs(r.problems);
+    if (r.ok) { delete txt.dataset.dirty; const m = r.out || 'Saved; applying now'; st(`<span class="pill ok">Saved</span>`); say(m); toast(m, 'ok'); setTimeout(() => load(true), 4000); }
+    else if (!(r.problems && r.problems.length)) { st(''); status.error(r.out || 'Could not save. Try again.'); }
+    else { st(''); txt.focus(); }
+  });
+  load();
+}
 
 // ---- Settings (paas-settings): drift per person against what root manages; status cached here so load() can show it
 let settingsStatus = null;
