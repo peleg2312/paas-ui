@@ -521,11 +521,17 @@ export function mount(container, api) {
     });
   }
 
-  const fromHash = () => (location.hash.match(/share=([0-9a-f]{32})/) || [])[1];
-  const onHash = () => { const id = fromHash(); if (id) renderShared(id); };
+  // the app's startup keeps the id in sessionStorage 'paas-share' in case its router drops the hash; use it once
+  const fromStore = () => {
+    let v = '';
+    try { v = sessionStorage.getItem('paas-share') || ''; sessionStorage.removeItem('paas-share'); } catch { /* storage blocked */ }
+    return (String(v).match(/[0-9a-f]{32}/) || [])[0];
+  };
+  const fromHash = () => (location.hash.match(/share=([0-9a-f]{32})/) || [])[1] || fromStore();
+  const onHash = () => { const id = fromHash(); if (id) renderShared(id); return id; };
   window.addEventListener('hashchange', onHash);
   container._pcOff = () => window.removeEventListener('hashchange', onHash);
-  if (fromHash()) onHash(); else select('search');
+  if (!onHash()) select('search');
 }
 
 export function unmount(container) { container._pcOff?.(); container.innerHTML = ''; }
