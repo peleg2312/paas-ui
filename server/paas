@@ -502,7 +502,7 @@ def import_conf():
         c["marketplace"] = {"git": v["MARKET_GIT"], **({"branch": v["MARKET_BRANCH"]} if v.get("MARKET_BRANCH") else {})}
     if v.get("LIBRARY"):
         c["library"] = {"path": v["LIBRARY"]}
-    ad = {"sandbox": v.get("SANDBOX") == "on", "kit": not v.get("NO_KIT"),
+    ad = {"kit": not v.get("NO_KIT"),
           "schedule": subprocess.run([SYSTEMCTL, "is-enabled", "-q", "paas-schedule.timer"]).returncode == 0}
     try:
         k = json.load(open(KIT_CONF))
@@ -510,6 +510,8 @@ def import_conf():
         ad["rtk"] = bool((k.get("plugins") or {}).get("rtk", True))
     except (OSError, ValueError):
         pass
+    if v.get("SANDBOX") in ("on", "off"):              # unset stays unset (the installer's default)
+        ad["sandbox"] = v["SANDBOX"] == "on"
     if v.get("LOGIN_BANNER") in ("0", "1"):
         ad["login_banner"] = v["LOGIN_BANNER"] == "1"
     ds = {}
