@@ -278,7 +278,7 @@ export function mount(container, api) {
     if (!shown.length) {
       listEl.appendChild(files.length ? emptyBlock('Try a shorter part of the name.', '', null, { icon: 'search', title: 'No file matches' })
         : emptyBlock(missing ? 'The folder ~/reports is created the first time Claude saves a report.'
-          : 'Ask Claude to save one, e.g. "export the LUN list as Excel".', 'Refresh', load, { icon: 'inbox', title: 'No reports yet' }));
+          : 'Ask Claude to save one, e.g. "export this list as Excel".', 'Refresh', load, { icon: 'inbox', title: 'No reports yet' }));
     }
     listEl.querySelectorAll('.item').forEach((b) => b.addEventListener('click', () => open(b.dataset.p)));
   }

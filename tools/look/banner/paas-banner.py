@@ -151,7 +151,7 @@ def brain_facts():
     try:
         ver = open(os.path.join(lib, "VERSION")).read().strip()
         m = re.search(r"\*\*(\d+) unique documents", open(os.path.join(lib, "MANIFEST.md")).read(4000))
-        if ver != "empty" or m:
+        if ver != "local" or m:
             facts.append(("library", f"{ver}" + (f" · {int(m.group(1)):,} docs" if m else "")))
     except OSError:
         pass

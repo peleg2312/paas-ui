@@ -252,9 +252,9 @@ export function mount(container, api) {
     if (!jobs.length) {
       body.innerHTML = '';
       const e = emptyBlock('Run a question or a skill at set times. Start from an example or create your own.', 'Create your first schedule', () => form({}), { icon: 'calendar', title: 'Nothing scheduled yet' });
-      const ex = el(`<div class="acts"><button class="btn ghost" data-ex="0">/morning-check every weekday at 07:00</button>
-        <button class="btn ghost" data-ex="1">/capacity-report every Monday at 07:00</button></div>`);
-      const ps = [{ name: 'Morning check', prompt: '/morning-check', repeat: 'weekdays', time: '07:00' }, { name: 'Weekly capacity', prompt: '/capacity-report', repeat: 'weekly', day: 1, time: '07:00' }];
+      const ex = el(`<div class="acts"><button class="btn ghost" data-ex="0">A morning summary every weekday at 07:00</button>
+        <button class="btn ghost" data-ex="1">A weekly report every Monday at 07:00</button></div>`);
+      const ps = [{ name: 'Morning summary', prompt: 'Summarize what changed overnight and what needs my attention today', repeat: 'weekdays', time: '07:00' }, { name: 'Weekly report', prompt: 'Make the weekly report as an Excel file', repeat: 'weekly', day: 1, time: '07:00' }];
       ex.querySelectorAll('[data-ex]').forEach((b) => b.addEventListener('click', () => form(ps[b.dataset.ex])));
       e.appendChild(ex);
       body.appendChild(e);
@@ -319,7 +319,7 @@ export function mount(container, api) {
       <form class="form">
         <div class="field"><label for="f-name">Name *</label><input id="f-name" class="f-name" required value="${esc(j.name || '')}" placeholder="Morning check"></div>
         <div class="field"><label for="f-prompt">Prompt *</label><small class="sub" id="h-prompt">What Claude should do: a question, or a skill like /morning-check</small>
-          <textarea id="f-prompt" class="f-prompt" required aria-describedby="h-prompt" placeholder="/morning-check fabric A and B, all arrays">${esc(j.prompt || '')}</textarea></div>
+          <textarea id="f-prompt" class="f-prompt" required aria-describedby="h-prompt" placeholder="Summarize the open tickets and list the urgent ones">${esc(j.prompt || '')}</textarea></div>
         <div class="three">
           <div class="field"><label for="f-repeat">Repeat</label><select id="f-repeat" class="f-repeat">${[['daily', 'Every day'], ['weekdays', 'Weekdays (Mon–Fri)'], ['weekly', 'Once a week']].map(([v, l]) => `<option value="${v}"${(j.repeat || 'weekdays') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
           <div class="field day"><label for="f-day">Day</label><select id="f-day" class="f-day">${DAYS.map((d, i) => `<option value="${i}"${Number(j.day ?? 1) === i ? ' selected' : ''}>${d}</option>`).join('')}</select></div>

@@ -349,7 +349,7 @@ const SECTIONS = [
 
   { id: 'schedule', title: 'Schedule', body: `
     <p>${tab('Schedule')} runs a question or routine for you, <b>daily</b>, on <b>weekdays</b> or <b>weekly</b>.</p>
-    <ul><li>Example: every weekday at 07:30, "check capacity on all arrays and list volumes over 85%".</li>
+    <ul><li>Example: every weekday at 07:30, "summarize yesterday's errors and list what needs action".</li>
     <li>Each run lands in ${tab('Reports')} and as a chat you can open and continue.</li>
     <li><b>Run now</b> tries it straight away. <b>Edit</b> or <b>Delete</b> it any time. <b>Pause</b>/<b>Resume</b> a job.</li>
     <li>Runs are unattended and cannot ask permission. Each run stops after 30 minutes or about $2 (sonnet model).</li></ul>` },

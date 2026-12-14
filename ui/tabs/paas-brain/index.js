@@ -373,7 +373,7 @@ export function mount(container, api) {
     for (const b of r.brains) {
       const c = el(`<div class="card" data-id="${esc(b.name)}"><div class="spread"><div class="row"><h3>${esc(b.title)}</h3>
           <span class="pill ${b.on ? 'ok' : 'warn'}">${b.on ? 'On' : 'Off'}</span>${tags([b.required && ['required', 'On for everyone'], b.default && ['default', 'On for new people']], 3)}</div>
-          <button type="button" class="btn ${b.on ? 'ghost' : ''} sm sw" ${b.required && !root ? 'disabled title="Required on this VM"' : ''}>${b.required && !root ? 'Required' : b.on ? 'Switch off' : 'Switch on'}</button></div>
+          <button type="button" style="flex:none;white-space:nowrap" class="btn ${b.on ? 'ghost' : ''} sm sw" ${b.required && !root ? 'disabled title="Required on this VM"' : ''}>${b.required && !root ? 'Required' : b.on ? 'Switch off' : 'Switch on'}</button></div>
         <div class="sub desc" style="margin-top:4px"></div><details style="margin-top:8px"><summary class="sub">What it holds</summary><div class="det">${skeleton('list')}</div></details></div>`);
       const show = call('GET', `brains-show?name=${encodeURIComponent(b.name)}`);
       show.then((x) => { if (x.ok) c.querySelector('.desc').textContent = x.description || ''; });
@@ -388,7 +388,7 @@ export function mount(container, api) {
         const done = busy(e.currentTarget, b.on ? 'Switching off...' : 'Installing...');
         const x = await call('POST', b.on ? 'brains-off' : 'brains-on', { name: b.name });
         done(); said(x, x.ok ? `${b.title}: ${b.on ? 'off' : 'on'}. Start a new chat (reload the page for a brain's own tabs).` : '');
-        if (x.ok) renderBrains();
+        if (x.ok) await refresh();
       });
       if (root) {
         const a = el(`<div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid hsl(var(--border))">
@@ -439,7 +439,7 @@ export function mount(container, api) {
   const EXPLAIN = `<div class="card"><details class="texp" ${explainOpen() ? 'open' : ''}><summary><h3 style="display:inline">What a team is</h3> <span class="sub">(click to fold)</span></summary>
         <div class="sub" style="margin-top:8px">A team is a complete brain profile that you switch on with one click:</div>
         <ul class="sub tlist">
-          <li><b>Rules</b>: the persona and the storage rules Claude follows for that team's systems.</li>
+          <li><b>Rules</b>: the persona and the rules Claude follows for that team's work.</li>
           <li><b>Skills and agents</b>: the team's playbooks and helpers, listed in the Skills and Agents tabs with a <span class="tag">team</span> label.</li>
           <li><b>MCP servers</b>: the team's live tool servers, connected for you automatically.</li>
           <li><b>Shared memory</b>: notes, environment and tool map that every member writes and reads, kept in the team's git repository and synced at every save and every session start.</li>
@@ -478,7 +478,7 @@ export function mount(container, api) {
         : 'Your own rules and skills, no shared team memory. Click a team to use its brain; the next chat uses it, and one click brings you back.'}</div>
       <div class="row"><span class="tanchor"></span><span class="stbox"></span></div></div>
       ${box.dataset.explain ? EXPLAIN : ''}
-      <div class="card"><h3>Teams on this VM</h3>${teams.length ? teams.map(row).join('') : '<div class="sub">No team published here yet (root: install-shared.sh).</div>'}</div>
+      <div class="card"><h3>Teams on this VM</h3>${teams.length ? teams.map(row).join('') : '<div class="sub">No team on this VM yet: add one below (More, Add), or root publishes one into /opt/paas/teams.</div>'}</div>
       <div class="card">
       <details class="tmore"><summary>More: sync, git, edit a team</summary>
         <div class="row" style="margin:10px 0"><span class="sub grow">${cur ? (cur.remote ? `Git remote: <code>${esc(cur.remote)}</code>` : 'No git remote: the knowledge stays on this VM') : 'No team active.'}</span>${cur?.remote ? '<button type="button" class="btn ghost sm tcp">Copy</button>' : ''}</div>
@@ -614,7 +614,7 @@ export function mount(container, api) {
       };
       body.innerHTML = `<div class="t-form">${field('Title', `<input type="text" data-k="title" value="${esc(d.title || '')}" aria-label="Title" autocomplete="off">`)}
         ${field('Description', `<input type="text" data-k="description" value="${esc(d.description || '')}" aria-label="Description" autocomplete="off">`)}
-        ${text('persona', 'Persona', 'Who you work for', 6)}${text('main', 'Golden rules (main.md)', 'loaded in every session of every member: keep it short', 12)}${text('rules', 'Storage rules (storage.md)', 'the storage rules file', 8)}${text('coding', 'Coding rules (coding.md)', 'read before code work', 6)}${text('environment', 'Environment template', 'the template a new member starts from', 10)}
+        ${text('persona', 'Persona', 'Who you work for', 6)}${text('main', 'Golden rules (main.md)', 'loaded in every session of every member: keep it short', 12)}${text('rules', 'Team rules (storage.md)', 'the team\'s domain rules file', 8)}${text('coding', 'Coding rules (coding.md)', 'read before code work', 6)}${text('environment', 'Environment template', 'the template a new member starts from', 10)}
         ${pick('skills', d.skills || [], d.available_skills)}${pick('agents', d.agents || [], d.available_agents)}
         <div class="field"><label>MCP servers</label><div class="table-wrap"><table><tr><th>Name</th><th>Type</th><th>URL</th><th>Token</th><th>Configured</th><th><span class="sr">Actions</span></th></tr>
           ${servers.map(mrow).join('')}
@@ -769,7 +769,7 @@ export function mount(container, api) {
   function memHint(m) {
     const team = data.pluginTeam ? data.pluginTeam.toUpperCase() : '';
     const what = { 'rules/main.md': 'the golden rules', 'rules/persona.md': 'who Claude is for the team', 'rules/storage.md': 'the storage rules',
-      'rules/coding.md': 'the coding rules (read before code changes)', 'persona.md': 'who Claude is', 'storage.md': 'the storage rules', 'coding.md': 'the coding rules (read before code changes)' }[m.name];
+      'rules/coding.md': 'the coding rules (read before code changes)', 'persona.md': 'who Claude is', 'storage.md': 'the team\'s domain rules', 'coding.md': 'the coding rules (read before code changes)' }[m.name];
     if (m.rules === 'team') {
       return `${what ? `${what[0].toUpperCase()}${what.slice(1)} of team <b>${esc(team)}</b>. ` : `A rules file of team <b>${esc(team)}</b>. `}`
         + (m.editable ? 'Shared with the whole team: a save is committed and pushed to the team repository, and every member gets it at their next chat. Claude itself cannot change the rules. History shows every version.'
@@ -984,8 +984,8 @@ export function mount(container, api) {
         <button class="btn s">${icon('search')} Search</button></div><div class="out" aria-live="polite"></div></div>
       ${data.canAddDocs === false ? `<div class="card"><h3>Add documents</h3><div class="sub">${data.library.team ? `Your team searches its own library, <b>${esc(data.library.team)}</b>, plus the team's knowledge pages. Root adds documents to it with <code>paas-library add ${esc(data.library.team)} &lt;files&gt; --to &lt;vendor&gt;/&lt;product&gt;</code>.` : 'The docs library is shared by everyone on this VM: root adds documents to it (root\'s Brain tab).'}</div></div>` : `<div class="two">
         <div class="card"><h3>Add pages or PDFs by URL</h3><div class="sub" style="margin-bottom:10px">Any URL this VM can reach. Claude can do it too: “add this to your docs: …”</div>
-          ${field('Web addresses', '<textarea class="urls" rows="3" placeholder="https://wiki.corp/san/zoning-standard"></textarea>', 'one per line')}
-          ${field('Put it under', '<input class="to" placeholder="cisco/mds">', 'vendor/product')}
+          ${field('Web addresses', '<textarea class="urls" rows="3" placeholder="https://wiki.example.com/team/runbook"></textarea>', 'one per line')}
+          ${field('Put it under', '<input class="to" placeholder="handbook/onboarding">', 'vendor/product')}
           <div class="row"><button class="btn ghost add">Add</button></div><pre class="addout" role="status" style="display:none"></pre></div>
         <div class="card"><h3>Upload files</h3><div class="sub" style="margin-bottom:10px">PDF, HTML, Markdown or text, up to 35 MB each</div>
           <div class="drop" tabindex="0" role="button" aria-label="Choose files to upload">Drop files here or click to choose<input type="file" multiple hidden accept=".pdf,.html,.htm,.md,.markdown,.txt,.adoc,.rst"></div>

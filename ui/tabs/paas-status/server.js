@@ -50,10 +50,10 @@ function brain() {
   const lib = path.join(CL, 'brain', 'library');
   const ver = read(path.join(lib, 'VERSION'))?.trim();
   const docs = read(path.join(lib, 'MANIFEST.md'))?.match(/\*\*(\d+) unique documents, (\d+) sections\*\*/);
-  if (ver && ver !== 'empty') {
+  if (ver && ver !== 'local') {
     add('Docs library', 'Version', 'ok', ver);
     add('Docs library', 'Content', docs ? 'ok' : 'warn', docs ? `${Number(docs[1]).toLocaleString()} documents, ${Number(docs[2]).toLocaleString()} sections` : 'MANIFEST.md unreadable', ADMIN);
-  } else if (ver === 'empty') add('Docs library', 'Content', 'ok', 'empty: add documents in the Brain tab (Docs library) or with add-docs');
+  } else if (ver === 'local') add('Docs library', 'Content', 'ok', 'your own documents (Brain tab, Docs library, or add-docs)');
   // a read-only guard and the docs hooks, when a brain brings them: checked like before
   const hooks = JSON.stringify(settings.hooks || {});
   const guard = [path.join(CL, 'hooks', 'block-write-tools.py')].find((f) => fs.existsSync(f));

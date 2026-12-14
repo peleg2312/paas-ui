@@ -174,7 +174,7 @@ cp "$HERE/tools/docs/docs_index.py" "$HERE/tools/docs/docs_text.py" "$HERE/tools
 cp "$HERE/tools/docs/search_cli.py" "$P/library/search.py"
 if [ ! -f "$P/library/docs.db" ]; then
   mkdir -p "$P/library/docs"; python3 "$P/library/docs_index.py" --docs "$P/library/docs" --db "$P/library/docs.db" >/dev/null \
-    && echo empty > "$P/library/VERSION" && note "docs library: empty (add documents: add-docs, or --library)"
+    && echo local > "$P/library/VERSION" && note "docs library: your own documents only, none yet (Brain tab, add-docs, or --library)"
 fi
 chmod -R a+rX "$P/library"
 # the Marketplace: the general skills and agents (market/), an MCP catalog (/etc/paas/mcp.json when root keeps one, else

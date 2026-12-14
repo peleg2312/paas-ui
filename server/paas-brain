@@ -321,6 +321,11 @@ def market(*args, name=None):
     if r.returncode and args[0] != "remove":
         print(f"note: Marketplace not updated: {(r.stderr or r.stdout).strip()[-200:]}")
     if name and os.path.isdir(os.path.join(SOURCES, name)):
+        info_p = os.path.join(SOURCES, "sources.json")           # the brain's own title as the section's name
+        info = load(info_p, {})
+        if name in info:
+            info[name]["title"] = meta(name).get("title") or name
+            save(info_p, info)
         acl(os.path.join(SOURCES, name))                       # a brain's .mcp.json may hold tokens: its group only
         subprocess.run(["chmod", "755", SOURCES], capture_output=True)
 

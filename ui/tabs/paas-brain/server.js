@@ -615,7 +615,7 @@ const routes = {
     const urls = String(b.urls || '').split(/\s+/).filter((u) => /^https?:\/\/\S+$/.test(u)).slice(0, 20);
     if (!urls.length) return { ok: false, out: 'Give one or more http(s) urls' };
     const args = [...urls];
-    if (b.to) { if (!DEST.test(b.to)) return { ok: false, out: 'Folder: <vendor>/<product>, e.g. cisco/mds' }; args.push('--to', b.to); }
+    if (b.to) { if (!DEST.test(b.to)) return { ok: false, out: 'Folder: <vendor>/<product>, e.g. handbook/onboarding' }; args.push('--to', b.to); }
     return run(ADD_DOCS, args, 600000);
   },
   'POST /upload': async (_q, b) => {
