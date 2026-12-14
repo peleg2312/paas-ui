@@ -715,15 +715,37 @@ setInterval(() => {
   }
 }, 15000).unref();
 
+/** People who share a group with this person: their groups minus the sign-in groups (everyone is in those) and any
+ * group of more than 200 members (Domain Users and the like). Cached 60 s per person. */
+const mateCache = new Map(); // user -> { t, set }
+async function teammates(user) {
+  const c = mateCache.get(user);
+  if (c && Date.now() - c.t < 60000) return c.set;
+  const set = new Set();
+  const signIn = new Set(allowedGroups());
+  const groups = ((await run('id', ['-Gn', user])) || '').trim().split(/\s+/).filter((g) => g && g !== user && !signIn.has(g.toLowerCase()));
+  for (const g of groups.slice(0, 30)) {
+    const members = (((await run('getent', ['group', g])) || '').trim().split(':')[3] || '').split(',').filter(Boolean);
+    if (members.length > 200) continue;
+    for (const m of members) if (m.toLowerCase() !== user) set.add(m.toLowerCase());
+  }
+  mateCache.set(user, { t: Date.now(), set });
+  return set;
+}
 const wantsJson = (req) => /application\/json/.test(req.headers['content-type'] || '');
 
 async function liveApi(req, res, user, path) {
   const post = req.method === 'POST';
   if (!post && path === '/paas-gate/live-people') {
+    // everyone who has signed in here before (not locked, not me); teammates (people in a group of mine that is not a
+    // sign-in group and not huge) first. Any other sign-in name can still be typed in the Share menu.
     let names = [];
     try { names = fs.readdirSync(`${ETC}/users`); } catch { /* none */ }
+    const mates = await teammates(user);
     const people = names.filter((f) => f.endsWith('.env')).map((f) => f.slice(0, -4))
-      .filter((n) => n !== user && USER_RE.test(n) && !fs.existsSync(`${ETC}/users/${n}.locked`)).sort();
+      .filter((n) => n !== user && USER_RE.test(n) && !fs.existsSync(`${ETC}/users/${n}.locked`))
+      .map((name) => ({ name, team: mates.has(name) }))
+      .sort((a, b) => (b.team - a.team) || a.name.localeCompare(b.name));
     return sendJson(res, 200, { people });
   }
   if (!post && path === '/paas-gate/live') {

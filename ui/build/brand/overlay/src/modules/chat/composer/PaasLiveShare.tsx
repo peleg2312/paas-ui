@@ -56,9 +56,13 @@ function until(expires: number): string {
   return mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min left` : `${mins} min left`;
 }
 
+type Person = { name: string; team: boolean };
+const NAME_RE = /^[a-z0-9_][a-z0-9_.-]{0,63}$/;
+
 function PaasLiveShare({ sessionId, title }: { sessionId: string | null; title?: string }) {
   const [present, setPresent] = useState<boolean | null>(null);
-  const [people, setPeople] = useState<string[]>([]);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [query, setQuery] = useState('');
   const [share, setShare] = useState<Share | null>(null);
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const [hours, setHours] = useState<number>(8);
@@ -73,8 +77,8 @@ function PaasLiveShare({ sessionId, title }: { sessionId: string | null; title?:
   // Is the gate there? Asked once per mount; 404/401 (or no answer) = dev / no gate: render nothing, never poll.
   const loadPeople = useCallback(async (first: boolean) => {
     try {
-      const { people: list } = await gate<{ people: string[] }>('live-people');
-      setPeople(Array.isArray(list) ? list : []);
+      const { people: list } = await gate<{ people: Array<Person | string> }>('live-people');
+      setPeople(Array.isArray(list) ? list.map((p) => (typeof p === 'string' ? { name: p, team: false } : p)) : []);
       setPresent(true);
     } catch {
       if (first) setPresent(false); // a later hiccup keeps the chip
@@ -161,7 +165,16 @@ function PaasLiveShare({ sessionId, title }: { sessionId: string | null; title?:
   const watching = online.length;
   const label = watching > 0 ? `${watching} watching` : 'Share';
   const heading = share ? 'Shared live' : 'Share this chat live';
-  const names = Array.from(new Set([...people, ...Object.keys(share?.people ?? {})])).sort();
+  // Only the people already chosen are listed: a VM can have hundreds of AD users. Typing suggests matches among
+  // those who have signed in here (teammates first, as the gate sorts them); a name nobody signed in with can be typed.
+  const q = query.trim().toLowerCase();
+  const chosen = Array.from(new Set([...Object.keys(share?.people ?? {}), ...Object.keys(choices).filter((n) => choices[n] !== 'off')]));
+  const team = people.filter((p) => p.team).map((p) => p.name);
+  const known = people.map((p) => p.name);
+  const matches = q ? known.filter((n) => n.includes(q) && !chosen.includes(n)).slice(0, 8) : [];
+  const suggestions = [...matches, ...(q && !matches.length && NAME_RE.test(q) && !known.includes(q) && !chosen.includes(q) ? [q] : [])];
+  const names = [...chosen, ...suggestions];
+  const all = known;
   const anySend = Object.values(choices).includes('send');
   const changed = names.some((n) => (choices[n] ?? 'off') !== (share?.people[n] ?? 'off'));
 
@@ -190,9 +203,20 @@ function PaasLiveShare({ sessionId, title }: { sessionId: string | null; title?:
       {isOpen && anchor && createPortal(
         <ComposerMenuSurface anchor={anchor} menuRef={menuRef} ariaLabel={heading}>
           <ComposerMenuHeading>{heading}</ComposerMenuHeading>
+          <div className="px-2.5 pb-1">
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Find a colleague by sign-in name"
+              aria-label="Find a colleague"
+              className="w-full rounded-md border border-border/60 bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
+            />
+          </div>
           {names.length === 0 ? (
             <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
-              Nobody else has signed in to this machine yet. Colleagues show up here after their first sign-in.
+              {q ? 'No one by that name. Type their full sign-in name to add them.'
+                : 'Not shared yet. Type a colleague\u2019s sign-in name above, then pick Watch or Watch and send.'}
             </p>
           ) : (
             <div className="space-y-1 px-2.5 py-1">
@@ -204,6 +228,8 @@ function PaasLiveShare({ sessionId, title }: { sessionId: string | null; title?:
                     <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
                       {isOnline && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" title="Online now" />}
                       <span className="truncate">{name}</span>
+                      {team.includes(name) && <span className="shrink-0 text-[10px] text-muted-foreground">team</span>}
+                      {!all.includes(name) && <span className="shrink-0 text-[10px] text-muted-foreground">not signed in yet</span>}
                     </span>
                     <div className="flex shrink-0 overflow-hidden rounded-md border border-border/60 text-[11px]" role="radiogroup" aria-label={`Access for ${name}`}>
                       {CHOICES.map((c) => (
@@ -212,7 +238,7 @@ function PaasLiveShare({ sessionId, title }: { sessionId: string | null; title?:
                           type="button"
                           role="radio"
                           aria-checked={choice === c.value}
-                          onClick={() => setChoices((prev) => ({ ...prev, [name]: c.value }))}
+                          onClick={() => { setChoices((prev) => ({ ...prev, [name]: c.value })); if (c.value !== 'off' && suggestions.includes(name)) setQuery(''); }}
                           className={`px-1.5 py-0.5 transition-colors ${
                             choice === c.value
                               ? c.value === 'send' ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300' : 'bg-accent text-foreground'

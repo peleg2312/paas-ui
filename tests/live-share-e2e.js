@@ -49,7 +49,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // sharing
   const people = await req('alice', 'GET', '/paas-gate/live-people');
-  check('people list has bob and eve, not alice', JSON.stringify(people.json?.people) === '["bob","eve"]', people.text);
+  const names = (people.json?.people || []).map((p) => p.name);
+  check('people list has bob and eve, not alice', names.includes('bob') && names.includes('eve') && !names.includes('alice'), people.text);
+  check('teammates come first (eve shares a group with alice)', names[0] === 'eve' && people.json.people[0].team === true, people.text.slice(0, 200));
   const bad = await req('alice', 'POST', '/paas-gate/live', { sessionId: sid, people: { bob: 'admin' } });
   check('role must be watch or send', bad.status === 400, bad.text);
   const noJson = await req('alice', 'POST', '/paas-gate/live', undefined, { 'content-type': 'text/plain' });
