@@ -327,3 +327,14 @@ with each engine's own setup (the one the web UI uses), and reports tasks passed
 and peak memory: `python3 scripts/ab-engines.py --repeat 3` (`--list` shows the tasks, `--help` the options).
 `scripts/ab-engines-mock.py` plus `--mock` runs it against a stand-in model, which measures only the engines' own
 overhead.
+
+### Storage-admin set and optimisation arms
+
+`--set storage` runs 19 storage tasks (alert triage, lookups across 12 offline MCP servers in `scripts/ab/mcp/`,
+team-docs questions, a long log, guard-hooked destructive commands, a two-turn context task); `--set all` adds the 15
+coding tasks. `--arms` compares variants (`--list-arms`): Headroom on/off, hashline vs replace edits, trimmed tools,
+lazy MCP off, context-prune, lint-on-edit, rtk off. Any arm with a lower pass rate than its baseline ships off.
+On the VM, as the person, with the real model (5-15 hours):
+
+    python3 scripts/ab-engines.py --set storage --repeat 3 --timeout 900 --out ~/ab-storage \
+      --arms claude,claude:trimmed,omp,omp:hashline,omp:headroom,omp:headroom-full,omp:no-lazy-mcp,omp:trimmed,omp:context-prune,omp:no-paas-lint-on-edit
