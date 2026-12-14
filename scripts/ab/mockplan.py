@@ -206,3 +206,62 @@ def file_lines(read_result):
         m = re.match(r"^\s*(\d+)(?:\t|:|\|| \|)(.*)$", raw)
         out.append((int(m.group(1)), m.group(2)) if m else (None, raw))
     return out
+
+
+# ---- finding what is not listed in full (a catalog search tool, e.g. paas-smart-picker's) --------------------------
+_STOP = set("a an and are as at be by can do does for from has have how i in into is it its of on or our please "
+            "that the their them then there these this to use using via was we what when where which who why will "
+            "with you your write only answer txt file number right now team".split())
+
+
+def task_words(text, n=14):
+    """The words of a task a careful model would search with: no stop words, no file names, each once."""
+    out = []
+    for w in re.findall(r"[A-Za-z][A-Za-z0-9_-]+", re.sub(r"\S+\.(txt|md|csv|json)\b", " ", text or "")):
+        w = w.lower()
+        if w not in _STOP and w not in out and len(w) > 2:
+            out.append(w)
+    return " ".join(out[:n])
+
+
+def search_tool(conv):
+    """The request's catalog search tool: a tool whose arguments are a query and a kind (tool / skill / doc)."""
+    for n, (desc, sch) in conv.tools.items():
+        props = (sch or {}).get("properties") or {}
+        if "query" in props and "kind" in props:
+            return n
+    return None
+
+
+def lookup(conv, kind, name, rx):
+    """One fact (group 1 of regex rx) from a skill (kind "skill", name = skill name) or a doc (kind "doc", name = file
+    name), using only the request: -> the fact, or the next action. What a careful model does: a fact the prompt or an
+    earlier result shows is used; a skill listed in full is read (skill://name); a search result that names the item
+    is followed; otherwise the catalog search tool is asked with words of the task (kind "any" searches everything);
+    then a skill whose name the prompt shows (a group line) is read; a doc is searched once more by its title."""
+    r = re.compile(rx)
+    for t in [conv.system] + [conv.results.get(i, "") for i, _, _ in conv.calls]:
+        m = r.search(t or "")
+        if m:
+            return m.group(1)
+    reads = {str(inp.get("path") or inp.get("file_path") or "") for _, n, inp in conv.calls if n in ("read", "Read")}
+    st = search_tool(conv)
+    searches = [i for i, n, _ in conv.calls if st and n == st]
+    is_skill = not name.endswith(".md")
+    if is_skill and re.search(rf"(?m)^- {re.escape(name)}: ", conv.system) and f"skill://{name}" not in reads:
+        return {"read": f"skill://{name}"}
+    for i in searches:
+        res = conv.results.get(i, "")
+        if is_skill and re.search(rf"skill {re.escape(name)} ", res) and f"skill://{name}" not in reads:
+            return {"read": f"skill://{name}"}
+        m = None if is_skill else re.search(r"(/\S*/" + re.escape(name) + r")\b", res)
+        if m and m.group(1) not in reads:
+            return {"read": m.group(1)}
+    if st and not searches:
+        return {"search": task_words(conv.task), "kind": kind}
+    if is_skill and re.search(rf"\b{re.escape(name)}\b", conv.system) and f"skill://{name}" not in reads:
+        return {"read": f"skill://{name}"}
+    title = name.rsplit(".", 1)[0].replace("-", " ")
+    if st and len(searches) < 2 and not is_skill and all(w in conv.system.lower() for w in title.split()):
+        return {"search": title + " " + task_words(conv.task, 6), "kind": kind}
+    return {"final": f"could not find the {kind} {name}"}

@@ -15,6 +15,12 @@ Tool calls are made in the form the request's tool list asks for: Bash/Read/Edit
 hashline (`[path#TAG]` + `PUT N.=N:` from the tag and line numbers of the latest read) or sloppy (@@:find/@@:rep).
 MCP tools are found by name (mcp__<server>__<tool> or mcp__<server>_<tool>); when a tool is not in the list (lazy
 MCP loading) the mock first calls a tool that looks like an MCP search / loader, or a generic call-proxy tool.
+When the request has a catalog search tool (arguments query + kind, e.g. paas-smart-picker's catalog_search) and the
+tool, skill or doc a plan needs is not listed in full, the mock searches like a careful model: words of the task
+(once more within the group its group line names), then uses what the search returned - a command with its usage
+(no --help), a skill's instructions or skill:// path, a doc's passage or path (scripts/ab/mockplan.py lookup).
+GET /v1/models and /model/info also list an embedding model (mock-embed; AB_MOCK_EMBED=0 hides it) and
+POST /v1/embeddings answers with hashed bag-of-words vectors, so an embeddings client runs its whole path.
 It streams reasoning on the OpenAI side, like DeepSeek through LiteLLM. Each reply waits AB_MOCK_DELAY seconds
 (default 0). AB_MOCK_LOG=<file> appends every request body (debugging). Python 3.9 standard library.
 """
@@ -44,15 +50,18 @@ def _plan_of(t):
     return lambda res: {"bash": t} if not res else mockplan.DONE
 
 
-PLANS = [(t["prompt"][:60], _plan_of(t["plan"]), [f[:60] for f in t.get("followups") or []]) for t in ab.ALL_TASKS.values()]
+PLANS = [(t["prompt"][:60], _plan_of(t["plan"]), [f[:60] for f in t.get("followups") or []],
+          [t["prompt"]] + list(t.get("followups") or [])) for t in ab.ALL_TASKS.values()]
 
 
 def plan_for(msgs_json):
-    """-> (plan, turn): the task whose prompt is in the request, and which of its user turns this is."""
-    for key, plan, follow in PLANS:
+    """-> (plan, turn, prompt): the task whose prompt is in the request, which of its user turns this is, and that
+    turn's text (what the mock searches with when it must find a tool, skill or doc)."""
+    for key, plan, follow, prompts in PLANS:
         if json.dumps(key)[1:-1] in msgs_json:     # msgs_json is JSON: quotes in the prompt arrive escaped
-            return plan, 1 + sum(json.dumps(f)[1:-1] in msgs_json for f in follow)
-    return None, 0
+            turn = 1 + sum(json.dumps(f)[1:-1] in msgs_json for f in follow)
+            return plan, turn, prompts[min(turn, len(prompts)) - 1]
+    return None, 0, ""
 
 
 def text_of(c):
@@ -101,6 +110,10 @@ class Conv:
                 if m.get("role") == "tool":
                     self.results[m.get("tool_call_id")] = text_of(m.get("content"))
         self.msgs_json = json.dumps(msgs)
+        self.task = ""
+        # everything the model reads besides tool results: the system prompt and the user-side messages (omp
+        # announces MCP commands that connected late in a notice there)
+        self.context = self.system + "\n" + "\n".join(text_of(m.get("content")) for m in msgs if m.get("role") == "user")
 
     NOTES = [(re.compile(r"Read (local://[\w./-]+) for full output"), "path"),          # omp: output elided
              (re.compile(r"Full output saved to: (/\S+)"), "file"),                      # Claude Code: persisted
@@ -230,15 +243,30 @@ def mcp_call(conv, a):
         if "server" in props and ("tool" in props or "name" in props):
             return (n, {"server": server, ("tool" if "tool" in props else "name"): tool,
                         **({"arguments": a["args"]} if "arguments" in props else {"args": a["args"]})}), False
-    # omp's tool commands (tools.commands): MCP tools mounted as bash commands, listed in the system prompt;
-    # `<cmd> --help` first (as the prompt asks), then `<cmd> -j '<json>'`
+    # omp's tool commands (tools.commands): MCP tools mounted as bash commands, listed in the system prompt (a plugin's
+    # server gets a prefix: mcp__<plugin>_<server>_<tool>); `<cmd> --help` first (as the prompt asks), then
+    # `<cmd> -j '<json>'`. A command a catalog search returned is used the same way; its usage came with it.
     shell = conv.has("bash", "Bash")
     names = (f"mcp__{server}_{tool}", f"mcp__{server}__{tool}")
-    cmd = next((n for n in names if f"`{n}`" in conv.system), None)
-    if not cmd and "mcp__<server>__<tool-name>" in conv.system:
+    pat = re.compile(r"`(mcp__(?:\w+_)?" + re.escape(server) + r"__?" + re.escape(tool) + r")`")
+    cmd = next((n for n in names if f"`{n}`" in conv.context), None) or next((m.group(1) for m in [pat.search(conv.context)] if m), None)
+    st = mockplan.search_tool(conv)
+    found = [conv.results.get(i, "") for i, n, _ in conv.calls if st and n == st]
+    if not cmd:
+        cmd = next((m.group(1) for t in found for m in [pat.search(t)] if m), None)
+    if not cmd and st and shell and len(found) < 2:
+        # not listed one by one: search with words of the task, then once more only in the server's group (its
+        # group line names it)
+        args = {"query": mockplan.task_words(conv.task), "kind": "tool"}
+        grp = re.search(r"(?m)^- ((?:[\w.-]+:)?" + re.escape(server) + r"): \d+ tools", conv.system)
+        if found and grp:
+            args["group"] = grp.group(1)
+        return (st, args), True
+    if not cmd and "mcp__<server>__<tool-name>" in conv.system:     # omp's bounded list: guess the command name
         cmd = names[1]
     if cmd and shell:
-        helped = any(n == shell and str(i.get("command", "")).startswith(f"{cmd} --help") for _, n, i in conv.calls)
+        helped = any(n == shell and str(i.get("command", "")).startswith(f"{cmd} --help") for _, n, i in conv.calls) \
+            or any(f"Usage (bash): {cmd} " in t for t in found)
         if not helped and conv.discovery_since_last_main() < 2:
             return (shell, {"command": f"{cmd} --help"}), True
         return (shell, {"command": f"{cmd} -j {shlex.quote(json.dumps(a['args']))}"}), False
@@ -261,7 +289,7 @@ def mcp_call(conv, a):
 def decide(api, b):
     """-> ("tool", name, input, id) or ("text", text)."""
     conv = Conv(api, b)
-    plan, turn = plan_for(conv.msgs_json)
+    plan, turn, conv.task = plan_for(conv.msgs_json)
     if plan is None:
         return ("text", "Done.")
     rec = conv.recovery()
@@ -269,7 +297,7 @@ def decide(api, b):
         return ("tool", rec[0], rec[1], f"{'toolu' if api == 'anthropic' else 'call'}_r{len(conv.calls)}x{time.time_ns()}")
     res = conv.main_results()
     try:
-        a = plan(res, turn) if getattr(plan, "turns", False) else plan(res)
+        a = plan(conv) if getattr(plan, "conv", False) else plan(res, turn) if getattr(plan, "turns", False) else plan(res)
     except Exception as e:  # noqa: BLE001 - a plan that cannot read its data answers wrongly, like a confused model
         a = {"final": f"mock plan error: {type(e).__name__}: {e}"}
     tid = f"{'toolu' if api == 'anthropic' else 'call'}_m{len(res)}x{time.time_ns()}"
@@ -278,6 +306,11 @@ def decide(api, b):
         if not name:
             return ("text", "no shell tool")
         return ("tool", name, {"command": a["bash"]} if name == "bash" else {"command": a["bash"], "description": "run"}, tid)
+    if "search" in a:
+        st = mockplan.search_tool(conv)
+        if not st:
+            return ("text", "no search tool")
+        return ("tool", st, {"query": a["search"], "kind": a.get("kind") or "any"}, tid.replace("_m", "_d", 1))
     if "read" in a:
         if conv.has("Read"):
             return ("tool", "Read", {"file_path": os.path.join(conv.cwd(), a["read"])}, tid)
@@ -299,6 +332,30 @@ def decide(api, b):
     return ("text", a.get("final", "Done."))
 
 
+EMBED = os.environ.get("AB_MOCK_EMBED", "1") != "0"
+EMBED_MODEL = "mock-embed"
+
+
+def embeddings(body):
+    """A tiny stand-in embedding model (LiteLLM's /v1/embeddings): hashed bag of words and word pairs, 1024 floats,
+    L2-normalised. Crude, but it ranks by shared words like a real model ranks by meaning, and it exercises the
+    client's whole path (detection, batching, caching)."""
+    import hashlib
+    import math
+    inp = body.get("input")
+    texts = [inp] if isinstance(inp, str) else list(inp or [])
+    data = []
+    for k, t in enumerate(texts):
+        v = [0.0] * 1024
+        words = [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in re.findall(r"[a-z0-9]+", str(t).lower())]
+        for f in words + [a + " " + b for a, b in zip(words, words[1:])]:
+            h = int(hashlib.md5(f.encode()).hexdigest()[:8], 16)
+            v[h % 1024] += 1.0 if (h >> 8) & 1 else -1.0
+        n = math.sqrt(sum(x * x for x in v)) or 1.0
+        data.append({"object": "embedding", "index": k, "embedding": [round(x / n, 5) for x in v]})
+    return {"object": "list", "data": data, "model": body.get("model"), "usage": {"prompt_tokens": 0, "total_tokens": 0}}
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -316,7 +373,11 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.endswith("/models"):
             return self.send_json({"object": "list", "data": [{"id": "mock", "object": "model"},
-                                                              {"id": "deepseek-flash", "object": "model"}]})
+                                                              {"id": "deepseek-flash", "object": "model"}]
+                                   + ([{"id": EMBED_MODEL, "object": "model"}] if EMBED else [])})
+        if self.path.endswith("/model/info"):       # LiteLLM's model list with each model's mode
+            return self.send_json({"data": [{"model_name": "deepseek-flash", "model_info": {"mode": "chat"}}]
+                                   + ([{"model_name": EMBED_MODEL, "model_info": {"mode": "embedding"}}] if EMBED else [])})
         if self.path.endswith("/health"):
             return self.send_json({"ok": True})
         self.send_json({}, 404)
@@ -333,6 +394,8 @@ class H(BaseHTTPRequestHandler):
                 f.write(json.dumps({"path": self.path, "body": body}) + "\n")
         if DELAY:
             time.sleep(DELAY)
+        if self.path.endswith("/embeddings") and EMBED:
+            return self.send_json(embeddings(body))
         if "/messages" in self.path:
             return self.anthropic(body)
         if self.path.endswith("/chat/completions"):

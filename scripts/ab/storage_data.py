@@ -241,3 +241,40 @@ def ems_events(host):
         out.insert(144, {"time": "2026-12-14T02:17:40Z", "node": f"{host}-n2", "event": "wafl.vol.full", "severity": "alert",
                          "volume": OFFLINE_EVENT[1], "message": f"Volume {OFFLINE_EVENT[1]} is full (100%)"})
     return out
+
+
+# ---- Grafana (the grafana MCP server, s20 / s21) ------------------------------------------------------------------
+GRAFANA_PEAK = ("nas04", "vol_vmware_prod2", 93.8)     # s20: peak of netapp_volume_used_percent over the last 6 h
+GRAFANA_FIRING = ["NetApp aggregate over 90%", "NFS latency above 20 ms"]   # s21: firing rules in folder Storage
+
+
+def grafana_series(cluster, volume):
+    """13 points (6 h, 30 min step) of netapp_volume_used_percent for one volume; the planted one peaks mid-window."""
+    r = _r("graf", cluster, volume)
+    base = r.uniform(40, 80)
+    pts = [round(base + r.uniform(-2, 2), 1) for _ in range(13)]
+    if (cluster, volume) == GRAFANA_PEAK[:2]:
+        pts = [88.1, 88.9, 89.6, 90.4, 91.7, 92.9, GRAFANA_PEAK[2], 93.1, 92.2, 91.0, 90.6, 90.1, 89.7]
+    t0 = 1797220800    # 2026-12-14T01:40:00Z
+    return [[t0 + 1800 * i, str(v)] for i, v in enumerate(pts)]
+
+
+def grafana_rules():
+    """Grafana-managed alert rules as the alerting API lists them: storage and other teams, a few firing."""
+    r = _r("grules")
+    out = []
+    titles = {"Storage": ["Volume over 85%", "Volume over 95%", "Snapmirror lag over 2h", "Disk failed", "NetApp aggregate over 90%",
+                          "NFS latency above 20 ms", "Fan degraded", "FC port CRC errors", "Backup job failed", "Snapshot reserve exhausted"],
+              "Platform": ["Node CPU over 90%", "Kubelet down", "PVC almost full", "etcd leader changes", "API server 5xx"],
+              "Databases": ["Oracle tablespace over 90%", "Replication lag", "Too many connections", "Slow queries"]}
+    firing = set(GRAFANA_FIRING) | {"PVC almost full", "Replication lag"}
+    for folder, ts in titles.items():
+        for t in ts:
+            state = "firing" if t in firing else r.choice(["normal", "normal", "normal", "pending"] if t not in GRAFANA_FIRING else ["normal"])
+            if folder == "Storage" and state == "pending":
+                state = "normal"
+            out.append({"uid": "%012x" % r.getrandbits(48), "title": t, "folderTitle": folder, "ruleGroup": f"{folder.lower()}-5m",
+                        "state": state, "health": "ok", "labels": {"team": folder.lower(), "severity": r.choice(["warning", "critical"])},
+                        "for": "5m", "lastEvaluation": "2026-12-14T07:39:30Z",
+                        "annotations": {"summary": t, "runbook_url": f"https://wiki.corp.example/runbooks/{t.lower().replace(' ', '-')}"}})
+    return out
