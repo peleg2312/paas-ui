@@ -222,7 +222,7 @@ const SECTIONS = [
       <div class="card"><h3>Yours</h3><p>Your chats, files, reports and notes are your own. Nobody else sees them.</p></div>
     </div>
     <h3>Try this first</h3>
-    <ol><li>Press <b>New chat</b> in the left menu (${k('☰')} on a phone) and ask something, e.g. "what can the brains I have on do?".</li>
+    <ol><li>Press <b>New chat</b> in the left menu (${k('☰')} on a phone) and ask something, e.g. "what can my brain do?".</li>
     <li>Type ${k('/')} in the message box to see every command.</li>
     <li>Ask for "an Excel of this list, sorted by size" and find it in ${tab('Reports')}.</li>
     <li>Writing code? Create a <b>project</b> and set your Git name once (see <i>Projects</i>).</li>
@@ -251,7 +251,7 @@ const SECTIONS = [
     <li><b>Paste a log line, alert or code</b> and ask "explain this": Claude looks it up in the docs library and answers with sources.</li>
     <li><b>Open a document</b>: "show me the start of the backup runbook". <b>Ask several things at once</b>: Claude searches for all of them together.</li></ul>
     <h3>Ideas</h3>
-    <ul class="ex"><li>What can the brains I have on do?</li><li>Summarize this log and tell me what failed first.</li>
+    <ul class="ex"><li>What can my brain do?</li><li>Summarize this log and tell me what failed first.</li>
     <li>What does this error mean and what do I do?</li><li>Make an Excel of these numbers with a chart.</li>
     <li>Turn these notes into a runbook.</li><li>Build a FastAPI endpoint that lists orders, with tests.</li><li>Show me my app in the Browser tab.</li></ul>` },
 
@@ -299,6 +299,7 @@ const SECTIONS = [
 
   { id: 'modes', title: 'How much Claude may do on its own', body: `
     <p>Next to the send button: the <b>model</b> and the <b>approval mode</b>. ${k('Tab')} in the message box switches mode.</p>
+    <p class="note">${tab('Status')} &rsaquo; Model (and Engine · model in the brain menu) sets the model for new chats. The model chip next to Send changes it for one chat only, within that setting.</p>
     <table><tr><th>Mode</th><th>Claude does on its own</th><th>Good for</th></tr>
     <tr><td><b>Default</b></td><td>Reading and looking things up; asks before anything else</td><td>Everyday use</td></tr>
     <tr><td><b>Auto</b></td><td>Each step is checked and allowed or refused for you, no questions</td><td>Long investigations without clicking "allow"</td></tr>
@@ -340,7 +341,7 @@ const SECTIONS = [
 
   { id: 'brain', title: 'Brain', body: `
     <p>${tab('Brain')} is what Claude knows and can use:</p>
-    <ul><li><b>Brains</b>: switch on the brains you want, several at once; root adds them from git. <b>Team</b>: a team profile with shared memory.</li>
+    <ul><li><b>Brains</b>: one brain at a time: switching to another turns the last one off (required ones stay); root adds them from git. <b>Team</b>: a team profile with shared memory.</li>
     <li><b>Search</b> the docs library yourself, or ask Claude in chat: it uses the same search.</li>
     <li><b>Add documents</b>: upload PDFs or pages, or paste links to your wiki. Claude can search them a few seconds later.</li>
     <li><b>Skills and agents</b>: read, adjust or create your own routines. <b>Share with everyone</b> offers one to your colleagues.</li>
