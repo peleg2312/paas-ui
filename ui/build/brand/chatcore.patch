@@ -2632,13 +2632,13 @@ index 57539ffb..f3e5d0b8 100644
 +  importSessionState?(sessionId: string, providerSessionId: string | null, state: AnyRecord | null): void;
 +};
 diff --git a/src/index.css b/src/index.css
-index 648bfb3e..b935a66d 100644
+index d174dcec..ea8e08de 100644
 --- a/src/index.css
 +++ b/src/index.css
-@@ -1170,3 +1170,63 @@ a[href^="https://discord.gg/"], a[href^="https://github.com/siteboon/claudecodeu
- .paas-switch[aria-checked="true"] .paas-switch-track { background: hsl(var(--primary)); }
- .paas-switch-knob { display: block; width: 16px; height: 16px; border-radius: 999px; background: hsl(var(--background)); transition: transform .15s; }
- .paas-switch[aria-checked="true"] .paas-switch-knob { transform: translateX(16px); }
+@@ -1360,3 +1360,63 @@ body > .bg-gray-900.pointer-events-none { background: #15161f; color: #f3f3f6; b
+ 
+ /* tab plugins: map their shadow tokens to the elevation scale */
+ #root .paas { --shadow-sm: var(--e1); --shadow-md: var(--e2); }
 +
 +/* ---- Chat transcript: tool rows, work blocks, diffs, thinking, reading width, streaming caret ----
 +   Colours come from the theme tokens (--ok/--bad/--muted…), so light, dark and the brand all apply. */

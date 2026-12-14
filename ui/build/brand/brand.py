@@ -723,4 +723,10 @@ if _cc.returncode:
 _ln = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "lean.patch")], cwd=SRC, capture_output=True, text=True)
 if _ln.returncode:
     sys.exit(f"brand: lean.patch does not apply (upstream, brand.py or chatcore.patch changed: rebuild it)\n{_ln.stderr}")
+# run host on demand (after lean.patch): the per-person run host starts when the person starts typing (the composer sends
+# chat.warm once a minute while they type) or on the send, never because a chat page is open; under socket activation the
+# UI reattaches at start only to a host that is up (its pid file) or that a run log says was mid-turn.
+_lz = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "lazyhost.patch")], cwd=SRC, capture_output=True, text=True)
+if _lz.returncode:
+    sys.exit(f"brand: lazyhost.patch does not apply (upstream, brand.py, chatcore.patch or lean.patch changed: rebuild it)\n{_lz.stderr}")
 print(f"branded {SRC} as {NAME}")
