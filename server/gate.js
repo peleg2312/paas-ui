@@ -58,6 +58,23 @@ function staticFile(urlPath) {
   return ext && STATIC_TYPES[ext[0]] ? { file: `/assets/${m[1]}`, type: STATIC_TYPES[ext[0]] } : null;
 }
 
+/** POST /paas-gate/hook/<user>/<job id> -> { user, id }, else null (docs/TRIGGERS.md). */
+function hookPath(urlPath) {
+  const m = /^\/paas-gate\/hook\/([a-z0-9_][a-z0-9_.-]{0,63})\/([a-z0-9]{1,40})$/.exec(urlPath);
+  return m ? { user: m[1], id: m[2] } : null;
+}
+/** A webhook's secret: X-Gitlab-Token, X-Paas-Token, Authorization: Bearer, or ?token= (for tools that set no headers). */
+function hookToken(headers, query) {
+  const bearer = /^Bearer\s+(\S+)$/i.exec(String(headers.authorization || ''));
+  const t = headers['x-gitlab-token'] || headers['x-paas-token'] || (bearer && bearer[1]) || new URLSearchParams(query || '').get('token') || '';
+  return String(t).trim().slice(0, 256);
+}
+/** Constant-time: does the token hash to the job's tokenHash (hex SHA-256)? */
+function tokenMatches(token, tokenHash) {
+  if (!token || !/^[0-9a-f]{64}$/.test(String(tokenHash || ''))) return false;
+  return crypto.timingSafeEqual(crypto.createHash('sha256').update(token).digest(), Buffer.from(tokenHash, 'hex'));
+}
+
 if (process.argv.includes('--self-test')) {
   const assert = require('assert');
   const M = 60000;
@@ -82,6 +99,16 @@ if (process.argv.includes('--self-test')) {
   assert.strictEqual(staticFile('/assets/../gate.key'), null);
   assert.strictEqual(staticFile('/assets/a.woff2'), null);
   assert.strictEqual(staticFile('/api/assets/x.js'), null);
+  assert.deepStrictEqual(hookPath('/paas-gate/hook/peleg/mf3k2abc'), { user: 'peleg', id: 'mf3k2abc' });
+  assert.strictEqual(hookPath('/paas-gate/hook/../etc/x'), null);
+  assert.strictEqual(hookPath('/paas-gate/hook/Peleg/x1'), null);
+  assert.strictEqual(hookPath('/paas-gate/hook/peleg/x1/extra'), null);
+  assert.strictEqual(hookToken({ 'x-gitlab-token': ' abc ' }, 'token=zzz'), 'abc');
+  assert.strictEqual(hookToken({ authorization: 'Bearer t1' }, ''), 't1');
+  assert.strictEqual(hookToken({}, 'a=1&token=q'), 'q');
+  const tok = 'ab'.repeat(32);
+  const th = crypto.createHash('sha256').update(tok).digest('hex');
+  assert.ok(tokenMatches(tok, th) && !tokenMatches(`${tok}x`, th) && !tokenMatches('', th) && !tokenMatches(tok, 'nothex') && !tokenMatches(tok, undefined));
   console.log('gate self-test ok');
   process.exit(0);
 }
@@ -623,9 +650,104 @@ function upgrade(req, socket, head) {
   });
 }
 
+// ---- webhooks: POST /paas-gate/hook/<user>/<job id> starts that person's Schedule job (docs/TRIGGERS.md) -----------
+// No cookie: the job's secret token is the key. The gate reads only that person's jobs.json (as root, no symlinks),
+// checks the token against the stored SHA-256, applies the job's filters (the tab's triggers.cjs), rate-limits, writes
+// the event to a file only that person can read and starts the run as them through the Schedule tab's own --start.
+const SCHEDULE_JS = process.env.PAAS_SCHEDULE_JS || '/opt/paas/ui-tabs/paas-schedule/server.js';
+const HOOK_DIR = process.env.PAAS_HOOK_DIR || '/run/paas-hooks';
+const HOOK_MAX = 1024 * 1024;
+const HOOK_PER_MIN = Number(process.env.GATE_HOOK_PER_MINUTE || 10);
+const hookRuns = new Map(); // "user/id" -> times of accepted events (last minute)
+let triggersMod = null;
+function triggersLib() {
+  if (!triggersMod) triggersMod = require(require('path').join(require('path').dirname(SCHEDULE_JS), 'triggers.cjs'));
+  return triggersMod;
+}
+
+/** The person's jobs as root: ~/.claude and ~/.claude/paas-schedule real directories they own, jobs.json a real file of theirs. */
+async function hookJobs(home, uid) {
+  const dir1 = `${home}/.claude`;
+  const dir2 = `${dir1}/paas-schedule`;
+  for (const d of [dir1, dir2]) {
+    const st = await fs.promises.lstat(d);
+    if (!st.isDirectory() || st.uid !== uid) throw new Error(`${d} is not a directory of the person`);
+  }
+  const fh = await fs.promises.open(`${dir2}/jobs.json`, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const st = await fh.stat();
+    if (!st.isFile() || st.uid !== uid || st.size > 4 * 1024 * 1024) throw new Error('jobs.json is not a file of the person');
+    return JSON.parse(await fh.readFile('utf8')).jobs || [];
+  } finally { await fh.close(); }
+}
+
+/** The event for the run: a new file in HOOK_DIR (root, 0711), owned by the person, 0600. Old ones are swept here too. */
+async function writeEvent(uid, gid, ev) {
+  await fs.promises.mkdir(HOOK_DIR, { recursive: true, mode: 0o711 });
+  const st = await fs.promises.lstat(HOOK_DIR);
+  if (!st.isDirectory() || st.uid !== process.getuid()) throw new Error(`${HOOK_DIR} is not root's directory`);
+  for (const f of await fs.promises.readdir(HOOK_DIR)) {       // the run reads its file at once; an hour is plenty
+    const p = `${HOOK_DIR}/${f}`;
+    try { if (Date.now() - (await fs.promises.lstat(p)).mtimeMs > 3600000) await fs.promises.unlink(p); } catch { /* gone */ }
+  }
+  const file = `${HOOK_DIR}/${uid}-${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}.json`;
+  const fh = await fs.promises.open(file, 'wx', 0o600);
+  try { await fh.chown(uid, gid); await fh.writeFile(JSON.stringify(ev)); } finally { await fh.close(); }
+  return file;
+}
+
+async function hook(req, res, target) {
+  const ip = clientIp(req);
+  const deny = (why) => {           // one answer for no such person, no such job, paused and a wrong token
+    recent(`hook|${ip}`).push(Date.now());
+    log(`webhook refused ${target.user}/${target.id} ip=${ip} (${why})`);
+    return sendJson(res, 403, { error: 'forbidden' });
+  };
+  if (recent(`hook|${ip}`).length >= MAX_IP_FAILURES) { res.setHeader('retry-after', '600'); return sendJson(res, 429, { error: 'too many refused webhooks from this address' }); }
+  if (Number(req.headers['content-length']) > HOOK_MAX) return sendJson(res, 413, { error: 'payload over 1 MB' });
+  const { user, id } = target;
+  if (!fs.existsSync(envPath(user)) || fs.existsSync(`${ETC}/users/${user}.locked`)) return deny('no UI account');
+  const pw = ((await run('getent', ['passwd', user])) || '').trim().split(':');
+  const uid = Number(pw[2]);
+  const gid = Number(pw[3]);
+  if (!pw[5] || !Number.isInteger(uid) || uid === 0) return deny('no such person');
+  let jobs;
+  try { jobs = await hookJobs(pw[5], uid); } catch (e) { return deny(e.code || e.message); }
+  const job = jobs.find((j) => j && j.id === id);
+  if (!job || job.trigger !== 'webhook') return deny('no such webhook job');
+  if (!tokenMatches(hookToken(req.headers, req.url.split('?')[1]), job.tokenHash)) return deny('wrong token');
+  if (!job.enabled) return sendJson(res, 200, { ok: true, skipped: 'job is paused' });
+  const body = await readBody(req, HOOK_MAX);
+  if (body === null) return sendJson(res, 413, { error: 'payload over 1 MB, or not received' });
+  let payload;
+  try { payload = JSON.parse(body || '{}'); } catch { payload = { text: body.slice(0, 20000) }; } // a plain-text alert
+  const gitlabEvent = String(req.headers['x-gitlab-event'] || '').slice(0, 60);
+  let T;
+  try { T = triggersLib(); } catch (e) { log(`webhook: cannot load triggers.cjs: ${e.message}`); return sendJson(res, 503, { error: 'webhooks are not installed' }); }
+  const m = T.matchEvent(job.hook, payload, gitlabEvent);
+  if (!m.match) return sendJson(res, 200, { ok: true, skipped: m.why }); // 2xx: GitLab disables hooks that keep failing
+  const key = `${user}/${id}`;
+  const now = Date.now();
+  const times = (hookRuns.get(key) || []).filter((t) => now - t < 60000);
+  if (times.length >= HOOK_PER_MIN) { res.setHeader('retry-after', '60'); return sendJson(res, 429, { error: `more than ${HOOK_PER_MIN} runs a minute for this job` }); }
+  times.push(now);
+  hookRuns.set(key, times);
+  const file = await writeEvent(uid, gid, { received: new Date().toISOString(), gitlabEvent, ip, payload });
+  log(`webhook ${user}/${id} ip=${ip}: ${T.label(payload, gitlabEvent)}: starting`);
+  execFile(process.execPath, [SCHEDULE_JS, '--start', user, id, '--event', file], { timeout: 30000 }, (err, out, errOut) => {
+    const msg = String(errOut || out || '').trim().split('\n').pop();
+    if (err) log(`webhook ${user}/${id}: start failed: ${msg || err.message}`);
+  });
+  return sendJson(res, 202, { ok: true, started: true, event: m.facts.kind });
+}
+setInterval(() => { const now = Date.now(); for (const [k, t] of hookRuns) if (!t.some((x) => now - x < 60000)) hookRuns.delete(k); }, 300000).unref();
+
 async function handle(req, res) {
   const path = req.url.split('?')[0];
   const post = req.method === 'POST';
+  const hookTarget = post && path.startsWith('/paas-gate/hook/') ? hookPath(path) : null;
+  if (hookTarget) return hook(req, res, hookTarget);
+  if (post && path.startsWith('/paas-gate/hook/')) return sendJson(res, 404, { error: 'not found' });
   if (post && (path === '/paas-gate/login' || path === '/api/auth/login')) return login(req, res, path === '/api/auth/login');
   const user = sessionUser(req);
   if ((post && path === '/api/auth/logout') || (req.method === 'GET' && path === '/paas-gate/logout')) {

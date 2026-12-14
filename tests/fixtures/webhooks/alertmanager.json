@@ -1,0 +1,13 @@
+{
+  "version": "4",
+  "receiver": "paas-claude",
+  "status": "firing",
+  "externalURL": "http://alertmanager.corp.local:9093",
+  "groupLabels": { "alertname": "DiskAlmostFull" },
+  "commonLabels": { "alertname": "DiskAlmostFull", "severity": "critical" },
+  "commonAnnotations": { "summary": "Disk almost full on db-02", "description": "/var/lib/pgsql is 93% full" },
+  "alerts": [
+    { "status": "firing", "labels": { "alertname": "DiskAlmostFull", "severity": "critical", "instance": "db-02:9100" },
+      "annotations": { "summary": "Disk almost full on db-02" }, "startsAt": "2026-12-14T03:12:00Z", "generatorURL": "http://prometheus.corp.local:9090/graph" }
+  ]
+}

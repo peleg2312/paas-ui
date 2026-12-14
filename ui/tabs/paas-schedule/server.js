@@ -8,13 +8,19 @@
 // node server.js                 the tab's HTTP backend (started by the UI as the person)
 // node server.js --tick          (root) start every person's due jobs
 // node server.js --run <id> [--why scheduled --slot <iso>]   (as the person) one run
+// node server.js --run <id> --why webhook --event <file>      (as the person) one run for a webhook event (docs/TRIGGERS.md)
+// node server.js --start <user> <id> --event <file>           (root; the gate) start that webhook run as the person
 // node server.js --self-test     the schedule arithmetic
+// A job's trigger is "time" (repeat/time/day) or "webhook" (hook: filters, tokenHash: SHA-256 of its secret token; the
+// token itself is shown once and never stored). The gate (server/gate.js) checks the token and the filters (triggers.cjs).
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import triggers from './triggers.cjs';
 
 const HOME = os.homedir();
 const SELF = fileURLToPath(import.meta.url);
@@ -129,7 +135,7 @@ function nextSlot(job, now = new Date()) {
 function due(jobs, now = new Date()) {
   const out = [];
   for (const j of jobs) {
-    if (!j.enabled || !TIME.test(j.time || '')) continue;
+    if (!j.enabled || j.trigger === 'webhook' || !TIME.test(j.time || '')) continue;
     const s = lastSlot(j, now);
     if (!s || now - s > CATCH_UP_MS || (j.lastSlot && new Date(j.lastSlot) >= s)) continue;
     out.push({ job: j, slot: s });
@@ -141,7 +147,7 @@ const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 const stamp = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
 
 // --run: one run, as the person. Prints "started" or "busy: <why>" first (Run now waits for that line).
-function runOne(id, why, slot) {
+function runOne(id, why, slot, eventFile) {
   for (const s of [process.stdout, process.stderr]) s.on('error', () => {});   // Run now closes our pipe after the first line
   const lock = runLock(id);
   let job = null;
@@ -159,13 +165,39 @@ function runOne(id, why, slot) {
   console.log(verdict);
   if (!job) return;
   const started = new Date();
+  // a webhook run: the event (written by the gate, readable only by this person) becomes a summary after the prompt;
+  // the raw payload is kept beside the report, for reference only (nothing in it is ever run)
+  let prompt = job.prompt;
+  let base = null;
+  let whyLine = why;
+  let eventLabel = null;
+  if (eventFile) {
+    let ev = null;
+    try {
+      const fd = fs.openSync(eventFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      try { if (fs.fstatSync(fd).size <= 2 * 1024 * 1024) ev = JSON.parse(fs.readFileSync(fd, 'utf8')); } finally { fs.closeSync(fd); }
+    } catch (e) { console.error(`event: ${e.message}`); }
+    if (ev && typeof ev === 'object') {
+      eventLabel = triggers.label(ev.payload, ev.gitlabEvent);
+      whyLine = `webhook: ${eventLabel}`;
+      try {
+        fs.mkdirSync(OUT, { recursive: true });
+        for (let n = 1; !base; n++) {
+          const b = `${slug(job.name)}-${stamp(started)}${n > 1 ? `-${n}` : ''}`;
+          if (fs.existsSync(path.join(OUT, `${b}.md`))) continue;
+          try { fs.writeFileSync(path.join(OUT, `${b}.event.json`), JSON.stringify(ev, null, 2), { flag: 'wx', mode: 0o600 }); base = b; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+        }
+      } catch (e) { console.error(`event payload: ${e.message}`); }
+      prompt = triggers.promptWithEvent(job.prompt, triggers.summary(ev.payload, ev.gitlabEvent), base ? path.join(OUT, `${base}.event.json`) : null);
+    } else whyLine = 'webhook: (event unreadable)';
+  }
   const cwd = job.folder.replace(/^~(?=\/|$)/, HOME);
   let proc;
   try { fs.mkdirSync(cwd, { recursive: true }); } catch { /* claude reports the bad folder */ }
   const st = settings();
   // the plugin key is not for Claude's tools; schedule.env fills what the environment leaves unset
   const { PAAS_PLUGIN_KEY, ...env } = { CLAUDE_CODE_ENTRYPOINT: 'paas-ui', ...st.f, ...process.env };
-  const args = ['-p', job.prompt, '--output-format', 'json', '--model', st.model, '--max-budget-usd', st.budget];
+  const args = ['-p', prompt, '--output-format', 'json', '--model', st.model, '--max-budget-usd', st.budget];
   let out = '';
   let err = '';
   const finish = (code) => {
@@ -175,17 +207,17 @@ function runOne(id, why, slot) {
     const ok = code === 0 && !!result && !result.is_error;
     const text = result?.result ?? (err || out || `claude exited with code ${code}`);
     const seconds = Math.round((Date.now() - started) / 1000);
-    let file = `${slug(job.name)}-${stamp(started)}.md`;
-    for (let n = 2; fs.existsSync(path.join(OUT, file)); n++) file = `${slug(job.name)}-${stamp(started)}-${n}.md`;   // two runs in one minute
+    let file = base ? `${base}.md` : `${slug(job.name)}-${stamp(started)}.md`;
+    for (let n = 2; !base && fs.existsSync(path.join(OUT, file)); n++) file = `${slug(job.name)}-${stamp(started)}-${n}.md`;   // two runs in one minute
     try {
       fs.mkdirSync(OUT, { recursive: true });
-      fs.writeFileSync(path.join(OUT, file), `# ${job.name}\n\n_${started.toLocaleString()} · ${why} · ${ok ? 'finished' : 'failed'} in ${seconds} s · prompt: ${job.prompt.replace(/\n/g, ' ')}_\n\n${text}\n`);
+      fs.writeFileSync(path.join(OUT, file), `# ${job.name}\n\n_${started.toLocaleString()} · ${whyLine.replace(/[_\n]/g, ' ')} · ${ok ? 'finished' : 'failed'} in ${seconds} s · prompt: ${job.prompt.replace(/\n/g, ' ')}_\n\n${text}\n${base ? `\n---\n_Event payload: ${base}.event.json_\n` : ''}`);
     } catch (e) { console.error(`report: ${e.message}`); }
     try {
       withStore((jobs) => {
         const j = jobs.find((x) => x.id === job.id);
         if (!j) return false;
-        j.runs = [{ at: started.toISOString(), why, ok, seconds, report: file, session: result?.session_id || null, folder: job.folder }, ...(j.runs || [])].slice(0, 20);
+        j.runs = [{ at: started.toISOString(), why, ...(eventLabel ? { event: eventLabel } : {}), ok, seconds, report: file, session: result?.session_id || null, folder: job.folder }, ...(j.runs || [])].slice(0, 20);
         return true;
       });
     } finally { try { fs.unlinkSync(lock); } catch { /* ok */ } }
@@ -216,50 +248,74 @@ function startRun(id, why, slot) {
   });
 }
 
-// --tick (root): each person with a UI account (/etc/paas/users/<user>.env) and due jobs gets their run, as themselves
-function tick() {
-  const dir = process.env.PAAS_USERS_DIR || '/etc/paas/users';
-  let users = [];
-  try { users = fs.readdirSync(dir).filter((f) => f.endsWith('.env')).map((f) => f.slice(0, -4)); } catch { return; }
+// (root) start one `--run` as the person u (its passwd fields pw), in its own systemd unit (runuser without systemd), so a
+// long run holds up nothing and is not killed with its starter. The one way the timer and webhooks start runs.
+function startAs(u, pw, dir, job, runArgs) {
+  const [, , uid, gid, , home, shell] = pw;
   const systemd = fs.existsSync('/run/systemd/system') && process.env.PAAS_SCHEDULE_NO_SYSTEMD !== '1';
   const limits = systemd ? readEnv('/etc/systemd/system/paas-ui@.service.d/limits.conf') : {};   // the person's UI budget
+  const uenv = readEnv(path.join(dir, `${u}.env`));
+  const env = {
+    HOME: home, USER: u, LOGNAME: u, SHELL: shell || '/bin/bash', NODE_ENV: 'production', CLAUDE_CODE_ENTRYPOINT: 'paas-ui',
+    PATH: uenv.PATH || '/opt/paas/ui/node/bin:/usr/local/bin:/usr/bin:/bin', LANG: process.env.LANG || 'C.UTF-8',
+  };
+  for (const k of ['CLAUDE_CLI_PATH', 'PAAS_SCHEDULE_MODEL', 'PAAS_SCHEDULE_BUDGET']) {
+    const v = process.env[k] || uenv[k];
+    if (v) env[k] = v;
+  }
+  const run = [process.execPath, SELF, '--run', job.id, ...runArgs];
+  let cmd;
+  let args;
+  if (systemd) {
+    const who = /^\d+$/.test(u) ? uid : u;   // an all-digit name would be read as a UID
+    cmd = 'systemd-run';
+    args = ['--quiet', '--collect', `--unit=paas-schedule-u${uid}-${job.id}-${Date.now().toString(36)}`, `--uid=${who}`, `--gid=${gid}`,
+      `--working-directory=${home}`, '-p', 'UMask=0022', ...Object.entries(limits).flatMap(([k, v]) => ['-p', `${k}=${v}`]),
+      ...Object.entries(env).flatMap(([k, v]) => ['-E', `${k}=${v}`]), ...run];
+  } else {           // no systemd (tests, containers): runuser, detached
+    cmd = 'runuser';
+    args = ['-u', u, '--', 'env', '-i', ...Object.entries(env).map(([k, v]) => `${k}=${v}`), 'sh', '-c', 'cd "$HOME" 2>/dev/null || cd /; exec "$@"', 'sh', ...run];
+  }
+  const p = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+  p.on('error', (e) => console.error(`${u}: ${cmd}: ${e.message}`));
+  p.unref();
+}
+const usersDir = () => process.env.PAAS_USERS_DIR || '/etc/paas/users';
+function passwd(u) {
+  try { return execFileSync('getent', ['passwd', u], { encoding: 'utf8' }).trim().split(':'); } catch { return null; }
+}
+
+// --tick (root): each person with a UI account (/etc/paas/users/<user>.env) and due jobs gets their run, as themselves
+function tick() {
+  const dir = usersDir();
+  let users = [];
+  try { users = fs.readdirSync(dir).filter((f) => f.endsWith('.env')).map((f) => f.slice(0, -4)); } catch { return; }
   for (const u of users) {
-    let pw;
-    try { pw = execFileSync('getent', ['passwd', u], { encoding: 'utf8' }).trim().split(':'); } catch { continue; }
-    const [, , uid, gid, , home, shell] = pw;
+    const pw = passwd(u);
+    if (!pw) continue;
+    const [, , uid, , , home] = pw;
     if (!home || Number(uid) === 0) continue;
-    const store = path.join(home, '.claude', 'paas-schedule', 'jobs.json');
-    const list = due(load(store));
-    if (!list.length) continue;
-    const uenv = readEnv(path.join(dir, `${u}.env`));
-    const env = {
-      HOME: home, USER: u, LOGNAME: u, SHELL: shell || '/bin/bash', NODE_ENV: 'production', CLAUDE_CODE_ENTRYPOINT: 'paas-ui',
-      PATH: uenv.PATH || '/opt/paas/ui/node/bin:/usr/local/bin:/usr/bin:/bin', LANG: process.env.LANG || 'C.UTF-8',
-    };
-    for (const k of ['CLAUDE_CLI_PATH', 'PAAS_SCHEDULE_MODEL', 'PAAS_SCHEDULE_BUDGET']) {
-      const v = process.env[k] || uenv[k];
-      if (v) env[k] = v;
-    }
+    const list = due(load(path.join(home, '.claude', 'paas-schedule', 'jobs.json')));
     for (const { job, slot } of list) {
-      const run = [process.execPath, SELF, '--run', job.id, '--why', 'scheduled', '--slot', slot.toISOString()];
-      let cmd;
-      let args;
-      if (systemd) {     // its own transient unit: a long run does not hold up the next tick, and is not killed with it
-        const who = /^\d+$/.test(u) ? uid : u;   // an all-digit name would be read as a UID
-        cmd = 'systemd-run';
-        args = ['--quiet', '--collect', `--unit=paas-schedule-u${uid}-${job.id}-${Date.now().toString(36)}`, `--uid=${who}`, `--gid=${gid}`,
-          `--working-directory=${home}`, '-p', 'UMask=0022', ...Object.entries(limits).flatMap(([k, v]) => ['-p', `${k}=${v}`]),
-          ...Object.entries(env).flatMap(([k, v]) => ['-E', `${k}=${v}`]), ...run];
-      } else {           // no systemd (tests, containers): runuser, detached
-        cmd = 'runuser';
-        args = ['-u', u, '--', 'env', '-i', ...Object.entries(env).map(([k, v]) => `${k}=${v}`), 'sh', '-c', 'cd "$HOME" 2>/dev/null || cd /; exec "$@"', 'sh', ...run];
-      }
       console.log(`${u}: starting "${job.name}" (planned ${slot.toISOString()})`);
-      const p = spawn(cmd, args, { detached: true, stdio: 'ignore' });
-      p.on('error', (e) => console.error(`${u}: ${cmd}: ${e.message}`));
-      p.unref();
+      startAs(u, pw, dir, job, ['--why', 'scheduled', '--slot', slot.toISOString()]);
     }
   }
+}
+
+// --start <user> <id> --event <file> (root, called by the gate once the token and filters passed): that person's webhook job
+function startHook(u, id, eventFile) {
+  const dir = usersDir();
+  const fail = (m) => { console.error(`${u}: webhook ${id}: ${m}`); process.exitCode = 1; };
+  if (!/^[a-z0-9_][a-z0-9_.-]{0,63}$/.test(u) || !/^[a-z0-9]{1,40}$/.test(id)) return fail('bad name or job id');
+  if (!eventFile || !path.isAbsolute(eventFile) || /[\n\0]/.test(eventFile)) return fail('bad event file');
+  if (!fs.existsSync(path.join(dir, `${u}.env`)) || fs.existsSync(path.join(dir, `${u}.locked`))) return fail('no UI account, or locked');
+  const pw = passwd(u);
+  if (!pw || !pw[5] || Number(pw[2]) === 0) return fail('no such person');
+  const job = load(path.join(pw[5], '.claude', 'paas-schedule', 'jobs.json')).find((j) => j.id === id);
+  if (!job || job.trigger !== 'webhook' || !job.enabled) return fail('no such webhook job, or paused');
+  console.log(`${u}: starting "${job.name}" (webhook)`);
+  startAs(u, pw, dir, job, ['--why', 'webhook', '--event', eventFile]);
 }
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -268,10 +324,15 @@ function clean(b) {
     name: String(b.name || '').trim().slice(0, 80), prompt: String(b.prompt || '').trim().slice(0, 8000),
     folder: String(b.folder || '~/chats').trim() || '~/chats', repeat: ['daily', 'weekdays', 'weekly'].includes(b.repeat) ? b.repeat : 'daily',
     time: String(b.time || ''), day: Math.min(Math.max(Number(b.day) || 0, 0), 6), enabled: b.enabled !== false,
+    trigger: b.trigger === 'webhook' ? 'webhook' : 'time',
   };
+  if (job.trigger === 'webhook') job.hook = triggers.cleanFilters(b.hook);
   if (!job.name) return 'Give the schedule a name.';
   if (!job.prompt) return 'Write what Claude should do: a question, or a skill such as /morning-check.';
-  if (!TIME.test(job.time)) return 'Pick a time, for example 07:00.';
+  if (job.trigger === 'webhook') {
+    if (!job.hook.events.length) return 'Pick at least one event that starts this job.';
+    job.time = '';
+  } else if (!TIME.test(job.time)) return 'Pick a time, for example 07:00.';
   if (!/^(~|\/)[\w./ -]*$/.test(job.folder) || job.folder.includes('..')) return 'Folder must start with ~ or /, for example ~/chats.';
   return job;
 }
@@ -284,22 +345,40 @@ function body(req) {
   });
 }
 
-const view = (j) => ({ ...j, running: lockAlive(runLock(j.id)), next: j.enabled ? nextSlot(j)?.toISOString() || null : null });
+// a webhook job's secret: 32 random bytes as hex, shown to the person once; jobs.json keeps only its SHA-256
+const newToken = () => { const token = crypto.randomBytes(32).toString('hex'); return { token, tokenHash: crypto.createHash('sha256').update(token).digest('hex') }; };
+const slotOf = (job) => (job.trigger === 'webhook' ? null : lastSlot(job)?.toISOString() || null);
+const view = ({ tokenHash, ...j }) => ({ ...j, hasToken: !!tokenHash, running: lockAlive(runLock(j.id)),
+  next: j.enabled && j.trigger !== 'webhook' ? nextSlot(j)?.toISOString() || null : null });
 const routes = {
   'GET /jobs': () => {
     const st = settings();
     return { jobs: load().map(view), now: new Date().toISOString(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      clock: systemClock() ? 'system' : 'ui', model: st.model, budget: st.budget };
+      clock: systemClock() ? 'system' : 'ui', model: st.model, budget: st.budget, user: os.userInfo().username };
   },
   'POST /job': (b) => {
     const job = clean(b);
     if (typeof job === 'string') return { ok: false, out: job };
+    let fresh = null;    // a new webhook job (or one switched to webhook) gets its token now: the answer is the only copy
+    let id = b.id;
     withStore((jobs) => {
       const old = jobs.find((x) => x.id === b.id);
-      if (old) Object.assign(old, job, { lastSlot: lastSlot(job)?.toISOString() || null });   // no instant run after an edit
-      else jobs.push({ ...job, id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, runs: [], lastSlot: lastSlot(job)?.toISOString() || null });
+      if (job.trigger === 'webhook' && !old?.tokenHash) fresh = newToken();
+      const extra = fresh ? { tokenHash: fresh.tokenHash } : {};
+      if (old) {
+        Object.assign(old, job, extra, { lastSlot: slotOf(job) });   // no instant run after an edit
+        if (job.trigger !== 'webhook') { delete old.hook; delete old.tokenHash; }
+      } else {
+        id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+        jobs.push({ ...job, ...extra, id, runs: [], lastSlot: slotOf(job) });
+      }
     });
-    return { ok: true };
+    return { ok: true, id, ...(fresh ? { token: fresh.token } : {}) };
+  },
+  'POST /job-token': (b) => {         // Generate new token: the old one stops working at once
+    const t = newToken();
+    const ok = withStore((jobs) => { const j = jobs.find((x) => x.id === b.id && x.trigger === 'webhook'); if (!j) return false; j.tokenHash = t.tokenHash; return true; });
+    return ok ? { ok: true, token: t.token } : { ok: false, out: 'No such webhook job' };
   },
   'POST /job-delete': (b) => {
     withStore((jobs) => { const i = jobs.findIndex((x) => x.id === b.id); if (i < 0) return false; jobs.splice(i, 1); return true; });
@@ -354,8 +433,12 @@ if (argv[0] === '--self-test') {          // node server.js --self-test: the sch
   eq(due([{ ...j, lastSlot: at('2026-10-27T07:00').toISOString() }], at('2026-10-27T07:30')).length, 0);   // slot taken
   eq(due([{ ...j, enabled: false }], at('2026-10-27T07:30')).length, 0);
   eq(JSON.stringify(readEnv('/nonexistent')), '{}');
+  eq(due([{ ...j, trigger: 'webhook' }], at('2026-10-27T07:30')).length, 0);       // webhook jobs have no clock
+  eq(typeof clean({ name: 'a', prompt: 'b', trigger: 'webhook', hook: { events: [] } }), 'string');
+  eq(clean({ name: 'a', prompt: 'b', trigger: 'webhook', hook: { events: ['push', 'bogus'] } }).hook.events.join(), 'push');
   console.log('schedule self-test ok');
   process.exit(0);
 } else if (argv[0] === '--tick') tick();
-else if (argv[0] === '--run') runOne(String(argv[1] || ''), opt('--why') || 'run now', opt('--slot'));
+else if (argv[0] === '--run') runOne(String(argv[1] || ''), opt('--why') || 'run now', opt('--slot'), opt('--event'));
+else if (argv[0] === '--start') startHook(String(argv[1] || ''), String(argv[2] || ''), opt('--event'));
 else serve();

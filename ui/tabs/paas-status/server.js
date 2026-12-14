@@ -76,7 +76,37 @@ function brain() {
   if (mk) { try { add('Marketplace', 'Added items', 'ok', `${Object.keys(JSON.parse(mk).installed || {}).length} items`); } catch { /* unreadable: not shown */ } }
   const ui = read('/opt/paas/ui/VERSION')?.trim();
   if (ui) add('Web UI', 'Version', 'ok', ui);
+  for (const c of sandboxChecks()) add('Sandbox', c.name, c.status, c.detail, c.fix, c.cmd);
   return out;
+}
+
+// ---- Bash sandbox (install.sh --sandbox on, docs/SANDBOX.md): is it on in the managed settings, are bubblewrap and
+// socat there, and can bubblewrap make its namespaces as this person (run here, as them). On + not working = Claude
+// Code refuses to start (sandbox.failIfUnavailable), so that is a fail; off, a missing bwrap is only worth a look.
+const MANAGED_SETTINGS = process.env.PAAS_MANAGED_SETTINGS || '/etc/claude-code/managed-settings.json';
+export function sandboxChecks({ managed = MANAGED_SETTINGS, PATH = process.env.PATH, run = spawnSync } = {}) {
+  let sb = {};
+  try { sb = JSON.parse(read(managed) || '{}').sandbox || {}; } catch { /* unreadable: treated as off */ }
+  const on = sb.enabled === true;
+  const which = (bin, own) => [own, ...String(PATH || '').split(':').filter(Boolean).map((d) => path.join(d, bin)), `/usr/bin/${bin}`]
+    .find((p) => p && fs.existsSync(p));
+  const bad = on ? 'fail' : 'warn';
+  const ADMIN = 'Ask your admin: dnf install bubblewrap socat, then sh install.sh --sandbox on (docs/SANDBOX.md).';
+  const res = [{ name: 'Sandbox for Claude\'s commands', status: 'ok',
+    detail: on ? `on: writes only in your home, /tmp and the project; ${(sb.network?.allowedDomains || []).length} allowed hosts`
+      : 'off on this VM (your admin can turn it on: install.sh --sandbox on)' }];
+  const bwrap = which('bwrap', sb.bwrapPath);
+  const socat = which('socat', sb.socatPath);
+  res.push({ name: 'bubblewrap (bwrap)', status: bwrap ? 'ok' : bad, detail: bwrap || 'not installed', fix: ADMIN });
+  res.push({ name: 'socat', status: socat ? 'ok' : bad, detail: socat || 'not installed', fix: ADMIN });
+  if (bwrap) {
+    const r = run(bwrap, ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--unshare-all', 'true'], { encoding: 'utf8', timeout: 10000 });
+    const err = String(r.stderr || r.error?.message || '').trim().split('\n')[0];
+    res.push({ name: 'Namespaces', status: r.status === 0 ? 'ok' : bad,
+      detail: r.status === 0 ? 'bwrap can start a sandbox for you' : `bwrap failed: ${err || `exit ${r.status ?? 'timeout'}`}`,
+      fix: 'Ask your admin: sysctl user.max_user_namespaces must be above 0 (docs/SANDBOX.md, RHEL 9).', cmd: 'sysctl user.max_user_namespaces' });
+  }
+  return res;
 }
 
 // ---- usage: tokens and estimated cost from Claude Code's own session logs (~/.claude/projects/**/*.jsonl),

@@ -207,7 +207,7 @@ function busy(button, label) {
 }
 // <<< paas shared
 
-// Status tab: Health (model profile, machine, brain checks, MCP servers) and Usage (tokens, estimated cost); data: server.js.
+// Status tab: Health (model profile, machine, brain checks, Bash sandbox, MCP servers) and Usage (tokens, estimated cost); data: server.js.
 const gb = (n) => `${(n / 1073741824).toFixed(1)} GB`;
 const dur = (s) => (s >= 86400 ? `${Math.floor(s / 86400)} d ${Math.floor((s % 86400) / 3600)} h` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`);
 const LABEL = { ok: 'OK', warn: 'Check', fail: 'Problem' };
@@ -306,7 +306,7 @@ function mountModel(box, api) {
 }
 
 function mountHealth(container, api) {
-  container.innerHTML = `${header('Health', 'This machine, Claude Code and your brains, live', '<span class="slot"></span>')}
+  container.innerHTML = `${header('Health', 'This machine, Claude Code, its sandbox and your brains, live', '<span class="slot"></span>')}
     <div class="card model" hidden></div>
     <div class="top">${skeleton('cards')}</div>
     <div class="sec-label">MCP servers</div><div class="card" style="margin-top:0"><div class="mcp sub">Starting each server to test it (up to a minute)…</div></div>`;

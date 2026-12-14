@@ -9,9 +9,13 @@ they want to their own ~/.claude (names stay as they are: /morning-check, not /p
   paas-market update                     re-copy items root changed since you added them
   paas-market enable|disable plugin/<n>  switch an added plugin on / off
   paas-market defaults                   add the items every user starts with (new accounts get them at creation)
-  paas-market share <kind>/<name>...     put your own skill / agent into the marketplace for others (again = update)
+  paas-market share <kind>/<name>... [--summary=<what it is for>] [--tags=a,b]
+                                         put your own skill / agent into the marketplace for others (again = update);
+                                         refused when it looks like it holds a token, key or password
+  paas-market mine [--json]              your own skills / agents: published, changed since, name taken
+  paas-market preview <kind>/<name> [--json]   what sharing it would take: files (2 MB in all, no binaries), secrets found
   paas-market unshare <kind>/<name>...   take it out again (people who added it keep their copy)
-  paas-market new <kind> <name>          create a skill / agent / MCP server (JSON on stdin) and share it
+  paas-market new <kind> <name> [--local]   create a skill / agent / MCP server (JSON on stdin) and share it (--local: don't)
   paas-market view <kind>/<name>         read any item before adding it (MCP: without its token)
   paas-market show <kind>/<name>         print one you shared (skill / agent file; MCP: JSON without the token)
   paas-market edit <kind>/<name>         replace it from stdin (same forms as show; MCP: a blank token keeps it), re-shared
@@ -45,7 +49,8 @@ What you added is recorded in ~/.claude/paas-market.json; your own skills and ag
   paas-market rate <kind>/<name> up|down|clear   thumbs up / down for an item (list --json: users, up, down, mine)
 
 Each item also carries "updated" (ISO time it last changed) and "by" (who shared it, the source, or "platform"): kept
-in index.json (root's items), contrib/<user>/meta.json (shared ones) and sources.json (sync time), so list stays cheap.
+in index.json (root's items), contrib/<user>/meta.json (shared ones: also the content hash published, for "changed since",
+and the optional one-line summary and tags) and sources.json (sync time), so list stays cheap.
 Usage and ratings need no daemon: <market>/feedback/ (1777, sticky) holds one <user>.json per person, written only by
 that person: {"installed": [ids], "ratings": {id: 1 | -1}}. Files not owned by the user they are named after, and
 anything that is not a plain file, are ignored.
@@ -344,8 +349,10 @@ def contrib_items():
                 except ValueError:
                     continue
                 name = n[:-len(ext)] if ext else n
+                m = meta_entry(meta.get(f"{kind}/{name}"))
                 out.append({"kind": kind, "name": name, "description": desc, "version": digest(p), "author": user, "path": p,
-                            "by": user, "updated": str(meta.get(f"{kind}/{name}") or iso(newest_mtime(p)))})
+                            "by": user, "updated": m["updated"] or iso(newest_mtime(p)),
+                            **({"summary": m["summary"]} if m["summary"] else {}), **({"tags": m["tags"]} if m["tags"] else {})})
     return out
 
 
@@ -380,12 +387,21 @@ def source_updated(info):
         return ""
 
 
-def shared_meta(mine, key, when):
-    """contrib/<you>/meta.json: {"<kind>/<name>": time shared}; when None: forget it"""
+def meta_entry(v):
+    """one contrib/<user>/meta.json entry: an older plain time string, or {updated, hash, summary, tags}"""
+    v = v if isinstance(v, dict) else {"updated": v} if isinstance(v, str) else {}
+    tags = v.get("tags") if isinstance(v.get("tags"), list) else []
+    return {"updated": str(v.get("updated") or ""), "hash": str(v.get("hash") or ""), "summary": str(v.get("summary") or "")[:200],
+            "tags": [str(t)[:30] for t in tags][:8]}
+
+
+def shared_meta(mine, key, when, extra=None):
+    """contrib/<you>/meta.json: {"<kind>/<name>": {"updated": time shared, "hash": content hash of what was published,
+    "summary": one line "what it's for", "tags": [..]}}; when None: forget it. extra: the fields to set (others are kept)"""
     p = os.path.join(mine, "meta.json")
     meta = read_json(p, {})
     if when:
-        meta[key] = when
+        meta[key] = {**meta_entry(meta.get(key)), **(extra or {}), "updated": when}
     else:
         meta.pop(key, None)
     json.dump(meta, open(p + ".tmp", "w"), indent=1)
@@ -525,12 +541,175 @@ def rate(kind, name, vote):
     print(f"rated {key}: {vote}")
 
 
+# ---------------------------------------------------------------------------
+# Publishing your own skill / agent (the Market's Publish tab): what goes in, a secret check, "changed since published"
+# ---------------------------------------------------------------------------
+
+MAX_FILE = 512 * 1024              # one file larger than this is left out
+MAX_TOTAL = 2 * 1024 * 1024        # all files together
+SKIP_FILES = (".user-skill",)
+SECRETS = [
+    ("AWS access key", re.compile(r"\b(AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("GitHub token", re.compile(r"\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}")),
+    ("GitLab token", re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}")),
+    ("Slack token", re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}")),
+    ("API key (sk-...)", re.compile(r"\bsk-(ant-)?[A-Za-z0-9_-]{24,}")),
+    ("private key", re.compile(r"-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----")),
+    ("bearer token", re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{24,}")),
+]
+ASSIGN = re.compile(r"(?i)\b(password|passwd|api[_-]?key|apikey|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token"
+                    r"|private[_-]?token)[\"']?\s*[:=]\s*(\"[^\"\n]*\"|'[^'\n]*'|[^\s,;#]+)")
+PLACEHOLDER = re.compile(r"(?i)^(<.*>|\[.*\]|\{.*\}|\$.*|%.*%|\*+|x+|\.+|…|your[\w-]*|my[\w-]*|changeme|example\w*|none|null|nil|"
+                         r"true|false|redacted|secret|password|hidden|str|string|int|bool|required|optional|env|todo|tbd)$")
+
+
+def secret_hits(text):
+    """[(line number, what)] for things that look like a real token, key or password (the value itself is never returned)"""
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        for what, rx in SECRETS:
+            if rx.search(line):
+                out.append((n, what))
+        for m in ASSIGN.finditer(line):
+            v = m.group(2)
+            quoted = v[:1] in "\"'"
+            v = v.strip("\"'").strip()
+            if len(v) < 4 or PLACEHOLDER.match(v) or (not quoted and ("(" in v or re.match(r"^[A-Za-z_][\w]*\.[\w.]+$", v))):
+                continue                                   # empty, a placeholder or code (getpass(), os.environ...)
+            out.append((n, f"{m.group(1).lower()} with a value"))
+    return out
+
+
+def publish_files(kind, name, base=None):
+    """what publishing <kind>/<name> takes: (root folder or file, [{path, size, included, why}], total included bytes).
+    Skills: every file under the folder except hidden ones, links, binaries, files over MAX_FILE and anything past MAX_TOTAL."""
+    src = base or own_path(kind, name)
+    if kind == "agent":
+        size = os.path.getsize(src) if os.path.isfile(src) else 0
+        return src, [{"path": os.path.basename(src), "size": size, "included": True, "why": ""}], size
+    rows, total = [], 0
+    for root, dirs, files in sorted(os.walk(src)):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__"))
+        for f in sorted(files, key=lambda f: (f != "SKILL.md", f)):
+            p = os.path.join(root, f)
+            rel = os.path.relpath(p, src)
+            why = ""
+            size = os.lstat(p).st_size
+            if f.startswith(".") or f in SKIP_FILES or f.endswith((".bak", ".pyc", "~")):
+                why = "hidden / backup file"
+            elif os.path.islink(p) or not os.path.isfile(p):
+                why = "a link (not followed)"
+            elif size > MAX_FILE:
+                why = f"too large (over {MAX_FILE // 1024} KB)"
+            else:
+                why = text_problem(p)
+                if not why and total + size > MAX_TOTAL:
+                    why = f"over the {MAX_TOTAL // 1048576} MB total"
+            if not why:
+                total += size
+            rows.append({"path": rel, "size": size, "included": not why, "why": why})
+    return src, rows, total
+
+
+def text_problem(path):
+    """"" for a UTF-8 text file, else why it is left out"""
+    try:
+        data = open(path, "rb").read()
+    except OSError:
+        return "cannot be read"
+    if b"\0" in data[:8192]:
+        return "binary file"
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return "binary file (not UTF-8 text)"
+    return ""
+
+
+def content_hash(src, rows):
+    """sha256 (12 characters) of the included files: their paths and bytes"""
+    h = hashlib.sha256()
+    for r in rows:
+        if r["included"]:
+            p = src if os.path.isfile(src) else os.path.join(src, r["path"])
+            h.update(r["path"].encode() + b"\0")
+            h.update(open(p, "rb").read())
+    return h.hexdigest()[:12]
+
+
+def contrib_path(me, kind, name):
+    return os.path.join(MARKET, "contrib", me, {"skill": "skills", "agent": "agents", "mcp": "mcp"}[kind],
+                        name + {"skill": "", "agent": ".md", "mcp": ".json"}[kind])
+
+
+def preview(kind, name, index=None):
+    """everything the Publish tab shows before publishing: files, size, warnings, secrets found, published / changed"""
+    if kind not in ("skill", "agent") or not NAME.match(name):
+        sys.exit("paas-market: skill/<name> or agent/<name>")
+    src = own_path(kind, name)
+    main = os.path.join(src, "SKILL.md") if kind == "skill" else src
+    if not os.path.isfile(main):
+        sys.exit(f"paas-market: you have no {kind} '{name}'" + (" (no SKILL.md in it)" if os.path.isdir(src) else ""))
+    me = getpass.getuser()
+    src, rows, total = publish_files(kind, name)
+    secrets = []
+    for r in rows:
+        if r["included"]:
+            text = open(src if kind == "agent" else os.path.join(src, r["path"]), errors="replace").read()
+            secrets += [{"file": r["path"], "line": n, "what": w} for n, w in secret_hits(text)]
+    fm = frontmatter(open(main, errors="replace").read())
+    warnings = [f"{r['path']}: left out, {r['why']}" for r in rows if not r["included"] and not r["why"].startswith("hidden")]
+    if not fm.get("description"):
+        warnings.append("no description in the header: people (and Claude) will not know when to use it")
+    taken = next((i for i in (load_index() if index is None else index) if i["kind"] == kind and i["name"] == name and i.get("author") != me), None)
+    pub = contrib_path(me, kind, name)
+    meta = meta_entry(read_json(os.path.join(MARKET, "contrib", me, "meta.json"), {}).get(f"{kind}/{name}"))
+    h = content_hash(src, rows)
+    published = os.path.exists(pub)
+    return {"id": f"{kind}/{name}", "kind": kind, "name": name, "description": fm.get("description", ""),
+            "files": rows, "total": total, "limit": MAX_TOTAL, "warnings": warnings, "secrets": secrets,
+            "taken_by": (taken.get("author") or "the platform") if taken else "", "hash": h, "published": published,
+            "changed": published and h != (meta["hash"] or content_hash(*publish_files(kind, name, pub)[:2])),
+            "updated": meta["updated"] if published else "", "summary": meta["summary"], "tags": meta["tags"],
+            "ok": not secrets and not taken}
+
+
+def mine(as_json=False):
+    """your own skills (~/.claude/skills/<name>/SKILL.md) and agents (~/.claude/agents/<name>.md) and their published state"""
+    rows, index, added = [], load_index(), load_state()["installed"]
+    for kind, d in (("skill", os.path.join(CLAUDE, "skills")), ("agent", os.path.join(CLAUDE, "agents"))):
+        for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            name = n[:-3] if kind == "agent" and n.endswith(".md") else n if kind == "skill" else ""
+            f = os.path.join(d, n, "SKILL.md") if kind == "skill" else os.path.join(d, n)
+            if not NAME.match(name) or not os.path.isfile(f) or os.path.islink(os.path.join(d, n)) or f"{kind}/{name}" in added:
+                continue                                   # (added from the Marketplace: not yours to publish)
+            p = preview(kind, name, index)
+            rows.append({k: p[k] for k in ("id", "kind", "name", "description", "published", "changed", "updated", "summary",
+                                           "tags", "taken_by", "total")}
+                        | {"files": sum(1 for r in p["files"] if r["included"]), "secrets": len(p["secrets"])})
+    if as_json:
+        return print(json.dumps(rows))
+    for r in rows:
+        st = "taken" if r["taken_by"] else "changed" if r["changed"] else "published" if r["published"] else ""
+        print(f"{r['id']:<38} {st:<9} {r['description'][:90]}")
+
+
+def opt(args, key):
+    """--key=value from args (removed from them), or None"""
+    for a in list(args):
+        if a.startswith(f"--{key}="):
+            args.remove(a)
+            return a.split("=", 1)[1]
+    return None
+
+
 def own_path(kind, name):
     return os.path.join(CLAUDE, "skills", name) if kind == "skill" else os.path.join(CLAUDE, "agents", name + ".md")
 
 
-def share(ids):
-    """put your own skills / agents into the marketplace (contrib/<you>/), so others can add them; re-share = update"""
+def share(ids, summary=None, tags=None):
+    """put your own skills / agents into the marketplace (contrib/<you>/), so others can add them; re-share = update.
+    Skills / agents with what looks like a token, key or password are refused. summary / tags: None keeps what was there."""
     me = getpass.getuser()
     mine = os.path.join(MARKET, "contrib", me)
     if not os.access(mine, os.W_OK):
@@ -558,13 +737,36 @@ def share(ids):
                 cfg = {k: v for k, v in cfg.items() if k != "headers"}
             json.dump({"description": os.environ.get("PAAS_DESCRIPTION", "").strip() or old.get("description") or f"MCP server {name}",
                        "token": mode, "server": cfg}, open(dst, "w"), indent=2)
-        elif kind == "skill":
+            shared_meta(mine, f"{kind}/{name}", iso())
+            print(f"shared {kind}/{name}")
+            continue
+        p = preview(kind, name)
+        if p["secrets"]:
+            sys.exit(f"paas-market: not shared: {kind}/{name} looks like it contains a secret: "
+                     + "; ".join(f"{x['file']} line {x['line']} ({x['what']})" for x in p["secrets"][:10])
+                     + ". Take it out (use a placeholder like <your-token>, or an environment variable) and try again.")
+        src, rows, _ = publish_files(kind, name)
+        if kind == "skill":
+            tmp = os.path.join(os.path.dirname(dst), f".{name}.{os.getpid()}.new")     # hidden: never listed
+            shutil.rmtree(tmp, ignore_errors=True)
+            for r in rows:
+                if r["included"]:
+                    os.makedirs(os.path.dirname(os.path.join(tmp, r["path"])), exist_ok=True)
+                    shutil.copy2(os.path.join(src, r["path"]), os.path.join(tmp, r["path"]))
+            os.makedirs(tmp, exist_ok=True)
+            os.chmod(tmp, 0o755)
             shutil.rmtree(dst, ignore_errors=True)
-            shutil.copytree(src, dst, ignore=shutil.ignore_patterns(".user-skill", "*.bak"))
+            os.rename(tmp, dst)
         else:
             shutil.copy(src, dst)
-        shared_meta(mine, f"{kind}/{name}", iso())
-        print(f"shared {kind}/{name}")
+        extra = {"hash": p["hash"]}
+        if summary is not None:
+            extra["summary"] = " ".join(summary.split())[:200]
+        if tags is not None:
+            extra["tags"] = [t for t in dict.fromkeys(re.sub(r"[^a-z0-9 _.-]", "", t.strip().lower())[:30]
+                                                      for t in tags.split(",")) if t][:8]
+        shared_meta(mine, f"{kind}/{name}", iso(), extra)
+        print(f"shared {kind}/{name}" + (f" ({sum(1 for r in rows if r['included'])} files)" if kind == "skill" else ""))
 
 
 def own_mcp(name):
@@ -584,8 +786,8 @@ def mcp_folders(name):
     return [p for p, v in projects.items() if name in (v.get("mcpServers") or {})]
 
 
-def new_item(kind, name):
-    """create a skill / agent / MCP server of your own from JSON on stdin and share it with everyone:
+def new_item(kind, name, local=False):
+    """create a skill / agent / MCP server of your own from JSON on stdin and share it with everyone (local: create only):
     skill {description, when, body} - agent {description, tools, model, body} - mcp {description, url, token}"""
     if kind not in KINDS or not re.match(r"^[a-z0-9][a-z0-9-]{1,40}$", name):
         sys.exit("paas-market: name: lower-case letters, digits and dashes, e.g. vm-patching")
@@ -634,6 +836,8 @@ def new_item(kind, name):
         r = mcp_cmd("add-json", "-s", "user", name, json.dumps(cfg))
         if r.returncode:
             sys.exit(f"paas-market: could not add MCP server {name}: {(r.stderr or r.stdout).strip()}")
+    if local and kind != "mcp":
+        return print(f"created {kind}/{name} in your own Claude (not shared: paas-market share {kind}/{name})")
     os.environ["PAAS_DESCRIPTION"] = desc
     share([(kind, name)])
 
@@ -1935,9 +2139,28 @@ def main(argv):
                 continue
             plugin_cmd(cmd, name)
     elif cmd == "new":
+        local = "--local" in args
+        args = [a for a in args if a != "--local"]
         if len(args) != 2:
-            sys.exit("usage: paas-market new <skill|agent|mcp> <name>   (details as JSON on stdin)")
-        new_item(args[0], args[1])
+            sys.exit("usage: paas-market new <skill|agent|mcp> <name> [--local]   (details as JSON on stdin)")
+        new_item(args[0], args[1], local)
+    elif cmd == "mine":
+        mine(as_json)
+    elif cmd == "preview":
+        ids = parse_ids(args)
+        if len(ids) != 1:
+            sys.exit("usage: paas-market preview <skill|agent>/<name> [--json]")
+        p = preview(*ids[0])
+        if as_json:
+            return print(json.dumps(p))
+        for r in p["files"]:
+            print(f"  {'+' if r['included'] else '-'} {r['path']:<50} {r['size']:>9}  {r['why']}")
+        for w in p["warnings"]:
+            print(f"  warning: {w}")
+        for x in p["secrets"]:
+            print(f"  SECRET? {x['file']} line {x['line']}: {x['what']}")
+        print(f"{p['id']}: {p['total']} bytes; " + ("name taken by " + p["taken_by"] if p["taken_by"] else "blocked: remove the secrets"
+              if p["secrets"] else "changed since published" if p["changed"] else "published" if p["published"] else "ready to share"))
     elif cmd == "view":
         ids = parse_ids(args)
         if len(ids) != 1:
@@ -1949,7 +2172,8 @@ def main(argv):
             sys.exit(f"usage: paas-market {cmd} <kind>/<name>")
         (show if cmd == "show" else edit)(*ids[0])
     elif cmd == "share":
-        share(parse_ids(args))
+        summary, tags = opt(args, "summary"), opt(args, "tags")
+        share(parse_ids(args), summary, tags)
     elif cmd == "unshare":
         unshare(parse_ids(args))
     elif cmd == "add":

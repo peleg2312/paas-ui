@@ -4,7 +4,7 @@
 #   sh install.sh [--brain <name>=<git url>]... [--default-brain <name>]... [--required-brain <name>]...
 #                 [--groups "grp1,grp2"] [--people N] [--api-key-file F] [--git-host H --git-token-file F]
 #                 [--library <folder with docs-library-*.part-*>] [--kit-upstream <model url>] [--no-kit]
-#                 [--docs-port N] [--plain-http | --https] [--login-banner | --no-login-banner] [--claude] [--dry-run]
+#                 [--docs-port N] [--plain-http | --https] [--login-banner | --no-login-banner] [--sandbox on|off] [--claude] [--dry-run]
 #
 # What it sets up (nothing about any particular brain):
 #   /opt/paas/ui            the web UI (ui/bundle), run once per person by systemd (paas-ui@<user>, 127.0.0.1 only)
@@ -34,6 +34,8 @@
 # --claude             install the Claude Code in addons/claude-code even when one is installed (it is installed anyway
 #                      when claude is missing); the older version stays in /opt/paas/claude for going back.
 # --login-banner       the banner with a system card at every SSH / console login (--no-login-banner removes it).
+# --sandbox on|off     Claude Code's Bash sandbox (bubblewrap) for everyone: Claude's shell commands write only in the
+#                      person's home and /tmp and reach only the model gateway and git hosts (docs/SANDBOX.md). Off by default.
 # paas-kit (addons/paas-kit: rtk shorter shell output, Headroom smaller model input, ast-grep) is installed too, for
 # everyone; it needs python3.12 (dnf install python3.12). --kit-upstream URL: the model address Headroom forwards to,
 # when it is not found by itself. --no-kit: leave it out (--kit brings it back).
@@ -44,7 +46,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 P=/opt/paas
 ETC=/etc/paas
 CONF=$ETC/install.conf
-DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; BRAIN_GROUPS=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""; DOCS_PORT=""; SCHEME=""; LOGIN_BANNER=""
+DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; BRAIN_GROUPS=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""; DOCS_PORT=""; SCHEME=""; LOGIN_BANNER=""; SANDBOX=""
 [ -f "$CONF" ] && . "$CONF"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -67,6 +69,7 @@ while [ $# -gt 0 ]; do
     --https) SCHEME=https; shift ;;
     --login-banner) LOGIN_BANNER=1; shift ;;
     --no-login-banner) LOGIN_BANNER=0; shift ;;
+    --sandbox) case "${2:-}" in on|off) SANDBOX=$2 ;; *) echo "install: --sandbox wants on or off"; exit 1 ;; esac; shift 2 ;;
     --kit) NO_KIT=""; shift ;;
     --kit-upstream) KIT_UPSTREAM=$2; shift 2 ;;
     --library) LIBRARY=$(cd "$2" && pwd) || { echo "install: --library: no folder $2"; exit 1; }; shift 2 ;;
@@ -100,7 +103,7 @@ if [ -n "$CLAUDE" ]; then note "claude: $CLAUDE ($("$CLAUDE" --version 2>/dev/nu
 else todo "Claude Code is missing: sh addons/claude-code/install.sh"; fi
 mkdir -p "$ETC"; chmod 755 "$ETC"
 { echo "# written by install.sh; run it again without flags to reuse these"
-  for v in BRAINS DEFAULTS REQUIRED BRAIN_GROUPS GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT SCHEME LOGIN_BANNER; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
+  for v in BRAINS DEFAULTS REQUIRED BRAIN_GROUPS GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT SCHEME LOGIN_BANNER SANDBOX; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
 chmod 644 "$CONF"
 
 say "[2/11] accounts group, folders, tools"
@@ -131,6 +134,13 @@ rm -rf "$P/ui-tabs.new"; cp -R "$HERE/ui/tabs" "$P/ui-tabs.new"
 find "$P/ui-tabs.new" -maxdepth 1 -type f -delete               # shared.js and the sync script are build-time only
 find "$P/ui-tabs.new" -name 'test_*' -type f -delete             # the tabs' own tests stay in the repository
 rm -rf "$P/ui-tabs"; mv "$P/ui-tabs.new" "$P/ui-tabs"; chmod -R a+rX "$P/ui-tabs"
+# Chats tab: shared chats (docs/CHATS.md). People can write a share but not list the folder; each share is readable by
+# the sign-in groups (paas-users, and the AD groups of --groups through ACLs) and only its owner may delete it
+install -d -m 3730 -o root -g paas-users "$P/shared-chats"
+if command -v setfacl >/dev/null 2>&1; then
+  setfacl -m d:u::rw,d:g::r,d:o::-,d:m::r "$P/shared-chats"
+  for g in $(printf '%s' "$GROUPS_CSV" | tr ',' ' '); do getent group "$g" >/dev/null && setfacl -m "g:$g:wx,d:g:$g:r" "$P/shared-chats"; done
+else todo "setfacl missing (dnf install acl): AD groups cannot share chats yet"; fi
 install -m 644 "$HERE/server/paas-ui@.service" /etc/systemd/system/paas-ui@.service
 # one resource budget per person: their UI and everything it starts live in its cgroup (/etc/paas/limits.env)
 [ -z "$PEOPLE" ] || { [ -f "$ETC/limits.env" ] && sed -i "s/^PAAS_PEOPLE=.*/PAAS_PEOPLE=$PEOPLE/" "$ETC/limits.env" || printf 'PAAS_PEOPLE=%s\n' "$PEOPLE" > "$ETC/limits.env"; }
@@ -245,7 +255,18 @@ fi
 [ -f "$ETC/api-key" ] || : > "$ETC/api-key"
 [ -s "$ETC/api-key" ] || todo "put the Anthropic API key into $ETC/api-key (one line), or pass --api-key-file"
 chown root:paas-users "$ETC/api-key"; chmod 640 "$ETC/api-key"
-python3 "$HERE/server/managed_settings.py" /etc/claude-code/managed-settings.json "$P"
+# --- Bash sandbox (--sandbox on|off, docs/SANDBOX.md): bubblewrap + socat from the VM's RHEL repo, then a real test as an
+# unprivileged account; managed_settings.py writes or removes its "sandbox" block (PAAS_SANDBOX). Not working: left off.
+SB=off
+if [ "$SANDBOX" = on ]; then
+  command -v bwrap >/dev/null 2>&1 && command -v socat >/dev/null 2>&1 || dnf -y -q --setopt=retries=0 --setopt=timeout=15 install bubblewrap socat >/dev/null 2>&1 || true
+  if ! command -v bwrap >/dev/null 2>&1 || ! command -v socat >/dev/null 2>&1; then
+    todo "Bash sandbox left off: bubblewrap / socat missing (dnf install bubblewrap socat from the RHEL 9 BaseOS / AppStream media), then run this again"
+  elif ! runuser -u nobody -- bwrap --ro-bind / / --dev /dev --proc /proc --unshare-all true 2>/dev/null; then
+    todo "Bash sandbox left off: bwrap cannot create a namespace (sysctl user.max_user_namespaces must be > 0; see docs/SANDBOX.md)"
+  else SB=on; note "Bash sandbox: on (bwrap $(bwrap --version 2>/dev/null | awk '{print $2}'))"; fi
+fi
+PAAS_SANDBOX=$SB PAAS_SANDBOX_HOSTS="$GIT_HOST" python3 "$HERE/server/managed_settings.py" /etc/claude-code/managed-settings.json "$P"
 
 say "[7/11] git access for private brains"
 if [ -n "$GIT_HOST" ] && [ -n "$GIT_TOKEN_FILE" ]; then

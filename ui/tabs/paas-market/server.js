@@ -18,6 +18,9 @@ async function connections(fresh) {
   if (!r.ok) return { ok: false, out: r.out };
   try { return { ok: true, rows: JSON.parse(r.out) }; } catch { return { ok: false, out: r.out.slice(0, 500) }; }
 }
+const OWN = /^(skill|agent)\/[a-z0-9][a-z0-9_.-]{0,60}$/;   // one of your own skills / agents (Publish)
+// paas-market ... --json: {ok, [key]: parsed} or the error text
+const json = (r, key) => { if (!r.ok) return r; try { return { ok: true, [key]: JSON.parse(r.out) }; } catch { return { ok: false, out: r.out.slice(0, 500) }; } };
 const ids = (b) => (Array.isArray(b.ids) ? b.ids : []).filter((i) => ID.test(String(i))).slice(0, 50);
 
 function body(req) {
@@ -45,7 +48,15 @@ const routes = {
   'POST /new': async (b) => {
     if (!['skill', 'agent', 'mcp'].includes(b.kind) || !/^[a-z0-9][a-z0-9-]{1,40}$/.test(String(b.name || ''))) return { ok: false, out: 'Name: lower-case letters, digits and dashes, e.g. vm-patching' };
     const keep = ['description', 'when', 'body', 'tools', 'model', 'url', 'token', 'token_mode'];
-    return market(['new', b.kind, b.name], JSON.stringify(Object.fromEntries(keep.map((k) => [k, String(b[k] ?? '')]))));
+    return market(['new', b.kind, b.name, ...(b.local && b.kind !== 'mcp' ? ['--local'] : [])], JSON.stringify(Object.fromEntries(keep.map((k) => [k, String(b[k] ?? '')]))));
+  },
+  // Publish: your own skills / agents, what publishing one takes (files, secrets found), and publishing it with a summary / tags
+  'GET /mine': async () => json(await market(['mine', '--json']), 'rows'),
+  'POST /preview': async (b) => (OWN.test(String(b.id)) ? json(await market(['preview', b.id, '--json']), 'preview') : { ok: false, out: 'Unknown item' }),
+  'POST /share': async (b) => {
+    if (!OWN.test(String(b.id))) return { ok: false, out: 'Unknown item' };
+    const one = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+    return market(['share', b.id, `--summary=${one(b.summary, 200)}`, `--tags=${one(b.tags, 300)}`]);
   },
   // edit what you created: show gives the text (MCP: description + address, never the token), edit saves and re-shares it
   'POST /view': async (b) => (ID.test(String(b.id)) ? market(['view', b.id]) : { ok: false, out: 'Unknown item' }),
