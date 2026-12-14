@@ -727,10 +727,17 @@ if _cc.returncode:
 _ln = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "lean.patch")], cwd=SRC, capture_output=True, text=True)
 if _ln.returncode:
     sys.exit(f"brand: lean.patch does not apply (upstream, brand.py or chatcore.patch changed: rebuild it)\n{_ln.stderr}")
-# run host on demand (after lean.patch): the per-person run host starts when the person starts typing (the composer sends
+# message box (after lean.patch): one elevated card with a focus ring, a round Send that turns into a Stop that reads as stop,
+# labelled chips of one height that scroll sideways on phones, attachment chips with thumbnail / kind / size, a key-hint line
+# on wide desktop screens, "Reconnecting..." in the box while the socket is down (sends wait in its outbox), 16 px text and
+# 40 px targets on touch screens. New file src/modules/chat/composer/composer.css; one patch against the branded files.
+_cx = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "composer.patch")], cwd=SRC, capture_output=True, text=True)
+if _cx.returncode:
+    sys.exit(f"brand: composer.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_cx.stderr}")
+# run host on demand (after composer.patch): the per-person run host starts when the person starts typing (the composer sends
 # chat.warm once a minute while they type) or on the send, never because a chat page is open; under socket activation the
 # UI reattaches at start only to a host that is up (its pid file) or that a run log says was mid-turn.
 _lz = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "lazyhost.patch")], cwd=SRC, capture_output=True, text=True)
 if _lz.returncode:
-    sys.exit(f"brand: lazyhost.patch does not apply (upstream, brand.py, chatcore.patch or lean.patch changed: rebuild it)\n{_lz.stderr}")
+    sys.exit(f"brand: lazyhost.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_lz.stderr}")
 print(f"branded {SRC} as {NAME}")
