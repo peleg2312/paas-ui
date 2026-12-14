@@ -16,6 +16,9 @@
                                              tool-call test against the model)
   paas secret set <name> | list | rm <name>  secrets named in paas.yaml, kept in /etc/paas/secrets/<name> (value from
                                              stdin or asked; never printed)
+  paas upgrade [PACK.tar.gz]                 git pull (or an update pack from scripts/update-pack.sh), a backup, then
+                                             paas apply --full; undone by itself when the gate or the timer is down after
+  paas rollback                              undo the last upgrade (files and code), then paas apply --full
   paas backup [FILE] | restore FILE          settings, secrets, shared chats, Marketplace state and each person's
                                              schedules and choices in one tar (homes are not included)
   paas user|brain|team|model|market|addon|settings ...
@@ -881,6 +884,157 @@ def cmd_restore(a):
     apply(load(), full=True)
 
 
+# --------------------------------------------------------------------------------------------- upgrade
+
+ROLLBACK = os.path.join(P, "rollback")
+KEEP = 3
+
+
+def healthy_after(c):
+    """the checks an upgrade must pass, else it is undone: the file is valid and the core services run"""
+    bad = []
+    errs = validate(c)
+    bad += errs
+    units = ["paas-gate.service", "paas-apply.timer"]
+    for u in units:
+        st = unit_state(u)
+        if st != "active":
+            bad.append(f"{u} is {st}")
+    return bad
+
+
+def _safe_extract(tarpath, dest):
+    with tarfile.open(tarpath) as t:
+        for m in t.getmembers():
+            if m.name.startswith("/") or ".." in m.name.split("/") or m.issym() or m.islnk() or m.isdev():
+                die(f"refusing {m.name} in {tarpath}")
+        t.extractall(dest)
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _snapshot_pack(src, pack, snap):
+    """save every file the pack will overwrite or remove, and list the ones it adds, so rollback can undo it"""
+    files = []
+    for d, _, fs in os.walk(os.path.join(pack, "files")):
+        for f in fs:
+            files.append(os.path.relpath(os.path.join(d, f), os.path.join(pack, "files")))
+    with open(os.path.join(pack, "REMOVED.txt")) as f:
+        removed = [x.strip() for x in f if x.strip()]
+    added = []
+    for rel in files + removed + ["UPDATE-LEVEL"]:
+        cur = os.path.join(src, rel)
+        if os.path.isfile(cur):
+            out = os.path.join(snap, "files", rel)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            subprocess.run(["cp", "-p", cur, out], check=True)
+        elif rel in files or rel == "UPDATE-LEVEL":
+            added.append(rel)
+    with open(os.path.join(snap, "ADDED.txt"), "w") as f:
+        f.write("\n".join(added) + ("\n" if added else ""))
+    return len(files), len(removed)
+
+
+def _keep_last(n=KEEP):
+    if not os.path.isdir(ROLLBACK):
+        return
+    old = sorted(d for d in os.listdir(ROLLBACK) if os.path.isdir(os.path.join(ROLLBACK, d)))
+    for d in old[:-n]:
+        subprocess.run(["rm", "-rf", os.path.join(ROLLBACK, d)])
+
+
+def cmd_upgrade(a):
+    need_root()
+    src = source_dir()
+    if not src:
+        die("cannot find the paas-ui files; set PAAS_SOURCE")
+    c = load()
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    snap = os.path.join(ROLLBACK, stamp)
+    os.makedirs(snap, exist_ok=True)
+    rec = {"at": stamp, "source": src}
+    if a and a[0].endswith((".tar.gz", ".tgz")):
+        say(f"update pack {a[0]}")
+        tmp = tempfile.mkdtemp(prefix="paas-pack-")
+        _safe_extract(a[0], tmp)
+        dirs = [d for d in os.listdir(tmp) if os.path.isfile(os.path.join(tmp, d, "apply-update.sh"))]
+        if len(dirs) != 1:
+            die("not an update pack (scripts/update-pack.sh makes them)")
+        pack = os.path.join(tmp, dirs[0])
+        for line in open(os.path.join(pack, "SHA256SUMS")):
+            want, rel = line.split(None, 1)
+            if _sha256(os.path.join(pack, "files", rel.strip())) != want:
+                die(f"{rel.strip()} is damaged (checksum): copy the pack again; nothing changed")
+        n, r = _snapshot_pack(src, pack, snap)
+        rec.update(kind="pack", pack=os.path.basename(a[0]))
+        json.dump(rec, open(os.path.join(snap, "upgrade.json"), "w"))
+        run(["sh", os.path.join(pack, "apply-update.sh"), src])
+        subprocess.run(["rm", "-rf", tmp])
+        note(f"{n} file(s) changed, {r} removed; the old ones are kept in {snap}")
+    elif not a:
+        if not os.path.isdir(os.path.join(src, ".git")):
+            die("this copy is not a git checkout: give an update pack (paas upgrade paas-ui-update-<a>-<b>.tar.gz)")
+        prev = source_rev(src)
+        say(f"git pull in {src}")
+        run(["git", "-C", src, "pull", "--ff-only"])
+        if source_rev(src) == prev:
+            os.rmdir(snap)
+            print("already up to date")
+            return
+        rec.update(kind="git", rev=prev)
+        json.dump(rec, open(os.path.join(snap, "upgrade.json"), "w"))
+    else:
+        die("usage: paas upgrade [update-pack.tar.gz]")
+    cmd_backup([os.path.join(snap, "backup.tar.gz")])
+    _keep_last()
+    apply(c, full=True)
+    bad = healthy_after(c)
+    if bad and "--no-rollback" not in a:
+        log("upgrade check failed (" + "; ".join(bad) + "): rolling back")
+        _rollback(snap)
+        die("the upgrade was undone; the problem: " + "; ".join(bad))
+    print(f"upgraded; `paas rollback` goes back to before it ({stamp})")
+
+
+def _rollback(snap):
+    rec = json.load(open(os.path.join(snap, "upgrade.json")))
+    src = rec["source"]
+    if rec.get("kind") == "git":
+        run(["git", "-C", src, "reset", "--keep", rec["rev"]])
+    else:
+        files = os.path.join(snap, "files")
+        for d, _, fs in os.walk(files):
+            for f in fs:
+                rel = os.path.relpath(os.path.join(d, f), files)
+                os.makedirs(os.path.dirname(os.path.join(src, rel)) or src, exist_ok=True)
+                subprocess.run(["cp", "-p", os.path.join(d, f), os.path.join(src, rel)], check=True)
+        for rel in open(os.path.join(snap, "ADDED.txt")).read().split():
+            try:
+                os.remove(os.path.join(src, rel))
+            except OSError:
+                pass
+    os.rename(snap, snap + ".undone")
+    apply(load(), full=True)
+
+
+def cmd_rollback(a):
+    need_root()
+    snaps = sorted(d for d in (os.listdir(ROLLBACK) if os.path.isdir(ROLLBACK) else [])
+                   if os.path.isfile(os.path.join(ROLLBACK, d, "upgrade.json")) and not d.endswith(".undone"))
+    if not snaps:
+        die("nothing to roll back (no upgrade made with paas upgrade)")
+    snap = os.path.join(ROLLBACK, snaps[-1])
+    say(f"rolling back the upgrade of {snaps[-1]}")
+    _rollback(snap)
+    print(f"back to before {snaps[-1]}; the settings backup from then: {snap}.undone/backup.tar.gz")
+
+
 # --------------------------------------------------------------------------------------------- main
 
 
@@ -1005,6 +1159,10 @@ def main(argv):
         return cmd_doctor(a)
     elif cmd == "secret":
         cmd_secret(a)
+    elif cmd == "upgrade":
+        cmd_upgrade(a)
+    elif cmd == "rollback":
+        cmd_rollback(a)
     elif cmd == "backup":
         cmd_backup(a)
     elif cmd == "restore":

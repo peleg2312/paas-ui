@@ -113,12 +113,17 @@ limits:                         # optional; default = computed from RAM and peop
 
 ## Check, back up, upgrade
 
+`paas upgrade` saves a settings backup and every file it is about to change in `/opt/paas/rollback/<time>/` (the last 3
+are kept), applies, then checks that the sign-in gate and the apply timer still run. If they don't, it undoes itself.
+
 | Task | Command |
 | --- | --- |
 | Is everything healthy? | `paas doctor` (`--model` also sends one real tool call to the model) |
 | Back up settings, secrets, shared chats, Marketplace state, people's schedules and choices | `paas backup [file]` |
 | Put a backup back (also: move to a new VM after `paas install`) | `paas restore file` |
-| Upgrade | `git pull && paas apply` |
+| Upgrade a git checkout | `paas upgrade` (git pull, backup, `paas apply --full`) |
+| Upgrade the dark site | on a PC with git: `sh scripts/update-pack.sh <the VM's commit>`; carry the .tar.gz over; on the VM: `paas upgrade paas-ui-update-<a>-<b>.tar.gz` |
+| Undo the last upgrade | `paas rollback` |
 
 `paas doctor` also warns when `install.conf` no longer matches paas.yaml (someone ran `install.sh` with flags):
 run `paas apply`, or put the change into paas.yaml.
