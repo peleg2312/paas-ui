@@ -58,7 +58,7 @@ Each person: Brain tab → Brains → Switch on, then start a new chat. In a ter
 
 | Tab | What it does |
 |---|---|
-| Chat | Claude with the brains you have on; the Brain chip switches a message to a plain chat |
+| Chat | Claude with the brains you have on; the Tools on / Plain chat chip switches a message to a plain chat |
 | Chats | **Search** all your chats, **My shares**, **Open a shared link**: share a chat read-only or as a copy ([docs](docs/CHATS.md)) |
 | Brain | Docs library (search, add documents), Team (a team profile with shared memory), **Brains** (switch any number on), Skills, Agents, MCP & hooks, Memory |
 | Marketplace | **Browse**, **Publish**, **My connections**: add single skills, agents, MCP servers and plugins (Chrome DevTools, UI UX Pro Max, code-graph, presentations ...); each brain is a section; share your own |

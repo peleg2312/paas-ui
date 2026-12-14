@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Brain, Cpu, MessageCircle } from 'lucide-react';
+import { Cpu, MessageCircle, Wrench } from 'lucide-react';
 
 import { authenticatedFetch } from '@/shared/api';
 
@@ -8,8 +8,8 @@ import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAncho
 import { ComposerMenuHeading, ComposerMenuItem, ComposerMenuSurface } from '@/modules/chat/composer/ComposerMenuPrimitives';
 
 /**
- * Brain on / off, a chip next to the model in the message box. On (default): the brains this person has on, their tools
- * and notes. Off: a plain chat for simple questions, no tools, no library, ~35k fewer tokens and no MCP start-up.
+ * Tools on / Plain chat, a chip next to the model in the message box. Tools on (default): the brains this person has on,
+ * their tools and notes. Off: a plain chat for simple questions, no tools, no library, ~35k fewer tokens and no MCP start-up.
  * The server reads `brain` from the message options (claude-runtime.provider: plain prompt, no tools, no MCP).
  * Remembered in the browser; a plain session can be switched back on at any message.
  */
@@ -35,20 +35,20 @@ const subscribe = (cb: () => void) => {
 export function useBrain(): boolean { return useSyncExternalStore(subscribe, read, () => true); }
 
 const ON = {
-  icon: Brain,
-  label: 'Brain',
+  icon: Wrench,
+  label: 'Tools on',
   trigger: 'border-border/60 bg-muted/50 text-muted-foreground hover:bg-muted',
-  title: 'Brain on: the tools, skills and rules of the brains you have on. Click to switch to a plain chat.',
+  title: 'Tools on: the tools, skills and rules of the brains you have on. Click to switch to a plain chat.',
 };
 const OFF = {
   icon: MessageCircle,
   label: 'Plain chat',
   trigger: 'border-amber-300/60 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-600/40 dark:bg-amber-900/15 dark:text-amber-300 dark:hover:bg-amber-900/25',
-  title: 'Brain off: a plain chat, no tools or library. Click to switch the brain on.',
+  title: 'Plain chat: no tools or library. Click to switch tools on.',
 };
 
 /**
- * Engine and model, under the brain pick: the VM's model profiles (paas-model, the Status tab's backend). Each profile is
+ * Engine and model, under the tools pick: the VM's model profiles (paas-model, the Status tab's backend). Each profile is
  * an engine (Claude Code or omp) with a model; picking one applies to new chats. Hidden when the VM has no profiles.
  */
 type Profile = { name: string; label?: string; engine?: string; model?: string };
@@ -105,8 +105,8 @@ function ComposerBrainMenu() {
         <ComposerMenuSurface anchor={anchor} menuRef={menuRef} ariaLabel={heading}>
           <ComposerMenuHeading>{heading}</ComposerMenuHeading>
           <ComposerMenuItem
-            icon={<Brain className="h-4 w-4" />}
-            label="Brain on"
+            icon={<Wrench className="h-4 w-4" />}
+            label="Tools on"
             description="The brains you have on: their skills, agents, tools and the docs library. Slower to start, answers from your systems."
             isSelected={on}
             onSelect={() => { setBrain(true); setIsOpen(false); }}
@@ -114,7 +114,7 @@ function ComposerBrainMenu() {
           <ComposerMenuItem
             icon={<MessageCircle className="h-4 w-4" />}
             label="Plain chat"
-            description="No tools, no library: quick answers to general questions. Questions about your own systems are sent back to the brain."
+            description="No tools, no library: quick answers to general questions. Questions about your own systems get a note to switch tools on."
             isSelected={!on}
             onSelect={() => { setBrain(false); setIsOpen(false); }}
             className="text-amber-700 dark:text-amber-300"

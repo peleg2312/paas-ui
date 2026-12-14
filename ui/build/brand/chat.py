@@ -417,7 +417,7 @@ edit("src/modules/quick-settings-panel/QuickSettingsContent.tsx",
      ("      <QuickSettingsSection title={t('quickSettings.sections.inputSettings')}>\n",
       "      <PaasNotifySwitch />\n\n      <QuickSettingsSection title={t('quickSettings.sections.inputSettings')}>\n"))
 
-# --- Brain on / off chip in the message box (overlay ComposerBrainMenu.tsx). Off = a plain chat for simple questions:
+# --- Tools on / Plain chat chip in the message box (overlay ComposerBrainMenu.tsx). Off = a plain chat for simple questions:
 # the provider gets `brain: false` in the message options and runs the turn with a short prompt, no tools, no MCP
 # servers and no settings files (CLAUDE.md, skills, hooks): nothing to guard, nothing to read, ~35k fewer tokens per
 # session and no MCP start-up. The prompt sends questions about their own systems back to the brain instead of inventing.
@@ -457,7 +457,7 @@ edit("server/modules/providers/list/claude/claude-runtime.provider.ts",
 
 # --- Share live chip in the message box (overlay PaasLiveShare.tsx, docs/LIVE-SHARE.md): the owner shares this chat
 # with colleagues on the VM (watch, or watch and send), copies the link, sees who is watching and revokes. Right after
-# the Brain chip (anchored on the Brain section's result above); ChatInterface passes the chat's id and title. Draws
+# the Tools on chip (anchored on the Brain section's result above); ChatInterface passes the chat's id and title. Draws
 # nothing without the gate (dev) or before a new chat's first message (no session id yet).
 edit("src/modules/chat/composer/ChatComposer.tsx",
      ("import ComposerBrainMenu from '@/modules/chat/composer/ComposerBrainMenu';\n",
