@@ -422,8 +422,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.
 
 const CSS = `
 .paas .us-status{margin:0 0 var(--s3)}
-.paas .us-name{display:inline-flex;gap:var(--s2);align-items:center;white-space:nowrap}
-.paas .us-acts{display:flex;gap:var(--s1) var(--s2);flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.paas .us-acts{display:flex;justify-content:flex-end;align-items:center}
 .paas .us-acts .confirm{order:9;flex:1 1 100%;min-width:min(100%,280px);text-align:left}
 .paas .btn[hidden]{display:none}
 .paas .us-legend{margin-top:var(--s3)}
@@ -437,19 +436,75 @@ const CSS = `
 .paas .mo-res>td{background:hsl(var(--muted)/.4)}
 .paas .mo-res .table-wrap{max-height:none}
 .paas .mo-meta{margin-top:var(--s2)}
-.paas .us-sep{width:1px;align-self:stretch;min-height:var(--s5);background:hsl(var(--border))}
 .paas .us-out pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .paas .us-out .callout{margin:0 0 var(--s3)}
 .paas .field textarea.vm-text{min-height:320px;font:var(--fs-sm)/1.55 var(--mono);tab-size:2}
-.paas .vm-file [hidden]{display:none}
+.paas .vm-file [hidden],.paas .card[hidden]{display:none}
 .paas .vm-probs .callout{margin:0 0 var(--s3)}
 .paas .vm-probs ul{margin:var(--s1) 0 0;padding-left:var(--s5)}
 .paas .vm-swcell{display:flex;gap:var(--s2);align-items:center;justify-content:flex-end;flex-wrap:wrap}
 .paas .vm-swcell .confirm{flex:1 1 100%;text-align:left}
 .paas .vm-state{min-width:5.5em;text-align:right}
-.paas .vm-svc{font-family:var(--mono);font-size:var(--fs-sm)}
+.paas .vm-svc{font-family:var(--mono);font-size:var(--fs-sm);font-weight:500}
+.paas .us-person{display:inline-flex;gap:var(--s3);align-items:center;white-space:nowrap;min-width:0}
+.paas .us-person b{font-weight:500}
+.paas .av{width:28px;height:28px;border-radius:50%;flex:none;display:grid;place-items:center;background:var(--spectrum);color:#0B0D1A;font:600 11px/1 var(--font);letter-spacing:.02em;box-shadow:inset 0 0 0 1px rgb(255 255 255/.18)}
+.paas .av.off{background:hsl(var(--accent));color:var(--tx2);box-shadow:inset 0 0 0 1px hsl(var(--border))}
+.paas .dot{display:inline-flex;align-items:center;gap:var(--s2);font-size:var(--fs-sm);color:var(--tx2);white-space:nowrap}
+.paas .dot::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.paas .dot.ok::before{background:var(--c-ok);box-shadow:0 0 0 3px var(--t-ok)}
+.paas .dot.warn::before{background:var(--c-warn);border-radius:2px}
+.paas .dot.bad::before{background:var(--c-bad);border-radius:0;clip-path:polygon(50% 0,100% 100%,0 100%);width:8px;height:8px}
+.paas .dot.off::before{background:none;border:1.5px solid var(--c-off)}
+.paas .us-tbl th{height:32px;padding-top:0;padding-bottom:0}
+.paas .us-tbl td{height:52px;padding-top:var(--s2);padding-bottom:var(--s2)}
+.paas .us-tbl tbody tr{transition:background-color .12s}
+.paas .us-tbl tbody tr:hover{background:hsl(var(--accent)/.5)}
+.paas .us-tbl td.us-actcell{width:1%;white-space:nowrap}
+.paas .us-acts{flex-wrap:nowrap;gap:var(--s1)}
+.paas .us-acts:has(.confirm){flex-wrap:wrap}
+.paas .us-acts:has(.confirm) .us-inl{display:none}
+.paas .us-more[aria-expanded=true]{background:hsl(var(--accent));color:hsl(var(--foreground))}
+.paas .us-more[aria-busy=true]{opacity:.5;cursor:progress}
+@media (hover:hover) and (pointer:fine){
+.paas .us-tbl .us-inl{opacity:0;transition:opacity .12s}
+.paas .us-tbl tr:hover .us-inl,.paas .us-tbl tr:focus-within .us-inl,.paas .us-tbl .us-inl[aria-busy=true]{opacity:1}}
+.paas .us-menu{position:fixed;z-index:50;min-width:200px;padding:var(--s1);border-radius:var(--r-lg);background:hsl(var(--popover));color:hsl(var(--popover-foreground,var(--foreground)));border:1px solid hsl(var(--border));box-shadow:var(--e3);transform-origin:top right;animation:us-pop .18s cubic-bezier(.23,1,.32,1)}
+.paas .us-menu[data-up]{transform-origin:bottom right}
+@keyframes us-pop{from{opacity:0;transform:scale(.97) translateY(-4px)}}
+.paas .us-menu button{display:flex;width:100%;align-items:center;gap:var(--s2);min-height:34px;padding:0 var(--s3) 0 var(--s2);border:0;border-radius:var(--r-md);background:none;color:hsl(var(--foreground));font:400 var(--fs-md)/1 var(--font);text-align:left;cursor:pointer}
+.paas .us-menu button .ico{color:var(--tx2)}
+.paas .us-menu button:hover,.paas .us-menu button:focus-visible{background:hsl(var(--accent));outline:none}
+.paas .us-menu button.bad,.paas .us-menu button.bad .ico{color:var(--c-bad)}
+.paas .us-menu button.bad:hover,.paas .us-menu button.bad:focus-visible{background:var(--t-bad)}
+.paas .us-menu hr{border:0;border-top:1px solid hsl(var(--border));margin:var(--s1) calc(var(--s1) * -1)}
+.paas .us-tbl tr[hidden]{display:none}
+.paas .us-list .table-wrap,.paas .mo-list .table-wrap{max-height:none}
+.paas .us-find{margin-bottom:var(--s3);max-width:320px}
+.paas .us-none{padding:var(--s4) 0;color:var(--tx2);font-size:var(--fs-sm)}
+.paas .mo-tbl td{height:56px}
+.paas .mo-name{display:flex;gap:var(--s3);align-items:center;min-width:0}
+.paas .mo-ic{width:28px;height:28px;border-radius:var(--r-md);flex:none;display:grid;place-items:center;background:hsl(var(--accent));color:var(--tx2)}
+.paas .mo-ic .ico{width:15px;height:15px}
+.paas .mo-name .tags{margin-top:2px}
+.paas .us-url{display:inline-block;max-width:28ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+.paas .mo-def{padding-bottom:var(--s4);border-bottom:1px solid hsl(var(--border))}
+.paas .vm-sum{margin-left:auto}
+.paas .vm-err{display:flex;gap:var(--s3);align-items:flex-start}
+.paas .vm-err .g{color:var(--c-bad);font-size:13px;line-height:20px}
+.paas .vm-err b{display:block;font-size:var(--fs-md)}
+.paas .vm-err .sub{max-width:var(--measure)}
+.paas .vm-err .btn{margin-top:var(--s3)}
+@media (prefers-reduced-motion:reduce){.paas .us-menu{animation-name:us-fade}@keyframes us-fade{from{opacity:0}}}
 @media (max-width:640px){
-.paas .us-sep{display:none}
+.paas .us-tbl td{height:auto}
+.paas .us-tbl td.us-actcell{width:auto}
+.paas .us-tbl tr{position:relative}
+.paas .us-tbl td[data-label=Person]::before{display:none}
+.paas .us-tbl td[data-label=Person]{justify-content:flex-start;padding-right:88px}
+.paas .us-tbl td.us-actcell{position:absolute;top:var(--s3);right:0;padding:0}
+.paas .us-tbl tr:has(.confirm) td.us-actcell{position:static}
+.paas .us-url{max-width:60vw}
 .paas .vm-state{min-width:0}
 .paas table.rwd td{min-width:0;overflow-wrap:anywhere}
 .paas table.rwd td>*{min-width:0}
@@ -474,6 +529,53 @@ const checkRows = (r) => {
 };
 // person status: shape + colour (never colour alone), with the plain-words meaning as a tooltip
 const STATE = { Locked: ['warn', 'Cannot sign in until you unlock them'], Active: ['ok', 'Their chat is running now'], Idle: ['off', 'Starts at their next sign-in'] };
+const MORE = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>';
+// initials for the avatar: "john.doe" -> JD, "alice" -> A
+const initials = (n) => { const p = String(n).split(/[._-]+/).filter(Boolean); return (p.length > 1 ? p[0][0] + p[1][0] : String(n)[0] || '?').toUpperCase(); };
+const usMoreBtn = (label) => `<button type="button" class="icon-btn us-more" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(label)}" title="More actions">${MORE}</button>`;
+
+// usMenu(trigger, items, pick): a small "…" menu under the trigger. items: [key, label, iconName, danger] or '-' for a divider.
+// Arrow keys / Home / End move, Enter picks, Escape or Tab or a click outside closes; focus goes back to the trigger.
+function usMenu(trigger, items, pick) {
+  document.querySelector('.us-menu')?.dispatchEvent(new Event('us-close'));
+  const root = trigger.closest('.paas');
+  const m = el(`<div class="us-menu" role="menu" aria-label="${esc(trigger.getAttribute('aria-label') || 'Actions')}">${items.map((it) => (it === '-' ? '<hr role="separator">'
+    : `<button type="button" role="menuitem" tabindex="-1" data-k="${esc(it[0])}" class="${it[3] ? 'bad' : ''}">${it[2] ? icon(it[2]) : ''}${esc(it[1])}</button>`)).join('')}</div>`);
+  // place it under the trigger, right-aligned, flipped up when there is no room (fixed: measured at 0,0 first, so a
+  // transformed ancestor that moves the origin is corrected for)
+  m.style.cssText = 'left:0;top:0;animation:none';
+  root.append(m);
+  const t = trigger.getBoundingClientRect();
+  const o = m.getBoundingClientRect();
+  const up = t.bottom + 4 + o.height > innerHeight - 8 && t.top - 4 - o.height > 8;
+  if (up) m.dataset.up = '';
+  const x = Math.max(8, Math.min(t.right - o.width, innerWidth - o.width - 8));
+  const y = up ? t.top - 4 - o.height : t.bottom + 4;
+  m.style.cssText = `left:${x - o.left}px;top:${y - o.top}px`;
+  const btns = [...m.querySelectorAll('[role=menuitem]')];
+  trigger.setAttribute('aria-expanded', 'true');
+  const close = (refocus) => {
+    if (!m.isConnected) return;
+    m.remove(); trigger.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', outside, true); removeEventListener('resize', away); document.removeEventListener('scroll', away, true);
+    if (refocus && trigger.isConnected) trigger.focus();
+  };
+  const outside = (e) => { if (!m.contains(e.target) && !trigger.contains(e.target)) close(false); };
+  const away = (e) => { if (!e || !e.target || !m.contains(e.target)) close(false); };
+  m.addEventListener('us-close', () => close(false));
+  document.addEventListener('pointerdown', outside, true); addEventListener('resize', away); document.addEventListener('scroll', away, true);
+  m.addEventListener('keydown', (e) => {
+    const i = btns.indexOf(document.activeElement);
+    const j = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: btns.length - 1 }[e.key];
+    if (j !== undefined) { e.preventDefault(); btns[(j + btns.length) % btns.length].focus(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+    if (e.key === 'Tab') close(true);
+  });
+  m.addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (!b) return; close(true); pick(b.dataset.k); });
+  btns[0]?.focus();
+  return close;
+}
+
 
 export function mount(container, api) {
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Users', 'Who can sign in to this VM and which models they use. Each person has their own chats and files; only you (root) see this tab.', '<span class="slot"></span>')}
@@ -500,26 +602,44 @@ export function mount(container, api) {
   async function load() {
     const r = await api.rpc('GET', 'list').catch((e) => ({ out: String(e.message || e) }));
     if (!r.ok) { list.replaceChildren(errorBlock(r.out || 'no answer', load)); return; }
+    users = r.users;
     const rows = r.users.map((u) => {
       const label = u.locked ? 'Locked' : u.running ? 'Active' : 'Idle';
       const [cls, tip] = STATE[label];
       const me = u.name === 'root';
-      return `<tr data-n="${esc(u.name)}"><td data-label="Name"><span class="us-name"><b>${esc(u.name)}</b>${me ? '<span class="tag">You</span>' : ''}</span></td>
+      return `<tr data-n="${esc(u.name)}"><td data-label="Person"><span class="us-person"><span class="av${u.locked ? ' off' : ''}" aria-hidden="true">${esc(initials(u.name))}</span><b>${esc(u.name)}</b>${me ? '<span class="tag">You</span>' : ''}</span></td>
+      <td data-label="Status"><span class="dot ${cls}" title="${esc(tip)}">${label}</span></td>
       <td data-label="Home folder"><span class="mono small muted">${esc(u.home)}</span></td>
-      <td data-label="Status"><span class="pill ${cls}" title="${esc(tip)}">${label}</span></td>
       <td data-label="Settings" class="us-set">${settingsPill(u.name)}</td>
-      <td class="us-actcell"><div class="us-acts"><button type="button" class="btn link sm" data-a="status" aria-label="Status of ${esc(u.name)}">Status</button>
-        <button type="button" class="btn link sm" data-a="logs" aria-label="Web UI log of ${esc(u.name)}">Logs</button>
-        <button type="button" class="btn link sm" data-a="restart" aria-label="Restart the web UI of ${esc(u.name)}">${icon('refresh')}Restart</button>
-        ${me ? '' : `<span class="us-sep" aria-hidden="true"></span><button type="button" class="btn link sm" data-a="passwd" aria-label="Change password for ${esc(u.name)}">${icon('key')}Password</button>
-        <button type="button" class="btn link sm" data-a="${u.locked ? 'unlock' : 'lock'}" aria-label="${u.locked ? 'Unlock' : 'Lock'} ${esc(u.name)}">${icon(u.locked ? 'unlock' : 'lock')}${u.locked ? 'Unlock' : 'Lock'}</button>
-        <button type="button" class="btn danger sm" data-a="remove" aria-label="Remove ${esc(u.name)}">Remove</button>`}</div></td></tr>`;
+      <td class="us-actcell"><div class="us-acts"><button type="button" class="btn link sm us-inl" data-a="logs" aria-label="Web UI log of ${esc(u.name)}">Logs</button>${usMoreBtn(`More actions for ${u.name}`)}</div></td></tr>`;
     }).join('');
-    list.innerHTML = `<div class="table-wrap"><table class="rwd"><thead><tr><th scope="col">Name</th><th scope="col">Home folder</th><th scope="col">Status</th><th scope="col">Settings</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
-      <div class="sub small us-legend">Active: their chat is running now. Idle: it starts at their next sign-in. Locked: they cannot sign in.</div>`;
+    const find = r.users.length > 8;
+    list.innerHTML = `${find ? searchBox('Find a person', query, 'us-find') : ''}<div class="table-wrap"><table class="rwd us-tbl"><thead><tr><th scope="col">Person</th><th scope="col">Status</th><th scope="col">Home folder</th><th scope="col">Settings</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="us-none" hidden></div>`;
     if (r.users.length <= 1) list.appendChild(emptyBlock('Add a person so they can sign in with their own chats and files.', 'Add person', () => addBtn.click(), { icon: 'users', title: 'Nobody else yet' }));
-    list.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => act(b.closest('tr').dataset.n, b.dataset.a, b)));
+    if (find) { const inp = list.querySelector('.us-find input'); inp.addEventListener('input', () => { query = inp.value; filter(); }); filter(); }
   }
+  let users = [];
+  let query = '';
+  function filter() {
+    const q = query.trim().toLowerCase();
+    let n = 0;
+    list.querySelectorAll('tr[data-n]').forEach((tr) => { const hit = !q || tr.dataset.n.includes(q); tr.hidden = !hit; n += hit; });
+    const none = list.querySelector('.us-none');
+    none.hidden = !!n;
+    none.textContent = n ? '' : `No one matches “${query.trim()}”.`;
+  }
+  list.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-a], .us-more');
+    if (!b || b.closest('.confirm')) return;
+    const n = b.closest('tr').dataset.n;
+    if (b.dataset.a) { act(n, b.dataset.a, b); return; }
+    if (b.getAttribute('aria-expanded') === 'true') { document.querySelector('.us-menu')?.dispatchEvent(new Event('us-close')); return; }
+    const u = users.find((x) => x.name === n) || {};
+    const items = [['status', 'Status', 'info'], ['logs', 'Logs', 'file'], ['restart', 'Restart web UI', 'refresh']];
+    if (n !== 'root') items.push('-', ['passwd', 'Change password', 'key'], [u.locked ? 'unlock' : 'lock', u.locked ? 'Unlock' : 'Lock', u.locked ? 'unlock' : 'lock'], '-', ['remove', 'Remove…', 'trash', true]);
+    usMenu(b, items, (k) => act(n, k, b));
+  });
 
   // close a form and put focus back where it makes sense
   const closeForm = (box, back) => { box.innerHTML = ''; (back && back.isConnected ? back : addBtn).focus(); };
@@ -584,12 +704,15 @@ export function mount(container, api) {
     say('');
     if (a === 'passwd') return passwordForm(`New password for ${n}`, n, btn);
     if (a === 'status' || a === 'logs') {
-      const restore = busy(btn, 'Loading…');
+      const icon1 = btn.classList.contains('us-more');
+      const restore = busy(btn, icon1 ? '' : 'Loading…');
+      if (icon1) say(`Loading the ${a === 'status' ? 'status' : 'log'} of ${n}…`);
       const r = await api.rpc('POST', a, { name: n, lines: 200 }).catch((x) => ({ out: String(x.message || x) }));
       restore();
       if (!r.ok && !r.out) return status.error(`Could not load the ${a === 'status' ? 'status' : 'log'} of ${n}. Try again.`);
       // the row was redrawn while loading: put focus back on the same action in the new row
-      const back = btn.isConnected ? btn : [...list.querySelectorAll('tr[data-n]')].find((t) => t.dataset.n === n)?.querySelector(`[data-a="${a}"]`);
+      const back = btn.isConnected ? btn : [...list.querySelectorAll('tr[data-n]')].find((t) => t.dataset.n === n)?.querySelector(icon1 ? '.us-more' : `[data-a="${a}"]`);
+      if (icon1) say('');
       return showOutput(a === 'status' ? `Status of ${n}` : `Web UI log of ${n}`, a === 'status' ? 'Their web UI service and account' : 'The last 200 lines, newest at the bottom', r.out, !r.ok, back);
     }
     if (a === 'restart') {
@@ -606,7 +729,9 @@ export function mount(container, api) {
       const c = await confirmInline(btn, { title: `Lock ${n}?`, text: 'They cannot sign in until you unlock them. Their files stay.', confirmLabel: 'Lock', danger: true });
       if (!c.ok) return;
     }
-    const restore = busy(btn, { remove: 'Removing…', lock: 'Locking…', unlock: 'Unlocking…', restart: 'Restarting…' }[a] || 'Working…');
+    const word = { remove: 'Removing', lock: 'Locking', unlock: 'Unlocking', restart: 'Restarting' }[a] || 'Working on';
+    const restore = busy(btn, btn.classList.contains('us-more') ? '' : `${word}…`);
+    if (btn.classList.contains('us-more')) say(`${word} ${n}…`);
     const r = await api.rpc('POST', a, { name: n, deleteHome }).catch((x) => ({ out: String(x.message || x) }));
     restore();
     if (r.ok) done(a === 'remove' ? (r.out || `${n} was removed.`) : `${n} ${{ lock: 'is locked', unlock: 'is unlocked', restart: 'web UI restarted; their chats reconnect' }[a]}.`); else status.error(r.out || 'That did not work. Try again.');
@@ -652,11 +777,11 @@ export function mount(container, api) {
     const opts = `<option value=""${r.default ? '' : ' selected'}>None (this VM's own settings)</option>${r.profiles.map((p) => `<option value="${esc(p.name)}"${p.default ? ' selected' : ''}>${esc(p.label)} (${esc(p.name)})</option>`).join('')}`;
     moList.innerHTML = `<div class="us-inline mo-def"><div class="field"><label for="mo-d">Default model for everyone</label><select id="mo-d" class="mo-d" aria-describedby="mo-d-h">${opts}</select></div>
       <button type="button" class="btn ghost mo-ds">Set default</button><span class="sub us-note" id="mo-d-h">Used by people who have not picked a model. A person's own choice (Status tab) comes first, then their team brain's, then this.</span></div>
-      ${r.profiles.length ? `<div class="table-wrap" style="margin-top:var(--s4)"><table class="rwd"><thead><tr><th scope="col">Profile</th><th scope="col">Model</th><th scope="col">Server</th><th scope="col">Engine</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${r.profiles.map((p) => `<tr data-n="${esc(p.name)}">
-        <td data-label="Profile"><div><b>${esc(p.label)}</b> <span class="sub mono">${esc(p.name)}</span></div>${p.default || !p.has_key ? `<div class="tags" style="margin-top:var(--s1)">${p.default ? '<span class="pill info">Default</span>' : ''}${p.has_key ? '' : '<span class="pill warn" title="No API key saved: edit the profile to add one">No key</span>'}</div>` : ''}</td>
+      ${r.profiles.length ? `<div class="table-wrap" style="margin-top:var(--s2)"><table class="rwd us-tbl mo-tbl"><thead><tr><th scope="col">Profile</th><th scope="col">Model</th><th scope="col">Server</th><th scope="col">Engine</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${r.profiles.map((p) => `<tr data-n="${esc(p.name)}">
+        <td data-label="Profile"><div class="mo-name"><span class="mo-ic" aria-hidden="true">${icon('box')}</span><div style="min-width:0"><div><b style="font-weight:500">${esc(p.label)}</b> <span class="sub mono">${esc(p.name)}</span></div>${p.default || !p.has_key ? `<div class="tags">${p.default ? '<span class="tag">Default</span>' : ''}${p.has_key ? '' : '<span class="dot warn" title="No API key saved: edit the profile to add one">No key</span>'}</div>` : ''}</div></div></td>
         <td data-label="Model"><div>${esc(p.model)}${p.small_model && p.small_model !== p.model ? `<div class="sub">Small: ${esc(p.small_model)}</div>` : ''}<div class="sub">${p.context ? `${Number(p.context).toLocaleString()} tokens` : 'Default window'}${p.effort ? ` · effort ${esc(p.effort)}` : ''}${p.tool_search ? '' : ' · tool search off'}</div></div></td>
-        <td data-label="Server"><span class="us-url">${esc(p.base_url)}</span></td><td data-label="Engine">${esc(p.engine === 'omp' ? 'omp' : 'Claude Code')}</td>
-        <td class="us-actcell"><div class="us-acts"><button type="button" class="btn link sm" data-m="check" aria-label="Check ${esc(p.label)}">Check</button><button type="button" class="btn link sm" data-m="edit" aria-label="Edit ${esc(p.label)}">${icon('edit')}Edit</button><button type="button" class="btn danger sm" data-m="remove" aria-label="Remove ${esc(p.label)}">Remove</button></div></td></tr>
+        <td data-label="Server"><span class="us-url" title="${esc(p.base_url)}">${esc(p.base_url)}</span></td><td data-label="Engine">${esc(p.engine === 'omp' ? 'omp' : 'Claude Code')}</td>
+        <td class="us-actcell"><div class="us-acts"><button type="button" class="btn link sm us-inl" data-m="check" aria-label="Check ${esc(p.label)}" title="Test a tool call and a streamed reply">Check</button>${usMoreBtn(`More actions for ${p.label}`)}</div></td></tr>
         <tr class="mo-res" data-for="${esc(p.name)}" hidden><td colspan="5" aria-live="polite"></td></tr>`).join('')}</tbody></table></div>`
         : ''}`;
     if (!r.profiles.length) moList.appendChild(emptyBlock('A profile points everyone\'s Claude Code (or the omp engine) at a model server, for example DeepSeek behind LiteLLM.', 'Add profile', () => modelForm(null), { icon: 'box', title: 'No model profiles yet' }));
@@ -667,6 +792,11 @@ export function mount(container, api) {
       if (x.ok) { done(`${x.out}. Applied for everyone; new chats use it.`); loadModels(); } else status.error(x.out || 'Could not set the default. Try again.');
     });
     moList.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => modelAct(b.closest('tr').dataset.n, b.dataset.m, b)));
+    moList.querySelectorAll('.us-more').forEach((b) => b.addEventListener('click', () => {
+      if (b.getAttribute('aria-expanded') === 'true') { document.querySelector('.us-menu')?.dispatchEvent(new Event('us-close')); return; }
+      const n = b.closest('tr').dataset.n;
+      usMenu(b, [['check', 'Check tool calls', 'check'], ['edit', 'Edit', 'edit'], '-', ['remove', 'Remove…', 'trash', true]], (k) => modelAct(n, k, k === 'check' ? b.closest('tr').querySelector('[data-m=check]') : b));
+    }));
   }
 
   async function modelAct(n, a, btn) {
@@ -685,7 +815,7 @@ export function mount(container, api) {
     }
     const c = await confirmInline(btn, { title: `Remove ${p?.label || n}?`, text: 'People using it move to their team brain\'s profile or the default.', confirmLabel: 'Remove profile', danger: true });
     if (!c.ok) return;
-    const restore = busy(btn, 'Removing…');
+    const restore = busy(btn, btn.classList.contains('us-more') ? '' : 'Removing…');
     const r = await api.rpc('POST', 'model-remove', { name: n }).catch((x) => ({ out: String(x.message || x) }));
     restore();
     if (r.ok) done(`${p?.label || n} was removed.`); else status.error(r.out || 'Could not remove it. Try again.');
@@ -787,8 +917,8 @@ const NEEDS_APPLY = '<span class="tag" title="Finish with paas apply in a termin
 
 function mountVm(pane, api, say, status) {
   pane.innerHTML = `<section class="card" aria-labelledby="vm-h-t"><div class="card-head"><div><h3 id="vm-h-t">Health</h3><div class="sub">What <span class="mono">paas doctor</span> reports for this VM</div></div>
-      <button type="button" class="btn ghost sm vm-re">${icon('refresh')}Check again</button></div><div class="vm-health" aria-live="polite">${skeleton('table')}</div></section>
-    <section class="card" aria-labelledby="vm-a-t"><div class="card-head"><div><h3 id="vm-a-t">Add-ons</h3><div class="sub">Saved in /etc/paas/paas.yaml and applied within a minute. Those that say <b>Needs paas apply</b> finish when you run <span class="mono">paas apply</span> in a terminal (it restarts everyone's web UI).</div></div></div>
+      <span class="vm-sum"></span><button type="button" class="btn ghost sm vm-re">${icon('refresh')}Check again</button></div><div class="vm-health" aria-live="polite">${skeleton('table')}</div></section>
+    <section class="card vm-adds" aria-labelledby="vm-a-t"><div class="card-head"><div><h3 id="vm-a-t">Add-ons</h3><div class="sub">Saved in /etc/paas/paas.yaml and applied within a minute. Those that say <b>Needs paas apply</b> finish when you run <span class="mono">paas apply</span> in a terminal (it restarts everyone's web UI).</div></div></div>
       <div class="vm-addons">${skeleton('list')}</div></section>
     <form class="card vm-file" novalidate aria-labelledby="vm-f-t"><div class="card-head"><div><h3 id="vm-f-t">Settings file</h3><div class="sub"><span class="mono">/etc/paas/paas.yaml</span>: everything root sets on this VM (docs/ADMIN.md). Nothing is saved unless the whole file is valid.</div></div></div>
       <p class="sub vm-off" hidden style="margin:0">Shown once this VM's state can be read.</p><div class="field"><label for="vm-text">paas.yaml</label><textarea id="vm-text" class="vm-text" spellcheck="false" autocapitalize="none" autocomplete="off" disabled aria-describedby="vm-st"></textarea></div>
@@ -802,11 +932,19 @@ function mountVm(pane, api, say, status) {
     txt.closest('.field').classList.toggle('invalid', !!(list && list.length));
   };
   // Check again (in the card head) is the retry
-  const failed = (out) => el(callout('bad', `<b>Could not read this VM's state.</b> ${esc(out || 'No answer from paas.')}`));
+  const failed = (out) => {
+    const b = el(`<div class="vm-err" role="alert"><span class="g" aria-hidden="true">\u25B2</span><div><b>Could not read this VM's state</b><div class="sub">${esc(out || 'No answer from paas.')}</div>
+      <button type="button" class="btn tonal sm">${icon('refresh')}Try again</button></div></div>`);
+    b.querySelector('.btn').addEventListener('click', (e) => { const restore = busy(e.currentTarget, 'Checking…'); load().finally(restore); });
+    return b;
+  };
   // the file editor only makes sense once the file was read
+  // add-ons and the file only make sense once the state was read: hidden until then (one error, not three dead cards)
   const fileShown = (on) => {
     q('.vm-file .field').hidden = q('.vm-file .form-actions').hidden = !on;
     q('.vm-off').hidden = on;
+    q('.vm-file').hidden = q('.vm-adds').hidden = !on;
+    q('.vm-re').hidden = !on;
   };
   const stateWord = (v) => (v === true ? 'On' : v === false ? 'Off' : 'Not set');
 
@@ -818,7 +956,9 @@ function mountVm(pane, api, say, status) {
       const clean = !d.drift.vm && !people.length;
       rows.push(['People\'s settings', clean ? 'Everyone matches' : `${people.map(([u, n]) => `${u} ${n}`).join(', ')}${d.drift.vm ? `${people.length ? ' · ' : ''}VM ${d.drift.vm}` : ''} (fixed within 15 min)`, clean ? true : 'warn']);
     }
-    const pill = (ok) => `<span class="pill ${ok === 'warn' ? 'warn' : ok ? 'ok' : 'bad'}">${ok === 'warn' ? 'Fixing' : ok ? 'OK' : 'Problem'}</span>`;
+    const pill = (ok) => `<span class="dot ${ok === 'warn' ? 'warn' : ok ? 'ok' : 'bad'}">${ok === 'warn' ? 'Fixing' : ok ? 'OK' : 'Problem'}</span>`;
+    const nBad = rows.filter((x) => x[2] !== true).length;
+    q('.vm-sum').innerHTML = nBad ? `<span class="pill ${rows.some((x) => !x[2]) ? 'bad' : 'warn'}">${nBad} need${nBad === 1 ? 's' : ''} attention</span>` : `<span class="dot ok">All ${rows.length} OK</span>`;
     return `<div class="table-wrap"><table class="rwd"><thead><tr><th scope="col">Check</th><th scope="col">Detail</th><th scope="col"><span class="sr">Result</span></th></tr></thead><tbody>${rows.map(([a, b, ok, svc]) => `<tr><td data-label="Check"><b class="${svc ? 'vm-svc' : ''}">${esc(a)}</b></td><td data-label="Detail" class="sub">${esc(b)}</td><td data-label="Result">${pill(ok)}</td></tr>`).join('')}</tbody></table></div>`;
   }
 
@@ -852,8 +992,8 @@ function mountVm(pane, api, say, status) {
     if (!pane.isConnected) return;
     if (!r.ok) {
       if (quiet) return;
+      q('.vm-sum').innerHTML = '';
       q('.vm-health').replaceChildren(failed(r.out));
-      q('.vm-addons').innerHTML = '<p class="sub" style="margin:0">Shown once the health check answers.</p>';
       fileShown(false);
       return;
     }
@@ -900,12 +1040,15 @@ function settingsPill(n) {
     : !its.length ? ['ok', 'In sync', 'Same as what root manages']
     : its.some((i) => !i.fix) ? ['bad', 'Needs you', 'Something here cannot be fixed automatically']
     : ['warn', `${its.length} to fix`, 'Fixed automatically within 15 minutes, or now with Fix'];
-  return `<button type="button" class="pill ${cls} us-sp" data-sp="${esc(n)}" title="${esc(tip)}" aria-label="Settings for ${esc(n)}: ${esc(label)}. Show details">${esc(label)}</button>`;
+  return `<button type="button" class="pill ${cls} us-sp${cls === 'ok' ? ' q' : ''}" data-sp="${esc(n)}" title="${esc(tip)}" aria-label="Settings for ${esc(n)}: ${esc(label)}. Show details">${esc(label)}</button>`;
 }
 
 const SETTINGS_CSS = `
 .paas button.pill{font-family:inherit;cursor:pointer;border:0;white-space:nowrap;min-height:24px}
 .paas button.pill:hover{box-shadow:0 0 0 1px currentColor}
+.paas button.pill.q{background:none;color:var(--tx2);font-weight:500;font-size:var(--fs-sm);padding:0 6px;margin-left:-6px}
+.paas button.pill.q::before{background:var(--c-ok)}
+.paas button.pill.q:hover{background:hsl(var(--accent));box-shadow:none;color:hsl(var(--foreground))}
 .paas .st-items{list-style:none;margin:var(--s2) 0 0;padding:0;display:flex;flex-direction:column;gap:var(--s2)}
 .paas .st-items li{display:flex;gap:var(--s2);align-items:baseline;flex-wrap:wrap}
 .paas .st-layer{margin-top:var(--s3);padding-top:var(--s3);border-top:1px solid hsl(var(--border))}
