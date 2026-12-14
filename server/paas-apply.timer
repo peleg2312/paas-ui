@@ -1,5 +1,5 @@
 [Unit]
-Description=PaaS: settings drift check and fix every 15 minutes
+Description=PaaS: apply /etc/paas/paas.yaml and fix everyone's settings every 15 minutes
 
 [Timer]
 OnBootSec=5min

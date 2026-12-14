@@ -15,11 +15,13 @@ sudo server/paas install                 # three questions: model, sign-in group
 With a prepared file instead of questions: `sudo server/paas install --config my-paas.yaml`.
 After the first run `paas` is on root's PATH.
 
+`sh install.sh` with no flags does the same (it hands over to `paas install`). Flags still work, but then
+install.conf and paas.yaml disagree until you put the change into paas.yaml (`paas doctor` warns).
+
 ## A VM installed before paas.yaml
 
 ```sh
-cd /root/paas-ui && git pull && sudo sh install.sh   # installs the paas command
-sudo paas config import                             # writes paas.yaml from install.conf, models, paas-kit, timers
+cd /root/paas-ui && git pull && sudo sh install.sh   # no flags: writes paas.yaml from what is set now, then applies it
 sudo paas doctor
 ```
 
@@ -33,6 +35,10 @@ sudo paas apply            # --dry-run shows what would happen
 `paas apply` checks the whole file first and changes nothing when anything is wrong. The installer runs only when its
 part of the file, or the code, changed (`--full` runs it anyway). Then the model profiles, the add-ons, and everyone
 whose settings drifted. **A setting left out of the file is left as it is on the VM.**
+
+`paas-apply.timer` runs `paas apply --timer` every 15 minutes: it fixes anyone who drifted and, when paas.yaml
+changed, applies the model and add-ons. It never runs the installer, because that restarts everyone's UI; a change
+that needs it waits for your own `paas apply` (`paas doctor` says so).
 
 ## Secrets
 
@@ -85,6 +91,7 @@ addons:
   schedule: on                  # the Schedule tab's clock
   login_banner: off
   docs_service: {port: 8443, plain_http: false}
+  market_server: off            # the old read-only Marketplace on 3443; off by default once marketplace.git is set
 
 limits:                         # optional; default = computed from RAM and people_at_once
   memory_high: 2G

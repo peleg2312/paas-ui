@@ -14,7 +14,7 @@ Where a setting comes from (the layers; a higher one always wins, nobody edits a
   5 Personal    the person's own additions only: their MCP servers, skills, agents, Marketplace plugins and
                 connections. Never drift; shown so root can see them.
 Everything in 1-4 that differs in a person's files is drift. `fix` re-applies the layers (paas-user provision, then
-paas-model apply and paas-omp sync as the person), and the timer (paas-settings.timer) does it every 15 minutes, so a
+paas-model apply and paas-omp sync as the person), and the timer (paas-apply.timer, through paas apply --timer) does it every 15 minutes, so a
 change root makes reaches everyone without a sign-in.
 
   paas-settings check [<user>... | --all] [--json]   drift per person (root: anyone; others: themselves only)
