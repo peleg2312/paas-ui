@@ -14,12 +14,15 @@ only* (untracked, listed in that clone's `.git/info/exclude`). Nothing is commit
 | `.claude-plugin/plugin.json` at the top (one plugin) | that plugin |
 | `skills/`, `agents/`, `commands/`, `hooks/` or `.mcp.json` at the top | one plugin named `brain-<name>` |
 | a `.claude/` folder with those (a project-style setup) | one plugin made from `.claude/` |
-| only a `CLAUDE.md` | its rules, nothing else |
+| only a `CLAUDE.md` (or `rules/main.md`) | its rules, nothing else |
 
 Also picked up when present:
 
-- `CLAUDE.md` (or `.claude/CLAUDE.md`): imported into each person's `~/.claude/CLAUDE.md` while the brain is on, inside
-  a marked block (`# >>> brain <name>` ... `# <<< brain <name>`). Removed again when the brain is switched off.
+- `CLAUDE.md` (or `.claude/CLAUDE.md`, or `rules/main.md` as in the team brains storage-mcp-servers' `publish.py`
+  writes): imported into each person's `~/.claude/CLAUDE.md` while the brain is on, inside a marked block
+  (`# >>> brain <name>` ... `# <<< brain <name>`). Removed again when the brain is switched off. A team brain's
+  `main.md` imports its neighbours as `@~/.claude/brain/<file>`; for a person who has no such file, the brain's own
+  `rules/<file>` is imported in the same block.
 - `paas/tabs/<tab>/manifest.json`: UI tabs the brain adds (same format as [`ui/tabs`](../ui/tabs/README.md)). They
   appear for people who have the brain on, after a page reload.
 - `paas-brain.json`: optional description of the brain for the Brain tab, and paths for unusual layouts:
@@ -40,7 +43,13 @@ Root can set the same keys without changing the repository: `/etc/paas/brains/<n
 3. The settings root gave the brain (`paas-brain env`) go into `~/.claude/settings.json` `"env"`.
 4. The brain's tabs are copied into `~/.claude-code-ui/plugins/brain-<name>-<tab>`.
 
-What was done is kept in `~/.claude/paas-brains.json`, so `off` undoes exactly that and nothing of the person's own.
+What was done is kept in `~/.claude/paas-brains.json`, so `off` undoes exactly that and nothing of the person's own
+(and deletes Claude Code's copy of the plugins, `~/.claude/plugins/cache/<marketplace>`).
+
+`paas-brain remove <name>` (root) switches the brain off for every person who has it on, as that person, before it
+deletes the VM's copy.
+
+The VM's copies are owned by root and readable (never writable) by group `paas-users`.
 
 ## Default and required brains
 
