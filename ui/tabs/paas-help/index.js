@@ -1329,7 +1329,9 @@ export function mount(container) {
   drawCard();
   drawAgain();
   fillJump();
-  const h0 = /^#help-([\w-]+)$/.exec(location.hash);
+  // the app's startup keeps a #help-<section> link's section in sessionStorage 'paas-help' in case its router drops the hash
+  let hs = ''; try { hs = sessionStorage.getItem('paas-help') || ''; sessionStorage.removeItem('paas-help'); } catch { /* storage blocked */ }
+  const h0 = /^#help-([\w-]+)$/.exec(location.hash) || /^([\w-]{1,120})$/.exec(hs);
   if (h0 && BY_ID[h0[1].split('--')[0]]) requestAnimationFrame(() => go(h0[1], false, true)); else mark(current);
   detect();
   container._phStop = () => { stopped = true; document.removeEventListener('keydown', onKey); };

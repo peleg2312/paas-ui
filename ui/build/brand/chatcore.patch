@@ -1,5 +1,5 @@
 diff --git a/server/index.ts b/server/index.ts
-index c3c1ca12..f80fcf4a 100644
+index 4b487452..67bc4657 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -18,7 +18,9 @@ import {
@@ -12,7 +12,7 @@ index c3c1ca12..f80fcf4a 100644
  import { chatRunRegistry, createWebSocketServer } from '@/modules/websocket/index.js';
  
  import { getConnectableHost } from '../shared/networkHosts.js';
-@@ -113,6 +115,9 @@ const agentRoutes = createAgentModule({
+@@ -114,6 +116,9 @@ const agentRoutes = createAgentModule({
  // A completed run stays subscribable while its session's background work
  // (agents, workflows, backgrounded commands) is still reporting through it.
  chatRunRegistry.setRetentionGuard((sessionId) => providerRuntimeService.hasBackgroundWork(sessionId));
@@ -22,7 +22,7 @@ index c3c1ca12..f80fcf4a 100644
  
  createWebSocketServer(server, {
      verifyClient: {
-@@ -121,6 +126,7 @@ createWebSocketServer(server, {
+@@ -122,6 +127,7 @@ createWebSocketServer(server, {
      },
      chat: {
          runtime: providerRuntimeService,
@@ -30,7 +30,7 @@ index c3c1ca12..f80fcf4a 100644
      },
      shell: {
          resolveProviderSessionId: (sessionId, provider) => {
-@@ -378,6 +384,12 @@ async function startServer() {
+@@ -380,6 +386,12 @@ async function startServer() {
          // Configure Web Push (VAPID keys)
          configureWebPush();
  
@@ -235,7 +235,7 @@ index 00000000..bae27cd4
 +  };
 +}
 diff --git a/server/modules/providers/list/claude/claude-runtime.provider.ts b/server/modules/providers/list/claude/claude-runtime.provider.ts
-index 716fa8cd..57e3f853 100644
+index 62397790..8773083f 100644
 --- a/server/modules/providers/list/claude/claude-runtime.provider.ts
 +++ b/server/modules/providers/list/claude/claude-runtime.provider.ts
 @@ -30,6 +30,7 @@ import {
@@ -2632,13 +2632,13 @@ index 57539ffb..f3e5d0b8 100644
 +  importSessionState?(sessionId: string, providerSessionId: string | null, state: AnyRecord | null): void;
 +};
 diff --git a/src/index.css b/src/index.css
-index 648bfb3e..b935a66d 100644
+index 345bea40..a512ffe8 100644
 --- a/src/index.css
 +++ b/src/index.css
-@@ -1170,3 +1170,63 @@ a[href^="https://discord.gg/"], a[href^="https://github.com/siteboon/claudecodeu
- .paas-switch[aria-checked="true"] .paas-switch-track { background: hsl(var(--primary)); }
- .paas-switch-knob { display: block; width: 16px; height: 16px; border-radius: 999px; background: hsl(var(--background)); transition: transform .15s; }
- .paas-switch[aria-checked="true"] .paas-switch-knob { transform: translateX(16px); }
+@@ -1405,3 +1405,63 @@ body > .bg-gray-900.pointer-events-none { background: #15161f; color: #f3f3f6; b
+ 
+ /* tab plugins: map their shadow tokens to the elevation scale */
+ #root .paas { --shadow-sm: var(--e1); --shadow-md: var(--e2); }
 +
 +/* ---- Chat transcript: tool rows, work blocks, diffs, thinking, reading width, streaming caret ----
 +   Colours come from the theme tokens (--ok/--bad/--muted…), so light, dark and the brand all apply. */
@@ -4952,7 +4952,7 @@ index 00000000..5c364fc0
 +  );
 +}
 diff --git a/src/modules/chat/transcript/Markdown.tsx b/src/modules/chat/transcript/Markdown.tsx
-index bb921418..9fa9210b 100644
+index fec9c9ea..e8268179 100644
 --- a/src/modules/chat/transcript/Markdown.tsx
 +++ b/src/modules/chat/transcript/Markdown.tsx
 @@ -17,7 +17,7 @@ import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
@@ -4964,7 +4964,7 @@ index bb921418..9fa9210b 100644
  import type { PrismStyleSheet } from '@/modules/chat/utils/syntaxHighlightTheme';
  import { isQuoteAttribution, parseQuoteSourceHref } from '@/modules/chat/utils/quoteReply';
  import type { QuoteReference } from '@/shared/types';
-@@ -319,28 +319,7 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
+@@ -320,28 +320,7 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
          </button>
        </div>
  
@@ -4994,7 +4994,7 @@ index bb921418..9fa9210b 100644
      </div>
    );
  };
-@@ -364,6 +343,62 @@ if (!document.getElementById(SYNTAX_THEME_STYLE_ELEMENT_ID)) {
+@@ -365,6 +344,62 @@ if (!document.getElementById(SYNTAX_THEME_STYLE_ELEMENT_ID)) {
    document.head.appendChild(styleElement);
  }
  

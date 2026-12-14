@@ -29,6 +29,7 @@ if command -v node >/dev/null; then
   run ui/build/brand/tests "test_download_path.mjs" node      # chat downloads: which file a path means, secrets refused, folder zip
   for f in ui/tabs/*/index.js ui/tabs/*/server.js; do node --check "$f" >/dev/null 2>&1 || { echo "FAIL  node --check $f"; F=$((F+1)); }; done
 else echo "SKIP  node tests (no node)"; S=$((S+1)); fi
+run ui/build/brand/tests "test_brand_applies.sh" sh          # brand.py + its patches on a fresh pinned upstream (SKIP offline)
 run ui/tabs "sync-shared.py --check" "$PY"                  # every tab carries the current shared block
 for f in install.sh server/install-gate.sh server/paas-user server/paas-git-credential ui/install-ui.sh scripts/*.sh tests/*.sh addons/*/install.sh; do
   sh -n "$f" || { echo "FAIL  sh -n $f"; F=$((F+1)); }

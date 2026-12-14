@@ -687,6 +687,7 @@ exec(open(os.path.join(HERE, "chat.py"), encoding="utf-8").read())    # chat fix
 exec(open(os.path.join(HERE, "live.py"), encoding="utf-8").read())    # live shared chats (docs/LIVE-SHARE.md)
 # a shared-chat link (https://<host>/#share=<id>, the Chats tab) opens that tab: the app otherwise starts on the last tab and
 # its router drops the fragment, so the id is also kept in sessionStorage ('paas-share') for the tab to read
+# a help link (#help-<section>, the Help tab) opens the Help tab the same way (sessionStorage 'paas-help')
 # "Pick your brain" under the example prompts (overlay PaasPickBrain.tsx) when the person has no brain in use: it asks
 # the Brain tab for its Brains section (sessionStorage 'paas-brain-tab') and switches to that tab with a 'paas-open-tab' event
 edit("src/modules/chat/transcript/ProviderSelectionEmptyState.tsx",
@@ -706,7 +707,7 @@ edit("src/modules/project-workspace/hooks/useProjectsState.ts",
       "  }, []);\n"))
 edit("src/modules/project-workspace/hooks/useProjectsState.ts",
      ("const readPersistedTab = (): AppTab => {\n  try {\n",
-      "const readPersistedTab = (): AppTab => {\n  try {\n    if (/^#share=[\\w.-]{1,120}$/.test(window.location.hash)) {\n      sessionStorage.setItem('paas-share', window.location.hash.slice(7));\n      return 'plugin:paas-chats' as AppTab;\n    }\n"))
+      "const readPersistedTab = (): AppTab => {\n  try {\n    if (/^#share=[\\w.-]{1,120}$/.test(window.location.hash)) {\n      sessionStorage.setItem('paas-share', window.location.hash.slice(7));\n      return 'plugin:paas-chats' as AppTab;\n    }\n    if (/^#help-[\\w-]{1,120}$/.test(window.location.hash)) {\n      sessionStorage.setItem('paas-help', window.location.hash.slice(6));\n      return 'plugin:paas-help' as AppTab;\n    }\n"))
 # omp (Oh My Pi) as a second engine next to Claude: the provider's new files are in overlay/ (server/modules/providers/
 # list/omp, src/shared/ui/OmpLogo.tsx); the edits to upstream files (registry, routes, provider lists, labels) are one
 # patch against the branded tree, applied last so it sees every edit above. A failing patch stops the build.
