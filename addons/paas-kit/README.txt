@@ -24,17 +24,33 @@ WHAT IS IN IT
                      oc / kubectl describe, aws (JSON reduced to one sample item), ps (command lines cut), ruff (rule
                      summary without file:line), ls -l (owner, date, exact size). Root: paas-kit rtk exclude <cmd
                      prefix or ^regex>... | none | default.
-  Headroom           a small local service between Claude and the model (GLM). Profile safe (the default):
-                     strict lossless - JSON lists from the MCP servers become compact tables, every row and value kept
-                     (measured: volume list 70%, host list 53%, port list 68% fewer tokens). profile full
+  Headroom           a small local service between the coding agents (Claude Code, omp) and LiteLLM. Profile safe
+                     (the default): strict lossless - JSON lists from the MCP servers become compact tables, every row
+                     and value kept (measured: volume list 70%, host list 53%, port list 68% fewer tokens). Everything
+                     else reaches the model as the tool printed it: error output, logs (also their last lines), diffs,
+                     grep / find / df / ps output, and every file the model reads - with the read tool or with cat /
+                     head / tail / sed -n - byte for byte; JSON keeps every value, type and number (written without
+                     spaces or as a table). The person's own messages, the system prompt and the tool definitions are
+                     not changed. What else Headroom changes in a request: Claude Code's tool list is put in name
+                     order, a cache_control marker is set on the newest message (both every time the same way), and
+                     an OpenAI request's max_tokens is sent on as max_completion_tokens (omp sends that itself; LiteLLM
+                     passes it on). Check it on the VM: python3 scripts/headroom-check.py (a second Headroom in front
+                     of a recording model; 32 tool outputs in both formats; exit 1 on any loss). For safe, the kit
+                     turns off parts of Headroom 0.45.0 that changed what the model sees (measured): its text folds
+                     (repeated log lines became "... (repeated 50 times)", colours stripped, grep regrouped, git diff's
+                     index lines dropped), its diff compressor (dropped hunks), its tool-definition rewriting (line
+                     breaks of every tool description removed, examples dropped), and in every profile its
+                     cross-turn de-duplication (a repeated tool output became a pointer, and with Claude Code later
+                     the first copy too - the output was gone). profile full
                      adds Headroom's other compressors: long logs keep their errors and the rest is fetched
                      back on request (lossy, not recommended). Kompress (Headroom's AI text compressor) is not shipped:
                      in testing it saved 2-11%, cost ~0.8 GB RAM and seconds of CPU, and damaged answers.
                      Runs in token mode: every tool result is compressed, also when Claude makes many tool calls in
                      a row (Headroom's cache mode does not then); the compressed form is the same on every request,
-                     so the model server's prompt cache (vLLM / SGLang prefix caching) keeps working. Checked over
-                     15-request omp sessions with 1, 2 and 4 workers: every request Headroom forwards starts with the
-                     previous one byte for byte, tool definitions unchanged. For that the kit turns off two Headroom
+                     so the prompt cache behind LiteLLM (the model server's prefix caching) keeps working. Checked
+                     through LiteLLM 1.110.2 (openai/, deepseek/ and hosted_vllm/ models, and Claude Code's Anthropic
+                     format), 18-request sessions with 2 workers: every request reaching the model server starts with
+                     the previous one byte for byte, tool definitions unchanged. For that the kit turns off two Headroom
                      features that rewrite earlier messages: the "stale read" marker that replaced an older file read
                      after an edit (5 cache misses in 15 requests, and the model lost the file), and the "age" rule
                      that compressed protected results (file reads, omp's ast_grep / ast_edit / lsp) once they were
@@ -54,12 +70,14 @@ WHAT IS IN IT
                      Headroom forwards to (route.json "omp.upstream"); a personal model profile elsewhere goes direct.
                      Tested with omp: streaming, reasoning_content (sent back on every later turn), thinking and tool
                      calls pass through unchanged; a 150-row JSON tool result 33.6k -> 8.1k characters (every row
-                     kept), the same on every later request. omp's read results are never touched; grep / glob /
-                     edit / write only get Headroom's lossless folds, which omp's output shapes do not match. JSON
-                     from bash, eval and MCP tools becomes a compact table. What Headroom cannot see whole: a line omp
-                     itself cut (over 768 bytes: one-line JSON, omp setting tools.outputMaxColumns) or an output omp
-                     shortened in the middle (over 50 KB: tools.artifactSpillThreshold). Headroom sends max_tokens on
-                     as max_completion_tokens (no switch in Headroom 0.45.0; LiteLLM, vLLM and SGLang accept it).
+                     kept), the same on every later request. omp's read, grep, glob, edit and write results are never
+                     touched; JSON from bash (not a cat / tail of a file), eval and MCP tools becomes compact. Same
+                     pass rate with and without Headroom on scripts/ab-engines.py --mock (15/15 omp and Claude Code;
+                     a mock says nothing about answer quality - with the real model compare a run of
+                     scripts/ab-engines.py with one after `paas-kit headroom omp off`). What Headroom cannot see
+                     whole: a line omp itself cut (over 768 bytes: one-line JSON, omp setting
+                     tools.outputMaxColumns) or an output omp shortened in the middle (over 50 KB:
+                     tools.artifactSpillThreshold).
                      Root: paas-kit headroom omp off (omp straight to the model, Claude still through it).
 OPTIONAL: plugins of the paas Market (each user adds them; root can force one on for everyone)
   code-graph         for large code bases: a graph of the git repository (functions, classes, imports, callers,
@@ -127,7 +145,8 @@ LICENSES
 FILES
   /opt/paas-kit/{kit,bin,venv,tiktoken}   /etc/paas-kit/kit.json   /etc/claude-code/managed-settings.d/60-paas-kit.json
   /etc/paas-kit/route.json (for omp and other tools: the base URL each engine uses now)
-  /opt/paas-kit/kit/headroom-site/sitecustomize.py (a fix for Headroom 0.45.0 with several workers; only the
+  /opt/paas-kit/kit/headroom-site/sitecustomize.py (fixes for Headroom 0.45.0: several workers; shell file reads
+  verbatim; failed results verbatim at any size; profile safe: no diff compressor, tool definitions as sent; only the
   Headroom service loads it)
   /etc/systemd/system/paas-headroom.service, paas-kit-watch.{service,timer}
   /usr/local/bin/{paas-kit,ast-grep,rtk}   /opt/paas/plugin-venvs (code-graph's shared environment)

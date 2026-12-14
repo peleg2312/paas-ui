@@ -3,6 +3,7 @@
 
   python3 scripts/ab-engines.py [--engines claude,omp] [--tasks t01,t05] [--repeat N] [--timeout S]
                                 [--out DIR] [--claude-model ID] [--omp-model litellm/ID] [--list]
+                                [--mock [--omp-base-url URL] [--claude-base-url URL]]
 
 Run it as an ordinary person on the VM (not root), after `paas-user provision` / `paas-omp sync`: each engine
 uses that person's own setup, the same one the web UI uses (~/.claude/settings.json for Claude Code, which
@@ -15,7 +16,14 @@ Writes DIR/results.jsonl and DIR/report.md (per engine totals and a per task tab
 
 Self-test without a model: start `python3 scripts/ab-engines-mock.py` (it serves both APIs on 127.0.0.1:4010 and
 "solves" each task with a fixed shell command), then run this with --mock. That measures only the engines'
-own overhead and checks the checks; it says nothing about the model's quality.
+own overhead and checks the checks; it says nothing about the model's quality. With --mock, --omp-base-url URL /
+--claude-base-url URL put something in between (e.g. a Headroom started against the mock: does it change what
+the engine gets done?); default for both is the mock itself ($AB_MOCK_URL or http://127.0.0.1:4010).
+
+Headroom on vs off with the real model (on the VM): run it once as is (both engines through Headroom while it
+answers), then as root `paas-kit headroom omp off` (omp straight to LiteLLM; `paas-kit headroom off` for both
+engines), run it again with another --out, then `paas-kit headroom omp on`. Compare "Tasks passed" of the two
+report.md files; use --repeat 3 or more, one run per task says little about a model that samples.
 Python 3.9 standard library.
 """
 import json
@@ -377,6 +385,8 @@ def main(argv):
             a["omp_model"] = next(it)
         elif x == "--mock":
             a["mock"] = True
+        elif x in ("--omp-base-url", "--claude-base-url"):
+            a[x[2:].replace("-", "_")] = next(it).rstrip("/")
         elif x == "--list":
             for tid, t in sorted(TASKS.items()):
                 print(f"{tid}  {t[0]}")
@@ -392,8 +402,10 @@ def main(argv):
     for e in a["engines"]:
         if not shutil.which("omp" if e == "omp" else "claude"):
             sys.exit(f"ab-engines: {e} is not on PATH")
+    if (a.get("omp_base_url") or a.get("claude_base_url")) and not a["mock"]:
+        sys.exit("ab-engines: --omp-base-url / --claude-base-url go with --mock (real model: see --help)")
     if a["mock"]:
-        a["mock_env"] = mock_env(a["out"])
+        a["mock_env"] = mock_env(a["out"], a.get("omp_base_url"), a.get("claude_base_url"))
     os.makedirs(a["out"], exist_ok=True)
     rows = []
     with open(os.path.join(a["out"], "results.jsonl"), "w") as res:
@@ -414,9 +426,12 @@ def main(argv):
     return 0
 
 
-def mock_env(out):
-    """Point both engines at scripts/ab-engines-mock.py (127.0.0.1:4010) in a throwaway HOME."""
-    url = os.environ.get("AB_MOCK_URL", "http://127.0.0.1:4010")
+def mock_env(out, omp_url=None, claude_url=None):
+    """Point both engines at scripts/ab-engines-mock.py (127.0.0.1:4010) in a throwaway HOME; omp_url / claude_url:
+    something in between (a Headroom forwarding to the mock)."""
+    mock = os.environ.get("AB_MOCK_URL", "http://127.0.0.1:4010")
+    url = omp_url or mock
+    curl = claude_url or mock
     home = os.path.join(out, "mock-home")
     agent = os.path.join(home, ".omp", "agent")
     os.makedirs(agent, exist_ok=True)
@@ -429,7 +444,7 @@ def mock_env(out):
         json.dump({"modelRoles": {"default": "litellm/mock"}}, f)
     base = {"HOME": home}
     return {"omp": base,
-            "claude": {**base, "ANTHROPIC_BASE_URL": url, "ANTHROPIC_AUTH_TOKEN": "mock", "ANTHROPIC_MODEL": "mock",
+            "claude": {**base, "ANTHROPIC_BASE_URL": curl, "ANTHROPIC_AUTH_TOKEN": "mock", "ANTHROPIC_MODEL": "mock",
                        "ANTHROPIC_SMALL_FAST_MODEL": "mock", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                        "DISABLE_AUTOUPDATER": "1"}}
 

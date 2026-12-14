@@ -104,7 +104,42 @@ def site_fix(tmp):
     ok = check("headroom-site: worker settings lists become sets again",
                r.returncode == 0 and r.stdout.strip() == "['lsp'] ['smart_crusher']", (r.stdout, r.stderr[-300:]))
     r = subprocess.run([sys.executable, "-c", "import json; print('fine')"], env=env, capture_output=True, text=True)
-    return ok & check("headroom-site: other programs unaffected", r.stdout.strip() == "fine", r.stderr)
+    ok &= check("headroom-site: other programs unaffected", r.stdout.strip() == "fine", r.stderr)
+    return ok & site_safe(tmp)
+
+
+def site_safe(tmp):
+    """headroom-site/sitecustomize.py, the no-loss patches (stand-ins with the 0.45.0 names): every shell file read
+    verbatim, is_error results verbatim at any size (text-matched errors keep the 8000 limit), and with PAAS_KIT_SAFE=1
+    no DiffCompressor and tool definitions left as sent"""
+    root = os.path.join(tmp, "fakehr2", "headroom")
+    for d in (root, os.path.join(root, "transforms"), os.path.join(root, "proxy")):
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "__init__.py"), "w").close()
+    with open(os.path.join(root, "transforms", "content_router.py"), "w") as f:
+        f.write("from dataclasses import dataclass\n"
+                "def content_has_strong_error_indicators(t):\n    return 'Error' in t\n"
+                "def _read_output_should_be_protected(t):\n    return not t.startswith('{')\n"
+                "@dataclass\nclass ContentRouterConfig:\n    error_protection_max_chars: int = 8000\n"
+                "    def __post_init__(self):\n        self.ok = True\n"
+                "class ContentRouter:\n    def _get_diff_compressor(self):\n        return 'diff'\n")
+    with open(os.path.join(root, "proxy", "tool_schema_compaction.py"), "w") as f:
+        f.write("def compact_tools(payload):\n    return {'tools': []}, True, 10, 5\n")
+    code = ("import headroom.transforms.content_router as r, headroom.proxy.tool_schema_compaction as t\n"
+            "c = r.ContentRouterConfig()\n"
+            "print(r._read_output_should_be_protected('{\"a\": 1}'), c.ok, c.error_protection_max_chars > 10**9,"
+            " r.content_has_strong_error_indicators('Error x'), r.content_has_strong_error_indicators('Error' * 2000),"
+            " r.ContentRouter()._get_diff_compressor(), t.compact_tools({'tools': [1]})[1])")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([SITE, os.path.join(tmp, "fakehr2")]))
+    env.pop("PAAS_KIT_SAFE", None)
+    full = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+    safe = subprocess.run([sys.executable, "-c", code], env=dict(env, PAAS_KIT_SAFE="1"), capture_output=True, text=True, timeout=60)
+    ok = check("headroom-site: reads verbatim, is_error any size, text-matched errors up to 8000 (every profile)",
+               full.stdout.split()[:5] == ["True", "True", "True", "True", "False"], (full.stdout, full.stderr[-300:]))
+    ok &= check("headroom-site: profile full keeps DiffCompressor and tool-schema compaction",
+                full.stdout.split()[5:] == ["diff", "True"], full.stdout)
+    return ok & check("headroom-site: profile safe: no DiffCompressor, tool definitions as sent",
+                      safe.stdout.split()[5:] == ["None", "False"], (safe.stdout, safe.stderr[-300:]))
 
 
 def main():
@@ -202,12 +237,22 @@ def main():
         good &= check("run-headroom: safe profile = smart_crusher, no CCR, lossless only",
                       a[a.index("--compressor") + 1] == "smart_crusher" and "--no-ccr" in a
                       and env.get("HEADROOM_LOSSLESS_ONLY") == "1", a)
+        # safe profile: text as printed (no folds, no DiffCompressor), tool definitions as sent, none of the "coding"
+        # savings profile's lossy defaults; --lossless not used (it stops SmartCrusher in 0.45.0)
+        safe = {"HEADROOM_LOSSLESS_COMPACTION": "0", "PAAS_KIT_SAFE": "1", "HEADROOM_OUTPUT_SHAPER": "0",
+                "HEADROOM_LOSSLESS_THEN_LOSSY": "0", "HEADROOM_CODE_AWARE_ENABLED": "0",
+                "HEADROOM_DEDUPE": "0", "HEADROOM_PROTECT_READS": "1"}
+        good &= check("run-headroom: safe profile keeps text, tools and earlier messages as sent",
+                      all(env.get(k) == v for k, v in safe.items()) and "--lossless" not in a, {k: env.get(k) for k in safe})
         # workers: half the cores, 2..4; kit.json "workers" wins
         want = max(2, min(4, (os.cpu_count() or 2) // 2))
         good &= check(f"run-headroom: default workers {want}", a[a.index("--workers") + 1] == str(want), a)
         e.conf(upstream="http://litellm:4000/v1", headroom=True, workers=6, profile="full")
         out = e.run("run-headroom").stdout.splitlines()
-        a2 = out[0].split()
+        a2, env2 = out[0].split(), dict(l.split("=", 1) for l in out[1:] if "=" in l)
+        good &= check("run-headroom: full profile: no cross-turn dedup, shell reads verbatim, not the safe patches",
+                      env2.get("HEADROOM_DEDUPE") == "0" and env2.get("HEADROOM_PROTECT_READS") == "1"
+                      and "PAAS_KIT_SAFE" not in env2, env2)
         good &= check("run-headroom: workers from kit.json", a2[a2.index("--workers") + 1] == "6", a2)
         good &= check("run-headroom: full profile keeps the cache-safety flags",
                       "--compressor" not in a2 and {"--no-read-lifecycle", "--protect-tool-results"} <= set(a2), a2)

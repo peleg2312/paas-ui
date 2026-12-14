@@ -301,9 +301,10 @@ def run_headroom():
     #  - --no-http2: LiteLLM (uvicorn) speaks HTTP/1.1 anyway; Headroom's own help names HTTP/2 as the cause of
     #    broken TLS records when many streams are cancelled at once (users pressing stop).
     #  - no per-minute rate limit (it would be one limit for all users of the VM), no Anthropic subscription polling.
-    #  Left as Headroom does it (no switch in 0.45.0): max_tokens is sent on as max_completion_tokens; LiteLLM's
-    #  OpenAI / hosted_vllm / deepseek configs pass it on and vLLM and SGLang accept it. reasoning_content, thinking,
-    #  reasoning_effort and tool_calls pass unchanged (tested with omp, 3-turn tool loop).
+    #  Left as Headroom does it (no switch in 0.45.0): an OpenAI request's max_tokens is sent on as
+    #  max_completion_tokens (omp sends max_completion_tokens itself; LiteLLM 1.110.2 passes it on unchanged for
+    #  openai/, deepseek/ and hosted_vllm/ models - checked). reasoning_content, thinking, reasoning_effort and
+    #  tool_calls pass unchanged (tested with omp, 3-turn tool loop).
     args = [f"{D}/venv/headroom/bin/headroom", "proxy", "--host", "127.0.0.1", "--port", str(PORT),
             "--anthropic-api-url", c["upstream"],
             # omp speaks OpenAI chat/completions: the same LiteLLM root (Headroom strips a trailing /v1 and adds
@@ -313,11 +314,39 @@ def run_headroom():
             "--workers", str(c.get("workers") or default_workers())]
     if not os.path.isdir(f"{D}/hf/hub"):
         args += ["--disable-kompress"]            # the kit ships without Kompress (little saving, ~0.8 GB RAM, lossy)
+    # Every profile: a file the model reads with a shell command (cat / head / tail / nl / sed -n / less / more,
+    # also after cd ... &&) reaches it byte for byte, whatever the file holds. Headroom's own read protection
+    # releases JSON / CSV / log / diff reads to the compressors ("data is never patched") - but a `cat config.json`
+    # shown minified or as a table breaks the model's next edit of that file, and a `tail` of a JSON log would not
+    # be its last lines as printed; headroom-site/sitecustomize.py makes the protection cover every content type.
+    env["HEADROOM_PROTECT_READS"] = "1"
+    # Every profile: no cross-turn de-duplication. Headroom's default savings profile ("coding") turns it on: a tool
+    # result that repeats an earlier one becomes "[^221L same as msg 18: '...']". On the Anthropic path (Claude
+    # Code) it then also rewrote the EARLIER copy into the same pointer two requests later - the 221 grep lines were
+    # in neither message any more (lost), and that old message changed (prefix-cache miss). Measured, 0.45.0.
+    env["HEADROOM_DEDUPE"] = "0"
     if c["profile"] == "safe":
         # JSON made compact, nothing ever dropped: without HEADROOM_LOSSLESS_ONLY the crusher samples ~15-50 items of
         # nested results (Prometheus / Harvest) and, with --no-ccr, says nothing about the rest (measured: 15 of 250 kept)
         args += ["--no-ccr", "--compressor", "smart_crusher", "--disable-kompress"]
         env["HEADROOM_LOSSLESS_ONLY"] = "1"
+        # Text reaches the model as printed. Two things in Headroom 0.45.0 change text even with only smart_crusher
+        # selected (scripts/headroom-check.py shows them):
+        #  - its lossless "folds" (HEADROOM_LOSSLESS_COMPACTION=0 turns them off): repeated log lines became
+        #    "... (repeated 50 times)" and ANSI colour was stripped (the tail of an output no longer as printed),
+        #    grep results were regrouped under a directory heading, `git diff` lost its "index <sha>..<sha>" lines;
+        #  - its DiffCompressor, which --compressor does not cover: a diff with no fold to apply lost 2 of 12 hunks
+        #    and 21 context lines, unmarked (sitecustomize.py keeps it out with PAAS_KIT_SAFE=1).
+        # Tool definitions are forwarded as sent: Headroom's tool-schema compaction (no switch) turned every line
+        # break in a tool description into a space and dropped title / examples / deprecated (sitecustomize.py,
+        # PAAS_KIT_SAFE=1). Verbosity steering (a block added to the system prompt) stays off explicitly.
+        # (Headroom's --lossless is not used: in 0.45.0 it also stops SmartCrusher, so JSON is not compacted at all.)
+        env["HEADROOM_LOSSLESS_COMPACTION"] = "0"
+        env["HEADROOM_OUTPUT_SHAPER"] = "0"
+        # and the rest of the "coding" profile's lossy defaults, off even where today they find nothing to work on
+        env["HEADROOM_LOSSLESS_THEN_LOSSY"] = "0"
+        env["HEADROOM_CODE_AWARE_ENABLED"] = "0"
+        env["PAAS_KIT_SAFE"] = "1"
     os.execve(args[0], args, env)
 
 
