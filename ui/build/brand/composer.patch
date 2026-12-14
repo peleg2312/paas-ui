@@ -1,0 +1,753 @@
+diff --git a/src/modules/chat/ChatInterface.tsx b/src/modules/chat/ChatInterface.tsx
+index c62a734f..b0d608ce 100644
+--- a/src/modules/chat/ChatInterface.tsx
++++ b/src/modules/chat/ChatInterface.tsx
+@@ -84,7 +84,7 @@ function ChatInterface({
+   onShowAllTasks,
+ }: ChatInterfaceProps) {
+   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
+-  const { subscribe, isConnected } = useWebSocket();
++  const { subscribe, isConnected, connectionStatus } = useWebSocket();
+   const { t } = useTranslation('chat');
+   const processingSessions = useProcessingSessions();
+   const {
+@@ -772,6 +772,7 @@ function ChatInterface({
+           isTextareaExpanded={isTextareaExpanded}
+           sendByCtrlEnter={sendByCtrlEnter}
+           supportsSideQuestions={supportsSideQuestions}
++          connectionStatus={connectionStatus}
+         />
+         </div>
+       </div>
+diff --git a/src/modules/chat/composer/ChatComposer.tsx b/src/modules/chat/composer/ChatComposer.tsx
+index 70376163..2754eac1 100644
+--- a/src/modules/chat/composer/ChatComposer.tsx
++++ b/src/modules/chat/composer/ChatComposer.tsx
+@@ -10,7 +10,7 @@ import type {
+   RefObject,
+   TouchEvent,
+ } from 'react';
+-import { EraserIcon, PaperclipIcon, XIcon, Loader2, PencilIcon } from 'lucide-react';
++import { EraserIcon, PaperclipIcon, XIcon, Loader2, PencilIcon, UploadIcon } from 'lucide-react';
+ 
+ import { useVoiceInput } from '@/modules/chat/hooks/useVoiceInput';
+ import { useVoiceAvailable } from '@/modules/chat/hooks/useVoiceAvailable';
+@@ -44,6 +44,7 @@ import ComposerPermissionMenu from '@/modules/chat/composer/ComposerPermissionMe
+ import ComposerBrainMenu from '@/modules/chat/composer/ComposerBrainMenu';
+ import PaasLiveShare from '@/modules/chat/composer/PaasLiveShare';
+ import ComposerSendMenu from '@/modules/chat/composer/ComposerSendMenu';
++import '@/modules/chat/composer/composer.css';
+ 
+ type MentionableFile = {
+   name: string;
+@@ -144,6 +145,9 @@ type ChatComposerProps = {
+   placeholder: string;
+   isTextareaExpanded: boolean;
+   sendByCtrlEnter?: boolean;
++  /** The chat socket's state. While it is `disconnected` the box says so; a message sent meanwhile waits in the
++   * socket's outbox and goes out on reconnect, so Send stays enabled. Defaults to connected (tests, other callers). */
++  connectionStatus?: 'connecting' | 'connected' | 'disconnected';
+ };
+ 
+ /**
+@@ -227,6 +231,7 @@ export default function ChatComposer({
+   placeholder,
+   isTextareaExpanded,
+   sendByCtrlEnter,
++  connectionStatus = 'connected',
+   paasLiveSessionId = null,
+   paasLiveTitle,
+ }: ChatComposerProps) {
+@@ -307,11 +312,13 @@ export default function ChatComposer({
+       : t('input.hintText.enter');
+   // With an empty composer during a turn the green button is the one-tap Stop,
+   // so it says so to screen readers as it did before the send menu existed.
+-  const submitAriaLabel =
+-    isLoading && !hasAnyInput && !isRecording && !isTranscribing ? t('input.stop') : t('input.send');
++  const isStopButton = isLoading && !hasAnyInput && !isRecording && !isTranscribing;
++  const submitAriaLabel = isStopButton ? t('input.stop') : t('input.send');
++  const submitTitle = isStopButton ? `${submitAriaLabel} (Esc)` : submitAriaLabel;
++  const isOffline = connectionStatus === 'disconnected';
+ 
+   return (
+-    <div className="chat-composer-shell relative flex-shrink-0 px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6">
++    <div className="chat-composer-shell paas-composer relative flex-shrink-0 px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6">
+       {!hasPendingPermissions && (
+         // The outer box is inset by the shell's horizontal padding so it matches the
+         // shell's content box. The input below takes its percentage width from that
+@@ -435,6 +442,7 @@ export default function ChatComposer({
+         <PromptInput
+           onSubmit={onSubmit as (event: FormEvent<HTMLFormElement>) => void}
+           status={isLoading ? 'streaming' : 'ready'}
++          data-connection={connectionStatus}
+           className={[
+             isTextareaExpanded ? 'chat-input-expanded' : '',
+             hasActivityIndicator ? 'rounded-t-none' : '',
+@@ -442,18 +450,17 @@ export default function ChatComposer({
+           {...getRootProps()}
+         >
+           {isDragActive && (
+-            <div className="absolute inset-0 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary/50 bg-primary/15">
+-              <div className="rounded-xl border border-border/30 bg-card p-4 shadow-lg">
+-                <svg className="mx-auto mb-2 h-8 w-8 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+-                  <path
+-                    strokeLinecap="round"
+-                    strokeLinejoin="round"
+-                    strokeWidth={2}
+-                    d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
+-                  />
+-                </svg>
+-                <p className="text-sm font-medium">Drop files here</p>
+-              </div>
++            <div className="paas-composer-drop">
++              <UploadIcon className="h-5 w-5" aria-hidden />
++              <span>Drop files to attach</span>
++            </div>
++          )}
++
++          {isOffline && (
++            <div className="paas-composer-offline" role="status">
++              <span className="dot" aria-hidden />
++              <strong className="font-medium">Reconnecting…</strong>
++              <span>{hasAnyInput ? 'your message will be sent' : 'you can keep typing'}</span>
+             </div>
+           )}
+ 
+@@ -464,16 +471,14 @@ export default function ChatComposer({
+                 onDismiss={onDismissAttachmentRejections}
+               />
+               {attachedFiles.length > 0 && (
+-                <div className="rounded-xl bg-muted/40 p-2">
+-                  <div className="flex flex-wrap gap-2">
+-                    {attachedFiles.map((file, index) => (
+-                      <ComposerAttachment
+-                        key={`${file.name}-${file.lastModified}-${index}`}
+-                        file={file}
+-                        onRemove={() => onRemoveAttachment(index)}
+-                      />
+-                    ))}
+-                  </div>
++                <div className="paas-composer-attachments" role="list" aria-label="Attached files">
++                  {attachedFiles.map((file, index) => (
++                    <ComposerAttachment
++                      key={`${file.name}-${file.lastModified}-${index}`}
++                      file={file}
++                      onRemove={() => onRemoveAttachment(index)}
++                    />
++                  ))}
+                 </div>
+               )}
+             </PromptInputHeader>
+@@ -504,12 +509,13 @@ export default function ChatComposer({
+             />
+         </PromptInputBody>
+ 
+-        <PromptInputFooter className="flex-wrap gap-y-1">
+-          <PromptInputTools className="min-w-0">
++        <PromptInputFooter className="paas-composer-footer">
++          <PromptInputTools className="min-w-0 flex-1">
+             <PromptInputButton
+               tooltip={{ content: t('input.attachFiles') }}
+               onClick={openAttachmentPicker}
+               aria-label={t('input.attachFiles')}
++              className="paas-cx-icon"
+             >
+               <PaperclipIcon />
+             </PromptInputButton>
+@@ -518,44 +524,21 @@ export default function ChatComposer({
+               <VoiceInputButton state={voiceState} onToggle={voiceToggle} errorMsg={voiceError} />
+             )}
+ 
+-            <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
+-
+-            {onClearContext && (
+-              <PromptInputButton
+-                tooltip={{ content: t('misc.clearContext') }}
+-                onClick={onClearContext}
+-                // A running turn is still writing to the context being cleared.
+-                disabled={isLoading}
+-                aria-label={t('misc.clearContext')}
+-              >
+-                <EraserIcon />
+-              </PromptInputButton>
+-            )}
+-
+             <PromptInputButton
+               tooltip={{ content: t('input.showAllCommands') }}
+               aria-label="Commands and skills"
+               title={`Commands and skills (${slashCommandsCount})`}
+               onClick={onToggleCommandMenu}
+-              className="relative"
++              className="paas-cx-icon relative hidden sm:inline-flex"
+             >
+               <span aria-hidden="true" className="text-[15px] font-semibold leading-none">/</span>
+             </PromptInputButton>
+ 
+-            {hasInput && (
+-              <PromptInputButton
+-                tooltip={{ content: t('input.clearInput', { defaultValue: 'Clear input' }) }}
+-                onClick={onClearInput}
+-                className="hidden sm:flex"
+-              >
+-                <XIcon />
+-              </PromptInputButton>
+-            )}
+-
+-          </PromptInputTools>
+-
+-          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
++            <span className="paas-composer-sep hidden sm:block" aria-hidden />
+ 
++            {/* What the next message runs with: model, Brain, sharing, permission mode. Scrolls sideways on a
++                narrow screen instead of wrapping the row. */}
++            <div className="paas-composer-chips flex min-w-0 items-center gap-1.5 overflow-x-auto" role="group" aria-label="Next message settings">
+             <ComposerModelMenu
+               effort={effort}
+               effortOptions={availableEffortOptions}
+@@ -576,6 +559,35 @@ export default function ChatComposer({
+               onSelectPermissionMode={onSelectPermissionMode}
+               providerLabel={providerLabel}
+             />
++            </div>
++          </PromptInputTools>
++
++          <div className="paas-composer-end flex shrink-0 items-center gap-1">
++            {hasInput && (
++              <PromptInputButton
++                tooltip={{ content: t('input.clearInput', { defaultValue: 'Clear input' }) }}
++                onClick={onClearInput}
++                aria-label={t('input.clearInput', { defaultValue: 'Clear input' })}
++                className="paas-cx-icon hidden sm:flex"
++              >
++                <XIcon />
++              </PromptInputButton>
++            )}
++
++            {onClearContext && (
++              <PromptInputButton
++                tooltip={{ content: t('misc.clearContext') }}
++                onClick={onClearContext}
++                // A running turn is still writing to the context being cleared.
++                disabled={isLoading}
++                aria-label={t('misc.clearContext')}
++                className="paas-cx-icon hidden sm:inline-flex"
++              >
++                <EraserIcon />
++              </PromptInputButton>
++            )}
++
++            <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
+ 
+             {(isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing ? (
+               // The caret-trigger menu only replaces the plain button when there is
+@@ -629,8 +641,9 @@ export default function ChatComposer({
+                         : !hasAnyInput
+                 }
+                 aria-label={submitAriaLabel}
+-                title={submitAriaLabel}
+-                className="h-10 w-10 sm:h-10 sm:w-10"
++                title={submitTitle}
++                data-action={isStopButton ? 'stop' : 'send'}
++                className="paas-composer-send h-10 w-10 sm:h-10 sm:w-10"
+               >
+                 {isTranscribing ? (
+                   <Loader2 className="h-4 w-4 animate-spin" />
+@@ -638,16 +651,30 @@ export default function ChatComposer({
+               </PromptInputSubmit>
+             )}
+           </div>
+-
+-          <div
+-            className={`order-last hidden basis-full px-2 text-center text-xs leading-4 text-muted-foreground/50 transition-opacity duration-200 lg:block ${
+-              input.trim() && !canQueueDraft ? 'opacity-0' : 'opacity-100'
+-            }`}
+-          >
+-            {submitHint}
+-          </div>
+         </PromptInputFooter>
+       </PromptInput>
++        <div
++          className="paas-composer-hint mt-1.5 items-center justify-center gap-x-3 px-2 text-[11.5px] leading-4 text-muted-foreground/80"
++          aria-hidden="true"
++        >
++          {canQueueDraft ? (
++            <span>{submitHint}</span>
++          ) : isLoading ? (
++            <>
++              <span><kbd>Esc</kbd> stop</span>
++              <span><kbd>{sendByCtrlEnter ? 'Ctrl+Enter' : 'Enter'}</kbd> queue a follow-up</span>
++            </>
++          ) : (
++            <>
++              <span><kbd>{sendByCtrlEnter ? 'Ctrl+Enter' : 'Enter'}</kbd> send</span>
++              <span><kbd>{sendByCtrlEnter ? 'Enter' : 'Shift+Enter'}</kbd> new line</span>
++              <span><kbd>/</kbd> commands</span>
++              <span><kbd>@</kbd> files</span>
++              <span><kbd>Tab</kbd> mode</span>
++              <span><kbd>↑</kbd> last message</span>
++            </>
++          )}
++        </div>
+       </div>}
+     </div>
+   );
+diff --git a/src/modules/chat/composer/ComposerAttachment.tsx b/src/modules/chat/composer/ComposerAttachment.tsx
+index e910a825..6e4057bb 100644
+--- a/src/modules/chat/composer/ComposerAttachment.tsx
++++ b/src/modules/chat/composer/ComposerAttachment.tsx
+@@ -1,5 +1,5 @@
+ import { useEffect, useState } from 'react';
+-import { FileIcon, XIcon } from 'lucide-react';
++import { FileIcon, FileTextIcon, XIcon } from 'lucide-react';
+ 
+ import { ImageLightbox } from '@/modules/chat/transcript/ChatMessageImages';
+ 
+@@ -14,14 +14,24 @@ const formatFileSize = (size: number) => {
+   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+ };
+ 
++/** "PNG", "TXT", ... from the name, or the MIME subtype; empty when neither says. */
++const fileKind = (file: File) => {
++  const ext = /\.([a-z0-9]{1,6})$/i.exec(file.name)?.[1];
++  if (ext) return ext.toUpperCase();
++  const sub = file.type.split('/')[1];
++  return sub ? sub.toUpperCase() : '';
++};
++
+ /**
+- * Rendered by chat's ChatComposer for each pending attachment, showing its
+- * thumbnail or file chip and remove control.
++ * Rendered by chat's ChatComposer for each pending attachment: a chip with a
++ * thumbnail (images open full size) or a file icon, the name, kind and size,
++ * and a remove control that is always visible.
+  */
+ const ComposerAttachment = ({ file, onRemove }: ComposerAttachmentProps) => {
+   const [preview, setPreview] = useState<string | undefined>(undefined);
+   const [expanded, setExpanded] = useState(false);
+   const isImage = file.type.startsWith('image/');
++  const isText = file.type.startsWith('text/');
+ 
+   useEffect(() => {
+     if (!isImage) {
+@@ -33,37 +43,38 @@ const ComposerAttachment = ({ file, onRemove }: ComposerAttachmentProps) => {
+     return () => URL.revokeObjectURL(url);
+   }, [file, isImage]);
+ 
++  const kind = fileKind(file);
++  const Icon = isText ? FileTextIcon : FileIcon;
++
+   return (
+-    <div className="group relative max-w-full">
++    <div className="paas-cx-att group" role="listitem" title={file.name}>
+       {isImage ? (
+         <button
+           type="button"
+           onClick={() => preview && setExpanded(true)}
+           aria-label={`Expand ${file.name}`}
+-          className="block overflow-hidden rounded-xl border border-border/50 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/60"
++          className="paas-cx-att-thumb"
+         >
+           {preview
+-            ? <img src={preview} alt={file.name} className="h-20 w-20 cursor-zoom-in object-cover" />
+-            : <div className="h-20 w-20 animate-pulse bg-muted" />}
++            ? <img src={preview} alt={file.name} />
++            : <span className="h-full w-full animate-pulse bg-muted" />}
+         </button>
+       ) : (
+-        <div className="flex h-20 w-56 max-w-full items-center gap-3 rounded-xl border border-border/50 bg-background/80 px-3 shadow-sm">
+-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+-            <FileIcon className="h-5 w-5" aria-hidden />
+-          </div>
+-          <div className="min-w-0">
+-            <p className="truncate text-sm font-medium text-foreground" title={file.name}>{file.name}</p>
+-            <p className="mt-0.5 text-xs text-muted-foreground">{formatFileSize(file.size)}</p>
+-          </div>
+-        </div>
++        <span className="paas-cx-att-thumb" aria-hidden>
++          <Icon className="h-5 w-5" />
++        </span>
+       )}
++      <span className="min-w-0">
++        <span className="paas-cx-att-name block">{file.name}</span>
++        <span className="paas-cx-att-meta block">{[kind, formatFileSize(file.size)].filter(Boolean).join(' · ')}</span>
++      </span>
+       <button
+         type="button"
+         onClick={onRemove}
+-        className="absolute -right-1.5 -top-1.5 rounded-full border border-border/40 bg-background/90 p-1 text-foreground shadow-sm backdrop-blur transition-opacity hover:bg-background focus:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
++        className="paas-cx-att-x"
+         aria-label={`Remove ${file.name}`}
+       >
+-        <XIcon className="h-3 w-3" aria-hidden />
++        <XIcon className="h-3.5 w-3.5" aria-hidden />
+       </button>
+       {expanded && preview && (
+         <ImageLightbox src={preview} alt={file.name} onClose={() => setExpanded(false)} />
+diff --git a/src/modules/chat/composer/ComposerModelMenu.tsx b/src/modules/chat/composer/ComposerModelMenu.tsx
+index aa631c32..7f9f7a6f 100644
+--- a/src/modules/chat/composer/ComposerModelMenu.tsx
++++ b/src/modules/chat/composer/ComposerModelMenu.tsx
+@@ -1,7 +1,7 @@
+ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+ import { createPortal } from 'react-dom';
+ import { useTranslation } from 'react-i18next';
+-import { ChevronDown, ChevronRight } from 'lucide-react';
++import { ChevronDown, ChevronRight, Sparkles } from 'lucide-react';
+ 
+ import type { ProviderModelOption } from '@/shared/types';
+ import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
+@@ -74,7 +74,10 @@ function ComposerModelMenu({
+   }
+ 
+   const shortModel = /(opus|sonnet|haiku)/i.exec(modelLabel)?.[1];
+-  const triggerLabel = hasModelSection ? (shortModel ? shortModel[0].toUpperCase() + shortModel.slice(1).toLowerCase() : modelLabel) : effortLabel;
++  // The chip says the model in a word: "Sonnet", or the label without its "(recommended)" note; the menu has the rest.
++  const triggerLabel = hasModelSection
++    ? (shortModel ? shortModel[0].toUpperCase() + shortModel.slice(1).toLowerCase() : modelLabel.replace(/\s*\([^)]*\)\s*$/, '') || modelLabel)
++    : effortLabel;
+   const ariaLabel = t('composer.modelMenu', {
+     defaultValue: 'Select model and reasoning effort',
+   });
+@@ -88,12 +91,13 @@ function ComposerModelMenu({
+           updateAnchor();
+           setIsOpen((current) => !current);
+         }}
+-        className="flex h-8 max-w-20 shrink-0 items-center gap-1 rounded-lg border border-border/60 bg-muted/40 px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:max-w-56"
++        className="flex h-8 max-w-28 shrink-0 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:max-w-56"
+         aria-haspopup="menu"
+         aria-expanded={isOpen}
+         aria-label={`${ariaLabel}: ${modelLabel}`}
+         title={`${ariaLabel}: ${modelLabel}`}
+       >
++        <Sparkles className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+         <span className="truncate">{triggerLabel}</span>
+         {hasModelSection && hasEffortSection && effort !== DEFAULT_EFFORT_VALUE && (
+           <span className="hidden shrink-0 capitalize text-muted-foreground sm:inline">· {effortLabel}</span>
+diff --git a/src/modules/chat/composer/ComposerSendMenu.tsx b/src/modules/chat/composer/ComposerSendMenu.tsx
+index adb191d3..a304a333 100644
+--- a/src/modules/chat/composer/ComposerSendMenu.tsx
++++ b/src/modules/chat/composer/ComposerSendMenu.tsx
+@@ -105,7 +105,7 @@ export default function ComposerSendMenu({ state, hasInput, hasText = hasInput,
+         aria-expanded={isOpen}
+         aria-label={triggerLabel}
+         title={triggerLabel}
+-        className="h-10 w-10 shrink-0 rounded-lg"
++        className="paas-composer-send h-10 w-10 shrink-0 rounded-lg"
+       >
+         <ChevronUpIcon className="h-5 w-5" />
+       </Button>
+diff --git a/src/modules/chat/composer/PromptInput.tsx b/src/modules/chat/composer/PromptInput.tsx
+index d4b0e19e..d4a672bb 100644
+--- a/src/modules/chat/composer/PromptInput.tsx
++++ b/src/modules/chat/composer/PromptInput.tsx
+@@ -1,5 +1,5 @@
+ import * as React from 'react';
+-import { SendHorizonalIcon, SquareIcon } from 'lucide-react';
++import { ArrowUpIcon, SquareIcon } from 'lucide-react';
+ 
+ import { cn } from '@/shared/utils';
+ import { Button, Tooltip } from '@/shared/ui';
+@@ -212,7 +212,7 @@ export const PromptInputSubmit = React.forwardRef<HTMLButtonElement, PromptInput
+         {children ?? (isActive ? (
+           <SquareIcon className="h-3.5 w-3.5 fill-current" />
+         ) : (
+-          <SendHorizonalIcon className="h-4 w-4" />
++          <ArrowUpIcon className="h-4 w-4" strokeWidth={2.5} />
+         ))}
+       </Button>
+     );
+diff --git a/src/modules/chat/composer/QueuedMessageCard.tsx b/src/modules/chat/composer/QueuedMessageCard.tsx
+index 4e8a212f..21682e91 100644
+--- a/src/modules/chat/composer/QueuedMessageCard.tsx
++++ b/src/modules/chat/composer/QueuedMessageCard.tsx
+@@ -1,5 +1,5 @@
+ import { useTranslation } from 'react-i18next';
+-import { PencilIcon, XIcon } from 'lucide-react';
++import { ClockIcon, PencilIcon, Trash2Icon } from 'lucide-react';
+ 
+ type QueuedMessageCardProps = {
+   content: string;
+@@ -24,16 +24,14 @@ export default function QueuedMessageCard({
+   const { t } = useTranslation('chat');
+ 
+   return (
+-    <div className="settings-content-enter mx-auto mb-2 chat-content-width rounded-xl rounded-t-none border border-dashed border-primary/25 bg-primary/[0.04] px-3 py-2">
+-      <div className="flex items-start gap-2.5">
+-        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/60" aria-hidden />
++    <div className="settings-content-enter mx-auto mb-2 chat-content-width">
++      <div className="paas-cx-card" role="group" aria-label={t('input.queue.label', { defaultValue: 'Queued' })}>
++        <span className="paas-cx-card-icon" aria-hidden><ClockIcon /></span>
+ 
+-        <div className="min-w-0 flex-1">
+-          <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-primary/70">
+-            <span>{t('input.queue.label', { defaultValue: 'Queued' })}</span>
+-            <span className="normal-case text-muted-foreground/60">
+-              · {t('input.queue.willSend', { defaultValue: 'Will send when this finishes' })}
+-            </span>
++        <div className="min-w-0 flex-1 basis-[calc(100%-44px)] sm:basis-auto">
++          <div className="paas-cx-card-label">
++            {t('input.queue.label', { defaultValue: 'Queued' })}
++            <span> · {t('input.queue.willSend', { defaultValue: 'Will send when this finishes' })}</span>
+           </div>
+           {/* Follow-ups queued while one waits are joined into this message, so
+               it scrolls instead of clamping: everything that will be sent stays
+@@ -41,7 +39,7 @@ export default function QueuedMessageCard({
+               can also be scrolled from the keyboard. */}
+           <p
+             tabIndex={0}
+-            className="mt-0.5 max-h-28 overflow-y-auto whitespace-pre-wrap break-words rounded-sm text-sm text-foreground/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
++            className="mt-0.5 max-h-28 overflow-y-auto whitespace-pre-wrap break-words rounded-sm text-sm leading-5 text-foreground/90"
+           >
+             {content}
+           </p>
+@@ -52,16 +50,17 @@ export default function QueuedMessageCard({
+           )}
+         </div>
+ 
+-        <div className="flex shrink-0 items-center gap-0.5">
++        <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:self-center">
+           {onSendNow && (
+             <button
+               type="button"
+               onClick={onSendNow}
+               title="Stop the running answer and send this message now"
+               aria-label="Stop the running answer and send this message now"
+-              className="mr-2 min-h-[36px] rounded-md bg-primary/10 px-3 py-1.5 text-sm font-medium text-primary transition-colors hover:bg-primary/20 md:min-h-0"
++              className="paas-cx-card-btn mr-1"
+             >
+-              Stop and send
++              <span className="hidden sm:inline">Stop and send</span>
++              <span className="sm:hidden">Send now</span>
+             </button>
+           )}
+           <button
+@@ -69,18 +68,18 @@ export default function QueuedMessageCard({
+             onClick={onEdit}
+             aria-label={t('input.queue.edit', { defaultValue: 'Edit queued message' })}
+             title={t('input.queue.edit', { defaultValue: 'Edit queued message' })}
+-            className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
++            className="paas-cx-card-icon-btn"
+           >
+-            <PencilIcon className="h-3.5 w-3.5" />
++            <PencilIcon className="h-4 w-4" />
+           </button>
+           <button
+             type="button"
+             onClick={onDelete}
+             aria-label={t('input.queue.delete', { defaultValue: 'Delete queued message' })}
+             title={t('input.queue.delete', { defaultValue: 'Delete queued message' })}
+-            className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
++            className="paas-cx-card-icon-btn danger"
+           >
+-            <XIcon className="h-3.5 w-3.5" />
++            <Trash2Icon className="h-4 w-4" />
+           </button>
+         </div>
+       </div>
+diff --git a/src/modules/chat/composer/SteeredMessageCard.tsx b/src/modules/chat/composer/SteeredMessageCard.tsx
+index 211b17cd..240dd275 100644
+--- a/src/modules/chat/composer/SteeredMessageCard.tsx
++++ b/src/modules/chat/composer/SteeredMessageCard.tsx
+@@ -1,5 +1,7 @@
+ import { useTranslation } from 'react-i18next';
+ 
++import { NavigationIcon } from 'lucide-react';
++
+ import type { PendingSteer } from '@/shared/types';
+ 
+ type SteeredMessageCardProps = {
+@@ -19,20 +21,20 @@ export default function SteeredMessageCard({ steer, providerLabel }: SteeredMess
+   const attachmentCount = steer.uploadedAttachments.length || steer.attachments.length;
+ 
+   return (
+-    <div className="settings-content-enter mx-auto mb-2 chat-content-width rounded-xl rounded-t-none border border-primary/30 bg-primary/[0.06] px-3 py-2">
+-      <div className="flex items-start gap-2.5">
+-        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-primary" aria-hidden />
++    <div className="settings-content-enter mx-auto mb-2 chat-content-width">
++      <div className="paas-cx-card">
++        <span className="paas-cx-card-icon" aria-hidden><NavigationIcon className={steer.status === 'sending' ? 'animate-pulse' : ''} /></span>
+ 
+         <div className="min-w-0 flex-1">
+-          <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-primary/80">
+-            <span>{t('input.steer.label', { defaultValue: 'Steering' })}</span>
+-            <span className="normal-case text-muted-foreground/70" role="status">
++          <div className="paas-cx-card-label">
++            {t('input.steer.label', { defaultValue: 'Steering' })}
++            <span role="status">
+               · {steer.status === 'sending'
+                 ? t('input.steer.sending', { defaultValue: 'Sending…' })
+                 : t('input.steer.willRead', { provider: providerLabel, defaultValue: '{{provider}} reads it at its next tool call' })}
+             </span>
+           </div>
+-          <p className="mt-0.5 max-h-28 overflow-y-auto whitespace-pre-wrap break-words text-sm text-foreground/90">
++          <p className="mt-0.5 max-h-28 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-5 text-foreground/90">
+             {steer.content}
+           </p>
+           {attachmentCount > 0 && (
+diff --git a/src/modules/chat/composer/composer.css b/src/modules/chat/composer/composer.css
+new file mode 100644
+index 00000000..910e1c45
+--- /dev/null
++++ b/src/modules/chat/composer/composer.css
+@@ -0,0 +1,161 @@
++/* Peleg As A Service: the message box (ChatComposer), on the Prism Console tokens (ui/tabs/DESIGN.md): one elevated
++   card (radius 16 for the box, 10 for its controls), a focus ring in the primary tint, chips of one height, the
++   primary Send and a Stop that reads as stop, attachment chips, and touch sizes (40 px targets, 16 px text so iOS
++   does not zoom). Scoped under .paas-composer so it outranks the generic rules in index.css. */
++
++.paas-composer {
++  --cx-radius: 16px;
++  --cx-ctl: 32px;
++  --cx-send: 36px;
++  padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
++}
++@media (min-width: 640px) { .paas-composer { padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)); } }
++@media (min-width: 768px) { .paas-composer { padding-bottom: max(20px, env(safe-area-inset-bottom, 0px)); } }
++@media (pointer: coarse) { .paas-composer { --cx-ctl: 40px; --cx-send: 40px; } }
++
++/* the card */
++.paas-composer form[data-slot="prompt-input"] {
++  border: 1px solid hsl(var(--border));
++  border-radius: var(--cx-radius);
++  background: hsl(var(--card));
++  box-shadow: var(--e2);
++  backdrop-filter: none;
++  transition: border-color .15s var(--ease, ease), box-shadow .15s var(--ease, ease);
++}
++.paas-composer form[data-slot="prompt-input"]:hover { border-color: hsl(var(--paas-border-strong, var(--border))); }
++.paas-composer form[data-slot="prompt-input"]:focus-within {
++  border-color: hsl(var(--primary) / .55);
++  box-shadow: 0 0 0 3px hsl(var(--primary) / .16), var(--e2);
++}
++.paas-composer form[data-slot="prompt-input"].rounded-t-none { border-top-left-radius: 0; border-top-right-radius: 0; }
++.paas-composer form[data-slot="prompt-input"][data-connection="disconnected"] { border-style: dashed; }
++
++/* text: 15 px on desktop, 16 px on touch screens (smaller text makes iOS zoom the page on focus). The mention
++   overlay carries the same class, so both layers keep the same metrics. */
++.paas-composer [data-slot="prompt-input-body"] .chat-input-placeholder {
++  font-size: 15px;
++  line-height: 24px;
++  padding: 14px 16px 6px;
++}
++.paas-composer [data-slot="prompt-input-body"] textarea.chat-input-placeholder {
++  min-height: 52px;
++  max-height: min(40dvh, 320px);
++}
++@media (pointer: coarse), (max-width: 640px) {
++  .paas-composer [data-slot="prompt-input-body"] .chat-input-placeholder { font-size: 16px; }
++  .paas-composer [data-slot="prompt-input-body"] textarea.chat-input-placeholder { max-height: min(32dvh, 240px); }
++}
++
++/* footer: one row; the chips scroll sideways before anything wraps */
++.paas-composer [data-slot="prompt-input-footer"] { border-top: 0; padding: 6px 8px 8px; gap: 6px; flex-wrap: nowrap; }
++.paas-composer [data-slot="prompt-input-tools"] { gap: 2px; }
++.paas-composer .paas-cx-icon { width: var(--cx-ctl); height: var(--cx-ctl); border-radius: 10px; color: hsl(var(--muted-foreground)); flex: none; }
++.paas-composer .paas-cx-icon:hover:not(:disabled) { color: hsl(var(--foreground)); background: hsl(var(--accent)); }
++.paas-composer-sep { width: 1px; height: 18px; margin: 0 4px; background: hsl(var(--border)); flex: none; }
++
++.paas-composer-chips { scrollbar-width: none; overscroll-behavior-x: contain; padding: 2px; margin: -2px; }
++.paas-composer-chips::-webkit-scrollbar { display: none; }
++/* every chip (model, Brain, Share live, permission mode): one height, radius 10, a quiet outline; its own tint stays */
++.paas-composer .paas-composer-chips > button {
++  height: var(--cx-ctl); min-width: var(--cx-ctl); border-radius: 10px; font-size: 12.5px; font-weight: 500; flex: none;
++}
++.paas-composer .paas-composer-chips > button:focus-visible,
++.paas-composer .paas-cx-icon:focus-visible,
++.paas-composer .paas-composer-send:focus-visible,
++.paas-composer [data-slot="prompt-input-tools"] button:focus-visible {
++  outline: 2px solid hsl(var(--ring)); outline-offset: -2px;
++}
++
++/* phones: the chips after the model show their icon only (the name is in their label and menu) */
++@media (max-width: 639px) {
++  .paas-composer .paas-composer-chips > button:not(:first-child) { padding: 0; width: var(--cx-ctl); justify-content: center; }
++  .paas-composer .paas-composer-chips > button:not(:first-child) > span { display: none; }
++  .paas-composer .paas-composer-end > button[aria-label^="Chat memory"] { width: var(--cx-ctl); padding: 0; justify-content: center; }
++  .paas-composer .paas-composer-end > button[aria-label^="Chat memory"] > span { display: none; }
++}
++
++/* the memory meter, quiet until it matters */
++.paas-composer .paas-composer-end > button[aria-label^="Chat memory"] { flex: none; height: var(--cx-ctl); border-radius: 10px; box-shadow: none; background: transparent; border-color: transparent; }
++.paas-composer .paas-composer-end > button[aria-label^="Chat memory"]:hover { background: hsl(var(--accent)); }
++
++/* Send: the one primary action. Stop (a turn is running, the box is empty): foreground ink with a square, so it never
++   reads as Send. Nothing to send: a muted disc. */
++.paas-composer .paas-composer-send {
++  width: var(--cx-send); height: var(--cx-send); border-radius: 999px; flex: none;
++  transition: filter .12s, transform .12s, background-color .12s;
++}
++.paas-composer .paas-composer-send svg { width: 18px; height: 18px; }
++.paas-composer .paas-composer-send:active:not(:disabled) { transform: scale(.94); }
++.paas-composer .paas-composer-send[data-action="stop"] {
++  /* an image, not a colour: a tapped button keeps :hover on touch screens, where index.css forces background-color */
++  background-image: linear-gradient(hsl(var(--foreground)), hsl(var(--foreground))); color: hsl(var(--background)); box-shadow: none;
++}
++.paas-composer .paas-composer-send[data-action="stop"] svg { width: 12px; height: 12px; color: hsl(var(--background)); }   /* set on the icon: index.css resets a hovered button's colours */
++.paas-composer .paas-composer-send:disabled {
++  opacity: 1; background-image: linear-gradient(hsl(var(--muted)), hsl(var(--muted))); color: hsl(var(--muted-foreground) / .7); box-shadow: none;
++}
++
++/* hint line under the box: keys, never on touch screens or narrow panes */
++.paas-composer-hint { display: none; }
++@media (hover: hover) and (pointer: fine) and (min-width: 900px) {
++  .paas-composer-hint { display: flex; }
++}
++.paas-composer-hint kbd {
++  font: 500 11px/16px Inter, ui-sans-serif, system-ui, sans-serif; padding: 0 5px; border-radius: 5px;
++  border: 1px solid hsl(var(--border)); background: hsl(var(--muted) / .6); color: hsl(var(--muted-foreground));
++}
++
++/* reconnecting notice inside the card */
++.paas-composer-offline { display: flex; align-items: center; gap: 8px; margin: 8px 8px 0; padding: 6px 10px; border-radius: 10px;
++  font-size: 12.5px; line-height: 18px; color: rgb(var(--warn)); background: rgb(var(--warn) / .12); }
++.paas-composer-offline .dot { width: 8px; height: 8px; border-radius: 2px; background: currentColor; flex: none; animation: paas-cx-pulse 1.4s ease-in-out infinite; }
++.paas-composer-offline span:last-child { color: hsl(var(--muted-foreground)); }
++@keyframes paas-cx-pulse { 50% { opacity: .35; } }
++
++/* attachment chips */
++.paas-composer-attachments { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 2px; scrollbar-width: thin; }
++.paas-cx-att { position: relative; flex: none; display: flex; align-items: center; gap: 10px; height: 52px; max-width: 240px;
++  padding: 6px 30px 6px 6px; border-radius: 12px; border: 1px solid hsl(var(--border)); background: hsl(var(--background) / .6); }
++.paas-cx-att-thumb { flex: none; width: 40px; height: 40px; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center;
++  background: hsl(var(--primary) / .12); color: hsl(var(--primary)); border: 0; padding: 0; cursor: default; }
++button.paas-cx-att-thumb { cursor: zoom-in; }
++.paas-cx-att-thumb img { width: 100%; height: 100%; object-fit: cover; }
++.paas-cx-att-name { font-size: 13px; font-weight: 500; line-height: 18px; color: hsl(var(--foreground)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.paas-cx-att-meta { font-size: 11.5px; line-height: 16px; color: hsl(var(--muted-foreground)); }
++.paas-cx-att-x { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); width: 24px; height: 24px; border-radius: 999px; border: 0;
++  display: flex; align-items: center; justify-content: center; background: transparent; color: hsl(var(--muted-foreground)); cursor: pointer; }
++.paas-cx-att-x:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
++.paas-cx-att-x:focus-visible, .paas-cx-att-thumb:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 1px; }
++@media (pointer: coarse) { .paas-cx-att-x { width: 40px; height: 40px; right: -4px; } .paas-cx-att { padding-right: 36px; } }
++
++/* drop zone */
++.paas-composer-drop { position: absolute; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; gap: 10px;
++  border-radius: inherit; border: 2px dashed hsl(var(--primary) / .6); background: hsl(var(--card) / .92);
++  color: hsl(var(--primary)); font-size: 14px; font-weight: 600; }
++
++/* cards above the box: queued, steering */
++.paas-cx-card { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; padding: 10px 10px 10px 12px; border-radius: 12px;
++  border: 1px solid hsl(var(--border)); background: hsl(var(--card)); box-shadow: var(--e1); }
++.paas-cx-card-icon { flex: none; width: 28px; height: 28px; border-radius: 8px; display: flex; align-items: center; justify-content: center;
++  color: hsl(var(--primary)); background: hsl(var(--primary) / .12); }
++.paas-cx-card-icon svg { width: 15px; height: 15px; }
++.paas-cx-card-label { font-size: 12px; font-weight: 600; line-height: 16px; color: hsl(var(--foreground)); }
++.paas-cx-card-label span { font-weight: 400; color: hsl(var(--muted-foreground)); }
++.paas-cx-card-btn { height: 32px; padding: 0 12px; border-radius: 10px; border: 0; font-size: 13px; font-weight: 600; white-space: nowrap;
++  color: hsl(var(--primary)); background: hsl(var(--primary) / .12); cursor: pointer; }
++.paas-cx-card-btn:hover { background: hsl(var(--primary) / .2); }
++.paas-cx-card-icon-btn { width: 32px; height: 32px; border-radius: 10px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center;
++  color: hsl(var(--muted-foreground)); cursor: pointer; }
++.paas-cx-card-icon-btn:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
++.paas-cx-card-icon-btn.danger:hover { background: rgb(var(--bad) / .12); color: rgb(var(--bad)); }
++.paas-cx-card button:focus-visible, .paas-cx-card [tabindex]:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 1px; }
++@media (min-width: 640px) { .paas-cx-card { flex-wrap: nowrap; } }
++@media (pointer: coarse) { .paas-cx-card-btn, .paas-cx-card-icon-btn { height: 40px; min-width: 40px; } }
++
++@media (prefers-reduced-motion: reduce) {
++  .paas-composer form[data-slot="prompt-input"], .paas-composer .paas-composer-send { transition: none; }
++  .paas-composer-offline .dot { animation: none; }
++}
++
++/* the microphone sits in its own wrapper */
++.paas-composer [data-slot="prompt-input-tools"] > span > button { width: var(--cx-ctl); height: var(--cx-ctl); border-radius: 10px; }
