@@ -605,7 +605,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.
 // <<< paas shared
 
 // Help tab: how to use this UI - chats, commands, modes, every tab, the terminal, the safety rules, common fixes.
-// Plain content, searchable; nothing is sent anywhere.
+// Plain content, searchable. The "Get started" card reads four cheap facts (brain on, a chat, a Marketplace add, a schedule).
 const k = (s) => `<kbd>${s}</kbd>`;
 const tab = (s) => `<span class="tb">${s}</span>`;
 
@@ -725,6 +725,7 @@ const SECTIONS = [
     <tr><td><b>Accept edits</b></td><td data-label="Does on its own">Edits and commands inside your project</td><td data-label="Good for">Coding</td></tr>
     <tr><td><b>Plan</b></td><td data-label="Does on its own">Nothing: it only plans</td><td data-label="Good for">Thinking a change through first</td></tr>
     <tr><td><b>Bypass</b></td><td data-label="Does on its own">Everything on the server with no questions: files, installs, service restarts, cluster changes (oc / kubectl / helm), database writes, terraform</td><td data-label="Good for">When you trust the task and want no interruptions</td></tr></tbody></table></div>
+    <p class="warn"><b>Bypass</b> runs everything on the server without asking, including restarts and database writes. Use it only for a task you trust.</p>
     <p class="note">Whatever the mode, a brain's guard (when one is on) can still block a step: Claude then gives you the step to run yourself.
     In the other modes, when Claude asks to run something, read it, then <b>Allow</b> or <b>Deny</b> (and say why).</p>` },
 
@@ -776,8 +777,9 @@ const SECTIONS = [
     <h3>When GitLab calls (webhook)</h3>
     <ul><li>Choose <b>On a webhook call</b> and the events that start it: push, merge request, issue, comment, pipeline, or a monitoring alert.</li>
     <li>Narrow it if you like: a project, a branch, a label just added, or a status such as <code>failed</code>.</li>
-    <li>After you save, copy the <b>Webhook URL</b> and the <b>secret token</b> into GitLab (Settings → Webhooks). The token is shown only once; make a new one if you lose it.</li>
+    <li>After you save, copy the <b>Webhook URL</b> and the <b>secret token</b> into GitLab (Settings → Webhooks).</li>
     <li>Example: "review this merge request: list risky changes and missing tests" on every merge request.</li></ul>
+    <p class="warn">The secret token is shown only once. Lost it? Make a new one and paste that into GitLab.</p>
     <h3>Runs and results</h3>
     <ul><li><b>Run now</b> tries it straight away. <b>Edit</b>, <b>Pause</b>/<b>Resume</b> or <b>Delete</b> it any time.</li>
     <li>Open a job's <b>run history</b> to see each run: when, whether it finished, what started it, and how long it took.</li>
@@ -848,155 +850,400 @@ const SECTIONS = [
     <p>Anything else: ask Claude in a chat, e.g. "how do I schedule a daily report?"</p>` },
 ];
 
-// "<p class="note">…</p>" in the content above -> the shared info callout
-const noteToCallout = (html) => html.replace(/<p class="note">([\s\S]*?)<\/p>/g, (_, inner) => callout('info', inner));
+// The nav groups, in order; each section sits in one. `tab` = the top tab its "Try it" link opens (only when that tab is there).
+const GROUPS = [
+  ['Getting started', ['start', 'words', 'chatting', 'asking', 'commands', 'modes']],
+  ['Tabs', ['chats', 'projects', 'brain', 'market', 'schedule', 'reports', 'browser', 'chrome', 'uiux', 'status']],
+  ['Admin', ['users', 'account', 'terminal']],
+  ['Troubleshooting', ['safety', 'trouble']],
+];
+const TRY = { chatting: 'Chat', asking: 'Chat', commands: 'Chat', modes: 'Chat', chats: 'Chats', brain: 'Brain', market: 'Marketplace', schedule: 'Schedule', reports: 'Reports', browser: 'Browser', chrome: 'Browser', status: 'Status', users: 'Users' };
+const BY_ID = Object.fromEntries(SECTIONS.map((s) => [s.id, s]));
+const ORDER = GROUPS.flatMap(([, ids]) => ids).filter((id) => BY_ID[id]).concat(SECTIONS.map((s) => s.id).filter((id) => !GROUPS.some(([, ids]) => ids.includes(id))));
+const groupOf = (id) => (GROUPS.find(([, ids]) => ids.includes(id)) || ['More'])[0];
+const slug = (s) => s.toLowerCase().replace(/<[^>]+>/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+
+// "Get started" checklist: each step ticks itself from a cheap read of the real state, or by hand (kept per person in this browser)
+const STEPS = [
+  { id: 'brain', title: 'Pick your brain', text: 'The know-how and systems Claude works with.', tab: 'Brain', action: 'Open Brain' },
+  { id: 'chat', title: 'Start a chat', text: 'Ask anything in plain words.', tab: 'Chat', action: 'New chat' },
+  { id: 'market', title: 'Add something from the Marketplace', text: 'A skill, an agent or a connection a colleague shared.', tab: 'Marketplace', action: 'Browse' },
+  { id: 'schedule', title: 'Set up a schedule', text: 'A report or check that runs without you.', tab: 'Schedule', action: 'New schedule' },
+];
+
+// "<p class="note|warn">…</p>" in the content -> the shared callouts
+const toCallouts = (html) => html.replace(/<p class="(note|warn)">([\s\S]*?)<\/p>/g, (_, k2, inner) => callout(k2 === 'warn' ? 'warn' : 'info', inner));
 
 const CSS = `
-.paas.ph{height:100%;min-height:0;max-width:1180px;padding:0 var(--s8);display:grid;grid-template-columns:232px minmax(0,1fr);gap:var(--s8);line-height:1.6}
-.ph .nav{display:flex;flex-direction:column;gap:var(--s3);min-height:0;overflow:auto;padding:var(--s6) var(--s1) var(--s6) 0;border-right:1px solid hsl(var(--border));padding-right:var(--s4)}
+.paas.ph{height:100%;min-height:0;max-width:1320px;padding:0 var(--s8);display:grid;grid-template-columns:240px minmax(0,1fr);gap:var(--s8);line-height:1.6}
+.ph .nav{display:flex;flex-direction:column;gap:var(--s4);min-height:0;overflow:auto;padding:var(--s6) var(--s4) var(--s6) 0;border-right:1px solid hsl(var(--border));scrollbar-width:thin}
 .ph .nav .search{flex:none}
+.ph .nav .search>input{background:var(--well)}
+.ph .nav .search::after{content:'/';position:absolute;right:8px;top:50%;transform:translateY(-50%);min-width:20px;height:20px;padding:0 5px;border-radius:5px;font:500 11px/18px var(--font);text-align:center;border:1px solid hsl(var(--border));border-bottom-width:2px;color:var(--tx2);background:hsl(var(--card));pointer-events:none;transition:opacity .12s}
+.ph .nav .search:focus-within::after,.ph .nav .search.has::after{opacity:0}
 .ph .jump{display:none}
-.ph .toc{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
-.ph .toc a{display:block;padding:var(--s1) var(--s3);border-radius:var(--r-md);color:hsl(var(--muted-foreground));text-decoration:none;font-size:var(--fs-sm);line-height:1.45}
+.ph .grp[hidden]{display:none}
+.ph .gl{font:600 12px/16px var(--font);color:hsl(var(--muted-foreground));letter-spacing:.01em;padding:0 var(--s3);margin:0 0 var(--s1)}
+.ph .toc{display:flex;flex-direction:column;gap:1px;margin:0;padding:0;list-style:none}
+.ph .toc a{display:flex;align-items:center;gap:var(--s2);min-height:30px;padding:4px var(--s3);border-radius:var(--r-md);color:var(--tx2);text-decoration:none;font-size:var(--fs-sm);line-height:1.4;transition:background-color .12s,color .12s}
+.ph .toc a>span:first-child{flex:1;min-width:0}
+.ph .toc a .count{flex:none;height:18px;min-width:18px;font-size:11px}
 .ph .toc a:hover{background:hsl(var(--accent));color:hsl(var(--foreground))}
 .ph .toc a[aria-current=true]{color:var(--tonal-fg);font-weight:600;background:var(--tonal)}
 .ph .toc li[hidden]{display:none}
-.ph main{min-height:0;overflow:auto;padding:var(--s6) 0 var(--s12);scroll-padding-top:var(--s4)}
-.ph .in{max-width:var(--measure)}
-.ph section{padding:var(--s8) 0 var(--s2);border-top:1px solid hsl(var(--border))}
-.ph .head+section{border-top:0;padding-top:var(--s2)}
+.ph .nav .found{font-size:var(--fs-xs);color:hsl(var(--muted-foreground));padding:0 var(--s3);margin-top:calc(var(--s2) * -1)}
+.ph main{min-height:0;overflow:auto;padding:var(--s6) 0 var(--s12);scroll-padding-top:var(--s4);container-type:inline-size;scrollbar-gutter:stable}
+.ph .doc{display:grid;grid-template-columns:minmax(0,var(--measure));gap:var(--s10);justify-content:start}
+.ph .rail{display:none}
+@container (min-width:800px){.ph .doc{grid-template-columns:minmax(0,var(--measure)) 184px;gap:var(--s8)}.ph .rail{display:block}}
+.ph .in{min-width:0}
+.ph .head{border-bottom:0;margin-bottom:var(--s5);padding-bottom:0}
+.ph .head h2{font-size:24px;line-height:30px;letter-spacing:-.02em;text-wrap:balance}
+.ph .head>div:first-child{flex-direction:column;align-items:flex-start;gap:var(--s1)}
+.ph .head .sub{font-size:var(--fs-md);line-height:22px}
+.ph section{padding:var(--s10) 0 var(--s2);border-top:1px solid hsl(var(--border));scroll-margin-top:var(--s2)}
+.ph .gs+section,.ph .head+section{border-top:0;padding-top:var(--s4)}
 .ph section[hidden]{display:none}
-.ph section>h2{font-size:var(--fs-xl);margin:0 0 var(--s3);outline:none}
-.ph section h3{font-size:var(--fs-md);font-weight:600;margin:var(--s5) 0 var(--s2)}
-.ph section p{margin:0 0 var(--s3)}
+.ph .crumb{font:500 12px/16px var(--font);color:hsl(var(--muted-foreground));margin:0 0 var(--s1)}
+.ph section>h2{position:relative;display:flex;align-items:center;gap:var(--s2);font-size:22px;line-height:28px;letter-spacing:-.015em;margin:0 0 var(--s3);outline:none;text-wrap:balance}
+.ph .cl{opacity:0;width:28px;height:28px;transition:opacity .12s,background-color .12s,color .12s}
+.ph .cl .ico{width:15px;height:15px}
+.ph section>h2:hover .cl,.ph h3:hover .cl,.ph .cl:focus-visible{opacity:1}
+@media (hover:none){.ph .cl{opacity:.6}}
+.ph section h3{display:flex;align-items:center;gap:var(--s1);font-size:var(--fs-lg);line-height:24px;font-weight:600;margin:var(--s6) 0 var(--s2);scroll-margin-top:var(--s4)}
+.ph section p{margin:0 0 var(--s3);text-wrap:pretty}
 .ph section ul,.ph section ol{margin:0 0 var(--s3);padding-left:var(--s5)}
 .ph section ul{list-style:disc}.ph section ol{list-style:decimal}
-.ph section li{margin:var(--s1) 0;padding-left:2px}
+.ph section li{margin:var(--s1) 0;padding-left:2px;text-wrap:pretty}
 .ph section li::marker{color:hsl(var(--muted-foreground))}
-.ph .tb{display:inline-block;font-weight:600;font-size:.95em;line-height:1.4;border:1px solid hsl(var(--border));background:hsl(var(--accent));border-radius:var(--r-sm);padding:0 var(--s2)}
-.ph .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:var(--s3);margin:var(--s4) 0 var(--s2)}
+.ph section ol>li::marker{font-weight:600;font-variant-numeric:tabular-nums}
+.ph .tb{display:inline-flex;align-items:center;font:600 .92em/1.45 var(--font);border:1px solid hsl(var(--border));background:hsl(var(--card));color:hsl(var(--foreground));border-radius:var(--r-sm);padding:0 6px;vertical-align:1px;box-shadow:var(--e1)}
+.ph button.tb{cursor:pointer;transition:border-color .12s,color .12s,background-color .12s}
+.ph button.tb:hover{border-color:hsl(var(--primary)/.6);color:var(--tonal-fg);background:var(--tonal)}
+.ph kbd{display:inline-block;min-width:20px;height:20px;padding:0 5px;border-radius:5px;font:500 11px/18px var(--font);text-align:center;vertical-align:1px;border:1px solid hsl(var(--border));border-bottom-width:2px;color:var(--tx2);background:hsl(var(--card))}
+.ph code{font:500 12.5px/18px var(--mono);background:hsl(var(--accent));border-radius:var(--r-sm);padding:1px 5px;overflow-wrap:anywhere}
+.ph .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:var(--s3);margin:var(--s4) 0 var(--s5)}
 .ph .grid .card{margin:0;padding:var(--s4)}
-.ph .grid .card h3{margin:0 0 var(--s1)}.ph .grid .card p{margin:0;font-size:var(--fs-sm);color:hsl(var(--muted-foreground))}
-.ph .callout{margin:var(--s4) 0}
-.ph .table-wrap{max-height:none;margin:var(--s2) 0 var(--s4);border:1px solid hsl(var(--border));border-radius:var(--r-lg)}
-.ph table{font-size:var(--fs-sm)}.ph td{vertical-align:top}.ph th{background:hsl(var(--muted))}
+.ph .grid .card h3{margin:0 0 var(--s1);font-size:var(--fs-md)}.ph .grid .card p{margin:0;font-size:var(--fs-sm);line-height:20px;color:var(--tx2)}
+.ph .callout{margin:var(--s4) 0;line-height:20px;border-radius:var(--r)}
+.ph .callout>div{color:var(--tx2)}.ph .callout b{color:hsl(var(--foreground))}
+.ph .callout.info{background:color-mix(in srgb,var(--c-info) 7%,transparent);border-color:color-mix(in srgb,var(--c-info) 26%,transparent)}
+.ph .callout.warn{background:color-mix(in srgb,var(--c-warn) 7%,transparent);border-color:color-mix(in srgb,var(--c-warn) 28%,transparent)}
+.ph .table-wrap{max-height:none;margin:var(--s2) 0 var(--s4);border:1px solid hsl(var(--border));border-radius:var(--r-lg);background:hsl(var(--card));box-shadow:var(--e1)}
+.ph table{font-size:var(--fs-sm)}.ph td{vertical-align:top;line-height:20px}.ph th{background:hsl(var(--card))}
 .ph dl{margin:0 0 var(--s3)}
 .ph dt{font-weight:600;margin-top:var(--s4)}.ph dt:first-child{margin-top:0}
-.ph dd{margin:var(--s1) 0 0}
-.ph .ex li{font-style:italic}
-.ph mark{background:hsl(var(--primary)/.22);color:inherit;border-radius:2px;padding:0 1px}
+.ph dd{margin:var(--s1) 0 0;color:var(--tx2)}
+.ph .ex{list-style:none!important;padding:0!important;display:flex;flex-wrap:wrap;gap:var(--s2)}
+.ph .ex li{margin:0;padding:4px var(--s3);border:1px solid hsl(var(--border));border-radius:var(--r-full);background:hsl(var(--card));font-size:var(--fs-sm);line-height:20px;color:var(--tx2)}
+.ph .ex li::before{content:'\\201C'}.ph .ex li::after{content:'\\201D'}
+.ph .try{display:flex;justify-content:flex-end;margin-top:var(--s2)}
+.ph .try .btn .ico{transition:transform .12s}
+.ph .try .btn:hover .ico{transform:translateX(2px)}
+.ph mark{background:color-mix(in srgb,hsl(var(--primary)) 24%,transparent);color:inherit;border-radius:3px;padding:0 1px;box-shadow:0 1px 0 hsl(var(--primary)/.5)}
+.ph .rail{position:sticky;top:0;align-self:start;max-height:calc(100vh - 140px);overflow:auto;padding-top:var(--s1);font-size:var(--fs-sm)}
+.ph .rail .rt{font:600 12px/16px var(--font);color:hsl(var(--muted-foreground));letter-spacing:.01em;margin:0 0 var(--s2)}
+.ph .rail ol{list-style:none;margin:0;padding:0;border-left:1px solid hsl(var(--border))}
+.ph .rail a{position:relative;display:block;padding:4px 0 4px var(--s3);margin-left:-1px;border-left:1px solid transparent;color:hsl(var(--muted-foreground));text-decoration:none;line-height:1.4;transition:color .12s,border-color .12s}
+.ph .rail a.sub{padding-left:var(--s6);font-size:var(--fs-xs)}
+.ph .rail a:hover{color:hsl(var(--foreground))}
+.ph .rail a[aria-current=true]{color:hsl(var(--foreground));font-weight:500;border-left-color:hsl(var(--primary))}
+.ph .rail .ra{margin-top:var(--s4);padding-top:var(--s3);border-top:1px solid hsl(var(--border));display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+.ph .rail .ra .btn{padding:0 var(--s2);margin-left:calc(var(--s2) * -1);color:hsl(var(--muted-foreground));font-size:var(--fs-xs)}
+.ph .rail .ra .btn:hover{color:hsl(var(--foreground))}
+.ph .gs{border:1px solid hsl(var(--border));border-radius:var(--r-lg);background:hsl(var(--card));box-shadow:var(--e1);margin:0 0 var(--s6);overflow:hidden;transition:opacity .2s,transform .2s var(--ease)}
+.ph .gs.out{opacity:0;transform:translateY(-4px)}
+.ph .gs-h{display:flex;gap:var(--s3);align-items:flex-start;justify-content:space-between;padding:var(--s4) var(--s5) var(--s3)}
+.ph .gs-h h3{margin:0;font-size:15px;line-height:20px}
+.ph .gs-h .sub{margin-top:2px}
+.ph .gs-m{height:4px;border-radius:2px;background:hsl(var(--accent));margin:0 var(--s5) var(--s2);overflow:hidden}
+.ph .gs-m i{display:block;height:100%;border-radius:2px;background:var(--spectrum);transform-origin:left;transition:transform .3s var(--ease)}
+.ph .gs ol{list-style:none;margin:0;padding:0 var(--s2) var(--s2)}
+.ph .gs li{display:flex;gap:var(--s3);align-items:center;min-height:52px;padding:var(--s2) var(--s3);border-radius:var(--r-md);transition:background-color .12s}
+.ph .gs li:hover{background:hsl(var(--accent)/.55)}
+.ph .gs li+li{box-shadow:0 -1px 0 hsl(var(--border)/.7)}
+.ph .gs .tick{flex:none;display:grid;place-items:center;width:20px;height:20px;border-radius:50%;border:1.5px solid hsl(var(--input));background:none;color:transparent;cursor:pointer;padding:0;transition:background-color .15s,border-color .15s,color .15s}
+.ph .gs .tick:hover{border-color:var(--c-ok)}
+.ph .gs .tick:disabled{opacity:1;cursor:default}
+.ph .gs .tick .ico{width:12px;height:12px;stroke-width:3}
+.ph .gs li.done .tick{background:var(--c-ok);border-color:var(--c-ok);color:hsl(var(--card))}
+.ph .gs li .tx{flex:1;min-width:0;display:flex;flex-direction:column}
+.ph .gs li .tx b{font-weight:500;font-size:var(--fs-md);line-height:20px}
+.ph .gs li .tx span{font-size:var(--fs-sm);line-height:18px;color:hsl(var(--muted-foreground))}
+.ph .gs li.done .tx b{color:var(--tx2);text-decoration:line-through;text-decoration-color:hsl(var(--muted-foreground)/.6)}
+.ph .gs li.done .btn{visibility:hidden}
+.ph .gs li .auto{font-size:var(--fs-xs);color:var(--c-ok);font-weight:500;white-space:nowrap}
+.ph .none{padding:var(--s6) 0}
+.ph .again{margin-top:var(--s1)}
 @media (max-width:760px){
 .paas.ph{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:0;padding:0}
-.ph .nav{flex-direction:row;flex-wrap:wrap;overflow:visible;border-right:0;border-bottom:1px solid hsl(var(--border));padding:var(--s3) var(--s4)}
+.ph .nav{flex-direction:row;flex-wrap:wrap;gap:var(--s2);overflow:visible;border-right:0;border-bottom:1px solid hsl(var(--border));padding:var(--s3) var(--s4)}
 .ph .nav .search{flex:1 1 150px}
-.ph .toc{display:none}
+.ph .nav .search::after,.ph .grp,.ph .nav .found{display:none}
 .ph .jump{display:block;position:relative;flex:1 1 150px;min-width:0}
-.ph .jump select{appearance:none;width:100%;min-height:36px;padding:7px var(--s8) 7px var(--s3);border:1px solid hsl(var(--input));border-radius:var(--r);background:hsl(var(--background));color:inherit;font:inherit;text-overflow:ellipsis}
+.ph .jump select{appearance:none;width:100%;min-height:36px;padding:7px var(--s8) 7px var(--s3);border:1px solid hsl(var(--input));border-radius:var(--r);background:var(--well);color:inherit;font:inherit;text-overflow:ellipsis}
 .ph .jump select:focus-visible{outline:none;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.22)}
 .ph .jump>.ico{position:absolute;right:var(--s3);top:50%;transform:translateY(-50%) rotate(90deg);color:hsl(var(--muted-foreground));pointer-events:none}
 .ph main{padding:var(--s4) var(--s4) var(--s10)}
-.ph section{padding-top:var(--s6)}
+.ph .head h2{font-size:20px;line-height:26px}
+.ph section{padding-top:var(--s8)}
+.ph section>h2{font-size:19px;line-height:26px}
+.ph .gs-h{padding:var(--s3) var(--s4) var(--s2)}.ph .gs-m{margin:0 var(--s4) var(--s2)}
+.ph .gs li{flex-wrap:wrap;padding:var(--s2)}.ph .gs-x,.ph .gs li.done .tx span{display:none}.ph .gs li.done{min-height:40px}.ph .gs li.done .btn{display:none}.ph .gs li .btn{margin-left:32px}
 .ph table.rwd td{display:block;text-align:left;padding:2px 0}
 .ph table.rwd td::before{display:block;margin-bottom:2px}
-.ph .table-wrap{border:0;border-radius:0}}
-@media (pointer:coarse){.ph .jump select,.ph .search>input{min-height:44px}.ph .toc a{padding:var(--s2) var(--s3)}}`;
+.ph .table-wrap{border:0;border-radius:0;background:none;box-shadow:none}}
+@media (pointer:coarse){.ph .jump select,.ph .search>input{min-height:44px}.ph .toc a{min-height:40px}.ph .gs .tick{width:28px;height:28px}}`;
+
+// the host's own top tabs (outside any tab plugin): name -> element
+function hostTabs() {
+  const m = new Map();
+  document.querySelectorAll('[role=tablist] [role=tab]').forEach((t) => {
+    if (t.closest('.paas') || t.closest('[role=dialog]')) return;
+    const n = (t.innerText || '').trim() || t.getAttribute('aria-label') || t.getAttribute('title') || '';
+    if (n && !m.has(n)) m.set(n, t);
+  });
+  return m;
+}
+const openTab = (name) => { const t = hostTabs().get(name); if (t) { t.click(); return true; } return false; };
+
+// who is signed in (for a per-person checklist); the token is the UI's own, read here only for its user name
+function me() {
+  try {
+    const t = localStorage.getItem('auth-token') || '';
+    return JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).username || '';
+  } catch { return ''; }
+}
+async function getJson(url) {
+  let token = '';
+  try { token = localStorage.getItem('auth-token') || ''; } catch { /* storage blocked */ }
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const r = await fetch(url, { cache: 'no-store', signal: ctl.signal, headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    return r.ok ? await r.json() : null;
+  } catch { return null; } finally { clearTimeout(t); }
+}
+// each step's cheap check; null = could not tell (the person ticks it by hand)
+const DETECT = {
+  brain: async () => { const r = await getJson('/api/plugins/paas-brain/rpc/brains-list'); return r && Array.isArray(r.brains) ? r.brains.some((b) => b.on && !b.required) : null; },
+  chat: async () => { const r = await getJson('/api/providers/sessions/recent?limit=1&offset=0'); const d = r && r.data; return d ? (d.total || (d.conversations || []).length) > 0 : null; },
+  market: async () => { const r = await getJson('/api/plugins/paas-market/rpc/list'); return r && Array.isArray(r.items) ? r.items.some((i) => i.added) : null; },
+  schedule: async () => { const r = await getJson('/api/plugins/paas-schedule/rpc/jobs'); return r && Array.isArray(r.jobs) ? r.jobs.length > 0 : null; },
+};
 
 export function mount(container) {
+  const KEY = `paas-help-start:${me()}`;
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+  const save = (v) => { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* private window */ } };
+  const first = !load().seen;      // never shown in this browser: wait for the checks, so a set-up person never sees it flash
+  let gs = { auto: {}, hand: {}, dismissed: false, ...load() };
+  let checked = !first;
+  const isDone = (id) => !!(gs.auto[id] || gs.hand[id]);
+  const allDone = () => STEPS.every((s) => isDone(s.id));
+
+  const tabs = hostTabs();
+  const tabRef = (html) => html.replace(/<span class="tb">([^<]+)<\/span>/g, (m, name) => (tabs.has(name)
+    ? `<button type="button" class="tb" data-tab="${name}" title="Open ${name}">${name}</button>` : m));
+  const linkBtn = (label) => `<button type="button" class="icon-btn cl" data-copy aria-label="Copy link to ${esc(label)}" title="Copy link">${icon('link')}</button>`;
+  const h3s = (id, html) => html.replace(/(?<!<div class="card">)<h3>([\s\S]*?)<\/h3>/g, (_, t) => `<h3 id="ph-${id}--${slug(t)}">${t}${linkBtn(t.replace(/<[^>]+>/g, ''))}</h3>`);
+  const sectionHtml = (s) => {
+    const t = TRY[s.id];
+    return `<section id="ph-${s.id}" aria-labelledby="ph-${s.id}-t"><div class="crumb">${esc(groupOf(s.id))}</div>
+      <h2 id="ph-${s.id}-t" tabindex="-1">${esc(s.title)}${linkBtn(s.title)}</h2>${h3s(s.id, tabRef(toCallouts(s.body)))}
+      ${t && tabs.has(t) ? `<div class="try"><button type="button" class="btn link sm" data-tab="${t}">${t === 'Chat' ? 'Try it in a chat' : `Open ${t}`}${icon('chevron')}</button></div>` : ''}</section>`;
+  };
+
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas ph">
     <nav class="nav" aria-label="Help sections">
       ${searchBox('Search help')}
       <label class="jump"><span class="sr">Go to section</span><select></select>${icon('chevron')}</label>
-      <ol class="toc">${SECTIONS.map((s) => `<li><a href="#ph-${s.id}" data-s="${s.id}">${esc(s.title)}</a></li>`).join('')}</ol>
+      <div class="found" hidden></div>
+      ${GROUPS.map(([g, ids]) => `<div class="grp"><div class="gl" id="ph-g-${slug(g)}">${esc(g)}</div><ol class="toc" aria-labelledby="ph-g-${slug(g)}">${ids.filter((id) => BY_ID[id]).map((id) => `<li><a href="#help-${id}" data-s="${id}"><span>${esc(BY_ID[id].title)}</span></a></li>`).join('')}</ol></div>`).join('')}
       <div class="sr" role="status" aria-live="polite"></div>
     </nav>
-    <main tabindex="-1"><div class="in">${header('How to use Peleg As A Service', 'What every part does and how to get the most out of it.')}
-    ${SECTIONS.map((s) => `<section id="ph-${s.id}" aria-labelledby="ph-${s.id}-t"><h2 id="ph-${s.id}-t" tabindex="-1">${esc(s.title)}</h2>${noteToCallout(s.body)}</section>`).join('')}
-    <div class="none" hidden></div></div></main></div>`;
+    <main tabindex="-1"><div class="doc"><div class="in">${header('How to use Peleg As A Service', 'What every part does, and how to get the most out of it.')}
+    <div class="gs" hidden></div>
+    ${ORDER.map((id) => sectionHtml(BY_ID[id])).join('')}
+    <div class="none" hidden></div></div>
+    <aside class="rail" aria-label="On this page"></aside></div></main></div>`;
+
   const main = container.querySelector('main');
   const links = [...container.querySelectorAll('.toc a')];
   const secs = [...container.querySelectorAll('section')];
   const orig = secs.map((s) => s.innerHTML);
+  const titles = links.map((a) => a.firstElementChild.textContent);
+  const groups = [...container.querySelectorAll('.grp')];
   const none = container.querySelector('.none');
+  const found = container.querySelector('.found');
   const live = container.querySelector('.nav .sr');
   const jump = container.querySelector('.jump select');
   const input = container.querySelector('.nav .search input');
-  const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
-  let current = SECTIONS[0].id;
+  const rail = container.querySelector('.rail');
+  const gsBox = container.querySelector('.gs');
+  const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let current = ORDER[0];
+  let sub = '';
 
-  function mark(id) {
-    current = id;
+  const shownSec = (id) => { const e = container.querySelector(`#ph-${id}`); return !!e && !e.hidden; };
+  // --- "On this page": the current group's sections, with the open section's sub-headings
+  let railSig = '';
+  function drawRail() {
+    if (!container.isConnected) return;
+    const g = groupOf(current);
+    const ids = (GROUPS.find(([n]) => n === g) || [g, ORDER])[1].filter((id) => BY_ID[id] && shownSec(id));
+    const sig = `${g}|${ids.join()}|${current}|${input.value}`;
+    if (sig !== railSig) {
+      railSig = sig;
+      const subs = [...container.querySelectorAll(`#ph-${current} h3[id]`)];
+      rail.innerHTML = `<div class="rt">On this page</div><ol>${ids.map((id) => `<li><a href="#help-${id}" data-s="${id}">${esc(BY_ID[id].title)}</a>${id === current && subs.length
+        ? `<ol>${subs.map((h) => `<li><a class="sub" href="#help-${h.id.slice(3)}" data-h="${h.id}">${esc(h.textContent)}</a></li>`).join('')}</ol>` : ''}</li>`).join('')}</ol>
+        <div class="ra"><button type="button" class="btn link sm" data-copy-sec>${icon('link')}Copy link to this section</button>
+        <button type="button" class="btn link sm" data-top>${icon('chevron').replace('class="ico"', 'class="ico" style="transform:rotate(-90deg)"')}Back to top</button></div>`;
+    }
+    rail.querySelectorAll('a').forEach((a) => {
+      const on = a.dataset.h ? a.dataset.h === sub : (a.dataset.s === current && !sub);
+      if (on) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+    });
+  }
+
+  function setHash(h) {
+    const want = `#help-${h}`;
+    if (location.hash !== want) { try { history.replaceState(history.state, '', `${location.pathname}${location.search}${want}`); } catch { /* sandboxed */ } }
+  }
+  function mark(id, h = '') {
+    const changed = id !== current || h !== sub;
+    current = id; sub = h;
     links.forEach((a) => {
       const on = a.dataset.s === id;
       if (on) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
-      if (on && a.offsetParent) a.scrollIntoView({ block: 'nearest' });
+      if (on && changed && a.offsetParent) {
+        const n = a.closest('.nav'); const r = a.getBoundingClientRect(); const nr = n.getBoundingClientRect();
+        if (r.top < nr.top + 40 || r.bottom > nr.bottom - 8) n.scrollTop += r.top - nr.top - nr.height / 3;
+      }
     });
     if (jump.value !== id && [...jump.options].some((o) => o.value === id)) jump.value = id;
+    drawRail();
   }
   function fillJump() {           // the phone menu lists the sections that are shown (all, or those that match the search)
-    const shown = SECTIONS.filter((_, i) => !secs[i].hidden);
-    jump.innerHTML = shown.map((s) => `<option value="${s.id}">${esc(s.title)}</option>`).join('') || '<option>No matching sections</option>';
+    const shown = ORDER.filter((id) => shownSec(id));
+    jump.innerHTML = GROUPS.map(([g, ids]) => {
+      const o = ids.filter((id) => shown.includes(id)).map((id) => `<option value="${id}">${esc(BY_ID[id].title)}</option>`).join('');
+      return o ? `<optgroup label="${esc(g)}">${o}</optgroup>` : '';
+    }).join('') || '<option>No matching sections</option>';
     jump.disabled = !shown.length;
-    if (shown.some((s) => s.id === current)) jump.value = current;
+    if (shown.includes(current)) jump.value = current;
   }
-  function go(id, focus) {
+  function go(target, focus, instant) {
+    const [id, h] = target.split('--');
     const s = container.querySelector(`#ph-${id}`);
-    if (!s) return;
-    s.scrollIntoView({ behavior: smooth(), block: 'start' });
-    mark(id);
+    if (!s || s.hidden) return;
+    const el2 = (h && container.querySelector(`#ph-${target}`)) || s;
+    lock = Date.now() + 1200;              // the scrollspy waits until this scroll ends (no flicker through the sections passed)
+    el2.scrollIntoView({ behavior: instant || reduce() ? 'auto' : 'smooth', block: 'start' });
+    mark(id, h ? `ph-${target}` : '');
+    setHash(target);
     if (focus) s.querySelector('h2').focus({ preventScroll: true });   // keyboard and screen readers land on the section
   }
 
-  links.forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); go(a.dataset.s, true); }));
+  async function copyLink(target) {
+    setHash(target);
+    const url = `${location.origin}${location.pathname}#help-${target}`;
+    try { await navigator.clipboard.writeText(url); toast('Link copied', 'ok'); } catch { toast('The link is in the address bar now: copy it from there'); }
+  }
+
+  container.addEventListener('click', (e) => {
+    const a = e.target.closest('a[data-s],a[data-h]');
+    if (a) { e.preventDefault(); go(a.dataset.h ? a.dataset.h.slice(3) : a.dataset.s, !a.dataset.h && !a.closest('.rail')); return; }
+    const t = e.target.closest('[data-tab]');
+    if (t && !t.closest('.gs')) { if (!openTab(t.dataset.tab)) toast(`${t.dataset.tab} is not open here`, 'warn'); return; }
+    const c = e.target.closest('[data-copy]');
+    if (c) { const h = c.closest('h2,h3'); const sec = c.closest('section'); copyLink(h.tagName === 'H3' ? h.id.slice(3) : sec.id.slice(3)); return; }
+    if (e.target.closest('[data-copy-sec]')) { copyLink(sub ? sub.slice(3) : current); return; }
+    if (e.target.closest('[data-top]')) { main.scrollTo({ top: 0, behavior: reduce() ? 'auto' : 'smooth' }); main.focus({ preventScroll: true }); }
+  });
   jump.addEventListener('change', () => go(jump.value, false));
+
+  // scrollspy: the section (and sub-heading) at the top of the reading pane is the one marked
   let ticking = false;
-  main.addEventListener('scroll', () => {           // the section at the top is the one marked in the menu
-    if (ticking) return;
+  let lock = 0;
+  main.addEventListener('scrollend', () => { lock = 0; });
+  main.addEventListener('scroll', () => {
+    if (ticking || Date.now() < lock) return;
     ticking = true;
     requestAnimationFrame(() => {
       ticking = false;
-      const top = main.getBoundingClientRect().top + 48;
+      const top = main.getBoundingClientRect().top + 64;
       const vis = secs.filter((s) => !s.hidden);
       const atEnd = main.scrollTop + main.clientHeight >= main.scrollHeight - 4;
       const cur = atEnd ? vis[vis.length - 1] : vis.filter((s) => s.getBoundingClientRect().top <= top).pop() || vis[0];
-      if (cur) mark(cur.id.slice(3));
+      if (!cur) return;
+      const h = [...cur.querySelectorAll('h3[id]')].filter((x) => x.getBoundingClientRect().top <= top).pop();
+      const id = cur.id.slice(3);
+      if (id !== current || (h ? h.id : '') !== sub) { mark(id, h ? h.id : ''); if (main.scrollTop > 8) setHash(h ? h.id.slice(3) : id); }
     });
   }, { passive: true });
 
-  // search: every word must appear in the section; matches are highlighted
-  function highlight(sec, words) {
-    const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
-    const walk = document.createTreeWalker(sec, NodeFilter.SHOW_TEXT);
+  // search: every word must appear in the section; matches are highlighted in the text and counted in the menu
+  const reOf = (words) => new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+  function highlight(root, re) {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement.closest('button.cl,.crumb') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
     const nodes = [];
-    while (walk.nextNode()) if (re.test(walk.currentNode.nodeValue)) nodes.push(walk.currentNode);
-    nodes.forEach((n) => {
+    while (walk.nextNode()) { re.lastIndex = 0; if (re.test(walk.currentNode.nodeValue)) nodes.push(walk.currentNode); }
+    let n = 0;
+    nodes.forEach((t) => {
       const f = document.createDocumentFragment();
-      n.nodeValue.split(re).forEach((part, i) => {
+      t.nodeValue.split(re).forEach((part, i) => {
         if (!part) return;
-        if (i % 2) { const m = document.createElement('mark'); m.textContent = part; f.append(m); } else f.append(part);
+        if (i % 2) { const m = document.createElement('mark'); m.textContent = part; f.append(m); n++; } else f.append(part);
       });
-      n.replaceWith(f);
+      t.replaceWith(f);
     });
+    return n;
   }
   function search() {
     const q = input.value.trim();
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const re = words.length ? reOf(words) : null;
+    input.closest('.search').classList.toggle('has', !!q);
     let shown = 0;
     secs.forEach((s, i) => {
       s.innerHTML = orig[i];
-      const hit = words.every((w) => s.textContent.toLowerCase().includes(w));
-      s.hidden = !hit; links[i].parentElement.hidden = !hit; shown += hit;
-      if (hit && words.length) highlight(s, words);
+      const text = s.textContent.toLowerCase();
+      const hit = words.every((w) => text.includes(w));
+      s.hidden = !hit; shown += hit;
+      const a = links.find((l) => l.dataset.s === s.id.slice(3));
+      a.parentElement.hidden = !hit;
+      const label = a.firstElementChild;
+      label.textContent = titles[links.indexOf(a)];
+      a.querySelector('.count')?.remove();
+      if (hit && re) {
+        const n = highlight(s, re);
+        highlight(label, re);
+        if (n) a.insertAdjacentHTML('beforeend', `<span class="count" aria-label="${n} matches">${n}</span>`);
+      }
     });
+    groups.forEach((g) => { g.hidden = ![...g.querySelectorAll('li')].some((li) => !li.hidden); });
+    gsBox.hidden = !!words.length || !showCard();
+    container.querySelector('.ph .head').hidden = !!words.length;
     none.hidden = shown > 0;
     none.replaceChildren();
     if (!shown) {
-      none.append(emptyBlock('Try another word, or just ask Claude in a chat.', 'Clear search', clear, { icon: 'search', title: `Nothing matches "${q}"` }));
+      const b = emptyBlock('Try fewer or other words. Or ask Claude: it knows this guide and your setup.', tabs.has('Chat') ? 'Ask in a chat' : '', () => openTab('Chat'), { icon: 'search', title: `No matches for “${q}”` });
+      const c = el('<button type="button" class="btn link sm again">Clear search</button>');
+      c.addEventListener('click', clear);
+      b.append(c);
+      none.append(b);
     }
+    found.hidden = !words.length;
+    found.textContent = words.length ? `${shown} of ${SECTIONS.length} sections` : '';
     live.textContent = words.length ? `${shown} of ${SECTIONS.length} sections match` : '';
     fillJump();
     main.scrollTop = 0;
+    railSig = '';
     const first = secs.find((s) => !s.hidden);
-    if (first) mark(first.id.slice(3));
+    if (first) mark(first.id.slice(3)); else rail.innerHTML = '';
+    drawAgain();
   }
   function clear() { input.value = ''; search(); input.focus(); }
   input.addEventListener('input', search);
@@ -1004,9 +1251,92 @@ export function mount(container) {
     if (e.key === 'Escape' && input.value) { e.preventDefault(); e.stopPropagation(); clear(); }
     if (e.key === 'Enter') { e.preventDefault(); const first = secs.find((s) => !s.hidden); if (first) go(first.id.slice(3), true); }
   });
+  // "/" puts the cursor in the search, as on most docs sites (not while typing somewhere)
+  const onKey = (e) => {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || !container.isConnected || !main.offsetParent) return;
+    const a = document.activeElement;
+    if (a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+    e.preventDefault(); input.focus(); input.select();
+  };
+  document.addEventListener('keydown', onKey);
 
+  // --- Get started card
+  function showCard() { return checked && !gs.dismissed && !allDone(); }
+  function drawCard() {
+    if (!showCard()) { gsBox.hidden = true; gsBox.replaceChildren(); return; }
+    const n = STEPS.filter((s) => isDone(s.id)).length;
+    if (!gs.seen) { gs.seen = 1; save(gs); }
+    gsBox.hidden = !!input.value.trim();
+    gsBox.innerHTML = `<div class="gs-h"><div><h3>Get started</h3><div class="sub">${n} of ${STEPS.length} done<span class="gs-x"> · four steps to make Claude yours</span></div></div>
+      <button type="button" class="btn ghost sm" data-dismiss>Dismiss</button></div>
+      <div class="gs-m" role="progressbar" aria-label="Get started" aria-valuemin="0" aria-valuemax="${STEPS.length}" aria-valuenow="${n}"><i style="transform:scaleX(${n / STEPS.length})"></i></div>
+      <ol>${STEPS.map((s) => {
+    const d = isDone(s.id);
+    return `<li class="${d ? 'done' : ''}" data-step="${s.id}"><button type="button" class="tick" role="checkbox" aria-checked="${d}" aria-label="${esc(s.title)}: ${d ? 'done' : 'not done'}"
+        ${gs.auto[s.id] ? 'disabled title="Done"' : `title="${d ? 'Mark as not done' : 'Mark as done'}"`}>${icon('check')}</button>
+      <span class="tx"><b>${esc(s.title)}</b><span>${esc(s.text)}</span></span>
+      ${tabs.has(s.tab) ? `<button type="button" class="btn tonal sm" data-tab="${s.tab}">${esc(s.action)}</button>` : ''}</li>`;
+  }).join('')}</ol>`;
+  }
+  function finish() {
+    toast('You’re set up. Everything else is below.', 'ok');
+    if (reduce()) { drawCard(); return; }
+    gsBox.classList.add('out');
+    setTimeout(() => { gsBox.classList.remove('out'); drawCard(); }, 200);
+  }
+  gsBox.addEventListener('click', (e) => {
+    const t = e.target.closest('.tick');
+    if (t && !t.disabled) {
+      const id = t.closest('li').dataset.step;
+      if (gs.hand[id]) delete gs.hand[id]; else gs.hand[id] = 1;
+      save(gs);
+      if (allDone()) { finish(); return; }
+      drawCard();
+      gsBox.querySelector(`[data-step="${id}"] .tick`)?.focus();
+      return;
+    }
+    const b = e.target.closest('[data-tab]');
+    if (b) { if (!openTab(b.dataset.tab)) toast(`${b.dataset.tab} is not open here`, 'warn'); return; }
+    if (e.target.closest('[data-dismiss]')) {
+      gs.dismissed = true; save(gs); drawCard();
+      toast('Checklist hidden. Help → Start here brings it back.');
+      drawAgain();
+    }
+  });
+  // a dismissed, unfinished checklist can come back from "Start here"
+  function drawAgain() {
+    const s = container.querySelector('#ph-start');
+    s.querySelector('.again')?.remove();
+    if (!gs.dismissed || allDone()) return;
+    const b = el('<button type="button" class="btn link sm again">Show the Get started checklist</button>');
+    b.addEventListener('click', () => { gs.dismissed = false; save(gs); drawCard(); b.remove(); gsBox.scrollIntoView({ block: 'nearest' }); gsBox.querySelector('button')?.focus(); });
+    s.querySelector('h2').after(b);
+  }
+  let stopped = false;
+  async function detect() {
+    const todo = STEPS.filter((s) => !gs.auto[s.id]);
+    if (!todo.length || gs.dismissed) return;
+    const wasDone = allDone() || !gs.seen;   // "You're set up" only for someone who saw the list unfinished
+    const res = await Promise.all(todo.map((s) => DETECT[s.id]().catch(() => null)));
+    if (stopped) return;
+    gs = { ...gs, ...load(), auto: { ...gs.auto } };
+    todo.forEach((s, i) => { if (res[i]) gs.auto[s.id] = 1; });
+    checked = true;
+    save(gs);
+    if (!wasDone && allDone()) finish(); else drawCard();
+  }
+
+  drawCard();
+  drawAgain();
   fillJump();
-  mark(current);
+  const h0 = /^#help-([\w-]+)$/.exec(location.hash);
+  if (h0 && BY_ID[h0[1].split('--')[0]]) requestAnimationFrame(() => go(h0[1], false, true)); else mark(current);
+  detect();
+  container._phStop = () => { stopped = true; document.removeEventListener('keydown', onKey); };
 }
 
-export function unmount(container) { container.innerHTML = ''; }
+export function unmount(container) {
+  container._phStop?.();
+  if (/^#help-/.test(location.hash)) { try { history.replaceState(history.state, '', location.pathname + location.search); } catch { /* sandboxed */ } }
+  container.innerHTML = '';
+}
