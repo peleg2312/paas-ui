@@ -677,7 +677,7 @@ function readShare(id) {
     try { s = JSON.parse(fs.readFileSync(fd, 'utf8')); } finally { fs.closeSync(fd); }
   } catch { return null; }
   if (!s || s.id !== id || !USER_RE.test(s.owner || '')) return null;
-  if (!(s.expires > Date.now() / 1000)) { removeShare(id); return null; }
+  if (typeof s.expires === 'number' && !(s.expires > Date.now() / 1000)) { removeShare(id); return null; } // older shares had an expiry; new ones last until revoked
   return s;
 }
 function writeShare(s) {
@@ -765,16 +765,15 @@ async function liveApi(req, res, user, path) {
       people[n] = role;
     }
     if (Object.keys(people).length > 50) return sendJson(res, 400, { error: 'at most 50 people' });
-    const hours = Math.min(24, Math.max(1, Number(b.hours) || 8));
     const now = Math.floor(Date.now() / 1000);
     const old = ownerShares(user).find((s) => s.sessionId === b.sessionId);
     const s = old || { id: crypto.randomBytes(24).toString('base64url'), owner: user, sessionId: b.sessionId, created: now };
     s.title = String(b.title || s.title || '').slice(0, 200);
     s.people = people; // the list sent is the whole list: people left out lose access now
-    s.expires = now + hours * 3600;
+    s.expires = null; // a share lasts until the owner revokes it or stops sharing (the user's choice, 2026-12-14)
     writeShare(s);
     for (const c of liveConns.get(s.id) || []) if (c.viewer !== user && people[c.viewer] !== c.role) c.close();
-    log(`live share ${s.id.slice(0, 6)} owner=${user} session=${s.sessionId} people=${Object.entries(people).map(([n, r]) => `${n}:${r}`).join(',') || '-'} hours=${hours}`);
+    log(`live share ${s.id.slice(0, 6)} owner=${user} session=${s.sessionId} people=${Object.entries(people).map(([n, r]) => `${n}:${r}`).join(',') || '-'}`);
     return sendJson(res, 200, { share: shareView(s) });
   }
   const m = /^\/paas-gate\/live\/([A-Za-z0-9_-]{32})(\/info|\/revoke)?$/.exec(path);

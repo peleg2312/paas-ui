@@ -1,9 +1,9 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Copy, Check, Users } from 'lucide-react';
+import { Copy, Check, Radio, Search, ShieldAlert, Users, X } from 'lucide-react';
 
 import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
-import { ComposerMenuHeading, ComposerMenuSeparator, ComposerMenuSurface } from '@/modules/chat/composer/ComposerMenuPrimitives';
+import { ComposerMenuSurface } from '@/modules/chat/composer/ComposerMenuPrimitives';
 
 /**
  * "Share live", a chip next to the Brain chip: the owner shares this chat, while it runs, with colleagues signed in to
@@ -21,17 +21,27 @@ type Share = {
   title?: string;
   people: Record<string, Role>;
   created: number;
-  expires: number;
+  expires: number | null;
   url: string;
   online: Online[];
 };
 
-const HOURS = [1, 8, 24] as const;
-const CHOICES: { value: Choice; label: string }[] = [
-  { value: 'off', label: 'Off' },
+const ROLES: { value: Role; label: string }[] = [
   { value: 'watch', label: 'Watch' },
-  { value: 'send', label: 'Watch and send' },
+  { value: 'send', label: 'Watch & send' },
 ];
+const AVATAR_COLORS = ['bg-sky-500', 'bg-violet-500', 'bg-amber-500', 'bg-rose-500', 'bg-teal-500', 'bg-indigo-500', 'bg-lime-600', 'bg-fuchsia-500'];
+
+function Avatar({ name, online = false }: { name: string; online?: boolean }) {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return (
+    <span className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold uppercase text-white ${AVATAR_COLORS[h % AVATAR_COLORS.length]}`}>
+      {name.slice(0, 1)}
+      {online && <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-emerald-500 ring-2 ring-card" title="Watching now" />}
+    </span>
+  );
+}
 const SEND_WARNING = "Their messages run as you, with your files, keys and this chat's permission mode.";
 
 async function gate<T>(path: string, body?: unknown): Promise<T> {
@@ -51,10 +61,6 @@ async function gate<T>(path: string, body?: unknown): Promise<T> {
 
 const absoluteUrl = (url: string) => { try { return new URL(url, window.location.origin).href; } catch { return url; } };
 
-function until(expires: number): string {
-  const mins = Math.max(0, Math.round((expires * 1000 - Date.now()) / 60000));
-  return mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min left` : `${mins} min left`;
-}
 
 type Person = { name: string; team: boolean };
 const NAME_RE = /^[a-z0-9_][a-z0-9_.-]{0,63}$/;
@@ -65,7 +71,6 @@ function PaasLiveShare({ sessionId, title }: { sessionId: string | null; title?:
   const [query, setQuery] = useState('');
   const [share, setShare] = useState<Share | null>(null);
   const [choices, setChoices] = useState<Record<string, Choice>>({});
-  const [hours, setHours] = useState<number>(8);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
@@ -126,7 +131,7 @@ function PaasLiveShare({ sessionId, title }: { sessionId: string | null; title?:
     if (Object.keys(picked).length === 0) { setError('Pick at least one person.'); return; }
     setBusy(true); setError('');
     try {
-      await gate('live', { sessionId, title: title || undefined, people: picked, hours });
+      await gate('live', { sessionId, title: title || undefined, people: picked });
       await refresh();
     } catch (e) {
       setError(`Could not share: ${(e as Error).message}`);
@@ -174,7 +179,8 @@ function PaasLiveShare({ sessionId, title }: { sessionId: string | null; title?:
   const matches = q ? known.filter((n) => n.includes(q) && !chosen.includes(n)).slice(0, 8) : [];
   const suggestions = [...matches, ...(q && !matches.length && NAME_RE.test(q) && !known.includes(q) && !chosen.includes(q) ? [q] : [])];
   const names = [...chosen, ...suggestions];
-  const all = known;
+  const chosenOn = chosen.filter((n) => (choices[n] ?? 'off') !== 'off').length;
+  const pick = (name: string, role: Role) => { setChoices((prev) => ({ ...prev, [name]: role })); setQuery(''); };
   const anySend = Object.values(choices).includes('send');
   const changed = names.some((n) => (choices[n] ?? 'off') !== (share?.people[n] ?? 'off'));
 
@@ -202,122 +208,147 @@ function PaasLiveShare({ sessionId, title }: { sessionId: string | null; title?:
       </button>
       {isOpen && anchor && createPortal(
         <ComposerMenuSurface anchor={anchor} menuRef={menuRef} ariaLabel={heading}>
-          <ComposerMenuHeading>{heading}</ComposerMenuHeading>
-          <div className="px-2.5 pb-1">
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Find a colleague by sign-in name"
-              aria-label="Find a colleague"
-              className="w-full rounded-md border border-border/60 bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
-            />
-          </div>
-          {names.length === 0 ? (
-            <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
-              {q ? 'No one by that name. Type their full sign-in name to add them.'
-                : 'Not shared yet. Type a colleague\u2019s sign-in name above, then pick Watch or Watch and send.'}
-            </p>
-          ) : (
-            <div className="space-y-1 px-2.5 py-1">
-              {names.map((name) => {
-                const choice = choices[name] ?? 'off';
-                const isOnline = online.some((o) => o.name === name);
-                return (
-                  <div key={name} className="flex items-center gap-2 text-sm">
-                    <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
-                      {isOnline && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" title="Online now" />}
-                      <span className="truncate">{name}</span>
-                      {team.includes(name) && <span className="shrink-0 text-[10px] text-muted-foreground">team</span>}
-                      {!all.includes(name) && <span className="shrink-0 text-[10px] text-muted-foreground">not signed in yet</span>}
+          <div className="w-[23rem] max-w-full space-y-3 p-2">
+            {/* header */}
+            <div className="flex items-start gap-3">
+              <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] ${share ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-primary/10 text-primary'}`}>
+                <Radio className="h-[18px] w-[18px]" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <p className="text-sm font-semibold text-foreground">{heading}</p>
+                  {watching > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />Live
                     </span>
-                    <div className="flex shrink-0 overflow-hidden rounded-md border border-border/60 text-[11px]" role="radiogroup" aria-label={`Access for ${name}`}>
-                      {CHOICES.map((c) => (
-                        <button
-                          key={c.value}
-                          type="button"
-                          role="radio"
-                          aria-checked={choice === c.value}
-                          onClick={() => { setChoices((prev) => ({ ...prev, [name]: c.value })); if (c.value !== 'off' && suggestions.includes(name)) setQuery(''); }}
-                          className={`px-1.5 py-0.5 transition-colors ${
-                            choice === c.value
-                              ? c.value === 'send' ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300' : 'bg-accent text-foreground'
-                              : 'text-muted-foreground hover:bg-muted'
-                          }`}
-                        >
-                          {c.label}
-                        </button>
-                      ))}
-                    </div>
-                    {share?.people[name] && (
-                      <button type="button" disabled={busy} onClick={() => { void revoke(name); }}
-                        className="shrink-0 text-[11px] text-destructive hover:underline disabled:opacity-50">
-                        Revoke
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {share
+                    ? `${Object.keys(share.people).length} ${Object.keys(share.people).length === 1 ? 'person has' : 'people have'} access · ${watching > 0 ? `${watching} watching now` : 'nobody watching now'}`
+                    : 'Colleagues follow this chat as it runs, and can type into it if you let them.'}
+                </p>
+              </div>
             </div>
-          )}
-          {anySend && (
-            <p className="mx-2.5 my-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700 dark:border-red-800/50 dark:bg-red-900/20 dark:text-red-300">
-              {SEND_WARNING}
-            </p>
-          )}
-          <div className="flex items-center gap-2 px-2.5 py-1.5">
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              Expires in
-              <select
-                value={hours}
-                onChange={(e) => setHours(Number(e.target.value))}
-                className="rounded-md border border-border/60 bg-background py-0.5 pl-1.5 pr-6 text-xs text-foreground"
-              >
-                {HOURS.map((h) => <option key={h} value={h}>{h} h</option>)}
-              </select>
-            </label>
-            <button
-              type="button"
-              disabled={busy || names.length === 0 || (Boolean(share) && !changed)}
-              onClick={() => { void submit(); }}
-              className="ml-auto rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-            >
-              {share ? 'Update' : 'Share'}
-            </button>
+
+            {/* search */}
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Add a colleague by sign-in name"
+                aria-label="Find a colleague"
+                className="h-9 w-full rounded-[10px] border border-border bg-muted/40 pl-8 pr-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:bg-background focus:outline-none focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            {/* suggestions while typing */}
+            {q && (
+              <div className="overflow-hidden rounded-[10px] border border-border bg-card shadow-sm">
+                {suggestions.length === 0 ? (
+                  <p className="px-3 py-2.5 text-xs text-muted-foreground">No one by that name. Type their full sign-in name to add them.</p>
+                ) : suggestions.map((name) => (
+                  <div key={name} className="flex items-center gap-2.5 border-b border-border/60 px-2.5 py-2 last:border-b-0 hover:bg-muted/40">
+                    <Avatar name={name} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm text-foreground">{name}</p>
+                      <p className="text-[11px] text-muted-foreground">{team.includes(name) ? 'Your team' : known.includes(name) ? 'Signed in here before' : 'Not signed in here yet'}</p>
+                    </div>
+                    <button type="button" onClick={() => pick(name, 'watch')}
+                      className="rounded-lg border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted">Watch</button>
+                    <button type="button" onClick={() => pick(name, 'send')}
+                      className="rounded-lg border border-red-300/60 px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-500/40 dark:text-red-300 dark:hover:bg-red-500/10">+ Send</button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* people with access (or about to get it) */}
+            {chosen.length > 0 ? (
+              <div>
+                <p className="mb-1.5 px-0.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">People with access</p>
+                <div className="overflow-hidden rounded-[10px] border border-border bg-card shadow-sm">
+                  {chosen.map((name) => {
+                    const choice = choices[name] ?? share?.people[name] ?? 'off';
+                    const isOnline = online.some((o) => o.name === name);
+                    const saved = share?.people[name];
+                    return (
+                      <div key={name} className={`flex items-center gap-2.5 border-b border-border/60 px-2.5 py-2 last:border-b-0 ${choice === 'off' ? 'opacity-50' : ''}`}>
+                        <Avatar name={name} online={isOnline} />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm text-foreground">{name}</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            {choice === 'off' ? 'Will lose access' : isOnline ? 'Watching now' : !saved ? 'Not shared yet' : team.includes(name) ? 'Your team' : 'Has the link'}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 rounded-lg bg-muted p-0.5 text-[11px] font-medium" role="radiogroup" aria-label={`Access for ${name}`}>
+                          {ROLES.map((r) => (
+                            <button key={r.value} type="button" role="radio" aria-checked={choice === r.value}
+                              onClick={() => setChoices((prev) => ({ ...prev, [name]: r.value }))}
+                              className={`rounded-md px-2 py-1 transition-colors ${choice === r.value
+                                ? r.value === 'send' ? 'bg-background text-red-700 shadow-sm dark:text-red-300' : 'bg-background text-foreground shadow-sm'
+                                : 'text-muted-foreground hover:text-foreground'}`}>
+                              {r.label}
+                            </button>
+                          ))}
+                        </div>
+                        <button type="button" disabled={busy} title={saved ? `Remove ${name} now` : `Don't add ${name}`} aria-label={saved ? `Revoke ${name}` : `Remove ${name}`}
+                          onClick={() => { if (saved) void revoke(name); else setChoices((prev) => ({ ...prev, [name]: 'off' })); }}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:hover:bg-red-500/10 dark:hover:text-red-400">
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : !q && (
+              <div className="flex flex-col items-center rounded-[10px] border border-dashed border-border px-4 py-5 text-center">
+                <Users className="mb-1.5 h-5 w-5 text-muted-foreground" />
+                <p className="text-xs text-muted-foreground">Not shared with anyone yet. Search for a colleague above.</p>
+              </div>
+            )}
+
+            {anySend && (
+              <div className="flex gap-2 rounded-[10px] border border-red-200 bg-red-50 px-2.5 py-2 text-xs text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
+                <ShieldAlert className="mt-px h-4 w-4 shrink-0" />
+                <span><span className="font-semibold">Send access runs as you.</span> {SEND_WARNING}</span>
+              </div>
+            )}
+
+            {(changed || !share) && chosen.length > 0 && (
+              <button type="button" disabled={busy || !changed} onClick={() => { void submit(); }}
+                className="flex h-9 w-full items-center justify-center gap-2 rounded-[10px] bg-primary text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:opacity-50">
+                <Radio className="h-4 w-4" />
+                {share ? 'Save changes' : `Share live with ${chosenOn} ${chosenOn === 1 ? 'person' : 'people'}`}
+              </button>
+            )}
+            {error && <p className="text-xs text-destructive">{error}</p>}
+
+            {share && (
+              <div className="space-y-2 rounded-[10px] border border-border bg-muted/30 p-2.5">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Link for the people above</p>
+                <div className="flex items-center gap-1.5">
+                  <input ref={linkRef} readOnly value={absoluteUrl(share.url)} onFocus={(e) => e.currentTarget.select()} aria-label="Link to the live chat"
+                    className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-background px-2 font-mono text-[11px] text-foreground" />
+                  <button type="button" onClick={() => { void copy(); }}
+                    className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors ${copied ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-primary/10 text-primary hover:bg-primary/15'}`}>
+                    {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between pt-0.5">
+                  <p className="text-[11px] text-muted-foreground">Only the people above can open it. It lasts until you stop sharing.</p>
+                  <button type="button" disabled={busy} onClick={() => { void revoke(); }}
+                    className="ml-2 shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-500/10">
+                    Stop sharing
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
-          {error && <p className="px-2.5 pb-1 text-xs text-destructive">{error}</p>}
-          {share && (
-            <>
-              <ComposerMenuSeparator />
-              <div className="flex items-center gap-1.5 px-2.5 py-1">
-                <input
-                  ref={linkRef}
-                  readOnly
-                  value={absoluteUrl(share.url)}
-                  onFocus={(e) => e.currentTarget.select()}
-                  className="min-w-0 flex-1 rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 text-xs text-foreground"
-                  aria-label="Link to the live chat"
-                />
-                <button type="button" onClick={() => { void copy(); }}
-                  className="flex shrink-0 items-center gap-1 rounded-md border border-border/60 px-2 py-0.5 text-xs hover:bg-muted">
-                  {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copied ? 'Copied' : 'Copy'}
-                </button>
-              </div>
-              <p className="px-2.5 py-1 text-xs text-muted-foreground">
-                {watching > 0
-                  ? `Online now: ${online.map((o) => `${o.name}${o.role === 'send' ? ' (can send)' : ''}`).join(', ')}`
-                  : 'Nobody is watching right now.'}
-                {' · '}{until(share.expires)}
-              </p>
-              <div className="px-2.5 pb-1.5 pt-0.5">
-                <button type="button" disabled={busy} onClick={() => { void revoke(); }}
-                  className="rounded-md border border-destructive/40 px-2 py-0.5 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50">
-                  Stop sharing
-                </button>
-              </div>
-            </>
-          )}
         </ComposerMenuSurface>,
         document.body,
       )}
