@@ -22,6 +22,8 @@
 #
 # --brain NAME=URL     add a brain (cloned once; later runs pull it). Repeat for as many as you want.
 # --default-brain NAME on for people who sign in for the first time.   --required-brain NAME  on for everyone, always.
+# --brain-groups NAME=G1,G2  a team brain: only members of these Linux / AD groups see it; its default / required apply
+#                      to them only (group names with spaces: paas-brain set NAME --groups "..." afterwards).
 # --groups             directory (AD) groups whose members may sign in, besides the local group paas-users.
 # --people N           people working at the same time (sizes each person's memory and CPU budget).
 # --git-host H         with --git-token-file F: a token for every https repository on H (private brains).
@@ -42,7 +44,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 P=/opt/paas
 ETC=/etc/paas
 CONF=$ETC/install.conf
-DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""; DOCS_PORT=""; SCHEME=""; LOGIN_BANNER=""
+DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; BRAIN_GROUPS=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""; DOCS_PORT=""; SCHEME=""; LOGIN_BANNER=""
 [ -f "$CONF" ] && . "$CONF"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -51,6 +53,8 @@ while [ $# -gt 0 ]; do
              BRAINS="${kept:+$kept }$2"; shift 2 ;;
     --default-brain) DEFAULTS="$DEFAULTS $2"; shift 2 ;;
     --required-brain) REQUIRED="$REQUIRED $2"; shift 2 ;;
+    --brain-groups) case "$2" in *=?*) ;; *) echo "install: --brain-groups wants <name>=<group>,<group>"; exit 1 ;; esac
+             BRAIN_GROUPS="$BRAIN_GROUPS $2"; shift 2 ;;
     --groups) GROUPS_CSV=$(printf '%s' "$2" | tr 'A-Z' 'a-z' | tr -d ' '); shift 2 ;;
     --people) case "$2" in ''|*[!0-9]*) echo "install: --people wants a number"; exit 1 ;; esac; PEOPLE=$2; shift 2 ;;
     --api-key-file) API_KEY_FILE=$2; shift 2 ;;
@@ -96,7 +100,7 @@ if [ -n "$CLAUDE" ]; then note "claude: $CLAUDE ($("$CLAUDE" --version 2>/dev/nu
 else todo "Claude Code is missing: sh addons/claude-code/install.sh"; fi
 mkdir -p "$ETC"; chmod 755 "$ETC"
 { echo "# written by install.sh; run it again without flags to reuse these"
-  for v in BRAINS DEFAULTS REQUIRED GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT SCHEME LOGIN_BANNER; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
+  for v in BRAINS DEFAULTS REQUIRED BRAIN_GROUPS GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT SCHEME LOGIN_BANNER; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
 chmod 644 "$CONF"
 
 say "[2/11] accounts group, folders, tools"
@@ -104,7 +108,8 @@ getent group paas-users >/dev/null || groupadd paas-users
 mkdir -p "$P/bin" "$P/brains" "$P/teams" "$ETC/users" "$ETC/tls" "$ETC/brains" "$ETC/git" /etc/claude-code
 chmod 755 "$P" "$P/bin" "$P/brains" "$ETC/brains" "$ETC/git"; chmod 700 "$ETC/users"
 chgrp paas-users "$P/teams"; chmod 750 "$P/teams"            # team repositories (Brain tab, Team section; paas-team)
-for t in paas-user paas-brain paas-open paas-git-credential paas-audit; do install -m 755 "$HERE/server/$t" "$P/bin/$t"; done
+for t in paas-user paas-brain paas-open paas-git-credential paas-audit paas-model; do install -m 755 "$HERE/server/$t" "$P/bin/$t"; done
+install -d -m 750 -o root -g paas-users "$ETC/models"     # model profiles (paas-model): <name>.env, <name>.key, default
 install -m 755 "$HERE/tools/claude-tools/paas-team" "$P/bin/paas-team"; ln -sfn "$P/bin/paas-team" /usr/local/bin/paas-team
 install -m 755 "$HERE/tools/claude-tools/paas-library" "$P/bin/paas-library"
 install -m 755 "$HERE/market/paas_market.py" "$P/bin/paas-market"; ln -sfn "$P/bin/paas-market" /usr/local/bin/paas-market
@@ -267,6 +272,7 @@ for b in $BRAINS; do
 done
 for n in $DEFAULTS; do [ -d "$P/brains/$n" ] && "$P/bin/paas-brain" set "$n" --default >/dev/null && note "$n: default"; done
 for n in $REQUIRED; do [ -d "$P/brains/$n" ] && "$P/bin/paas-brain" set "$n" --required >/dev/null && note "$n: required"; done
+for x in $BRAIN_GROUPS; do n=${x%%=*}; [ -d "$P/brains/$n" ] && "$P/bin/paas-brain" set "$n" --groups "${x#*=}" >/dev/null && note "$n: for groups ${x#*=}"; done
 "$P/bin/paas-brain" managed
 [ -n "$("$P/bin/paas-brain" list 2>/dev/null | grep -v '^no brains')" ] || note "no brains yet: add one with --brain <name>=<git url>, paas-brain add, or root's Brain tab"
 

@@ -12,6 +12,12 @@ const market = (args, input) => new Promise((resolve) => {
     (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout}${stderr}`.trim() }));
   p.stdin.end(input || '');
 });
+const CONN = /^(user|plugin):[A-Za-z0-9_.@:-]{1,200}$/;   // a row id of paas-market connections
+async function connections(fresh) {
+  const r = await market(['connections', '--json', ...(fresh ? ['--fresh'] : [])]);
+  if (!r.ok) return { ok: false, out: r.out };
+  try { return { ok: true, rows: JSON.parse(r.out) }; } catch { return { ok: false, out: r.out.slice(0, 500) }; }
+}
 const ids = (b) => (Array.isArray(b.ids) ? b.ids : []).filter((i) => ID.test(String(i))).slice(0, 50);
 
 function body(req) {
@@ -50,6 +56,12 @@ const routes = {
     return market(['edit', b.id], input);
   },
   'POST /unshare': async (b) => (ids(b).length ? market(['unshare', ...ids(b)]) : { ok: false, out: 'Nothing to unshare' }),
+  // My connections: the MCP servers your Claude loads and your own token for each (yours only, never the team's)
+  'GET /connections': async () => connections(false),
+  'POST /connections': async (b) => connections(!!b.fresh),
+  // the token goes in the POST body, then on paas-market's stdin: never in a URL, argv or a log
+  'POST /connect': async (b) => (CONN.test(String(b.id)) && String(b.token ?? '').trim() ? market(['mcp-connect', b.id], String(b.token)) : { ok: false, out: 'Pick a server and enter a token' }),
+  'POST /disconnect': async (b) => (CONN.test(String(b.id)) ? market(['mcp-disconnect', b.id]) : { ok: false, out: 'Unknown server' }),
   'POST /setup-mcp': async (b) => {
     if (process.getuid?.() !== 0) return { ok: false, out: 'Only root sets up MCP servers' };
     if (!/^[a-z0-9][a-z0-9_.-]{0,60}$/.test(String(b.name || ''))) return { ok: false, out: 'Unknown server' };

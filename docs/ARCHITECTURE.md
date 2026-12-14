@@ -33,7 +33,7 @@ The full contract and its 16 acceptance checks: [GATE-SPEC.md](GATE-SPEC.md).
 
 ```
 /opt/paas/
-  bin/            paas-user  paas-brain  paas-open  paas-git-credential  paas-api-key
+  bin/            paas-user  paas-brain  paas-model  paas-audit  paas-schedule  paas-open  paas-git-credential  paas-api-key
   ui/             the web UI (node + app), from ui/bundle
   ui-tabs/        the platform's tabs, copied to each person
   gate/gate.js

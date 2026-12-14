@@ -9,6 +9,7 @@ by paas-brain (extraKnownMarketplaces / enabledPlugins). Keys root added by hand
 """
 import json
 import os
+import re
 import sys
 
 path, paas = sys.argv[1], sys.argv[2]
@@ -18,7 +19,8 @@ if os.path.exists(path):
         s = json.load(open(path))
     except ValueError:
         sys.exit(f"managed settings: {path} is not valid JSON; fix or remove it, then run the installer again")
-s["apiKeyHelper"] = f"{paas}/bin/paas-api-key"
+# paas-model api-key: the key of the person's model profile (/etc/paas/models), else /etc/paas/api-key (paas-api-key)
+s["apiKeyHelper"] = f"{paas}/bin/paas-model api-key" if os.path.exists(f"{paas}/bin/paas-model") else f"{paas}/bin/paas-api-key"
 s.setdefault("model", "opus")
 # the look in the terminal (UI only, no tokens); paas-user copies these into each person's own settings once
 s["statusLine"] = {"type": "command", "command": f"python3 {paas}/banner/paas-statusline.py", "padding": 0}
@@ -35,7 +37,18 @@ s["spinnerTipsOverride"] = {"label": "Tip", "tips": [
 # an air-gapped VM: tool schemas loaded on demand, no auto-update or other outside traffic, no tools that need internet
 env = s.setdefault("env", {})
 env.setdefault("ENABLE_CODE_SECURITY_REVIEW", "0")
-env.setdefault("ENABLE_TOOL_SEARCH", "true")
+# managed env beats the person's own env, so tool search stays VM-wide only while no model profile turns it off
+# (TOOL_SEARCH=false: a model server without tool_reference support); then paas-model apply sets it per person
+models = os.environ.get("PAAS_MODELS_DIR", "/etc/paas/models")
+try:
+    off = [f for f in os.listdir(models) if f.endswith(".env")
+           and re.search(r"^\s*TOOL_SEARCH=[\"']?(false|0|no|off)\b", open(os.path.join(models, f)).read(), re.M | re.I)]
+except OSError:
+    off = []
+if off:
+    env.pop("ENABLE_TOOL_SEARCH", None)
+else:
+    env.setdefault("ENABLE_TOOL_SEARCH", "true")
 for k in ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER"):
     env.setdefault(k, "1")
 env.pop("CLAUDE_CODE_DISABLE_1M_CONTEXT", None)                # opus[1m] stays selectable (paas-user context sets the window)

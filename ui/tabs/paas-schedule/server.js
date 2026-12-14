@@ -38,9 +38,24 @@ function readEnv(file) {
   return env;
 }
 // unattended runs: cheaper model and a spend cap per run. Env vars win, then /etc/paas/schedule.env (root, VM-wide)
+// unset: the model of the person's model profile (paas-model env; Claude Code profiles only), else sonnet
+let profileModel = { at: 0, model: null };
+const MODEL_BIN = process.env.PAAS_MODEL_BIN || '/opt/paas/bin/paas-model';
+function modelOfProfile() {
+  if (Date.now() - profileModel.at < 30000) return profileModel.model;
+  let model = null;
+  try {
+    if (fs.existsSync(MODEL_BIN)) {
+      const e = JSON.parse(execFileSync(MODEL_BIN, ['env', '--json'], { timeout: 10000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+      if (e.engine === 'claude' && e.model) model = e.model;
+    }
+  } catch { /* no profile tool or no profile: the old default */ }
+  profileModel = { at: Date.now(), model };
+  return model;
+}
 const settings = () => {
   const f = readEnv(SCHEDULE_ENV);
-  return { f, model: process.env.PAAS_SCHEDULE_MODEL || f.PAAS_SCHEDULE_MODEL || 'sonnet', budget: process.env.PAAS_SCHEDULE_BUDGET || f.PAAS_SCHEDULE_BUDGET || '2' };
+  return { f, model: process.env.PAAS_SCHEDULE_MODEL || f.PAAS_SCHEDULE_MODEL || modelOfProfile() || 'sonnet', budget: process.env.PAAS_SCHEDULE_BUDGET || f.PAAS_SCHEDULE_BUDGET || '2' };
 };
 const claudeBin = () => process.env.CLAUDE_CLI_PATH || [path.join(HOME, '.local', 'bin', 'claude'), '/usr/local/bin/claude'].find((p) => fs.existsSync(p)) || 'claude';
 // root's timer keeps the clock (PAAS_SCHEDULE_CLOCK=ui|system forces one)

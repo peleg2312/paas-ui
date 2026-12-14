@@ -17,6 +17,10 @@ they want to their own ~/.claude (names stay as they are: /morning-check, not /p
   paas-market edit <kind>/<name>         replace it from stdin (same forms as show; MCP: a blank token keeps it), re-shared
   paas-market connect <https://vm:3443> [<token>] [--fingerprint SHA256:..]   use another VM's marketplace (read-only; refreshed every 10 min)
   paas-market pull | disconnect          refresh it now / back to this VM's own marketplace
+  paas-market connections [--json] [--fresh]   the MCP servers your Claude loads (your own, Marketplace items, team
+                                         brain and other plugins), whether each needs a token, has yours, and answers
+  paas-market connect <server>           your own token for it, on stdin (also: mcp-connect); only for you
+  paas-market disconnect <server>        take your token out again (also: mcp-disconnect)
 root only:
   paas-market publish <dir> [--mcp mcp.json]   (re)build the marketplace from <dir>/skills and <dir>/agents (the
                                                            platform's market/ folder) and an MCP catalog
@@ -60,6 +64,7 @@ import sys
 import tarfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 MARKET = os.environ.get("PAAS_MARKET", "/opt/paas/marketplace")
@@ -1428,11 +1433,506 @@ def fresh():
         print(f"{e} (using the copy from {time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(stamp)))})", file=sys.stderr)
 
 
+# ---------------------------------------------------------------------------
+# My connections: every MCP server this person's Claude Code loads, and the person's own token for it
+# (borrowed from LibreChat's per-user MCP connections; everything here is for this person only, never the team)
+# ---------------------------------------------------------------------------
+CLAUDE_JSON = os.path.expanduser("~/.claude.json")
+SETTINGS = os.path.join(CLAUDE, "settings.json")
+MANAGED_SETTINGS = "/etc/claude-code/managed-settings.json"
+MANAGED_MCP = "/etc/claude-code/managed-mcp.json"
+CONN_STATE = os.path.join(CLAUDE, "paas-connections.json")    # what connect wrote: {"overrides": {name: plugin id}, "vars": [..]}
+CONN_CACHE = os.path.expanduser("~/.cache/paas-market/connections.json")
+CONN_TIMEOUT = float(os.environ.get("PAAS_CONN_TIMEOUT", "5"))  # one probe
+CONN_CAP = float(os.environ.get("PAAS_CONN_CAP", "8"))          # all probes together
+CONN_TTL = 60
+VARREF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+BUILTIN_VARS = {"CLAUDE_PLUGIN_ROOT", "CLAUDE_PLUGIN_DATA", "CLAUDE_PROJECT_DIR", "HOME", "USER", "PATH", "PWD"}
+SECRET_NAME = re.compile(r"token|api[_-]?key|secret|passw|credential|auth|^pat$|_pat$", re.I)
+PLACEHOLDER = re.compile(r"^\s*(bearer\s*)?(token|<[^>]*>|\$\{[^}]*\}|x+|\.\.\.)?\s*$", re.I)
+CONN_ID = re.compile(r"^(user|plugin):[A-Za-z0-9_.@:-]{1,200}$")
+
+
+def write_private_json(path, data):
+    """a new temp file (0600) renamed over path: never half-written, never readable by others"""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w") as f:
+        os.fchmod(f.fileno(), 0o600)
+        json.dump(data, f, indent=2)
+    os.replace(tmp, path)
+
+
+def conn_env():
+    """the variables Claude Code expands ${VAR} with: its own environment, then env of the user settings, managed last"""
+    env = dict(os.environ)
+    for f in (SETTINGS, MANAGED_SETTINGS):
+        d = read_json(f, {})
+        e = d.get("env") if isinstance(d, dict) else None
+        if isinstance(e, dict):
+            env.update({str(k): str(v) for k, v in e.items()})
+    return env
+
+
+def expand(value, env, extra=None):
+    """${VAR} and ${VAR:-default} as Claude Code expands them; unset with no default -> ''"""
+    env = {**env, **(extra or {})}
+    return VARREF.sub(lambda m: env.get(m.group(1)) or (m.group(2) or ""), str(value))
+
+
+def var_refs(cfg):
+    """the ${VAR}s a server definition uses (headers / env first: that is where tokens go), without Claude Code's own"""
+    out = []
+    for part in (cfg.get("headers"), cfg.get("env"), cfg.get("url"), cfg.get("args"), cfg.get("command")):
+        for m in VARREF.finditer(json.dumps(part or "")):
+            if m.group(1) not in BUILTIN_VARS and m.group(1) not in out:
+                out.append(m.group(1))
+    return out
+
+
+def redact_url(url):
+    """an address without secrets: no user:password@, and ?token=... / ?key=... values hidden"""
+    url = re.sub(r"^(\w+://)[^/@]*@", r"\1", str(url or ""))
+    return re.sub(r"([?&][^=&#]*(?:token|key|secret|pass|auth|sig)[^=&#]*=)[^&#]*", r"\1***", url, flags=re.I)
+
+
+def redact_cmd(cfg):
+    args, out, hide = [str(a) for a in (cfg.get("args") or []) if isinstance(a, (str, int, float))], [], False
+    for a in args:
+        if hide:
+            out.append("***")
+            hide = False
+        elif re.match(r"^--?[\w-]*(token|key|secret|pass|auth)[\w-]*=", a, re.I):
+            out.append(a.split("=", 1)[0] + "=***")
+        else:
+            hide = bool(re.match(r"^--?[\w-]*(token|key|secret|pass|auth)[\w-]*$", a, re.I))
+            out.append(a)
+    return " ".join([str(cfg.get("command", ""))] + out).strip()
+
+
+def enabled_plugins():
+    """[(plugin id, folder)] of the plugins Claude Code loads for this person: installed_plugins.json (v2: id -> list of
+    installs with scope and installPath; v1: id -> one install) and enabledPlugins of the user and managed settings"""
+    rec = read_json(os.path.join(CLAUDE, "plugins", "installed_plugins.json"), {})
+    on = {}
+    for f in (SETTINGS, MANAGED_SETTINGS):
+        d = read_json(f, {})
+        on.update((d.get("enabledPlugins") or {}) if isinstance(d, dict) else {})
+    out = []
+    for pid, v in ((rec.get("plugins") or {}) if isinstance(rec, dict) else {}).items():
+        inst = [x for x in (v if isinstance(v, list) else [v]) if isinstance(x, dict) and x.get("installPath")]
+        e = next((x for x in inst if x.get("scope") in ("user", "managed", None)), None)
+        if e and on.get(pid, True) is not False and os.path.isdir(e["installPath"]):
+            out.append((pid, e["installPath"]))
+    return out
+
+
+def _servers(d):
+    if not isinstance(d, dict):
+        return {}
+    d = d.get("mcpServers", d) if isinstance(d.get("mcpServers", d), dict) else {}
+    return {k: v for k, v in d.items() if isinstance(v, dict) and (v.get("command") or v.get("url"))}
+
+
+def plugin_servers(folder):
+    """a plugin's MCP servers: <plugin>/.mcp.json and mcpServers in .claude-plugin/plugin.json (inline, a file, or a list)"""
+    out = _servers(read_json(os.path.join(folder, ".mcp.json"), {}))
+    m = read_json(os.path.join(folder, ".claude-plugin", "plugin.json"), {}).get("mcpServers")
+    for x in (m if isinstance(m, list) else [m] if m else []):
+        p = os.path.normpath(os.path.join(folder, x)) if isinstance(x, str) else ""
+        out.update(_servers(read_json(p, {})) if p.startswith(folder.rstrip("/") + os.sep) else _servers(x if isinstance(x, dict) else {}))
+    return out
+
+
+def transport(cfg):
+    t = str(cfg.get("type") or ("http" if cfg.get("url") else "stdio")).lower()
+    return "http" if t in ("streamable-http", "streamable_http", "http") else t
+
+
+def token_slot(cfg, scope, env, item=None):
+    """where this person's token goes for one server, and whether one is there:
+    {"kind": "setting" (a ${VAR} in the user settings env) | "header" | "env" | "override" | None, "at": var / header /
+    env key, "needs": bool, "set": bool}"""
+    t = transport(cfg)
+    if scope == "plugin":
+        refs = var_refs({k: cfg.get(k) for k in (("headers", "url") if t != "stdio" else ("env", "args"))})
+        if refs:
+            return {"kind": "setting", "at": refs[0], "needs": True, "set": bool(env.get(refs[0]))}
+        if t != "stdio":
+            return {"kind": "override", "at": "Authorization", "needs": False, "set": False}
+        keys = [k for k in (cfg.get("env") or {}) if SECRET_NAME.search(k)]
+        return {"kind": None, "at": keys[0] if keys else "", "needs": bool(keys), "set": bool(keys)}
+    mode = token_mode(item) if item else ""
+    if t != "stdio":
+        hs = cfg.get("headers") or {}
+        h = next((k for k in hs if k.lower() == "authorization"), None) or next((k for k in hs if SECRET_NAME.search(k)), "Authorization")
+        val = expand(hs.get(h, ""), env)
+        return {"kind": "header", "at": h, "needs": h in hs or mode in ("personal", "shared"), "set": not PLACEHOLDER.match(val)}
+    envd = cfg.get("env") or {}
+    keys = [k for k in envd if SECRET_NAME.search(k)]
+    if not keys:
+        return {"kind": None, "at": "", "needs": False, "set": False}
+    return {"kind": "env", "at": keys[0], "needs": True, "set": not PLACEHOLDER.match(expand(envd[keys[0]], env))}
+
+
+def oauth_signed_in(names, url):
+    """Claude Code keeps the /mcp sign-ins in ~/.claude/.credentials.json (mcpOAuth); only presence is read"""
+    d = read_json(os.path.join(CLAUDE, ".credentials.json"), {})
+    for v in ((d.get("mcpOAuth") or {}) if isinstance(d, dict) else {}).values():
+        if isinstance(v, dict) and v.get("accessToken") and (v.get("serverName") in names or (url and v.get("serverUrl") == url)):
+            return True
+    return False
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):          # a redirect answers the probe; the token never follows it elsewhere
+        return None
+
+
+def probe(url, headers, extra_ca=""):
+    """{"code": int|None, "www": WWW-Authenticate, "error": text}: one GET, the person's token in its header, no redirects"""
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    ctx = ssl.create_default_context()
+    extra = extra_ca
+    if extra and os.path.isfile(extra):
+        try:
+            ctx.load_verify_locations(extra)       # the CA Claude Code (node) is told to trust
+        except (OSError, ssl.SSLError):
+            pass
+    hs = [_NoRedirect, urllib.request.HTTPSHandler(context=ctx)]
+    if host in ("localhost", "::1") or host.startswith("127."):
+        hs.append(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(url, method="GET", headers={**headers, "Accept": "application/json, text/event-stream",
+                                                               "User-Agent": "paas-market-probe"})
+    try:
+        r = urllib.request.build_opener(*hs).open(req, timeout=CONN_TIMEOUT)
+        code = r.status
+        r.close()
+        return {"code": code}
+    except urllib.error.HTTPError as e:
+        return {"code": e.code, "www": e.headers.get("WWW-Authenticate", "") if e.headers else ""}
+    except urllib.error.URLError as e:
+        r = e.reason
+        if isinstance(r, ssl.SSLCertVerificationError):
+            return {"error": "its certificate is not trusted here"}
+        return {"error": f"no answer in {CONN_TIMEOUT:g} s" if isinstance(r, (TimeoutError, OSError)) and "timed out" in str(r)
+                else str(getattr(r, "strerror", None) or r)[:120]}
+    except (TimeoutError, OSError) as e:
+        return {"error": f"no answer in {CONN_TIMEOUT:g} s" if "timed out" in str(e) or isinstance(e, TimeoutError) else str(e)[:120]}
+    except Exception as e:                         # a bad address and the like: shown, never fatal
+        return {"error": str(e)[:120]}
+
+
+def probe_all(targets, fresh=False):
+    """{key: result} for {key: (url, headers)}: in parallel, all of them within CONN_CAP s, answers kept CONN_TTL s
+    (keyed by a hash of address and headers, so a new token is probed again)"""
+    import threading
+    cache = {} if fresh else read_json(CONN_CACHE, {})
+    now = time.time()
+    out = {k: cache[k]["r"] for k in targets if isinstance(cache.get(k), dict) and now - cache[k].get("at", 0) < CONN_TTL}
+    todo = {k: v for k, v in targets.items() if k not in out}
+    got = {}
+
+    ca = os.environ.get("NODE_EXTRA_CA_CERTS") or conn_env().get("NODE_EXTRA_CA_CERTS", "")
+
+    def run(k, url, hs):
+        got[k] = probe(url, hs, ca)
+    ths = [threading.Thread(target=run, args=(k, u, h), daemon=True) for k, (u, h) in todo.items()]
+    for th in ths:
+        th.start()
+    end = time.monotonic() + CONN_CAP
+    for th in ths:
+        th.join(max(0, end - time.monotonic()))
+    for k in todo:
+        out[k] = got.get(k) or {"error": f"no answer in {CONN_CAP:g} s"}
+    if todo:
+        keep = {k: v for k, v in (cache.items() if isinstance(cache, dict) else []) if isinstance(v, dict) and now - v.get("at", 0) < CONN_TTL}
+        keep.update({k: {"at": now, "r": out[k]} for k in todo})
+        try:
+            write_private_json(CONN_CACHE, keep)
+        except OSError:
+            pass
+    return out
+
+
+def conn_collect():
+    """the rows (without status) and what each one is made of"""
+    cj = read_json(CLAUDE_JSON, {})
+    cj = cj if isinstance(cj, dict) else {}
+    env = conn_env()
+    installed = load_state().get("installed", {})
+    over = read_json(CONN_STATE, {}).get("overrides", {})
+    user = {k: v for k, v in (cj.get("mcpServers") or {}).items() if isinstance(v, dict)}
+    rows = []
+
+    def row(rid, name, source, label, cfg, scope, slot, **kw):
+        t = transport(cfg)
+        rows.append({"id": rid, "name": name, "source": source, "from": label, "scope": scope, "transport": t,
+                     "address": redact_url(expand(cfg.get("url", ""), env)) if t != "stdio" else redact_cmd(cfg),
+                     "needs_token": slot["needs"], "token_set": slot["set"], "slot": slot, "cfg": cfg, **kw,
+                     "stored": {"header": f"~/.claude.json (header {slot['at']})", "env": f"~/.claude.json (variable {slot['at']})",
+                                "setting": f"~/.claude/settings.json (env {slot['at']})",
+                                "override": "~/.claude.json (your own copy of this server)"}.get(slot["kind"] or "", "")})
+    for name, cfg in user.items():
+        if name in over:                                   # your token for a plugin's server: shown on that row
+            continue
+        item = read_json(item_path("mcp", name), {}) if NAME.match(name) and f"mcp/{name}" in installed else None
+        row(f"user:{name}", name, "market" if item is not None else "mine", "Marketplace" if item is not None else "Your own",
+            cfg, "user", token_slot(cfg, "user", env, item or None), can_connect=True)
+    for path, proj in (cj.get("projects") or {}).items():
+        for name, cfg in ((proj or {}).get("mcpServers") or {}).items() if isinstance(proj, dict) else []:
+            if isinstance(cfg, dict):
+                row(f"project:{path}:{name}", name, "project", f"Folder {path}", cfg, "project",
+                    token_slot(cfg, "user", env), can_connect=False)
+    for pid, folder in enabled_plugins():
+        pname = pid.split("@")[0]
+        team = pname[len("paas-brain-"):] if pname.startswith("paas-brain-") else pname[len("brain-"):] if pname.startswith("brain-") else ""
+        for name, cfg in plugin_servers(folder).items():
+            mine = user.get(name) if over.get(name) == pid else None
+            slot = token_slot(cfg, "plugin", env)
+            if mine is not None:
+                slot = {"kind": "override", "at": "Authorization", "needs": True,
+                        "set": not PLACEHOLDER.match(str((mine.get("headers") or {}).get("Authorization", "")))}
+            row(f"plugin:{pid}:{name}", name, "team" if team else "plugin", f"Team brain {team}" if team else f"Plugin {pname}",
+                mine or cfg, "plugin", slot, plugin=pid, folder=folder, plugin_cfg=cfg, can_connect=slot["kind"] is not None)
+    for name, cfg in _servers(read_json(MANAGED_MCP, {})).items():
+        row(f"managed:{name}", name, "managed", "Set by the admin", cfg, "managed", {"kind": None, "at": "", "needs": False, "set": False},
+            can_connect=False)
+    return rows, env
+
+
+def connections(fresh=False):
+    rows, env = conn_collect()
+    targets, keys = {}, {}
+    for r in rows:
+        if r["transport"] == "stdio":
+            continue
+        cfg = r["cfg"]
+        url = expand(cfg.get("url", ""), env)
+        hs = {str(k): expand(v, env) for k, v in (cfg.get("headers") or {}).items()}
+        hs = {k: v for k, v in hs.items() if v.strip() and not PLACEHOLDER.match(v)}
+        if not re.match(r"^https?://", url):
+            r["status"], r["detail"] = "unreachable", "no address"
+            continue
+        k = hashlib.sha256(json.dumps([url, sorted(hs.items())]).encode()).hexdigest()[:32]
+        targets[k], keys[r["id"]] = (url, hs), k
+    res = probe_all(targets, fresh) if targets else {}
+    for r in rows:
+        if "status" in r:
+            pass
+        elif r["transport"] == "stdio":
+            cmd = expand(r["cfg"].get("command", ""), env, {"CLAUDE_PLUGIN_ROOT": r.get("folder", "")})
+            path = env.get("PATH", os.defpath) + os.pathsep + os.path.expanduser("~/.local/bin")
+            found = (os.path.isfile(cmd) and os.access(cmd, os.X_OK)) if os.sep in cmd else bool(cmd and shutil.which(cmd, path=path))
+            if not found:
+                r["status"], r["detail"] = "unreachable", f"command not found: {os.path.basename(cmd) or '(none)'}"
+            elif r["needs_token"] and not r["token_set"]:
+                r["status"], r["detail"] = "needs_token", "needs your token"
+            else:
+                r["status"], r["detail"] = "ok", "ready (starts with a chat)"
+        else:
+            p = res.get(keys[r["id"]], {})
+            code, www = p.get("code"), str(p.get("www", "")).lower()
+            url = expand(r["cfg"].get("url", ""), env)
+            if code is None:
+                r["status"], r["detail"] = "unreachable", p.get("error") or "no answer"
+            elif code in (401, 403):
+                oauth = code == 401 and "bearer" in www and "resource_metadata" in www
+                if oauth and oauth_signed_in({r["name"], f"plugin:{r.get('plugin', '').split('@')[0]}:{r['name']}"}, url):
+                    r["status"], r["detail"] = "ok", "signed in with /mcp"
+                elif oauth and not r["token_set"]:
+                    r["status"], r["detail"] = "sign_in", "Sign in from a chat with /mcp"
+                else:
+                    r["needs_token"] = True
+                    r["status"], r["detail"] = "needs_token", f"your token was refused (HTTP {code})" if r["token_set"] else f"needs a token (HTTP {code})"
+            elif code >= 500:
+                r["status"], r["detail"] = "unreachable", f"server error (HTTP {code})"
+            else:
+                r["status"], r["detail"] = "ok", f"answers (HTTP {code})"
+        slot = r["slot"]
+        r["can_connect"] = bool(r.get("can_connect") and slot["kind"])
+        r["can_disconnect"] = bool(r["can_connect"] and r["token_set"] and (
+            slot["kind"] in ("header", "env", "override") or
+            (slot["kind"] == "setting" and slot["at"] in ((read_json(SETTINGS, {}) or {}).get("env") or {}))))
+    return [{k: v for k, v in r.items() if k not in ("cfg", "slot", "plugin_cfg", "folder")} for r in rows]
+
+
+def conn_find(ident):
+    rows, env = conn_collect()
+    hit = [r for r in rows if r["id"] == ident]
+    if not hit:
+        named = [r for r in rows if r["name"] == ident and r.get("can_connect")]
+        hit = [r for r in named if r["scope"] == "user"] or named
+    if not hit:
+        sys.exit(f"paas-market: no MCP server '{ident}' you can connect (paas-market connections)")
+    if len(hit) > 1:
+        sys.exit(f"paas-market: '{ident}' is in more than one place; name one: {', '.join(r['id'] for r in hit)}")
+    return hit[0], env
+
+
+def set_user_server(name, cfg):
+    """(re)write a user-scope server the way the marketplace adds them (claude mcp add-json -s user); without the claude
+    command, ~/.claude.json directly (0600)"""
+    if cfg is None:
+        r = mcp_cmd("remove", "-s", "user", name)
+    else:
+        mcp_cmd("remove", "-s", "user", name)
+        r = mcp_cmd("add-json", "-s", "user", name, json.dumps(cfg))
+    if r.returncode == 0 or (cfg is None and own_mcp(name) is None):
+        return
+    if cfg is not None and own_mcp(name) == cfg:
+        return
+    cj = read_json(CLAUDE_JSON, {})
+    if not isinstance(cj, dict):
+        sys.exit("paas-market: ~/.claude.json is not readable JSON; nothing changed")
+    servers = cj.setdefault("mcpServers", {})
+    if cfg is None:
+        servers.pop(name, None)
+    else:
+        servers[name] = cfg
+    write_private_json(CLAUDE_JSON, cj)
+
+
+def set_setting_env(var, value):
+    """one variable in env of ~/.claude/settings.json (None: take it out); the file becomes 0600 since a token is in it"""
+    d = read_json(SETTINGS, {})
+    if not isinstance(d, dict):
+        sys.exit("paas-market: ~/.claude/settings.json is not readable JSON; nothing changed")
+    env = d.get("env") if isinstance(d.get("env"), dict) else {}
+    if value is None:
+        env.pop(var, None)
+    else:
+        env[var] = value
+    if env:
+        d["env"] = env
+    else:
+        d.pop("env", None)
+    write_private_json(SETTINGS, d)
+
+
+def conn_state(update):
+    s = read_json(CONN_STATE, {})
+    s = s if isinstance(s, dict) else {}
+    s.setdefault("overrides", {})
+    update(s)
+    write_private_json(CONN_STATE, s)
+
+
+def with_token(value, token):
+    """a header value with the token in it: its ${VAR} replaced, or its scheme kept (Bearer by default)"""
+    v = str(value or "")
+    if VARREF.search(v):
+        return VARREF.sub(token, v, count=1)
+    m = re.match(r"^\s*(Bearer|Token|Basic)\s", v, re.I)
+    return f"{m.group(1) if m else 'Bearer'} {token}"
+
+
+def conn_connect(ident, token):
+    """Store this person's token where the server's definition reads it. Precedence, as Claude Code resolves it:
+    - Servers in your user scope (~/.claude.json mcpServers: your own and Marketplace items): the token goes into that
+      entry (the Authorization / API-key header for http/sse, the token variable of env for stdio), as `paas-market add`
+      stores personal tokens. Only you read ~/.claude.json (0600).
+    - A team brain's or other plugin's servers live in the plugin cache (~/.claude/plugins/cache/...), which
+      `claude plugin install/update` replaces, so it is never edited. Claude Code does NOT let a user-scope entry of the
+      same name override a plugin server by name: plugin servers are namespaced (plugin:<plugin>:<server>) and both
+      would load. So: when the plugin's .mcp.json reads the token from ${VAR}, the variable goes into env of
+      ~/.claude/settings.json, which Claude Code puts in its environment before it expands the plugin's ${VAR}s.
+    - A plugin http server with no ${VAR}: Claude Code skips a plugin server that "duplicates a manually-configured"
+      one (same URL or command; see `Skipping plugin MCP server ...: duplicates manually-configured ...`), so a
+      user-scope copy with the same URL and your header replaces it for you only. It is recorded in
+      ~/.claude/paas-connections.json so disconnect removes exactly that copy. (Its tools are then named mcp__<server>__*.)"""
+    token = token.strip()
+    if not token or len(token) > 16384 or re.search(r"[\x00-\x1f\x7f]", token):
+        sys.exit("paas-market: the token (on stdin) is empty, too long, or has line breaks")
+    r, env = conn_find(ident)
+    slot, name = r["slot"], r["name"]
+    if not r.get("can_connect") or not slot["kind"]:
+        sys.exit(f"paas-market: {name} has no place for a token ({r['from']})" +
+                 ("; sign in from a chat with /mcp" if r["transport"] != "stdio" else ""))
+    if slot["kind"] in ("header", "env"):
+        cfg = json.loads(json.dumps(r["cfg"]))
+        part = cfg.setdefault("headers" if slot["kind"] == "header" else "env", {})
+        part[slot["at"]] = with_token(part.get(slot["at"], ""), token) if slot["kind"] == "header" else token
+        set_user_server(name, cfg)
+    elif slot["kind"] == "setting":
+        set_setting_env(slot["at"], token)
+    else:
+        mine = own_mcp(name)
+        if mine is not None and read_json(CONN_STATE, {}).get("overrides", {}).get(name) != r["plugin"]:
+            sys.exit(f"paas-market: you already have your own MCP server named {name}; rename it first (claude mcp remove {name})")
+        base = r["plugin_cfg"]
+        cfg = {k: v for k, v in base.items() if k not in ("headers",)}
+        cfg["url"] = expand(base.get("url", ""), env)
+        cfg["type"] = transport(base)
+        hs = {k: v for k, v in (base.get("headers") or {}).items() if k.lower() != "authorization"}
+        cfg["headers"] = {**hs, "Authorization": with_token((base.get("headers") or {}).get("Authorization", ""), token)}
+        set_user_server(name, cfg)
+        conn_state(lambda s: s["overrides"].__setitem__(name, r["plugin"]))
+    audit_kv("mcp-connect", name=name)
+    print(f"connected {name}: your token is in {r['stored']}, for you only. Start a new chat to use it.")
+
+
+def conn_disconnect(ident):
+    r, env = conn_find(ident)
+    slot, name = r["slot"], r["name"]
+    if slot["kind"] in ("header", "env"):
+        cfg = json.loads(json.dumps(r["cfg"]))
+        part = cfg.get("headers" if slot["kind"] == "header" else "env") or {}
+        if not str(part.get(slot["at"], "")).strip():
+            return print(f"{name}: no token of yours to remove")
+        if slot["kind"] == "env":
+            part[slot["at"]] = ""                  # the variable stays, empty: the server still shows that it takes a token
+        else:
+            part.pop(slot["at"])
+            if not part:
+                cfg.pop("headers", None)
+        set_user_server(name, cfg)
+    elif slot["kind"] == "setting":
+        if slot["at"] not in ((read_json(SETTINGS, {}) or {}).get("env") or {}):
+            return print(f"{name}: no token of yours to remove (${slot['at']} is not set in your settings)")
+        set_setting_env(slot["at"], None)
+    elif slot["kind"] == "override" and read_json(CONN_STATE, {}).get("overrides", {}).get(name) == r.get("plugin"):
+        set_user_server(name, None)
+        conn_state(lambda s: s["overrides"].pop(name, None))
+    else:
+        return print(f"{name}: no token of yours to remove")
+    audit_kv("mcp-disconnect", name=name)
+    print(f"disconnected {name}: your token is removed. Start a new chat for it to take effect.")
+
+
+def audit_kv(event, **kv):
+    """best effort: paas-audit log <event> k=v ..."""
+    tool = os.environ.get("PAAS_AUDIT_BIN", "/opt/paas/bin/paas-audit")
+    if not os.path.isfile(tool):
+        return
+    try:
+        subprocess.run([tool, "log", event] + [f"{k}={v}" for k, v in kv.items()], capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)
         return
     cmd, args = argv[0], argv[1:]
+    # My connections (before the marketplace copy is refreshed: they only read this person's own files)
+    if cmd == "connections":
+        rows = connections(fresh="--fresh" in args)
+        if "--json" in args:
+            return print(json.dumps(rows))
+        for r in rows:
+            tok = "token set" if r["token_set"] else "needs token" if r["needs_token"] else ""
+            print(f"{r['name']:<24} {r['status']:<12} {r['from'][:28]:<28} {tok:<11} {r['address'][:60]}")
+        return None
+    if cmd in ("mcp-connect", "mcp-disconnect") or (cmd in ("connect", "disconnect") and len(args) == 1
+                                                    and not re.match(r"^https?://", args[0]) and not args[0].startswith("-")):
+        if len(args) != 1 or not (NAME.match(args[0]) or CONN_ID.match(args[0])):
+            sys.exit(f"usage: paas-market {cmd} <server name or id from: paas-market connections --json>   (connect: the token on stdin)")
+        if cmd.endswith("disconnect"):
+            return conn_disconnect(args[0])
+        return conn_connect(args[0], read_secret(f"your token for {args[0]}: "))
     if cmd == "connect":
         fp = args[args.index("--fingerprint") + 1] if "--fingerprint" in args[:-1] else ""
         args = [a for a in args if a != "--fingerprint" and a != fp]

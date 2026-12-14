@@ -37,7 +37,44 @@ function activity(q) {
 // what root does here goes into the audit log too (the person named, never the password)
 const audited = (event, b, r) => { if (r && r.ok) execFile(AUDIT, ['log', event, `target=${b.name}`], () => {}); return r; };
 
+// model profiles (paas-model): root adds / edits / removes them and sets the VM default; the key goes on stdin only
+const MODEL_BIN = process.env.PAAS_MODEL_BIN || ['/opt/paas/bin/paas-model'].find((p) => fs.existsSync(p)) || 'paas-model';
+const PROFILE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const pm = (args, input, timeout = 120000) => new Promise((resolve) => {
+  const p = execFile(MODEL_BIN, args, { timeout, cwd: '/', maxBuffer: 4 << 20 }, (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout}${stderr}`.trim().replace(/^paas-model: /gm, ''), stdout: String(stdout) }));
+  p.stdin.end(input ? `${input}\n` : '');
+});
+const MODEL_OPTS = { engine: '--engine', label: '--label', base_url: '--base-url', model: '--model', small_model: '--small-model', context: '--context', effort: '--effort', tool_search: '--tool-search', extra_env: '--extra-env' };
+async function modelSave(b) {
+  if (!PROFILE.test(String(b.name || '')) || b.name === 'default') return { ok: false, out: 'Name: a-z 0-9 _ -, up to 32, starts with a letter or digit' };
+  const key = String(b.key || '').trim();
+  if (/\s/.test(key)) return { ok: false, out: 'The key is one line with no spaces' };
+  const args = [b.adding ? 'add' : 'set', b.name];
+  for (const [k, opt] of Object.entries(MODEL_OPTS)) {
+    if (b[k] === undefined || b[k] === null) continue;
+    const v = typeof b[k] === 'boolean' ? String(b[k]) : String(b[k]).trim();
+    if (b.adding && v === '') continue;
+    args.push(opt, v);
+  }
+  if (key) args.push('--no-apply');   // applied once, after the key is in
+  const r = await pm(args);
+  if (!r.ok || !key) return r;
+  const k = await pm(['key', b.name], key);
+  if (!k.ok) return k;
+  const a = await pm(['apply-all']);
+  return { ok: true, out: `${r.out.split('(no key yet')[0].trim()}; ${k.out}${a.ok ? '' : `; ${a.out}`}` };
+}
+
 const routes = {
+  'GET /models': async () => { const r = await pm(['list', '--json']); try { return { ok: true, ...JSON.parse(r.stdout.trim()) }; } catch { return { ok: false, out: /ENOENT/.test(r.out) ? 'paas-model is not installed: run the installer again' : r.out }; } },
+  'POST /model-save': async (b) => modelSave(b),
+  'POST /model-remove': async (b) => (PROFILE.test(String(b.name || '')) ? pm(['remove', b.name]) : { ok: false, out: 'Unknown profile' }),
+  'POST /model-default': async (b) => (b.name === null || b.name === '' ? pm(['default', '--clear']) : PROFILE.test(String(b.name || '')) ? pm(['default', b.name]) : { ok: false, out: 'Unknown profile' }),
+  'POST /model-check': async (b) => {
+    if (!PROFILE.test(String(b.name || ''))) return { ok: false, out: 'Unknown profile' };
+    const r = await pm(['check', b.name, '--json'], '', 90000);
+    try { return JSON.parse(r.stdout.trim()); } catch { return { ok: false, out: r.out }; }
+  },
   'GET /activity': async (_b, q) => activity(q),
   'GET /list': async () => {
     const r = await run(['list', '--json']);

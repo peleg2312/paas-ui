@@ -256,9 +256,15 @@ const CSS = `
 .mk .vote{min-height:28px;padding:0 8px;gap:4px;font-variant-numeric:tabular-nums}
 .mk .vote[aria-pressed=true]{border-color:hsl(var(--primary));background:hsl(var(--accent));color:hsl(var(--foreground))}
 .mk .vote.dn svg{transform:rotate(180deg)}
+.mk .cx-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0 0 12px}
+.mk .cx td{vertical-align:top}.mk .cx .nm{font-weight:600}.mk .cx .addr{font:12px/1.5 ui-monospace,Menlo,monospace;color:hsl(var(--muted-foreground));word-break:break-all;max-width:340px}
+.mk .cx .acts{margin:0;padding:0}.mk .cx tr.tk td{border-top:0;padding-top:0}.mk .cx .tkbox{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}.mk .cx .tkbox .field{margin:0;flex:1 1 260px}
 @media (pointer:coarse){.mk .tm button{min-height:44px}.mk .acts{gap:10px}}
 @media (max-width:640px){.mk .grid,.mk .fields,.mk .types{grid-template-columns:1fr}}`;
 
+// My connections: the status of each MCP server, as paas-market connections reports it
+const CX_PILL = { ok: ['ok', 'Connected'], needs_token: ['warn', 'Needs token'], unreachable: ['fail', 'Unreachable'], sign_in: ['warn', 'Sign in with /mcp'] };
+const CX_NOTE = 'The MCP servers your Claude loads: from your team brain, Marketplace items you added, and your own. A token you add here is used by you only; the team and other people never see it.';
 const TEAM_NOTE = "A team plugin is a whole brain profile: rules, skills, agents, MCP servers and a shared team memory. Open \"What is inside\" on a card to see its contents; turning one on makes it your team (the Brain tab, Team, has the full picture).";
 let seq = 0;
 // label + control with a real for/id pair; extra is the hint text
@@ -276,13 +282,16 @@ export function mount(container, api) {
   let mineOnly = false;                 // "Mine": what is added, comes with your team, or is yours; combines with the type
   let sort = 'used';
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas mk">${header('Marketplace', 'Skills, agents, MCP servers and plugins on this VM. Add what you need: it goes into your own Claude only.', '<span class="slot"></span>')}
+    <div class="subtabs" role="tablist" aria-label="Marketplace sections"><button type="button" role="tab" id="mkt-b" aria-controls="mkp-b" aria-selected="true" data-p="b">Browse</button><button type="button" role="tab" id="mkt-c" aria-controls="mkp-c" aria-selected="false" tabindex="-1" data-p="c">My connections</button></div>
     <div class="stwrap"></div>
+    <div class="pane-c" id="mkp-c" role="tabpanel" aria-labelledby="mkt-c" hidden></div>
+    <div class="pane-b" id="mkp-b" role="tabpanel" aria-labelledby="mkt-b">
     <div class="newform"></div>
     <div class="row bar"><div class="field"><label for="mkq">Search the marketplace</label><input id="mkq" class="q" type="search" placeholder="Search: excel, review, design, slides..."></div>
     <div class="seg" role="group" aria-label="Type">${[['all', 'All types'], ['skill', 'Skills'], ['agent', 'Agents'], ['mcp', 'MCP servers'], ['plugin', 'Plugins']].map(([v, l]) => `<button type="button" data-k="${v}" aria-pressed="${v === kind}">${l}</button>`).join('')}</div>
     <button type="button" class="btn ghost sm mine" aria-pressed="false" title="Only what is added, comes with your team, or is yours">Mine</button>
     <div class="field sortf"><label for="mksort">Sort by</label><select id="mksort" class="sort">${SORTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></div></div>
-    <div class="groups">${skeleton('cards')}</div></div>`;
+    <div class="groups">${skeleton('cards')}</div></div></div>`;
   container.querySelector('.actions').insertAdjacentHTML('beforeend', `<button type="button" class="btn ghost upd-all" style="display:none">Update all</button><button type="button" class="btn new">${icon('plus')} New</button>`);
   const st = statusLine(container.querySelector('.stwrap'));
   const grid = container.querySelector('.groups');
@@ -298,7 +307,7 @@ export function mount(container, api) {
     const n = items.filter((i) => i.update).length;
     const mineN = items.filter((i) => i.added || i.team || (i.author && i.author === me)).length;
     container.querySelector('.mine').textContent = `Mine (${mineN})`;
-    updAll.style.display = n ? '' : 'none';
+    updAll.style.display = n && !container.querySelector('.pane-b').hidden ? '' : 'none';
     updAll.textContent = `Update all (${n})`;
     render();
   }
@@ -590,6 +599,99 @@ export function mount(container, api) {
     st.say('Updated everything that had a newer version.');
     reload();
   });
+
+  // ---- My connections (paas-market connections / connect / disconnect; tokens go in the POST body only) ----
+  const paneB = container.querySelector('.pane-b');
+  const paneC = container.querySelector('.pane-c');
+  const tabs = [...container.querySelectorAll('.subtabs [role=tab]')];
+  let cxRows = null;
+  paneC.innerHTML = `<div class="cx-bar"><div class="sub">${esc(CX_NOTE)}</div><button type="button" class="btn ghost sm cx-ref">${icon('refresh')}Refresh</button></div><div class="cx-body">${skeleton('table')}</div>`;
+  const cxBody = paneC.querySelector('.cx-body');
+  const cxRef = paneC.querySelector('.cx-ref');
+  function showPane(p, focus) {
+    tabs.forEach((t) => { const on = t.dataset.p === p; t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1; if (on && focus) t.focus(); });
+    paneB.hidden = p !== 'b'; paneC.hidden = p !== 'c';
+    container.querySelector('.new').style.display = p === 'b' ? '' : 'none';
+    if (p !== 'b') updAll.style.display = 'none'; else updAll.style.display = items.some((i) => i.update) ? '' : 'none';
+    if (p === 'c' && !cxRows) loadCx(false);
+  }
+  tabs.forEach((t, n) => {
+    t.addEventListener('click', () => showPane(t.dataset.p));
+    t.addEventListener('keydown', (e) => {
+      const k = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (k) { e.preventDefault(); showPane(tabs[(n + k + tabs.length) % tabs.length].dataset.p, true); }
+    });
+  });
+
+  async function loadCx(fresh) {
+    if (!cxRows) cxBody.innerHTML = skeleton('table');
+    const done = busy(cxRef, 'Checking...');
+    const r = await api.rpc('POST', 'connections', { fresh }).catch(msgOf);
+    done();
+    if (!r.ok) { cxBody.replaceChildren(errorBlock(r.out, () => loadCx(true))); return; }
+    cxRows = r.rows || [];
+    renderCx();
+  }
+
+  function renderCx() {
+    if (!cxRows.length) { cxBody.replaceChildren(emptyBlock('No MCP servers yet. Add one in Browse (MCP servers), or turn on a team in the Brain tab.', '', null, { icon: 'globe', title: 'No connections' })); return; }
+    const order = { needs_token: 0, sign_in: 1, unreachable: 2, ok: 3 };
+    const rows = [...cxRows].sort((a, b) => (order[a.status] ?? 4) - (order[b.status] ?? 4) || a.name.localeCompare(b.name));
+    const acts = (c) => {
+      if (c.status === 'sign_in' && !c.token_set) return '<span class="sub">Sign in from a chat with <code>/mcp</code></span>';
+      const b = [];
+      if (c.can_connect && c.token_set) b.push('<button type="button" class="btn ghost sm" data-x="connect">Replace token</button>');
+      else if (c.can_connect && (c.needs_token || c.status === 'needs_token')) b.push('<button type="button" class="btn sm" data-x="connect">Connect</button>');
+      if (c.can_disconnect) b.push('<button type="button" class="btn ghost danger sm" data-x="disconnect">Disconnect</button>');
+      if (!b.length && c.status === 'needs_token') b.push(`<span class="sub">${c.scope === 'project' ? 'Added for one folder: change it there' : 'Ask the admin or the team brain owner'}</span>`);
+      return b.join('');
+    };
+    cxBody.innerHTML = `<div class="table-wrap"><table class="cx"><thead><tr><th scope="col">Name</th><th scope="col">From</th><th scope="col">Status</th><th scope="col">Address</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${rows.map((c) => {
+      const [cls, label] = CX_PILL[c.status] || ['warn', c.status];
+      const tok = c.token_set ? 'your token is set' : c.needs_token ? 'needs a token' : '';
+      return `<tr data-id="${esc(c.id)}"><td><div class="nm">${esc(c.name)}</div><div class="sub">${esc(c.transport)}${tok ? ` · ${esc(tok)}` : ''}</div></td>
+        <td>${esc(c.from)}</td><td><span class="pill ${cls}" title="${esc(c.detail || '')}">${esc(label)}</span><div class="sub">${esc(c.detail || '')}</div></td>
+        <td><div class="addr" title="${esc(c.address)}">${esc(c.address)}</div></td><td><div class="acts">${acts(c)}</div></td></tr>`;
+    }).join('')}</tbody></table></div>`;
+    cxBody.querySelectorAll('[data-x]').forEach((b) => b.addEventListener('click', () => cxAct(b.closest('tr'), b.dataset.x, b)));
+  }
+
+  async function cxAct(tr, x, btn) {
+    const c = cxRows.find((r) => r.id === tr.dataset.id) || {};
+    if (x === 'disconnect') {
+      if (!(await confirmInline(btn, { title: `Disconnect ${c.name}?`, text: 'Your token is removed (only yours). You can connect again with a token.', confirmLabel: 'Disconnect', danger: true })).ok) return;
+      const done = busy(btn, 'Removing...');
+      const r = await api.rpc('POST', 'disconnect', { id: c.id }).catch(msgOf);
+      done();
+      if (!r.ok) { st.error(r.out); return; }
+      st.say(`Disconnected ${c.name}. Start a new chat for it to take effect.`);
+      loadCx(true);
+      return;
+    }
+    if (tr.nextElementSibling?.classList.contains('tk')) { tr.nextElementSibling.querySelector('input').focus(); return; }
+    const row = el(`<table><tbody><tr class="tk"><td colspan="5"><div class="tkbox">${field(`Your token for ${esc(c.name)}`, '<input class="ctk" type="password" autocomplete="new-password" spellcheck="false">', '', esc(`Stored in ${c.stored || 'your own settings'}; used by you only.`))}
+      <div class="acts"><button type="button" class="btn sm cs">Save</button><button type="button" class="btn ghost sm cc">Cancel</button><span class="sub st" role="alert"></span></div></div></td></tr></tbody></table>`).querySelector('tr');
+    tr.after(row);
+    const inp = row.querySelector('.ctk');
+    const close = () => { row.remove(); btn.focus(); };
+    const save = async () => {
+      const sb = row.querySelector('.cs');
+      if (sb.disabled) return;
+      if (!inp.value.trim()) { row.querySelector('.st').textContent = 'Enter the token first.'; inp.focus(); return; }
+      const done = busy(sb, 'Saving...');
+      const r = await api.rpc('POST', 'connect', { id: c.id, token: inp.value }).catch(msgOf);
+      done();
+      inp.value = '';
+      if (!r.ok) { row.querySelector('.st').textContent = r.out; inp.focus(); return; }
+      st.say(`Connected ${c.name}. Start a new chat to use it.`);
+      loadCx(true);
+    };
+    row.querySelector('.cs').addEventListener('click', save);
+    row.querySelector('.cc').addEventListener('click', close);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') close(); });
+    inp.focus();
+  }
+  cxRef.addEventListener('click', () => loadCx(true));
   load();
 }
 

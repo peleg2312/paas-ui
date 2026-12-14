@@ -49,6 +49,27 @@ What was done is kept in `~/.claude/paas-brains.json`, so `off` undoes exactly t
   `/etc/claude-code/managed-settings.json`, which people cannot override. Use it for guards (a hook that blocks
   dangerous commands) or house rules.
 
+## Team brains (by Linux / AD group)
+
+A brain can belong to teams: `paas-brain add <name> <url> --groups storage-team,storage-ops` (or later
+`paas-brain set <name> --groups g1,g2`, `--no-groups` to open it to everyone; installer: `--brain-groups name=g1,g2`).
+Group names are the ones `id -nG <person>` prints (local groups, or AD groups as sssd shows them) and are compared
+case-insensitively, like `/etc/paas/allowed-groups` at sign-in.
+
+- Only members see it (`paas-brain list`, the Brain tab) and only members can switch it on. Root sees every brain;
+  `list --json` and `show --json` carry `groups` and `for_me` (whether the person running it is a member).
+- **Default** with groups: switched on once for each member, at the first sync after they are in one of the groups
+  (their first sign-in, or the next provision after they join the team). Switching it off sticks.
+- **Required** with groups: switched on for members at every sync, and `paas-brain off` refuses it for them. It is
+  *not* written into the managed settings (those apply to everyone on the VM), so a member who edits their own
+  `settings.json` could disable its plugins until the next sync; use a brain without groups for VM-wide guards.
+- Someone who leaves all of a brain's groups has it switched off at their next sync.
+- A brain without groups behaves exactly as before. Each person's personal extras (brains they switch on themselves,
+  Marketplace items) stay theirs on top.
+
+`paas-brain sync` writes `brain-on` / `brain-off` with `why=group` to the audit log (`paas-audit`) when it does this;
+`paas-brain on` / `off` write them with `why=person`.
+
 ## Updates
 
 `paas-brain update` pulls every brain (a folder brain is copied again). People get the change at their next sign-in,
