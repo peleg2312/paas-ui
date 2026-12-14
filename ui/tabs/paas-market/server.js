@@ -92,12 +92,31 @@ const routes = {
   },
 };
 
+// a GET runs paas-market (python, about 0.4 s for list): calls at the same time share one run, and the answer is
+// kept for a few seconds (tab switches, Browse + Publish on open); any POST (add, remove, share...) drops it
+const GET_TTL = 4000;
+const getCache = new Map();   // route -> {at, p: Promise<string>}
+function cachedGet(key, fn) {
+  const hit = getCache.get(key);
+  if (hit && (hit.pending || Date.now() - hit.at < GET_TTL)) return hit.p;
+  const e = { at: 0, pending: true };
+  e.p = Promise.resolve().then(() => fn({})).then((v) => JSON.stringify(v));
+  e.p.then((v) => { e.pending = false; e.at = Date.now(); if (!JSON.parse(v).ok && getCache.get(key) === e) getCache.delete(key); },
+    () => { if (getCache.get(key) === e) getCache.delete(key); });
+  getCache.set(key, e);
+  return e.p;
+}
+
 const server = http.createServer(async (req, res) => {
   // only this user's UI may call (it sends the key it gave this process; other users on the VM cannot read it)
   if (process.env.PAAS_PLUGIN_KEY && req.headers['x-paas-key'] !== process.env.PAAS_PLUGIN_KEY) { res.writeHead(403); res.end('{"error":"forbidden"}'); return; }
   res.setHeader('Content-Type', 'application/json');
-  const fn = routes[`${req.method} ${new URL(req.url, 'http://x').pathname}`];
+  const key = `${req.method} ${new URL(req.url, 'http://x').pathname}`;
+  const fn = routes[key];
   if (!fn) { res.writeHead(404); res.end('{"error":"not found"}'); return; }
-  try { res.end(JSON.stringify(await fn(req.method === 'POST' ? await body(req) : {}))); } catch (e) { res.writeHead(500); res.end(JSON.stringify({ error: String(e.message || e) })); }
+  try {
+    if (req.method !== 'GET') { getCache.clear(); res.end(JSON.stringify(await fn(await body(req)))); getCache.clear(); return; }
+    res.end(await cachedGet(key, fn));
+  } catch (e) { res.writeHead(500); res.end(JSON.stringify({ error: String(e.message || e) })); }
 });
 server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ ready: true, port: server.address().port })));

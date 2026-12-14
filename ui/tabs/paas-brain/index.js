@@ -492,12 +492,25 @@ export function mount(container, api) {
   container._brainCleanup = () => window.removeEventListener('hashchange', onHash);
   pane.addEventListener('input', (e) => { if (e.target.matches('.mt,.f-name,.f-desc,.f-when,.f-body')) dirty = true; });
 
+  // stale-while-revalidate: the host mounts the tab afresh on every visit, so the last overview (kept on the page for
+  // this session) is drawn at once and drawn again only if the server's answer differs and nothing is being typed
+  const swr = (globalThis.__paasSWR ||= new Map());
   async function refresh() {
-    try { data = await api.rpc('GET', 'overview'); } catch (e) {
+    const last = !data && swr.get('paas-brain:overview');
+    if (last) { data = last; await paint(); }
+    let fresh;
+    try { fresh = await api.rpc('GET', 'overview'); } catch (e) {
+      if (last) return;
       sub.textContent = SUB;
       pane.replaceChildren(errorBlock(e.message || String(e), () => { sub.textContent = 'Loading…'; pane.innerHTML = skeleton('cards'); refresh(); }));
       return;
     }
+    swr.set('paas-brain:overview', fresh);
+    data = fresh;
+    if (last && (dirty || JSON.stringify(fresh) === JSON.stringify(last))) return;   // typing, or nothing new: no second draw
+    await paint();
+  }
+  async function paint() {
     const docs = ((data.library.sources || '').split('\n')[0].match(/([\d,]+) documents/) || [])[1];
     const cnt = container.querySelector('.counts');
     cnt.innerHTML = [['Skills', data.skills.length, `incl. ${data.skills.filter((x) => x.mine).length} yours`], ['Agents', data.agents.length, ''], ['MCP servers', data.mcp.length, ''], ['Hooks', data.hooks.length, `${data.hooks.filter((h) => h.on).length} on`]]

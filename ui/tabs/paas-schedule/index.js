@@ -756,8 +756,11 @@ export function mount(container, api) {
   }
 
   load();
-  const poll = setInterval(() => { if (!editing && jobs.some((j) => j.running)) load(); }, 3000);   // until running jobs finish
-  container.addEventListener('paas-unmount', () => clearInterval(poll), { once: true });
+  // until running jobs finish; paused while the browser tab is hidden, checked again as soon as it is shown
+  const poll = setInterval(() => { if (!document.hidden && !editing && jobs.some((j) => j.running)) load(); }, 3000);
+  const onVis = () => { if (!document.hidden && !editing && jobs.some((j) => j.running)) load(); };
+  document.addEventListener('visibilitychange', onVis);
+  container.addEventListener('paas-unmount', () => { clearInterval(poll); document.removeEventListener('visibilitychange', onVis); }, { once: true });
 }
 
 export function unmount(container) {

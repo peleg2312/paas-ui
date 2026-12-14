@@ -546,9 +546,22 @@ function teamLibrary() {
   return { name, db, built: fs.existsSync(db) ? fs.statSync(db).mtimeMs : null };
 }
 
+// `search.py sources` (python) only changes when the library's database or version does: kept until then
+let srcMemo = null;   // {key, p: Promise}
+const stamp = (f) => { try { const s = fs.statSync(f); return `${s.mtimeMs}:${s.size}`; } catch { return '-'; } };
+function sources(tl) {
+  const db = tl ? tl.db : path.join(LIB, 'docs.db');
+  const key = [db, stamp(db), stamp(`${db}-wal`), stamp(path.join(LIB, 'VERSION')), stamp(path.join(LIB, 'search.py'))].join('|');
+  if (srcMemo && srcMemo.key === key) return srcMemo.p;
+  const p = run('python3', [path.join(LIB, 'search.py'), ...(tl ? ['--db', tl.db] : []), 'sources'], 60000);
+  srcMemo = { key, p };
+  p.then((r) => { if (!r.ok && srcMemo?.p === p) srcMemo = null; });
+  return p;
+}
+
 async function overview() {
   const tl = teamLibrary();
-  const src = tl && !tl.built ? { ok: false } : await run('python3', [path.join(LIB, 'search.py'), ...(tl ? ['--db', tl.db] : []), 'sources'], 60000);
+  const src = tl && !tl.built ? { ok: false } : await sources(tl);
   return {
     library: tl ? { team: tl.name, built: tl.built, version: null, sources: src.ok ? src.out : null }
       : { version: read(path.join(LIB, 'VERSION'))?.trim() || null, sources: src.ok ? src.out : null },
@@ -589,12 +602,19 @@ const brainRun = (args) => (BRAIN_BIN ? run(BRAIN_BIN, args, 600000) : { ok: fal
 const bnamed = (n, fn) => (BNAME.test(String(n || '')) ? fn(n) : { ok: false, out: 'Brain name: lower-case letters, digits, - and _, starting with a letter' });
 const broot = (fn) => (ROOT ? fn() : { ok: false, out: 'Only root manages the brains of this VM' });
 
+let marketList = null;   // {pending, at, p}: the last `paas-market list --json`
 const routes = {
   // the Marketplace from inside the Brain tab: what can be added to this person's own Claude, and adding it (paas-market,
   // as this user, the same as the Marketplace tab does)
   'GET /market': async () => {
     if (!MARKET_BIN) return { ok: false, out: 'The Marketplace is not installed on this VM' };
-    const r = await run('python3', [MARKET_BIN, 'list', '--json'], 60000);
+    // paas-market list (python, about 0.4 s): calls at the same time share one run, kept 4 s, dropped by any POST
+    if (!marketList || (!marketList.pending && Date.now() - marketList.at > 4000)) {
+      const e = { pending: true, at: 0, p: run('python3', [MARKET_BIN, 'list', '--json'], 60000) };
+      e.p.then((x) => { e.pending = false; e.at = Date.now(); if (!x.ok && marketList === e) marketList = null; });
+      marketList = e;
+    }
+    const r = await marketList.p;
     if (!r.ok) return { ok: false, out: r.out };
     try {
       return { ok: true, items: JSON.parse(r.out).filter((x) => x && x.id && !x.team).map((x) => ({ id: x.id, kind: x.kind, name: x.name, description: x.description || '', added: !!x.added, source: x.source_title || x.source || '' })) };
@@ -867,7 +887,10 @@ const server = http.createServer(async (req, res) => {
   if (!fn) { res.writeHead(404); res.end('{"error":"not found"}'); return; }
   try {
     const b = req.method === 'POST' ? await body(req) : {};
-    res.end(JSON.stringify(await fn(url.searchParams, b)));
+    if (req.method !== 'GET') marketList = null;   // any change (add, share, brain on/off...) may change the list
+    const out = await fn(url.searchParams, b);
+    if (req.method !== 'GET') marketList = null;
+    res.end(JSON.stringify(out));
   } catch (e) {
     res.writeHead(500); res.end(JSON.stringify({ error: String(e.message || e) }));
   }

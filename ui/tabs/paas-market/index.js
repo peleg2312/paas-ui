@@ -535,9 +535,20 @@ export function mount(container, api) {
   // success: a toast (seen wherever you are scrolled) and the status line cleared; errors stay in the status line
   const done = (text) => { st.say(''); toast(text, 'ok'); };
 
+  // stale-while-revalidate: the host mounts the tab afresh on every visit, so the last list (kept on the page for
+  // this session) is shown at once and replaced when paas-market answers (it takes about half a second)
+  const swr = (globalThis.__paasSWR ||= new Map());
+  let shown = false;
   async function load() {
+    const last = !shown && swr.get('paas-market:list');
+    if (last) show(last);
     const r = await api.rpc('GET', 'list').catch(msgOf);
-    if (!r.ok) { grid.replaceChildren(errorBlock(r.out, () => { grid.innerHTML = skeleton('cards'); load(); })); return; }
+    if (!r.ok) { if (last) st.error(r.out); else grid.replaceChildren(errorBlock(r.out, () => { grid.innerHTML = skeleton('cards'); load(); })); return; }
+    swr.set('paas-market:list', r);
+    if (!last || JSON.stringify(r) !== JSON.stringify(last)) show(r);   // unchanged: no second render
+  }
+  function show(r) {
+    shown = true;
     items = r.items; root = r.root; me = r.me;
     const n = items.filter((i) => i.update).length;
     const setCount = (c, v) => { c.textContent = v; c.hidden = !v; };
