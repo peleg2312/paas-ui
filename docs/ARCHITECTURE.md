@@ -40,7 +40,7 @@ The full contract and its 16 acceptance checks: [GATE-SPEC.md](GATE-SPEC.md).
   brains/<name>/  each brain root added (git clone or copied folder)
 /etc/paas/
   install.conf    the installer's remembered flags
-  api-key         the Anthropic API key (root:paas-users 640), handed to Claude by paas-api-key
+  api-key         the model gateway (LiteLLM) key (root:paas-users 640), handed to Claude by paas-api-key
   allowed-groups  who may sign in
   gate.env gate.key tls/   the gate's port, idle time, cookie key, certificate
   users/<user>.env         each person's port and instance secret (600)

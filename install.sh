@@ -264,15 +264,20 @@ for g in $(grep -v '^#' "$ETC/allowed-groups" | sed 's/[[:blank:]]*$//; s/^[[:bl
   getent group "$g" >/dev/null 2>&1 && note "group $g: known" || { note "group $g: UNKNOWN here"; todo "join the VM to the directory (realm join), or fix the group name in $ETC/allowed-groups"; }
 done
 
-say "[6/11] the API key"
-if [ -s "$ETC/api-key" ]; then note "already set ($ETC/api-key)"
-elif [ -n "$API_KEY_FILE" ]; then head -n1 "$API_KEY_FILE" > "$ETC/api-key"; note "stored from $API_KEY_FILE"
+say "[6/11] the model gateway (LiteLLM) key"
+if [ -n "$API_KEY_FILE" ]; then      # given: stored, replacing an earlier key (rotation)
+  k=$(head -n1 "$API_KEY_FILE" 2>/dev/null | tr -d '[:space:]')
+  if [ -n "$k" ]; then
+    ( umask 077; printf '%s\n' "$k" > "$ETC/api-key.new" ) && chown root:paas-users "$ETC/api-key.new" && chmod 640 "$ETC/api-key.new" \
+      && mv -f "$ETC/api-key.new" "$ETC/api-key" && note "stored from $API_KEY_FILE (replaces any earlier key)"
+  else todo "--api-key-file $API_KEY_FILE is empty or unreadable: the key in $ETC/api-key was left as it was"; fi
+elif [ -s "$ETC/api-key" ]; then note "already set ($ETC/api-key; to replace it: --api-key-file F)"
 elif [ -t 0 ]; then
-  printf '   Anthropic API key (not shown; Enter to skip): '; stty -echo 2>/dev/null || true; IFS= read -r k; stty echo 2>/dev/null || true; echo
+  printf '   the model gateway (LiteLLM) key (not shown; Enter to skip): '; stty -echo 2>/dev/null || true; IFS= read -r k; stty echo 2>/dev/null || true; echo
   k=$(printf '%s' "$k" | tr -d '[:space:]'); [ -z "$k" ] || printf '%s\n' "$k" > "$ETC/api-key"
 fi
 [ -f "$ETC/api-key" ] || : > "$ETC/api-key"
-[ -s "$ETC/api-key" ] || todo "put the Anthropic API key into $ETC/api-key (one line), or pass --api-key-file"
+[ -s "$ETC/api-key" ] || todo "put the model gateway (LiteLLM) key into $ETC/api-key (one line), or pass --api-key-file"
 chown root:paas-users "$ETC/api-key"; chmod 640 "$ETC/api-key"
 # --- Bash sandbox (--sandbox on|off, docs/SANDBOX.md): bubblewrap + socat from the VM's RHEL repo, then a real test as an
 # unprivileged account; managed_settings.py writes or removes its "sandbox" block (PAAS_SANDBOX). Not working: left off.

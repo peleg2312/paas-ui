@@ -80,6 +80,14 @@ const routes = {
     const r = await run(['context', v, '--json']);
     try { return JSON.parse(r.stdout.trim()); } catch { return { ok: false, out: r.out } }
   },
+  // row actions: one person's status, restart of their web UI, the last lines of its log (plain text, shown in a <pre>)
+  'POST /status': async (b) => (name(b) ? run(['status', b.name]) : { ok: false, out: 'Unknown user' }),
+  'POST /restart': async (b) => (name(b) ? run(['restart', b.name]) : { ok: false, out: 'Unknown user' }),
+  'POST /logs': async (b) => {
+    if (!name(b)) return { ok: false, out: 'Unknown user' };
+    const n = Math.min(Math.max(parseInt(b.lines, 10) || 200, 1), 5000);
+    return run(['logs', b.name, '-n', String(n)]);
+  },
   'POST /remove': async (b) => (name(b) ? run(['remove', b.name, ...(b.deleteHome ? ['--delete-home'] : [])]) : { ok: false, out: 'Unknown user' }),
 };
 

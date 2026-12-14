@@ -216,7 +216,8 @@ const CSS = `
 .paas .us-acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .paas .us-acts .danger{margin-left:8px}
 .paas .us-legend{padding:10px 0 4px}
-.paas .us-show{display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:8px}`;
+.paas .us-show{display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:8px}
+.paas .us-out pre{max-height:420px;overflow:auto;margin:0 0 14px;padding:10px;border-radius:8px;background:hsl(var(--muted));font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}`;
 
 const NAME_RULE = 'Lower-case letters, digits, . _ - ; up to 32 (a local account cannot start with a digit; an AD one may)';
 // one compatibility result (paas-model check --json) as table rows; the Status tab has the same renderer
@@ -260,9 +261,11 @@ export function mount(container, api) {
       return `<tr data-n="${esc(u.name)}"><td><b>${esc(u.name)}</b></td><td class="sub">${esc(u.home)}</td>
       <td><span class="pill ${cls}" title="${esc(tip)}">${label}</span></td>
       <td class="us-set">${settingsPill(u.name)}</td>
-      <td>${u.name === 'root' ? '' : `<div class="us-acts"><button class="btn link sm" data-a="passwd">Password</button>
+      <td><div class="us-acts"><button class="btn link sm" data-a="status">Status</button>
+        <button class="btn link sm" data-a="restart">Restart</button><button class="btn link sm" data-a="logs">Logs</button>
+        ${u.name === 'root' ? '' : `<button class="btn link sm" data-a="passwd">Password</button>
         <button class="btn link sm" data-a="${u.locked ? 'unlock' : 'lock'}">${u.locked ? 'Unlock' : 'Lock'}</button>
-        <button class="btn danger sm" data-a="remove">Remove</button></div>`}</td></tr>`;
+        <button class="btn danger sm" data-a="remove">Remove</button>`}</div></td></tr>`;
     }).join('');
     list.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Home folder</th><th>Status</th><th>Settings</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="sub us-legend">Active = chat running now. Idle = starts at next sign-in. Locked = cannot sign in.</div>`;
@@ -302,19 +305,34 @@ export function mount(container, api) {
     q(adding ? '.f-n' : '.f-p').focus();
   }
 
+  // Status / Logs output: plain text in a <pre> above the table, with a Close button
+  function showOutput(title, text) {
+    slot.innerHTML = `<div class="card us-out"><div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:12px 0">${esc(title)}</h3>
+      <button type="button" class="btn ghost sm o-c">Close</button></div><pre></pre></div>`;
+    slot.querySelector('pre').textContent = text || '(nothing)';
+    slot.querySelector('.o-c').addEventListener('click', () => { slot.innerHTML = ''; });
+  }
+
   async function act(n, a, btn) {
     say('');
     if (a === 'passwd') return passwordForm(`New password for ${n}`, n);
+    if (a === 'status' || a === 'logs') {
+      const restore = busy(btn, 'Loading…');
+      const r = await api.rpc('POST', a, { name: n, lines: 200 }).catch((x) => ({ out: String(x.message || x) }));
+      restore();
+      if (!r.ok && !r.out) return status.error(`Could not load ${a} for ${n}`);
+      return showOutput(a === 'status' ? `Status of ${n}` : `Web UI log of ${n} (last 200 lines)`, r.out);
+    }
     let deleteHome = false;
     if (a === 'remove') {
       const c = await confirmInline(btn, { title: `Remove ${n}?`, text: 'Their account and web UI are removed.', confirmLabel: 'Remove person', danger: true, checkbox: 'Also permanently delete their home folder (chats, files, notes). Cannot be undone.' });
       if (!c.ok) return;
       deleteHome = c.checked;
     }
-    const restore = busy(btn, a === 'remove' ? 'Removing…' : 'Working…');
+    const restore = busy(btn, a === 'remove' ? 'Removing…' : a === 'restart' ? 'Restarting…' : 'Working…');
     const r = await api.rpc('POST', a, { name: n, deleteHome }).catch((x) => ({ out: String(x.message || x) }));
     restore();
-    if (r.ok) say(`${n} ${{ lock: 'locked', unlock: 'unlocked', remove: 'removed' }[a]}`); else status.error(r.out);
+    if (r.ok) say(a === 'remove' ? r.out : `${n} ${{ lock: 'locked', unlock: 'unlocked', restart: 'restarted' }[a]}`); else status.error(r.out);
     load();
   }
 
