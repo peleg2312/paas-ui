@@ -74,14 +74,14 @@ function ComposerBrainMenu() {
           <ComposerMenuItem
             icon={<Brain className="h-4 w-4" />}
             label="Brain on"
-            description="Storage tools, the docs library, notes and skills. Slower to start, answers from your systems."
+            description="The brains you have on: their skills, agents, tools and the docs library. Slower to start, answers from your systems."
             isSelected={on}
             onSelect={() => { setBrain(true); setIsOpen(false); }}
           />
           <ComposerMenuItem
             icon={<MessageCircle className="h-4 w-4" />}
             label="Plain chat"
-            description="No tools, no library: quick answers to general questions. Storage and vendor questions are sent back to the brain."
+            description="No tools, no library: quick answers to general questions. Questions about your own systems are sent back to the brain."
             isSelected={!on}
             onSelect={() => { setBrain(false); setIsOpen(false); }}
             className="text-amber-700 dark:text-amber-300"

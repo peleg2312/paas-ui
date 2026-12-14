@@ -246,6 +246,16 @@ const CSS = `
 .paas .field input[type=checkbox],.paas .ted td input[type=checkbox]{width:16px;height:16px;min-height:0;padding:0;margin:0;flex:none;accent-color:hsl(var(--primary))}
 .paas .t-list label{display:flex;gap:8px;align-items:center;padding:4px 0;flex-wrap:nowrap}.paas .t-list label .tag,.paas .t-list label .sub{margin-left:auto;flex:none}
 .paas .ted td input.m-url{min-width:240px}.paas .ted td label.sub{display:inline-flex;gap:6px;align-items:center;margin-left:8px;white-space:nowrap}
+.paas .bx-intro .sub{max-width:72ch}.paas .bx-sum{font-size:13px;color:hsl(var(--muted-foreground));white-space:nowrap}.paas .bx-sum b{font-size:22px;color:hsl(var(--foreground));margin-right:2px}
+.paas .bx-steps{display:flex;flex-wrap:wrap;gap:6px 18px;margin:10px 0 0;padding:0;list-style:none;counter-reset:s;font-size:13px;color:hsl(var(--muted-foreground))}
+.paas .bx-steps li{counter-increment:s;display:flex;gap:6px;align-items:center}.paas .bx-steps li::before{content:counter(s);display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:700;background:hsl(var(--muted));color:hsl(var(--foreground))}
+.paas .bx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;align-items:start}.paas .bx-grid .card{margin:0}
+.paas .bx{display:flex;flex-direction:column;gap:6px;border-left:3px solid hsl(var(--border))}.paas .bx.on{border-left-color:hsl(var(--primary))}
+.paas .bx-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.paas .bx-name h3{margin:0}.paas .bx-name code{font-size:11.5px}
+.paas .bx-tog{display:flex;align-items:center;gap:8px;flex:none;font-size:12.5px;font-weight:600;cursor:pointer}.paas .bx-tog .bx-st{color:hsl(var(--muted-foreground))}.paas .bx.on .bx-st{color:hsl(var(--foreground))}
+.paas .bx-tags:empty{display:none}.paas .bx-counts{font-weight:500}
+.paas .bx-l{margin-top:6px}.paas .bx-l ul{margin:4px 0 0;padding-left:18px}.paas .bx-p{margin-top:8px}
+.paas .bx-admin{margin-top:6px;padding-top:10px;border-top:1px solid hsl(var(--border));gap:8px 12px}.paas .bx-admin .btn{padding:0 10px}
 @media (max-width:640px){.paas{padding:16px}.paas .grid,.paas .two{grid-template-columns:1fr}.paas pre{max-height:none}}`;
 
 const TABS = [['docs', 'Docs library'], ['team', 'Team'], ['brains', 'Brains'], ['skills', 'Skills'], ['agents', 'Agents'], ['mcp', 'MCP & hooks'], ['memory', 'Memory']];
@@ -366,35 +376,55 @@ export function mount(container, api) {
     const said = (x, okText) => { if (x.ok) st.say(okText || x.out); else st.error(x.out || 'Failed'); };
     if (!r.ok) { pane.append(errorBlock(r.out || 'paas-brain is not installed on this VM', renderBrains)); return; }
     const root = !!r.root;
-    pane.append(el(`<div class="card"><h3>Brains on this VM</h3><div class="sub">Switch on the ones you want: their skills, agents, rules and MCP servers join every new chat. Several can be on at once; a required one is on for everyone. Next to a team (the Team section), not instead of it.</div></div>`));
+    const nOn = r.brains.filter((b) => b.on).length;
+    pane.append(el(`<div class="card bx-intro"><div class="spread"><div><h3>Your brains</h3>
+        <div class="sub">A brain is a team's know-how for Claude: skills, helper agents, rules and tool servers. Each one is separate: switch any number on, and each new chat uses all of them together. Switching one off leaves the others as they are.</div></div>
+        <div class="bx-sum"><b>${nOn}</b> of ${r.brains.length} on</div></div>
+      <ol class="bx-steps"><li><b>Switch on</b> the brains your work needs.</li><li><b>Start a new chat</b>: it has their skills and agents.</li><li><b>Required</b> brains are on for everyone and stay on.</li></ol></div>`));
     if (!r.brains.length) pane.append(emptyBlock(root ? 'Add the first brain from git below.' : 'Ask your admin to add a brain to this VM.', null, null, { title: 'No brains yet', icon: 'box' }));
-    const list = (title, xs) => (xs && xs.length ? `<div style="margin-top:6px"><b>${esc(title)}</b> (${xs.length})<ul style="margin:4px 0 0;padding-left:18px">${xs.map((x) =>
+    const list = (title, xs) => (xs && xs.length ? `<div class="bx-l"><b>${esc(title)}</b><ul>${xs.map((x) =>
       `<li><code>${esc(x.name || x)}</code>${x.description ? ` <span class="sub">${esc(x.description)}</span>` : ''}</li>`).join('')}</ul></div>` : '');
-    for (const b of r.brains) {
-      const c = el(`<div class="card" data-id="${esc(b.name)}"><div class="spread"><div class="row"><h3>${esc(b.title)}</h3>
-          <span class="pill ${b.on ? 'ok' : 'warn'}">${b.on ? 'On' : 'Off'}</span>${tags([b.required && ['required', 'On for everyone'], b.default && ['default', 'On for new people']], 3)}</div>
-          <button type="button" style="flex:none;white-space:nowrap" class="btn ${b.on ? 'ghost' : ''} sm sw" ${b.required && !root ? 'disabled title="Required on this VM"' : ''}>${b.required && !root ? 'Required' : b.on ? 'Switch off' : 'Switch on'}</button></div>
-        <div class="sub desc" style="margin-top:4px"></div><details style="margin-top:8px"><summary class="sub">What it holds</summary><div class="det">${skeleton('list')}</div></details></div>`);
+    const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+    const grid = el('<div class="bx-grid"></div>');
+    pane.append(grid);
+    const brains = [...r.brains].sort((x, y) => (y.on - x.on) || (y.required - x.required) || String(x.title).localeCompare(y.title));
+    for (const b of brains) {
+      const locked = b.required && !root;
+      const c = el(`<div class="card bx ${b.on ? 'on' : ''}" data-id="${esc(b.name)}">
+        <div class="bx-top"><div class="bx-name"><h3>${esc(b.title)}</h3>${b.title === b.name ? '' : `<code class="sub">${esc(b.name)}</code>`}</div>
+          <label class="bx-tog" title="${locked ? 'Required on this VM: on for everyone' : b.on ? 'Switch off' : 'Switch on'}"><span class="bx-st">${b.on ? 'On' : 'Off'}</span>
+            <span class="sw"><input type="checkbox" class="tg" ${b.on ? 'checked' : ''} ${locked ? 'disabled' : ''} aria-label="${esc(b.title)} on"><span></span></span></label></div>
+        <div class="row bx-tags">${b.required ? '<span class="tag" title="On for everyone">Required</span>' : ''}${b.default ? '<span class="tag" title="On for new people">Default</span>' : ''}</div>
+        <div class="sub desc"></div>
+        <div class="bx-counts sub">${skeleton('list')}</div>
+        <details><summary class="sub">What it holds</summary><div class="det"></div></details></div>`);
       const show = call('GET', `brains-show?name=${encodeURIComponent(b.name)}`);
-      show.then((x) => { if (x.ok) c.querySelector('.desc').textContent = x.description || ''; });
-      c.querySelector('details').addEventListener('toggle', async (e) => {
-        if (!e.target.open || e.target.dataset.loaded) return;
-        const x = await show; e.target.dataset.loaded = '1';
-        c.querySelector('.det').innerHTML = x.ok ? x.plugins.map((p) => `<div style="margin-top:8px"><b>${esc(p.name)}</b>${list('Skills', p.skills)}${list('Agents', p.agents)}${list('Commands', p.commands)}${list('MCP servers', (p.mcp || []).map((name) => ({ name })))}${p.hooks ? '<div class="sub">Has hooks: they run in every chat while the brain is on.</div>' : ''}</div>`).join('')
-          + `<div class="sub" style="margin-top:8px">Rules (CLAUDE.md): ${x.rules ? 'yes' : 'no'} · Tabs: ${esc(x.tabs.join(', ') || 'none')} · Version ${esc(x.version || '?')}${x.url ? ` · ${esc(x.url)}` : ''}</div>`
-          : `<div class="sub bad">${esc(x.out || 'Could not read it')}</div>`;
+      show.then((x) => {
+        if (!x.ok) { c.querySelector('.bx-counts').innerHTML = `<span class="bad">${esc(x.out || 'Could not read it')}</span>`; return; }
+        if (b.title === b.name && x.description && x.description.length < 60) { c.querySelector('h3').textContent = x.description.replace(/ brain$/, ''); c.querySelector('.bx-name').insertAdjacentHTML('beforeend', `<code class="sub">${esc(b.name)}</code>`); }
+        else c.querySelector('.desc').textContent = x.description || '';
+        const sum = (k) => x.plugins.reduce((t, p) => t + (p[k] || []).length, 0);
+        const parts = [[sum('skills'), 'skill'], [sum('agents'), 'agent'], [sum('commands'), 'command'], [sum('mcp'), 'tool server']].filter((q) => q[0]).map((q) => n(q[0], q[1]));
+        if (x.rules) parts.push('rules');
+        if (x.tabs.length) parts.push(n(x.tabs.length, 'tab'));
+        c.querySelector('.bx-counts').textContent = parts.join(' · ') || 'Empty so far';
+        c.querySelector('.det').innerHTML = x.plugins.map((p) => `<div class="bx-p"><b>${esc(p.name)}</b>${list('Skills', p.skills)}${list('Agents', p.agents)}${list('Commands', p.commands)}${list('Tool servers (MCP)', (p.mcp || []).map((name) => ({ name })))}${p.hooks ? '<div class="sub">Has hooks: they run in every chat while the brain is on.</div>' : ''}</div>`).join('')
+          + `<div class="sub" style="margin-top:8px">Rules (CLAUDE.md): ${x.rules ? 'yes' : 'no'} · Tabs: ${esc(x.tabs.join(', ') || 'none')} · Version ${esc(x.version || '?')}${x.url ? ` · ${esc(x.url)}` : ''}</div>`;
       });
-      c.querySelector('.sw').addEventListener('click', async (e) => {
-        const done = busy(e.currentTarget, b.on ? 'Switching off...' : 'Installing...');
-        const x = await call('POST', b.on ? 'brains-off' : 'brains-on', { name: b.name });
-        done(); said(x, x.ok ? `${b.title}: ${b.on ? 'off' : 'on'}. Start a new chat (reload the page for a brain's own tabs).` : '');
-        if (x.ok) await refresh();
+      const tg = c.querySelector('.tg');
+      tg.addEventListener('change', async () => {
+        const want = tg.checked; tg.disabled = true;
+        c.querySelector('.bx-st').textContent = want ? 'Installing…' : 'Switching off…';
+        const x = await call('POST', want ? 'brains-on' : 'brains-off', { name: b.name });
+        said(x, x.ok ? `${b.title} is ${want ? 'on' : 'off'}. Start a new chat to use it${want ? ' (reload the page for its own tabs)' : ''}.` : '');
+        if (x.ok) await refresh(); else { tg.checked = !want; tg.disabled = false; c.querySelector('.bx-st').textContent = want ? 'Off' : 'On'; }
       });
       if (root) {
-        const a = el(`<div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid hsl(var(--border))">
-          <label class="row" style="gap:6px"><input type="checkbox" class="d" ${b.default ? 'checked' : ''}> Default</label>
-          <label class="row" style="gap:6px"><input type="checkbox" class="q" ${b.required ? 'checked' : ''}> Required</label>
-          <button type="button" class="btn ghost sm up">${icon('refresh')}Update from git</button>
+        const a = el(`<div class="row bx-admin">
+          <label class="row" style="gap:6px" title="On for people at their first sign-in"><input type="checkbox" class="d" ${b.default ? 'checked' : ''}> Default</label>
+          <label class="row" style="gap:6px" title="On for everyone; people cannot switch it off"><input type="checkbox" class="q" ${b.required ? 'checked' : ''}> Required</label>
+          <span style="flex:1"></span>
+          <button type="button" class="btn ghost sm up">${icon('refresh')}Update</button>
           <button type="button" class="btn danger sm rm">${icon('trash')}Remove</button></div>`);
         const set = async () => said(await call('POST', 'brains-set', { name: b.name, default: a.querySelector('.d').checked, required: a.querySelector('.q').checked }));
         a.querySelector('.d').addEventListener('change', set);
@@ -407,7 +437,7 @@ export function mount(container, api) {
         });
         c.append(a);
       }
-      pane.append(c);
+      grid.append(c);
     }
     if (!root) return;
     const f = el(`<form class="card" autocomplete="off"><h3>Add a brain</h3>
