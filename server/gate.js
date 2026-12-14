@@ -404,10 +404,11 @@ var mod=function(k){return k.getModifierState?k.getModifierState('CapsLock'):nul
 p.onkeydown=function(k){var ch=k.key||'';if(ch.length!==1||ch.toLowerCase()===ch.toUpperCase())return;
 var byCase=(ch!==ch.toLowerCase())!==k.shiftKey,m=mod(k);c.hidden=!(byCase&&m!==false)};
 p.onkeyup=function(k){if(k.key==='CapsLock'&&mod(k)===false)c.hidden=true};p.onblur=function(){c.hidden=true};
+/* a link with #... (a shared chat) survives the sign-in: the form posts to an address with it, the signed-in page goes on to / with it */if(location.hash&&/^#[A-Za-z0-9_=.-]{1,200}$/.test(location.hash))f.action='/paas-gate/login'+location.hash;
 </script></body></html>`;
 
 const signedInPage = (token) => '<!doctype html><meta charset="utf-8"><title>Signing in - ' + esc(BRAND) + '</title><script>'
-  + `localStorage.setItem('auth-token', ${JSON.stringify(token).replace(/</g, '\\u003c')});location.replace('/');</script>`
+  + `localStorage.setItem('auth-token', ${JSON.stringify(token).replace(/</g, '\\u003c')});location.replace('/'+(/^#[A-Za-z0-9_=.-]{1,200}$/.test(location.hash)?location.hash:''));</script>`
   + '<noscript><meta http-equiv="refresh" content="0;url=/"></noscript><p style="font:16px system-ui;padding:24px">Signing you in\u2026</p>';
 
 function send(res, status, type, body) {

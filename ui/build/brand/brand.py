@@ -646,4 +646,9 @@ strings("chat.json", misc__modalMeta__costEyebrow="Chat memory", misc__modalMeta
         misc__modalMeta__costSubtitle="What Claude keeps in mind for this conversation, and what to do when it fills up.",
         misc__showTokenUsage="Show chat memory")
 exec(open(os.path.join(HERE, "chat.py"), encoding="utf-8").read())    # chat fixes, same edit()
+# a shared-chat link (https://<host>/#share=<id>, the Chats tab) opens that tab: the app otherwise starts on the last tab and
+# its router drops the fragment, so the id is also kept in sessionStorage ('paas-share') for the tab to read
+edit("src/modules/project-workspace/hooks/useProjectsState.ts",
+     ("const readPersistedTab = (): AppTab => {\n  try {\n",
+      "const readPersistedTab = (): AppTab => {\n  try {\n    if (/^#share=[\\w.-]{1,120}$/.test(window.location.hash)) {\n      sessionStorage.setItem('paas-share', window.location.hash.slice(7));\n      return 'plugin:paas-chats' as AppTab;\n    }\n"))
 print(f"branded {SRC} as {NAME}")
