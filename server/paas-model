@@ -573,6 +573,14 @@ def cmd_api_key(_a):
         if k:
             print(k)
             return 0
+    site = os.path.join(DIR, "site-helper")            # the site's own helper (SSO per-person key), kept by managed_settings.py
+    try:
+        cmd = open(site).readline().strip()
+    except OSError:
+        cmd = ""
+    if cmd and cmd != f"{BIN} api-key":
+        sys.stdout.flush()
+        os.execv("/bin/sh", ["/bin/sh", "-c", cmd])
     if os.access(OLD_HELPER, os.X_OK):
         sys.stdout.flush()
         os.execv(OLD_HELPER, [OLD_HELPER])

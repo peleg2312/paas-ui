@@ -19,8 +19,18 @@ if os.path.exists(path):
         s = json.load(open(path))
     except ValueError:
         sys.exit(f"managed settings: {path} is not valid JSON; fix or remove it, then run the installer again")
-# paas-model api-key: the key of the person's model profile (/etc/paas/models), else /etc/paas/api-key (paas-api-key)
-s["apiKeyHelper"] = f"{paas}/bin/paas-model api-key" if os.path.exists(f"{paas}/bin/paas-model") else f"{paas}/bin/paas-api-key"
+# paas-model api-key: the key of the person's model profile (/etc/paas/models), else the site's own helper (e.g. an
+# SSO per-person key) kept in /etc/paas/models/site-helper, else /etc/paas/api-key (paas-api-key). A helper root set
+# by hand is moved there once, so it keeps working for everyone without a profile key
+ours = (f"{paas}/bin/paas-api-key", f"{paas}/bin/paas-model api-key")
+cur = s.get("apiKeyHelper")
+models_dir = os.environ.get("PAAS_MODELS_DIR", "/etc/paas/models")
+if isinstance(cur, str) and cur.strip() and cur not in ours and os.path.isdir(models_dir):
+    with open(os.path.join(models_dir, "site-helper"), "w") as f:
+        f.write(cur.strip() + "\n")
+    os.chmod(os.path.join(models_dir, "site-helper"), 0o644)
+    print(f"managed settings: your apiKeyHelper ({cur}) is kept as the fallback in {models_dir}/site-helper")
+s["apiKeyHelper"] = f"{paas}/bin/paas-model api-key" if os.path.exists(f"{paas}/bin/paas-model") else (cur if cur and cur not in ours else f"{paas}/bin/paas-api-key")
 s.setdefault("model", "opus")
 # the look in the terminal (UI only, no tokens); paas-user copies these into each person's own settings once
 s["statusLine"] = {"type": "command", "command": f"python3 {paas}/banner/paas-statusline.py", "padding": 0}
