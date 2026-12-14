@@ -2,6 +2,9 @@
 Description=Peleg As A Service web UI for %i
 After=network.target nss-user-lookup.target
 Wants=nss-user-lookup.target
+# a crash loop stops after 5 starts in 5 min instead of spinning (the gate's next start resets it)
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 User=%i
@@ -15,6 +18,7 @@ Environment=CHOKIDAR_USEPOLLING=false
 WorkingDirectory=/opt/paas/ui/app
 ExecStart=/opt/paas/ui/node/bin/node /opt/paas/ui/app/dist-server/server/index.js
 Restart=on-failure
+RestartSec=3
 
 [Install]
 WantedBy=multi-user.target

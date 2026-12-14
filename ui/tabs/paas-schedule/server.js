@@ -147,6 +147,7 @@ const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 const stamp = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
 
 // --run: one run, as the person. Prints "started" or "busy: <why>" first (Run now waits for that line).
+const WEBHOOK_DENY = ['Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
 function runOne(id, why, slot, eventFile) {
   for (const s of [process.stdout, process.stderr]) s.on('error', () => {});   // Run now closes our pipe after the first line
   const lock = runLock(id);
@@ -198,6 +199,9 @@ function runOne(id, why, slot, eventFile) {
   // the plugin key is not for Claude's tools; schedule.env fills what the environment leaves unset
   const { PAAS_PLUGIN_KEY, ...env } = { CLAUDE_CODE_ENTRYPOINT: 'paas-ui', ...st.f, ...process.env };
   const args = ['-p', prompt, '--output-format', 'json', '--model', st.model, '--max-budget-usd', st.budget];
+  // a webhook run reads text other people wrote (commit messages, comments): no shell, no file edits, and nothing
+  // auto-accepted whatever the person's own settings say. Time-triggered runs keep the person's settings.
+  if (eventFile) args.push('--permission-mode', 'default', '--disallowedTools', ...WEBHOOK_DENY);
   let out = '';
   let err = '';
   const finish = (code) => {
@@ -285,17 +289,37 @@ function passwd(u) {
   try { return execFileSync('getent', ['passwd', u], { encoding: 'utf8' }).trim().split(':'); } catch { return null; }
 }
 
-// --tick (root): each person with a UI account (/etc/paas/users/<user>.env) and due jobs gets their run, as themselves
+// (root) the person's jobs: ~/.claude and ~/.claude/paas-schedule real directories they own, jobs.json a real file of
+// theirs (no link, no fifo, not huge); [] otherwise. The same checks as the gate's hookJobs.
+function loadAs(home, uid) {
+  try {
+    const dir1 = path.join(home, '.claude');
+    const dir2 = path.join(dir1, 'paas-schedule');
+    for (const d of [dir1, dir2]) {
+      const st = fs.lstatSync(d);
+      if (!st.isDirectory() || st.uid !== Number(uid)) return [];
+    }
+    const fd = fs.openSync(path.join(dir2, 'jobs.json'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.uid !== Number(uid) || st.size > 4 * 1024 * 1024) return [];
+      return JSON.parse(fs.readFileSync(fd, 'utf8')).jobs || [];
+    } finally { fs.closeSync(fd); }
+  } catch { return []; }
+}
+
+// --tick (root): each person with a UI account (/etc/paas/users/<user>.env, not locked) and due jobs gets their run, as themselves
 function tick() {
   const dir = usersDir();
   let users = [];
   try { users = fs.readdirSync(dir).filter((f) => f.endsWith('.env')).map((f) => f.slice(0, -4)); } catch { return; }
   for (const u of users) {
+    if (!/^[a-z0-9_][a-z0-9_.-]{0,63}$/.test(u) || fs.existsSync(path.join(dir, `${u}.locked`))) continue;   // locked: no runs
     const pw = passwd(u);
     if (!pw) continue;
     const [, , uid, , , home] = pw;
     if (!home || Number(uid) === 0) continue;
-    const list = due(load(path.join(home, '.claude', 'paas-schedule', 'jobs.json')));
+    const list = due(loadAs(home, uid));
     for (const { job, slot } of list) {
       console.log(`${u}: starting "${job.name}" (planned ${slot.toISOString()})`);
       startAs(u, pw, dir, job, ['--why', 'scheduled', '--slot', slot.toISOString()]);
@@ -312,7 +336,7 @@ function startHook(u, id, eventFile) {
   if (!fs.existsSync(path.join(dir, `${u}.env`)) || fs.existsSync(path.join(dir, `${u}.locked`))) return fail('no UI account, or locked');
   const pw = passwd(u);
   if (!pw || !pw[5] || Number(pw[2]) === 0) return fail('no such person');
-  const job = load(path.join(pw[5], '.claude', 'paas-schedule', 'jobs.json')).find((j) => j.id === id);
+  const job = loadAs(pw[5], pw[2]).find((j) => j.id === id);
   if (!job || job.trigger !== 'webhook' || !job.enabled) return fail('no such webhook job, or paused');
   console.log(`${u}: starting "${job.name}" (webhook)`);
   startAs(u, pw, dir, job, ['--why', 'webhook', '--event', eventFile]);
@@ -436,6 +460,19 @@ if (argv[0] === '--self-test') {          // node server.js --self-test: the sch
   eq(due([{ ...j, trigger: 'webhook' }], at('2026-10-27T07:30')).length, 0);       // webhook jobs have no clock
   eq(typeof clean({ name: 'a', prompt: 'b', trigger: 'webhook', hook: { events: [] } }), 'string');
   eq(clean({ name: 'a', prompt: 'b', trigger: 'webhook', hook: { events: ['push', 'bogus'] } }).hook.events.join(), 'push');
+  {                                                                               // root's reads: a real file of the person only
+    const h = fs.mkdtempSync(path.join(os.tmpdir(), 'sched-'));
+    const d = path.join(h, '.claude', 'paas-schedule');
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(h, 'other.json'), JSON.stringify({ jobs: [{ id: 'x' }] }));
+    fs.symlinkSync(path.join(h, 'other.json'), path.join(d, 'jobs.json'));
+    eq(loadAs(h, process.getuid()).length, 0);                                    // a link: not followed
+    fs.unlinkSync(path.join(d, 'jobs.json'));
+    fs.writeFileSync(path.join(d, 'jobs.json'), JSON.stringify({ jobs: [{ id: 'y' }] }));
+    eq(loadAs(h, process.getuid()).length, 1);
+    eq(loadAs(h, process.getuid() + 1).length, 0);                                // not the person's file
+    fs.rmSync(h, { recursive: true, force: true });
+  }
   console.log('schedule self-test ok');
   process.exit(0);
 } else if (argv[0] === '--tick') tick();

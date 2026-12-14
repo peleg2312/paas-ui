@@ -53,6 +53,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -965,13 +966,17 @@ def load_docs(team, force=False):
     if lay.get("docs_index"):                                 # built ahead by the brain: copied as it is, nothing re-indexed
         dst = os.path.join(ldir, "docs")
         shutil.rmtree(dst, ignore_errors=True)
-        shutil.copytree(src, dst, symlinks=False, ignore=shutil.ignore_patterns(".*"))
-        shutil.copy2(os.path.join(tdir, lay["docs_index"]), os.path.join(ldir, "docs.db.new"))
+        ip = os.path.join(tdir, lay["docs_index"])            # never a link: root would copy whatever it points at
+        if os.path.islink(src) or os.path.islink(ip) or not os.path.realpath(ip).startswith(os.path.realpath(tdir) + os.sep):
+            die(f"{team}: {lay['docs']} or {lay['docs_index']} is a symbolic link or leaves the repository: not copied")
+        shutil.copytree(src, dst, symlinks=True, ignore=no_links)
+        copy_plain(ip, os.path.join(ldir, "docs.db.new"))
         os.replace(os.path.join(ldir, "docs.db.new"), os.path.join(ldir, "docs.db"))
         for dp, dirs, fs in os.walk(ldir):                    # read by every account and the docs service
             os.chmod(dp, 0o755)
             for f in fs:
-                os.chmod(os.path.join(dp, f), 0o644)
+                if not os.path.islink(os.path.join(dp, f)):
+                    os.chmod(os.path.join(dp, f), 0o644)
         n = sum(len(fs) for _, _, fs in os.walk(dst))
         print(f"library {lay['library']}: {n} documents and the index {team} built ({lay['docs_index']}), copied as they are")
         if rc == 0 and tree:
@@ -993,8 +998,8 @@ def load_docs(team, force=False):
                     continue
                 to = os.path.join(dst, prod, os.path.relpath(fp, base))
                 os.makedirs(os.path.dirname(to), exist_ok=True)
-                shutil.copy2(fp, to)                           # mtimes kept: the build reads only what changed
-                n += 1
+                if copy_plain(fp, to):                         # mtimes kept: the build reads only what changed
+                    n += 1
     print(f"library {lay['library']}: {n} documents from {team}'s {lay['docs']} ({len(subs) or 1} products)")
     if not n:
         return 0
@@ -1004,6 +1009,29 @@ def load_docs(team, force=False):
         write(mark, tree + "\n")
         os.chmod(mark, 0o644)
     return r.returncode
+
+
+def no_links(d, names):
+    """copytree ignore: hidden names and every symbolic link (a team repository's links are never followed by root)"""
+    return {n for n in names if n.startswith(".") or os.path.islink(os.path.join(d, n))}
+
+
+def copy_plain(src, dst):
+    """copy a regular file without following a link (O_NOFOLLOW), mtime kept; False when src is not one"""
+    try:
+        fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            return False
+        if os.path.lexists(dst):
+            os.unlink(dst)
+        with open(dst, "wb") as o:
+            shutil.copyfileobj(f, o)
+    os.utime(dst, (st.st_atime, st.st_mtime))
+    return True
 
 
 def brain_layout(tdir, name):

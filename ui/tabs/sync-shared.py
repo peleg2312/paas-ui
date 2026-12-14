@@ -2,7 +2,9 @@
 """Paste shared.js into every plugins/*/index.js between the paas shared markers.
   python3 sync-shared.py          update all
   python3 sync-shared.py --check  exit 1 if any plugin is out of date (scripts/run_tests.sh)
-Lines in a plugin that repeat a one-line helper from shared.js (esc, fmtSize, fmtTime) are dropped: the block defines them."""
+Lines in a plugin that repeat a one-line helper from shared.js (esc, fmtSize, fmtTime) are dropped: the block defines them.
+shared-server.js (explainFailure: a failed command as one plain sentence) replaces the block between its own markers in
+every */server.js that has them (opt in: put the two marker lines after the imports)."""
 import glob, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -26,6 +28,21 @@ stale = []
 for f in sorted(glob.glob(os.path.join(HERE, "*", "index.js"))):
     old = open(f, encoding="utf-8").read()
     new = sync(old)
+    if new != old:
+        stale.append(os.path.relpath(f, HERE))
+        if "--check" not in sys.argv:
+            open(f, "w", encoding="utf-8").write(new)
+# the tab backends: in place, only where the markers already are
+SBEGIN = "// >>> paas server shared"
+SEND = "// <<< paas server shared"
+sblock = open(os.path.join(HERE, "shared-server.js"), encoding="utf-8").read().rstrip("\n")
+for f in sorted(glob.glob(os.path.join(HERE, "*", "server.js"))):
+    old = open(f, encoding="utf-8").read()
+    if SBEGIN not in old or SEND not in old:
+        continue
+    i = old.index(SBEGIN)
+    j = old.index(SEND, i) + len(SEND)
+    new = old[:i] + sblock + old[j:]
     if new != old:
         stale.append(os.path.relpath(f, HERE))
         if "--check" not in sys.argv:

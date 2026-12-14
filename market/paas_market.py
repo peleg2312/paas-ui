@@ -1169,6 +1169,8 @@ def share(ids, summary=None, tags=None):
             cfg = own_mcp(name)
             if not cfg:
                 sys.exit(f"paas-market: you have no MCP server '{name}' (claude mcp list)")
+            if not remote_only(cfg):
+                sys.exit(f"paas-market: only an MCP server with an address (http/sse) can be shared; '{name}' runs a command here")
         else:
             src = own_path(kind, name)
             if not os.path.exists(src):
@@ -1580,10 +1582,13 @@ def listing(words=None):
         have = state.get(key)
         mcp_e = mcp_entry(it.get("path") or item_path("mcp", it["name"])) if it["kind"] == "mcp" else {}
         mcp = mcp_e.get("server", {})
+        blocked = "a command to run on this VM, from a person: only addresses (http/sse) are accepted, so it cannot be added" \
+            if it["kind"] == "mcp" and from_person(it) and not remote_only(mcp) else ""
         from_team = key in provided                            # the team plugin gives it already: added, and not the marketplace's to remove
         out.append({**it, "id": key, "added": from_team or bool(have) or ("@" not in it["name"] and already_have(it["kind"], it["name"])),
                     "update": bool(have and have != it["version"]) and not from_team,
-                    "ready": it["kind"] != "mcp" or mcp_ready(mcp_e), "risky": risky(it),
+                    "ready": it["kind"] != "mcp" or (mcp_ready(mcp_e) and not blocked), "risky": risky(it) or blocked,
+                    **({"blocked": blocked} if blocked else {}),
                     "local": it["kind"] == "mcp" and mcp.get("type", "stdio") == "stdio",   # runs on this VM: no address
                     **({"team": team} if from_team else {}),
                     **({"teams": in_teams[key]} if key in in_teams else {}),      # the team plugins that carry it
@@ -1627,6 +1632,30 @@ TOKEN_MODES = ("shared", "personal", "none")
 def token_mode(entry):
     """shared: root's one token for everyone; personal: each person their own; none: no token"""
     return entry.get("token") or ("shared" if entry.get("server", {}).get("headers") else "none")
+
+
+REMOTE_MCP = ("http", "sse", "streamable-http")
+
+
+def remote_only(cfg):
+    """an MCP server that is only an address: {type: http|sse|streamable-http, url, headers?}. Nothing else is taken from
+    people: a command (stdio) server would run as whoever presses Add"""
+    if not isinstance(cfg, dict) or set(cfg) - {"type", "url", "headers"} or cfg.get("type") not in REMOTE_MCP:
+        return False
+    if not isinstance(cfg.get("url"), str) or not re.match(r"^https?://", cfg["url"]):
+        return False
+    h = cfg.get("headers", {})
+    return isinstance(h, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in h.items())
+
+
+def from_person(it):
+    """an item someone other than root published (contrib/<user>/, the git marketplace, or a file root does not own)"""
+    if it.get("git") or it.get("author") not in (None, "root", "platform"):
+        return True
+    try:
+        return os.lstat(it.get("path") or item_path(it["kind"], it["name"])).st_uid not in (0, os.stat(MARKET).st_uid)
+    except (OSError, KeyError):
+        return False
 
 
 def mcp_ready(entry):
@@ -1808,6 +1837,9 @@ def add(ids, quiet=False, token=None):
         else:
             entry = mcp_entry(src)
             cfg = entry["server"]
+            if from_person(it) and not remote_only(cfg):
+                sys.exit(f"paas-market: mcp/{name} was shared by {it.get('author') or it.get('by') or 'someone'} and is not just an "
+                         "address (http/sse): a command to run on this VM is only accepted from root. Not added")
             if not mcp_ready(entry):
                 sys.exit(f"paas-market: mcp/{name} is not set up yet: root sets its address in the marketplace")
             if token_mode(entry) == "personal":

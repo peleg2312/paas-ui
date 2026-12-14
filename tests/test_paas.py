@@ -242,6 +242,22 @@ class Paas(unittest.TestCase):
         self.assertIn(self.etc.lstrip("/") + "/paas.yaml", names)
         self.assertIn(self.etc.lstrip("/") + "/secrets/k", names)
 
+    def test_backup_homes_adds_brains_without_links(self):
+        b = os.path.join(self.opt, "brains", "nas")
+        os.makedirs(b)
+        open(os.path.join(b, "README.md"), "w").write("x")
+        os.symlink("/etc/passwd", os.path.join(b, "link"))
+        dest = os.path.join(self.t, "h.tgz")
+        self.assertNotIn("brains", " ".join(tarfile.open(self.paas_backup(dest)).getnames()))
+        names = tarfile.open(self.paas_backup(dest, "--homes")).getnames()
+        self.assertIn(b.lstrip("/") + "/README.md", names)
+        self.assertNotIn(b.lstrip("/") + "/link", names)    # paas restore refuses links
+        self.assertFalse(os.path.exists(dest + ".part"))
+
+    def paas_backup(self, dest, *a):
+        self.paas("backup", *a, dest)
+        return dest
+
     def test_timer_never_runs_the_installer(self):
         self.write("site: {people_at_once: 3}\n")
         self.paas("apply")

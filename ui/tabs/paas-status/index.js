@@ -277,6 +277,7 @@ function mountModel(box, api) {
       <div class="row" style="align-items:flex-end;flex-wrap:wrap"><div class="field" style="margin:0;min-width:260px"><label for="m-pick">Use for my chats</label>
         <select id="m-pick" class="m-pick"><option value=""${c.choice ? '' : ' selected'}>Automatic (team brain, else VM default)</option>${info.profiles.map(opt).join('')}</select></div>
         <button type="button" class="btn m-use">Switch</button><button type="button" class="btn ghost m-check">${icon('check')}Check</button></div>
+      <div class="sub" style="margin-top:8px">This sets the model for new chats (Engine · model in the brain menu is the same setting). The model chip next to Send changes it for one chat only.</div>
       <div class="sub m-said" role="status" style="margin-top:8px">${esc(said || 'New chats use the model you switch to; open chats keep theirs.')}</div>
       <div class="m-res" style="margin-top:8px"></div>`;
     const q = (s) => box.querySelector(s);

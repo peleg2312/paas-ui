@@ -91,15 +91,21 @@ def touch(p):
         open(p, "w").close()
 
 
+GIT_TIMEOUT = 120                                              # seconds for any one git command
+
+
 def git(*args, cwd=None, check=True):
     cmd = ["git", "-c", f"credential.helper={CRED}", "-c", "credential.useHttpPath=true"] if os.path.exists(CRED) else ["git"]
+    cmd += ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30"]   # a stalled server gives up after 30 s
     if cwd:                                                    # the clones are root's: without this git refuses them to
         cmd += ["-c", f"safe.directory={cwd}"]                 # everyone else ("dubious ownership")
     try:
         r = subprocess.run(cmd + list(args), cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=GIT_TIMEOUT)
     except OSError as e:                                       # no git, or one this account cannot run
         r = subprocess.CompletedProcess(cmd, 127, "", f"git cannot run here: {e.strerror or e}")
+    except subprocess.TimeoutExpired:                          # an unreachable server: a plain message, no traceback
+        r = subprocess.CompletedProcess(cmd, 124, "", f"git {' '.join(args[:1])} timed out after {GIT_TIMEOUT} s (is the git server reachable?)")
     if check and r.returncode:
         die(f"git {' '.join(args[:2])}: {(r.stderr or r.stdout).strip().splitlines()[-1:] or ['failed']}")
     return r
@@ -268,7 +274,7 @@ def describe(n):
     head = version(d)[:7]
     readme = ""
     for r in ("README.md", "readme.md"):
-        if os.path.isfile(os.path.join(d, r)):
+        if os.path.isfile(os.path.join(d, r)) and not os.path.islink(os.path.join(d, r)):   # a link is never followed
             readme = open(os.path.join(d, r), encoding="utf-8", errors="replace").read(1200)
             break
     desc = m.get("description") or next((p["description"] for p in out if p.get("description")), "") or \
@@ -516,6 +522,7 @@ def cmd_set(a):
 def cmd_update(a):
     need_root()
     todo = [check_name(x) for x in a] or names()
+    failed = 0
     for n in todo:
         d = brain_dir(n)
         src = registry().get(n, {}).get("url", "")
@@ -534,13 +541,16 @@ def cmd_update(a):
         r = git("pull", "-q", "--ff-only", cwd=d, check=False)
         after = git("rev-parse", "HEAD", cwd=d, check=False).stdout.strip()
         if r.returncode:
-            print(f"{n}: pull failed: {(r.stderr or r.stdout).strip().splitlines()[-1:]}")
+            failed += 1
+            print(f"{n}: pull failed: {((r.stderr or r.stdout).strip().splitlines() or ['failed'])[-1]}")
         else:
             print(f"{n}: {'updated ' + before[:7] + ' -> ' + after[:7] if before != after else 'up to date'}")
         normalize(n)
         acl(d)
         market("sync", n, name=n)
     write_managed()
+    if failed:
+        die(f"{failed} of {len(todo)} brain(s) could not be pulled")
 
 
 def people():
@@ -729,7 +739,9 @@ def apply_on(n, st):
     for t, src in tabs_of(n):
         dst = os.path.join(UI_PLUGINS, f"brain-{n}-{t}")
         shutil.rmtree(dst, ignore_errors=True)
-        shutil.copytree(src, dst)
+        if os.path.islink(src):                                 # a brain repository's links are never followed
+            continue
+        shutil.copytree(src, dst, symlinks=True, ignore=lambda dd, names: {x for x in names if os.path.islink(os.path.join(dd, x))})
         tabs.append(f"brain-{n}-{t}")
     for t in prev.get("tabs", []):
         if t not in tabs:
