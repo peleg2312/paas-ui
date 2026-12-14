@@ -20,13 +20,14 @@ if command -v node >/dev/null; then
   run server "gate.js --self-test" node                     # idle stop and allowed-groups logic
   run ui/tabs/paas-brain "test_team_card.cjs" node          # the Team card in headless Chromium (SKIP without playwright)
   run ui/tabs/paas-brain "test_external_brain.cjs" node     # an external brain in the Brain tab (SKIP without playwright)
+  run ui/tabs/paas-users "test_vm_pane.cjs" node            # This VM: health, add-ons, paas.yaml check and save
   for f in ui/tabs/*/index.js ui/tabs/*/server.js; do node --check "$f" >/dev/null 2>&1 || { echo "FAIL  node --check $f"; F=$((F+1)); }; done
 else echo "SKIP  node tests (no node)"; S=$((S+1)); fi
 run ui/tabs "sync-shared.py --check" "$PY"                  # every tab carries the current shared block
 for f in install.sh server/install-gate.sh server/paas-user server/paas-git-credential ui/install-ui.sh scripts/*.sh tests/*.sh addons/*/install.sh; do
   sh -n "$f" || { echo "FAIL  sh -n $f"; F=$((F+1)); }
 done
-"$PY" -c "import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]" server/paas-brain server/paas-omp server/managed_settings.py market/paas_market.py tools/claude-tools/paas-team \
+"$PY" -c "import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]" server/paas server/paas-brain server/paas-settings server/paas-omp server/managed_settings.py market/paas_market.py tools/claude-tools/paas-team \
   && { echo "PASS  python syntax"; P=$((P+1)); } || { echo "FAIL  python syntax"; F=$((F+1)); }
 run . "install.sh --dry-run --brain example=brains/example --groups a,b" sh   # the install plans without root
 echo "RESULT pass=$P fail=$F skip=$S"

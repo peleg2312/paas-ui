@@ -7,7 +7,7 @@
 #   sh ui/build/build-bundle.sh
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
-COMMIT=80fbeac                           # siteboon/claudecodeui, 1.37.5 (2026-10-24): bump deliberately, re-check brand.py
+COMMIT=5223ff3                           # siteboon/claudecodeui, 1.37.13 (2026-12-10): bump deliberately, re-check brand.py
 NODE=v22.20.0
 W=${WORK:-$HERE/../../work-ui}
 mkdir -p "$W"

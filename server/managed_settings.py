@@ -9,6 +9,7 @@ by paas-brain (extraKnownMarketplaces / enabledPlugins). Keys root added by hand
 """
 import json
 import os
+import re
 import sys
 
 path, paas = sys.argv[1], sys.argv[2]
@@ -18,7 +19,18 @@ if os.path.exists(path):
         s = json.load(open(path))
     except ValueError:
         sys.exit(f"managed settings: {path} is not valid JSON; fix or remove it, then run the installer again")
-s["apiKeyHelper"] = f"{paas}/bin/paas-api-key"
+# paas-model api-key: the key of the person's model profile (/etc/paas/models), else the site's own helper (e.g. an
+# SSO per-person key) kept in /etc/paas/models/site-helper, else /etc/paas/api-key (paas-api-key). A helper root set
+# by hand is moved there once, so it keeps working for everyone without a profile key
+ours = (f"{paas}/bin/paas-api-key", f"{paas}/bin/paas-model api-key")
+cur = s.get("apiKeyHelper")
+models_dir = os.environ.get("PAAS_MODELS_DIR", "/etc/paas/models")
+if isinstance(cur, str) and cur.strip() and cur not in ours and os.path.isdir(models_dir):
+    with open(os.path.join(models_dir, "site-helper"), "w") as f:
+        f.write(cur.strip() + "\n")
+    os.chmod(os.path.join(models_dir, "site-helper"), 0o644)
+    print(f"managed settings: your apiKeyHelper ({cur}) is kept as the fallback in {models_dir}/site-helper")
+s["apiKeyHelper"] = f"{paas}/bin/paas-model api-key" if os.path.exists(f"{paas}/bin/paas-model") else (cur if cur and cur not in ours else f"{paas}/bin/paas-api-key")
 s.setdefault("model", "opus")
 # the look in the terminal (UI only, no tokens); paas-user copies these into each person's own settings once
 s["statusLine"] = {"type": "command", "command": f"python3 {paas}/banner/paas-statusline.py", "padding": 0}
@@ -31,11 +43,22 @@ s["spinnerTipsOverride"] = {"label": "Tip", "tips": [
     "Paste an error or a log line and ask \"explain this\"",
     "Schedule: let a prompt run by itself every morning",
     "Teach it a fact once: it is kept in your notes for every session"]}
-# from fresh-main's merge_settings.py, the platform part (the storage hooks and lines belong to the storage brain):
+# from fresh-main's merge_settings.py, the platform part (the team-specific hooks and lines belong to the team brain):
 # an air-gapped VM: tool schemas loaded on demand, no auto-update or other outside traffic, no tools that need internet
 env = s.setdefault("env", {})
 env.setdefault("ENABLE_CODE_SECURITY_REVIEW", "0")
-env.setdefault("ENABLE_TOOL_SEARCH", "true")
+# managed env beats the person's own env, so tool search stays VM-wide only while no model profile turns it off
+# (TOOL_SEARCH=false: a model server without tool_reference support); then paas-model apply sets it per person
+models = os.environ.get("PAAS_MODELS_DIR", "/etc/paas/models")
+try:
+    off = [f for f in os.listdir(models) if f.endswith(".env")
+           and re.search(r"^\s*TOOL_SEARCH=[\"']?(false|0|no|off)\b", open(os.path.join(models, f)).read(), re.M | re.I)]
+except OSError:
+    off = []
+if off:
+    env.pop("ENABLE_TOOL_SEARCH", None)
+else:
+    env.setdefault("ENABLE_TOOL_SEARCH", "true")
 for k in ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER"):
     env.setdefault(k, "1")
 env.pop("CLAUDE_CODE_DISABLE_1M_CONTEXT", None)                # opus[1m] stays selectable (paas-user context sets the window)
@@ -56,6 +79,139 @@ deny = s.setdefault("permissions", {}).setdefault("deny", [])
 for rule in ("Read(//etc/paas/**)", "WebFetch", "WebSearch", "NotebookEdit"):
     if rule not in deny:
         deny.append(rule)
+
+# ---- Bash sandbox (install.sh --sandbox on|off -> PAAS_SANDBOX=on|off; unset: the "sandbox" key is left as it is) ----
+# Claude Code's own sandbox (bubblewrap + socat on Linux) for every person: the shell commands Claude runs may write
+# only in the person's home, /tmp and the folder they work in, and reach only the hosts below. Keys: code.claude.com/
+# docs/en/sandbox-admin-config (checked against Claude Code 2.1.346). What this script wrote is kept in a record file
+# beside the managed settings, so "off" removes exactly that and keeps anything root added inside "sandbox" by hand.
+# docs/SANDBOX.md: why each entry, how to add a host (/etc/paas/sandbox-domains), RHEL 9 notes.
+def _sandbox_block():
+    from urllib.parse import urlsplit
+    hosts = []
+
+    def host(h, port=None):
+        h = (h or "").strip().lower().strip("[]")
+        if not h or not re.fullmatch(r"[a-z0-9.:_*-]+", h):
+            return
+        for x in [h] + ([f"{h}:{port}"] if port and h in ("localhost", "127.0.0.1", "::1") else []):
+            if x not in hosts:                     # a loopback address is allowed per port (the proxy refuses it otherwise)
+                hosts.append(x)
+
+    def url(u):
+        try:
+            p = urlsplit(u.strip().strip("\"'"))
+            host(p.hostname, p.port)
+        except ValueError:
+            pass
+    # the model gateway(s): every profile's BASE_URL, and ANTHROPIC_BASE_URL from the managed settings (+ managed-settings.d)
+    try:
+        for f in sorted(os.listdir(models_dir)):
+            if f.endswith(".env"):
+                for m in re.finditer(r"^\s*BASE_URL=(\S+)", open(os.path.join(models_dir, f)).read(), re.M):
+                    url(m.group(1))
+    except OSError:
+        pass
+    d = os.path.join(os.path.dirname(path), "managed-settings.d")
+    for f in [None] + (sorted(os.listdir(d)) if os.path.isdir(d) else []):
+        try:
+            e = s.get("env", {}) if f is None else json.load(open(os.path.join(d, f))).get("env", {}) if f.endswith(".json") else {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(e, dict) and isinstance(e.get("ANTHROPIC_BASE_URL"), str):
+            url(e["ANTHROPIC_BASE_URL"])
+    # the internal git host(s): /etc/paas/git/<host>.token and <host>__<group>__<project>.git.token
+    try:
+        for f in sorted(os.listdir(os.environ.get("PAAS_GIT_DIR", "/etc/paas/git"))):
+            if f.endswith(".token"):
+                host(f[:-len(".token")].split("__")[0].removesuffix(".git").rsplit(":", 1)[0])
+    except OSError:
+        pass
+    for h in os.environ.get("PAAS_SANDBOX_HOSTS", "").split() + ["localhost", "127.0.0.1"]:   # install.sh --git-host
+        host(h.rsplit(":", 1)[0] if h.count(":") == 1 else h)
+    # root's own extra hosts (package mirrors ...), one per line, "host", "*.domain" or "127.0.0.1:8080"
+    try:
+        for line in open(os.environ.get("PAAS_SANDBOX_DOMAINS", "/etc/paas/sandbox-domains")):
+            line = line.split("#", 1)[0].strip().lower()
+            if line and re.fullmatch(r"[a-z0-9.:_*-]+", line) and line not in hosts:
+                hosts.append(line)
+    except OSError:
+        pass
+    git_net = ("push", "pull", "fetch", "clone", "ls-remote")
+    return {
+        "enabled": True,
+        "failIfUnavailable": True,        # install.sh turns this on only after bwrap + socat passed its test
+        "allowUnsandboxedCommands": False,  # no "retry outside the sandbox"; also makes Claude ignore repos' sandbox loosening
+        "enableWeakerNestedSandbox": False, "enableWeakerNetworkIsolation": False, "allowNestedUserNamespaces": False,
+        # Commands that cannot work inside: git's network commands (the credential helper reads /etc/paas/git, which
+        # the Read(//etc/paas/**) deny above also hides from sandboxed commands), also in the form paas-kit's rtk hook
+        # rewrites them to; the platform helpers (they write /opt/paas, ~/.claude settings); containers (podman/docker
+        # need user namespaces and their own sockets). These run with the person's own rights, not as root.
+        "excludedCommands": [f"{p}git {c} *" for p in ("", "rtk ") for c in git_net]
+                            + ["paas-team *", "paas-market *", "paas-model *", "podman *", "docker *"],
+        "filesystem": {
+            "allowWrite": ["~", "/tmp"],    # + the folder Claude was started in and $TMPDIR (always writable)
+            # files that run or configure things outside the sandbox later (login shell, git's helpers / hooks)
+            "denyWrite": ["~/.bashrc", "~/.bash_profile", "~/.gitconfig"],
+        },
+        "network": {"allowManagedDomainsOnly": True, "allowedDomains": hosts,
+                    "allowAllUnixSockets": False, "allowLocalBinding": False},
+    }
+
+
+def _strip(cur, ours):        # cur without what `ours` put there (scalars equal to ours, list items that are ours)
+    out = {}
+    for k, v in cur.items():
+        o = ours.get(k)
+        if isinstance(v, dict) and isinstance(o, dict):
+            v = _strip(v, o)
+            if v:
+                out[k] = v
+        elif isinstance(v, list) and isinstance(o, list):
+            v = [x for x in v if x not in o]
+            if v:
+                out[k] = v
+        elif k not in ours or v != o:
+            out[k] = v
+    return out
+
+
+def _add(left, ours):         # ours over root's leftovers: our scalars win, lists keep root's extra items after ours
+    out = dict(left)
+    for k, o in ours.items():
+        v = left.get(k)
+        out[k] = _add(v, o) if isinstance(o, dict) and isinstance(v, dict) else \
+            o + [x for x in v if x not in o] if isinstance(o, list) and isinstance(v, list) else o
+    return out
+
+
+sandbox_mode = os.environ.get("PAAS_SANDBOX", "").strip().lower()
+if sandbox_mode in ("on", "off"):
+    record = os.environ.get("PAAS_SANDBOX_RECORD", os.path.join(os.path.dirname(path), ".paas-sandbox.json"))
+    try:
+        prev = json.load(open(record))
+    except (OSError, ValueError):
+        prev = {}
+    cur = s.get("sandbox") if isinstance(s.get("sandbox"), dict) else {}
+    left = _strip(cur, prev)
+    if sandbox_mode == "on":
+        ours = _sandbox_block()
+        s["sandbox"] = _add(left, ours)
+        os.makedirs(os.path.dirname(record) or ".", exist_ok=True)
+        with open(record, "w") as f:
+            json.dump(ours, f, indent=2)
+        os.chmod(record, 0o644)
+        print(f"managed settings: Bash sandbox on (hosts: {', '.join(ours['network']['allowedDomains'])})")
+    else:
+        if left:
+            s["sandbox"] = left
+        else:
+            s.pop("sandbox", None)
+        if os.path.exists(record):
+            os.remove(record)
+            print("managed settings: Bash sandbox off")
+# ---- end of the Bash sandbox block ----
+
 os.makedirs(os.path.dirname(path), exist_ok=True)
 tmp = path + ".new"
 with open(tmp, "w") as f:

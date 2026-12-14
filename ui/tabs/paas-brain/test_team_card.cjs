@@ -15,8 +15,8 @@ const HTML = `<!doctype html><meta charset="utf-8"><title>smoke</title><style>:r
   const calls = [];
   let active = null;
   const teams = [
-    { name: 'san', title: 'SAN', description: 'SAN team', local: true, skills: 20, agents: 8, mcp: ['docs-local', 'powermax'], mcp_added: ['docs-local'] },
-    { name: 'nas', title: 'NAS', description: 'NAS team', local: true, skills: 18, agents: 4, mcp: ['docs-local', 'ontap'], mcp_added: ['docs-local', 'ontap'] },
+    { name: 'san', title: 'SAN', description: 'SAN team', local: true, skills: 20, agents: 8, mcp: ['docs-local', 'tracker'], mcp_added: ['docs-local'] },
+    { name: 'nas', title: 'NAS', description: 'NAS team', local: true, skills: 18, agents: 4, mcp: ['docs-local', 'wiki'], mcp_added: ['docs-local', 'wiki'] },
     { name: 'redbull', title: 'team-brain', description: 'Platform team brain', local: true, skills: 5, agents: 1, mcp: ['team-knowledge'], mcp_added: ['team-knowledge'],
       external: true, plugin: 'team-brain', env: ['TEAM_BRAIN_DIR'], remote: 'https://gitlab.example.com/platform/team-brain.git' },
   ];
@@ -80,7 +80,7 @@ const HTML = `<!doctype html><meta charset="utf-8"><title>smoke</title><style>:r
   await page.locator('.tseg button', { hasText: 'SAN' }).click();
   await page.locator('.tseg button[aria-pressed="true"]', { hasText: 'SAN' }).waitFor({ timeout: 10000 });
   const sub2 = await page.locator('.trow.on').innerHTML();
-  if (!/powermax: not set up/.test(sub2)) throw new Error('not set up tag missing: ' + sub2);
+  if (!/tracker: not set up/.test(sub2)) throw new Error('not set up tag missing: ' + sub2);
   // the editor keeps its own team dropdown under More, preset to the active team
   await page.locator('.tmore > summary').click();
   const opts = await page.locator('.tsel option').allTextContents();

@@ -1,0 +1,944 @@
+#!/usr/bin/env python3
+"""One view of everyone's settings, and the check that keeps each person equal to what root manages.
+
+Where a setting comes from (the layers; a higher one always wins, nobody edits a lower copy of it):
+  1 VM          /etc/claude-code/managed-settings.json: written by the installer (managed_settings.py), paas-brain
+                (required brains), paas-model (key helper, tool search) and paas-user context. Claude Code applies it
+                above everything. Root's own additions go in /etc/claude-code/managed-settings.d/*.json (Claude Code
+                merges them after the main file), never by hand in the main file. A few VM values are also copied
+                into each person's ~/.claude/settings.json (the look: status line, tips; root's shared env), and
+                the platform's UI tabs into ~/.claude-code-ui/plugins: those copies must equal the source.
+  2 Team brain  the one brain the person uses (paas-brain): its plugins, marketplace, env, rules, tabs.
+  3 Model       the model profile in force (paas-model, when installed): its env block.
+  4 omp         the second engine gets copies of 1-3 (paas-omp, when installed): model files, rules, MCP servers.
+  5 Personal    the person's own additions only: their MCP servers, skills, agents, Marketplace plugins and
+                connections. Never drift; shown so root can see them.
+Everything in 1-4 that differs in a person's files is drift. `fix` re-applies the layers (paas-user provision, then
+paas-model apply and paas-omp sync as the person), and the timer (paas-apply.timer, through paas apply --timer) does it every 15 minutes, so a
+change root makes reaches everyone without a sign-in.
+
+  paas-settings check [<user>... | --all] [--json]   drift per person (root: anyone; others: themselves only)
+  paas-settings fix [<user>... | --all] [--quiet]    re-apply for those who drifted (root); a person: fix themselves
+  paas-settings show [<user>] [--json]               every layer for a person, with where each value comes from
+  paas-settings status [--json]                      the last check of everyone (the timer's), without running one
+  paas-settings sync-user                            as the person: the VM copies in their own files (provision runs it)
+Python 3.9 standard library.
+"""
+import fcntl
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+P = os.environ.get("PAAS_DIR", "/opt/paas")
+BIN = os.path.join(P, "bin")
+ME = os.path.abspath(__file__)
+MANAGED = os.environ.get("PAAS_MANAGED_SETTINGS", "/etc/claude-code/managed-settings.json")
+DROPINS = MANAGED[:-len(".json")] + ".d" if MANAGED.endswith(".json") else MANAGED + ".d"
+USERS_ETC = os.environ.get("PAAS_USERS_ETC", "/etc/paas/users")
+BRAINS_ETC = os.environ.get("PAAS_BRAINS_ETC", "/etc/paas/brains")
+UI_TABS = os.environ.get("PAAS_UI_TABS", os.path.join(P, "ui-tabs"))
+STATUS = os.environ.get("PAAS_SETTINGS_STATUS", "/var/lib/paas/settings-status.json")
+LOCK = os.environ.get("PAAS_SETTINGS_LOCK", "/run/paas/settings.lock")
+HOME = os.path.expanduser("~")
+CLAUDE = os.environ.get("CLAUDE_HOME") or os.path.join(HOME, ".claude")
+SETTINGS = os.path.join(CLAUDE, "settings.json")
+CLAUDE_JSON = os.environ.get("CLAUDE_JSON") or os.path.join(HOME, ".claude.json")
+OWN = os.path.join(CLAUDE, "paas-settings.json")          # what sync-user wrote last time: {"look": {..}, "env": {..}}
+UI_PLUGINS = os.path.join(HOME, ".claude-code-ui", "plugins")
+OMP_AGENT = os.environ.get("OMP_AGENT_DIR") or os.path.join(HOME, ".omp", "agent")
+OMP_MARK = "# managed by paas (paas-omp sync); delete this line to keep your own"
+
+# VM values copied into each person's settings.json: these must equal the managed value; the theme is only a first
+# choice (a person may pick another with /theme)
+LOOK = ("statusLine", "spinnerTipsOverride", "spinnerVerbs", "preferredNotifChannel")
+SEEDED = ("theme",)
+# root's own settings.json env is shared with everyone, except secrets and per-network values
+ROOT_ENV_SKIP = re.compile("KEY|TOKEN|SECRET|PASSWORD|PROXY|HEADERS|AUTH", re.I)
+
+
+def tool(name, exe=True):
+    env = "PAAS_" + name.replace("paas-", "", 1).upper().replace("-", "_") + "_BIN"     # PAAS_BRAIN_BIN, PAAS_MODEL_BIN ...
+    # an explicit PAAS_*_BIN wins outright (also when it names no file: the tool is then absent)
+    cands = (os.environ[env],) if os.environ.get(env) else (os.path.join(BIN, name), os.path.join(os.path.dirname(ME), name))
+    for p in cands:
+        if p and os.path.isfile(p) and (os.access(p, os.X_OK) or not exe):
+            return p
+    return None
+
+
+def is_root():
+    return os.geteuid() == 0
+
+
+def die(msg, code=1):
+    sys.stderr.write(f"paas-settings: {msg}\n")
+    sys.exit(code)
+
+
+def load(path, default=None):
+    """The JSON object in path; default when missing; None when the file is there but not a JSON object."""
+    if default is None:
+        default = {}
+    try:
+        with open(path) as f:
+            v = json.load(f)
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError):
+        return None
+    return v if isinstance(v, dict) else None
+
+
+def obj(path):
+    v = load(path)
+    return v if isinstance(v, dict) else {}
+
+
+def write_json(path, data, mode=0o600):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    text = json.dumps(data, indent=2) + "\n"
+    try:
+        if open(path).read() == text:
+            return False
+    except OSError:
+        pass
+    tmp = path + ".paas-settings.new"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.chmod(tmp, os.stat(path).st_mode & 0o777 if os.path.exists(path) else mode)
+    os.replace(tmp, path)
+    return True
+
+
+def item(layer, what, detail="", fix=True, **extra):
+    return {"layer": layer, "what": what, "detail": detail, "fix": fix, **extra}
+
+
+# ---------------------------------------------------------------- the VM layer
+
+def managed():
+    """The VM's managed settings as Claude Code sees them: the main file, then managed-settings.d/*.json in name order
+    (single values replaced, lists joined, blocks merged key by key)."""
+    def merge(a, b):
+        for k, v in b.items():
+            if isinstance(v, dict) and isinstance(a.get(k), dict) and k not in ("extraKnownMarketplaces",):
+                merge(a[k], v)
+            elif isinstance(v, dict) and k == "extraKnownMarketplaces" and isinstance(a.get(k), dict):
+                a[k].update(v)
+            elif isinstance(v, list) and isinstance(a.get(k), list):
+                a[k] = a[k] + [x for x in v if x not in a[k]]
+            else:
+                a[k] = v
+        return a
+    s = json.loads(json.dumps(obj(MANAGED)))
+    for f in dropins():
+        merge(s, obj(f))
+    return s
+
+
+def dropins():
+    try:
+        return [os.path.join(DROPINS, f) for f in sorted(os.listdir(DROPINS)) if f.endswith(".json") and not f.startswith(".")]
+    except OSError:
+        return []
+
+
+def check_vm_files():
+    """Claude Code refuses to start when a managed file is not a JSON object: everyone would be locked out."""
+    out = []
+    for f in [MANAGED] + dropins():
+        if os.path.exists(f) and load(f) is None:
+            out.append(item("vm", f"{f} is not valid JSON", "Claude Code will not start for anyone until it is fixed", False))
+    return out
+
+
+def check_vm_platform():
+    """Root only: run the platform's own writers of the managed settings on a copy; anything they would still add or
+    change is missing from the real file (a failed run, a hand edit that dropped a piece)."""
+    if not is_root() or load(MANAGED) is None:
+        return []
+    ms = tool("paas-managed-settings")
+    brain = tool("paas-brain")
+    if not ms and not brain:
+        return []
+    t = tempfile.mkdtemp(prefix="paas-settings-")
+    try:
+        copy = os.path.join(t, "managed-settings.json")
+        if os.path.exists(MANAGED):
+            shutil.copy(MANAGED, copy)
+        env = {**os.environ, "PAAS_MANAGED_SETTINGS": copy}
+        if ms:
+            subprocess.run([sys.executable, ms, copy, P], capture_output=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
+        if brain and os.path.isdir(BRAINS_ETC):
+            etc = os.path.join(t, "brains")                      # paas-brain remembers what it wrote: on a copy too
+            shutil.copytree(BRAINS_ETC, etc)
+            subprocess.run([brain, "managed"], capture_output=True, env={**env, "PAAS_BRAINS_ETC": etc},
+                           stdin=subprocess.DEVNULL, timeout=120)
+        want, have = obj(copy), obj(MANAGED)
+        diff = sorted(k for k in set(want) | set(have) if want.get(k) != have.get(k))
+        if diff:
+            return [item("vm", "VM managed settings are missing platform values", ", ".join(diff))]
+        return []
+    except (OSError, subprocess.SubprocessError) as e:
+        return [item("vm", "could not check the VM managed settings", str(e), False)]
+    finally:
+        shutil.rmtree(t, ignore_errors=True)
+
+
+def fix_vm():
+    ms, brain = tool("paas-managed-settings"), tool("paas-brain")
+    if ms:
+        subprocess.run([sys.executable, ms, MANAGED, P], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+    if brain:
+        subprocess.run([brain, "managed"], capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+
+
+def root_env():
+    """root's own settings.json env, shared with everyone (what provision has always handed over)."""
+    if os.environ.get("PAAS_ROOT_ENV") is not None:
+        try:
+            v = json.loads(os.environ["PAAS_ROOT_ENV"] or "{}")
+            return v if isinstance(v, dict) else {}
+        except ValueError:
+            return {}
+    if not is_root():
+        return None                                              # a person cannot read root's file: root checks it
+    try:
+        h = pwd.getpwnam("root").pw_dir
+    except KeyError:
+        return {}
+    e = obj(os.path.join(h, ".claude", "settings.json")).get("env", {})
+    return {k: v for k, v in e.items() if isinstance(v, str) and not ROOT_ENV_SKIP.search(k)} if isinstance(e, dict) else {}
+
+
+# ---------------------------------------------------------------- the person's side (runs as the person)
+
+def owned_env():
+    """env keys another layer owns in settings.json: {key: owner}."""
+    own = {}
+    st = obj(os.path.join(CLAUDE, "paas-brains.json"))
+    for n, b in (st.get("on") or {}).items():
+        for k in (b or {}).get("env", []) or []:
+            own[k] = f"brain {n}"
+    pm = obj(os.path.join(CLAUDE, "paas-model.json"))
+    for k in list(pm.get("keys") or []) + list((pm.get("wrote") or pm.get("written") or {}).keys()):
+        own[k] = "model profile"
+    for k in obj(os.path.join(CLAUDE, "paas-connections.json")).get("vars") or []:
+        own[k] = "personal connection"
+    return own
+
+
+def want_user(m, renv):
+    """What the VM layer puts into the person's settings.json: {"look": {..}, "env": {..}} (env None: unknown here)."""
+    look = {k: m[k] for k in LOOK if k in m}
+    env = None
+    if renv is not None:
+        owned = owned_env()
+        menv = m.get("env") if isinstance(m.get("env"), dict) else {}
+        env = {k: v for k, v in renv.items() if k not in owned and k not in menv}
+    return {"look": look, "env": env}
+
+
+def check_user_files(m, renv, user):
+    out = []
+    s = load(SETTINGS)
+    if s is None:
+        return [item("vm", f"{SETTINGS} is not valid JSON", "its brains, model and look cannot be applied; repair it", False)]
+    if user == "root":
+        return out                                                # root's own settings are the source of the shared env
+    w = want_user(m, renv)
+    last = obj(OWN)
+    for k, v in w["look"].items():
+        if s.get(k) != v:
+            out.append(item("vm", f"{k} differs from the VM's", "an old copy of the look"))
+    for k in last.get("look", {}):
+        if k not in w["look"] and s.get(k) == last["look"][k]:
+            out.append(item("vm", f"{k} is no longer set by the VM", "a copy left behind"))
+    for k in SEEDED:
+        if k in m and k not in s:
+            out.append(item("vm", f"{k} missing", "seeded from the VM once; the person may change it"))
+    env = s.get("env") if isinstance(s.get("env"), dict) else {}
+    if w["env"] is not None:
+        for k, v in w["env"].items():
+            if env.get(k) != v:
+                out.append(item("vm", f"env {k} differs from root's shared value", f"{env.get(k)!r} -> {v!r}" if k in env else "missing"))
+        for k, v in (last.get("env") or {}).items():
+            if k not in w["env"] and env.get(k) == v and k not in owned_env():
+                out.append(item("vm", f"env {k} is no longer shared by root", "a copy left behind"))
+    menv = m.get("env") if isinstance(m.get("env"), dict) else {}
+    owned = owned_env()
+    for k, v in env.items():
+        if k in menv and menv[k] != v:
+            if k in owned:
+                out.append(item("vm", f"env {k} from the {owned[k]} is overruled by the VM", f"VM {menv[k]!r}", False))
+            else:
+                out.append(item("vm", f"env {k} has no effect", f"the VM sets {menv[k]!r} for everyone"))
+    if m.get("apiKeyHelper") and s.get("apiKeyHelper") and s["apiKeyHelper"] != m["apiKeyHelper"]:
+        out.append(item("vm", "apiKeyHelper has no effect", "the VM's key helper is used (SSO key)"))
+    cj = load(CLAUDE_JSON)
+    if cj is not None and not cj.get("hasCompletedOnboarding"):
+        out.append(item("vm", "first-run questions not switched off", CLAUDE_JSON))
+    return out
+
+
+def sync_user():
+    """The VM copies in this person's own files (paas-user provision runs this as the person, root's env in
+    PAAS_ROOT_ENV): the look and root's shared env always equal the source, keys that only shadow a VM value go, and
+    nothing else of theirs is touched. A copy of settings.json is kept as settings.json.paas-bak before a change."""
+    if me() == "root":
+        return 0                                                  # root's own settings are the source
+    m = managed()
+    renv = root_env()
+    s = load(SETTINGS)
+    if s is None:
+        print(f"note: {SETTINGS} is not valid JSON; left as it is")
+        return 1
+    orig = json.dumps(s, sort_keys=True)
+    last = obj(OWN)
+    w = want_user(m, renv)
+    for k in list(last.get("look", {})):
+        if k not in w["look"] and s.get(k) == last["look"][k]:
+            s.pop(k, None)
+    s.update(w["look"])
+    for k in SEEDED:
+        if k in m and k not in s:
+            s[k] = m[k]
+    env = s.get("env") if isinstance(s.get("env"), dict) else {}
+    if w["env"] is not None:
+        owned = owned_env()
+        for k, v in (last.get("env") or {}).items():
+            if k not in w["env"] and env.get(k) == v and k not in owned:
+                env.pop(k, None)
+        env.update(w["env"])
+    menv = m.get("env") if isinstance(m.get("env"), dict) else {}
+    owned = owned_env()
+    for k in [k for k, v in env.items() if k in menv and menv[k] != v and k not in owned]:
+        env.pop(k)
+    if env:
+        s["env"] = env
+    else:
+        s.pop("env", None)
+    if m.get("apiKeyHelper") and s.get("apiKeyHelper") and s["apiKeyHelper"] != m["apiKeyHelper"]:
+        s.pop("apiKeyHelper")
+    if json.dumps(s, sort_keys=True) != orig:
+        if os.path.exists(SETTINGS):
+            shutil.copy2(SETTINGS, SETTINGS + ".paas-bak")
+        os.makedirs(CLAUDE, exist_ok=True)
+        write_json(SETTINGS, s)
+    write_json(OWN, {"look": w["look"], **({"env": w["env"]} if w["env"] is not None else {"env": last.get("env", {})})})
+    cj = load(CLAUDE_JSON)
+    if cj is not None and not cj.get("hasCompletedOnboarding"):
+        cj["hasCompletedOnboarding"] = True
+        write_json(CLAUDE_JSON, cj)
+    return 0
+
+
+# ---------------------------------------------------------------- the team brain
+
+def brain_mod(_c=[]):
+    if not _c:
+        p = tool("paas-brain", exe=False)
+        mod = None
+        if p:
+            try:
+                ld = importlib.machinery.SourceFileLoader("paas_brain", p)
+                spec = importlib.util.spec_from_loader("paas_brain", ld)
+                mod = importlib.util.module_from_spec(spec)
+                ld.exec_module(mod)
+            except Exception as e:                               # a broken paas-brain: brain checks are skipped
+                sys.stderr.write(f"paas-settings: paas-brain not loaded: {e}\n")
+                mod = None
+        _c.append(mod)
+    return _c[0]
+
+
+def head_of(d):
+    """The brain's version without running git (a root-owned clone is 'dubious' to git for others): HEAD's commit read
+    from .git, or paas-brain's own fingerprint for a copied folder."""
+    g = os.path.join(d, ".git")
+    if os.path.isdir(g):
+        try:
+            h = open(os.path.join(g, "HEAD")).read().strip()
+            if not h.startswith("ref: "):
+                return h
+            ref = h[5:]
+            if os.path.isfile(os.path.join(g, ref)):
+                return open(os.path.join(g, ref)).read().strip()
+            for line in open(os.path.join(g, "packed-refs")):
+                if line.rstrip().endswith(" " + ref):
+                    return line.split()[0]
+        except OSError:
+            return ""
+        return ""
+    b = brain_mod()
+    try:
+        return b.version(d) if b else ""
+    except Exception:
+        return ""
+
+
+def my_groups():
+    try:
+        u = pwd.getpwuid(os.geteuid()).pw_name
+        out = subprocess.run(["id", "-nG", "--", u], capture_output=True, text=True).stdout
+    except (OSError, KeyError):
+        out = ""
+    return {g.lower() for g in out.split()}
+
+
+def check_brains(user):
+    b = brain_mod()
+    if not b:
+        return []
+    out = []
+    st = obj(os.path.join(CLAUDE, "paas-brains.json"))
+    on = st.get("on") or {}
+    reg = obj(os.path.join(BRAINS_ETC, "brains.json"))
+    try:
+        present = set(b.names())
+    except Exception:
+        present = set()
+    groups = None
+
+    def for_me(r):
+        nonlocal groups
+        g = r.get("groups") or []
+        if not g:
+            return True
+        if groups is None:
+            groups = my_groups()
+        return bool({x.lower() for x in g} & groups)
+    guard = lambda n: reg.get(n, {}).get("required") and not reg.get(n, {}).get("groups")
+    for n in sorted(on):
+        if n not in present:
+            out.append(item("brain", f"brain {n} is on but no longer on the VM", "it will be switched off"))
+        elif reg.get(n, {}).get("groups") and not for_me(reg[n]):
+            out.append(item("brain", f"brain {n} is on but is only for {', '.join(reg[n]['groups'])}", "it will be switched off"))
+    for n in sorted(present):
+        r = reg.get(n, {})
+        if n not in on and (guard(n) or (r.get("required") and r.get("groups") and for_me(r))):
+            out.append(item("brain", f"required brain {n} is not on", "every person (of its groups) has it"))
+    team = [n for n in on if n in present and not guard(n)]
+    if len(team) > 1:
+        out.append(item("brain", f"{len(team)} team brains on: {', '.join(sorted(team))}",
+                        "one brain at a time: the person picks one in the Brain tab", False))
+    s = obj(SETTINGS)
+    known = s.get("extraKnownMarketplaces") or {}
+    enabled = s.get("enabledPlugins") or {}
+    env = s.get("env") or {}
+    rules = ""
+    try:
+        rules = open(os.path.join(CLAUDE, "CLAUDE.md")).read()
+    except OSError:
+        pass
+    claude = os.environ.get("CLAUDE_CLI_PATH") if os.path.isfile(os.environ.get("CLAUDE_CLI_PATH", "")) else shutil.which("claude")
+    installed = obj(os.path.join(CLAUDE, "plugins", "installed_plugins.json")).get("plugins") if claude else None
+    for n in sorted(on):
+        if n not in present:
+            continue
+        x = on[n] or {}
+        d = b.brain_dir(n)
+        h = head_of(d)
+        if h and x.get("head") and h != x["head"]:
+            out.append(item("brain", f"brain {n} has an update not applied yet", f"{x['head'][:7]} -> {h[:7]}"))
+        mkt = x.get("marketplace")
+        if mkt and (known.get(mkt) or {}).get("source", {}).get("path") != d:
+            out.append(item("brain", f"brain {n}: its marketplace is missing from settings.json", mkt, brain=n))
+        for i in x.get("plugins") or []:
+            if enabled.get(i) is not True:
+                out.append(item("brain", f"brain {n}: plugin {i} is not enabled", "switched off by hand or never applied", brain=n))
+            elif isinstance(installed, dict) and i not in installed:
+                out.append(item("brain", f"brain {n}: plugin {i} is not installed", "an install that failed", brain=n))
+        try:
+            benv = b.load_env(n)
+        except Exception:
+            benv = {}
+        for k, v in benv.items():
+            if env.get(k) != v:
+                out.append(item("brain", f"brain {n}: env {k} differs from root's value"))
+        try:
+            rf = b.rules_file(n)
+        except Exception:
+            rf = None
+        if rf and f"# >>> brain {n}\n@{rf}\n# <<< brain {n}" not in rules:
+            out.append(item("brain", f"brain {n}: its rules are not imported in CLAUDE.md"))
+        for t in x.get("tabs") or []:
+            if not os.path.isfile(os.path.join(UI_PLUGINS, t, "manifest.json")):
+                out.append(item("brain", f"brain {n}: tab {t} is missing"))
+    return out
+
+
+# ---------------------------------------------------------------- the model profile, omp, the UI tabs
+
+def run(cmd, timeout=60):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout, cwd=HOME)
+    except (OSError, subprocess.SubprocessError) as e:
+        return subprocess.CompletedProcess(cmd, 1, "", str(e))
+
+
+def check_model():
+    pm = tool("paas-model")
+    if not pm:
+        return []
+    r = run([pm, "current", "--json"])
+    try:
+        cur = json.loads(r.stdout)
+    except ValueError:
+        return [item("model", "could not read the model profile", (r.stderr or r.stdout).strip()[-200:], False)]
+    out = []
+    if cur.get("stale"):
+        out.append(item("model", "model profile not applied", f"in force: {cur.get('profile') or 'none'} ({cur.get('source')}); applied: {cur.get('applied') or 'none'}"))
+    st = obj(os.path.join(CLAUDE, "paas-model.json"))
+    env = obj(SETTINGS).get("env") or {}
+    for k, v in (st.get("wrote") or st.get("written") or {}).items():
+        if env.get(k) != v:
+            out.append(item("model", f"env {k} differs from the model profile", f"{env.get(k)!r} -> {v!r}"))
+    return out
+
+
+def omp_installed():
+    po = tool("paas-omp")
+    if not po:
+        return None
+    r = run([po, "status", "--json"])
+    try:
+        st = json.loads(r.stdout)
+    except ValueError:
+        return None
+    return st if st.get("installed") else None
+
+
+def omp_want_mcp():
+    servers = obj(CLAUDE_JSON).get("mcpServers") or {}
+    out = set()
+    for n, c in servers.items() if isinstance(servers, dict) else []:
+        if isinstance(c, dict):
+            t = c.get("type") or ("stdio" if c.get("command") else "http" if c.get("url") else None)
+            if (t == "stdio" and c.get("command")) or (t in ("http", "sse") and c.get("url")):
+                out.add(n)
+    return out
+
+
+def check_omp():
+    st = omp_installed()
+    if not st:
+        return []
+    out = []
+    for n, m in (st.get("managed") or {}).items():
+        if m is None and st.get("team_model"):
+            out.append(item("omp", f"omp {n} missing"))
+        elif m is False:
+            out.append(item("omp", f"omp {n} is the person's own, not the team's model", "set aside as .paas-bak by fix"))
+    try:
+        agents = open(os.path.join(OMP_AGENT, "AGENTS.md")).read()
+    except OSError:
+        agents = ""
+    if f"@{os.path.join(CLAUDE, 'CLAUDE.md')}" not in agents:
+        out.append(item("omp", "omp does not import the rules (AGENTS.md)"))
+    mirrored = set(st.get("mirrored_mcp") or [])
+    own = set((obj(os.path.join(OMP_AGENT, "mcp.json")).get("mcpServers") or {}).keys()) - mirrored
+    want = omp_want_mcp() - own
+    if want != mirrored:
+        miss, extra = sorted(want - mirrored), sorted(mirrored - want)
+        out.append(item("omp", "omp MCP servers differ from Claude's", "; ".join(
+            x for x in (f"missing {', '.join(miss)}" if miss else "", f"left over {', '.join(extra)}" if extra else "") if x)))
+    on = obj(os.path.join(CLAUDE, "paas-brains.json")).get("on") or {}
+    b = brain_mod()
+    for n, x in on.items():
+        o = (x or {}).get("omp")
+        if b and o and o.get("head") and os.path.isdir(b.brain_dir(n)):
+            h = head_of(b.brain_dir(n))
+            if h and h != o["head"]:
+                out.append(item("omp", f"brain {n} not updated in omp", f"{o['head'][:7]} -> {h[:7]}"))
+    return out
+
+
+def fingerprint(d, only=None):
+    h = hashlib.sha1()
+    for root, dirs, files in os.walk(d):
+        dirs.sort()
+        for f in sorted(files):
+            p = os.path.join(root, f)
+            rel = os.path.relpath(p, d)
+            if only is not None and rel not in only:
+                continue
+            try:
+                with open(p, "rb") as fh:
+                    h.update(rel.encode() + b"\0" + hashlib.sha1(fh.read()).digest())
+            except OSError:
+                h.update(rel.encode() + b"\0?")
+    return h.hexdigest()
+
+
+def tab_files(d):
+    out = set()
+    for root, _, files in os.walk(d):
+        for f in files:
+            out.add(os.path.relpath(os.path.join(root, f), d))
+    return out
+
+
+def check_tabs(user):
+    out = []
+    try:
+        tabs = sorted(t for t in os.listdir(UI_TABS) if os.path.isdir(os.path.join(UI_TABS, t)))
+    except OSError:
+        return out
+    for t in tabs:
+        if t == "paas-users" and user != "root":
+            continue
+        src, dst = os.path.join(UI_TABS, t), os.path.join(UI_PLUGINS, t)
+        if not os.path.isdir(dst):
+            out.append(item("vm", f"UI tab {t} missing"))
+            continue
+        files = tab_files(src)
+        if fingerprint(src) != fingerprint(dst, files) or not files <= tab_files(dst):
+            out.append(item("vm", f"UI tab {t} is an older copy", "the platform was updated since it was copied"))
+    return out
+
+
+def check_me(user):
+    m = managed()
+    out = check_vm_files() + check_user_files(m, root_env(), user) + check_tabs(user) + check_brains(user)
+    out += check_model() + check_omp()
+    return out
+
+
+def fix_me():
+    """As the person, after root's provision (or alone, for someone fixing themselves)."""
+    notes = []
+    if sync_user():
+        notes.append("settings.json is not valid JSON")
+    brain = tool("paas-brain", exe=False)
+    brain = [sys.executable, brain] if brain else None            # a Python script, executable or not
+    if brain and os.environ.get("PAAS_SETTINGS_PROVISIONED") != "1":
+        r = run(brain + ["sync"], timeout=600)
+        if r.returncode:
+            notes.append(f"paas-brain sync: {(r.stderr or r.stdout).strip()[-200:]}")
+    if brain:                                                     # sync re-installs only on a new version: a plugin
+        left = {i["brain"] for i in check_brains(me()) if i.get("brain")}   # that failed or was removed by hand
+        on = obj(os.path.join(CLAUDE, "paas-brains.json")).get("on") or {}
+        for n in sorted(left & set(on)):
+            r = run(brain + ["on", n, "--force"], timeout=600)
+            if r.returncode:
+                notes.append(f"paas-brain on {n}: {(r.stderr or r.stdout).strip()[-200:]}")
+    pm = tool("paas-model")
+    if pm:
+        r = run([pm, "apply", "--quiet"])
+        if r.returncode:
+            notes.append(f"paas-model apply: {(r.stderr or r.stdout).strip()[-200:]}")
+    st = omp_installed()
+    if st:
+        for n, m in (st.get("managed") or {}).items():
+            p = os.path.join(OMP_AGENT, n)
+            if m is False and os.path.isfile(p):
+                os.replace(p, p + ".paas-bak")                    # the team's model, not a copy of their own
+        r = run([tool("paas-omp"), "sync", "-q"])
+        if r.returncode:
+            notes.append(f"paas-omp sync: {(r.stderr or r.stdout).strip()[-200:]}")
+    return notes
+
+
+# ---------------------------------------------------------------- root: everyone
+
+def people():
+    try:
+        names = sorted(f[:-4] for f in os.listdir(USERS_ETC) if f.endswith(".env"))
+    except OSError:
+        names = []
+    out = []
+    for n in names:
+        try:
+            out.append(pwd.getpwnam(n))
+        except KeyError:
+            continue
+    return out
+
+
+def as_user(pw, args, timeout=120, extra=None):
+    env = {"HOME": pw.pw_dir, "USER": pw.pw_name, "LOGNAME": pw.pw_name, "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+           "LANG": os.environ.get("LANG", "C.UTF-8"), "PAAS_SETTINGS_AS_USER": "1", **(extra or {})}
+    for k in ("PAAS_DIR", "PAAS_MANAGED_SETTINGS", "PAAS_USERS_ETC", "PAAS_BRAINS_ETC", "PAAS_BRAINS", "PAAS_UI_TABS",
+              "PAAS_BRAIN_BIN", "PAAS_MODEL_BIN", "PAAS_OMP_BIN", "PAAS_USER_BIN", "PAAS_MANAGED_SETTINGS_BIN",
+              "CLAUDE_CLI_PATH"):
+        if k in os.environ:
+            env[k] = os.environ[k]
+    cmd = [sys.executable, ME] + args
+    if pw.pw_uid != os.geteuid():
+        cmd = ["runuser", "-u", pw.pw_name, "--"] + cmd
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=pw.pw_dir if os.path.isdir(pw.pw_dir) else "/",
+                              stdin=subprocess.DEVNULL, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as e:
+        return subprocess.CompletedProcess(cmd, 1, "", str(e))
+
+
+def check_person(pw, renv):
+    if not os.path.isdir(pw.pw_dir):
+        return {"items": [item("vm", "no home folder yet", "set up at the first sign-in", False)], "error": None}
+    r = as_user(pw, ["check", "--me", "--json"], extra={"PAAS_ROOT_ENV": json.dumps(renv or {})})
+    try:
+        return {"items": json.loads(r.stdout)["items"], "error": None}
+    except (ValueError, KeyError, TypeError):
+        return {"items": [], "error": (r.stderr or r.stdout).strip()[-300:] or "the check did not run"}
+
+
+def check_all(names=None):
+    renv = root_env() or {}
+    res = {"at": int(time.time()), "vm": check_vm_files() + check_vm_platform(), "people": {}}
+    for pw in people():
+        if names and pw.pw_name not in names:
+            continue
+        res["people"][pw.pw_name] = check_person(pw, renv)
+    return res
+
+
+def save_status(res, partial=False):
+    if not is_root():
+        return
+    cur = obj(STATUS) if partial else {}
+    people_ = {**(cur.get("people") or {}), **res["people"]} if partial else res["people"]
+    known = {pw.pw_name for pw in people()}
+    people_ = {k: v for k, v in people_.items() if k in known}
+    out = {"at": res["at"], "vm": res["vm"], "people": people_}
+    write_json(STATUS, out, 0o600)
+
+
+def fix_people(names, quiet=False):
+    res = check_all(names)
+    fixed, failed = [], []
+    if any(i["fix"] for i in res["vm"]):
+        fix_vm()
+    renv = root_env() or {}
+    user_bin = tool("paas-user")
+    for n, r in res["people"].items():
+        if not any(i["fix"] for i in r["items"]):
+            continue
+        pw = pwd.getpwnam(n)
+        notes = []
+        if user_bin:                                              # tabs, the VM copies, brains (and omp on PR 4)
+            p = run([user_bin, "provision", n], timeout=900)
+            if p.returncode:
+                notes.append(f"provision: {(p.stderr or p.stdout).strip()[-200:]}")
+        x = as_user(pw, ["fix", "--me"], timeout=900, extra={"PAAS_ROOT_ENV": json.dumps(renv),
+                                                               "PAAS_SETTINGS_PROVISIONED": "1" if user_bin else "0"})
+        if x.returncode:
+            notes.append((x.stderr or x.stdout).strip()[-200:])
+        (failed if notes else fixed).append(n if not notes else f"{n}: {'; '.join(notes)}")
+    after = check_all(names)
+    save_status(after, partial=bool(names))
+    if not quiet:
+        left = {n: [i for i in r["items"]] for n, r in after["people"].items() if r["items"]}
+        print(f"fixed: {', '.join(fixed) or 'nobody needed it'}" + (f"; failed: {'; '.join(failed)}" if failed else ""))
+        for n, its in left.items():
+            print(f"{n}: still {len(its)}: " + "; ".join(i["what"] for i in its))
+        for i in after["vm"]:
+            print(f"VM: {i['what']} {i['detail']}")
+    return after
+
+
+def lock(wait=True):
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    f = open(LOCK, "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.close()
+        return None
+    return f
+
+
+# ---------------------------------------------------------------- show: the layers for one person
+
+def show_me(user):
+    s, m = obj(SETTINGS), managed()
+    env = s.get("env") or {}
+    owned = owned_env()
+    renv = root_env()
+    w = want_user(m, renv)
+    layers = []
+    layers.append({"layer": "vm", "title": "VM (root, for everyone)", "source": [MANAGED] + dropins(),
+                   "values": {k: m[k] for k in ("model", "apiKeyHelper") if k in m} | {"env": m.get("env", {}),
+                              "permissions.deny": (m.get("permissions") or {}).get("deny", []),
+                              "required plugins": sorted((m.get("enabledPlugins") or {}).keys())},
+                   "copied": {"look": sorted(w["look"]), "env": sorted(w["env"] or {})}})
+    st = obj(os.path.join(CLAUDE, "paas-brains.json"))
+    layers.append({"layer": "brain", "title": "Team brain", "source": [os.path.join(CLAUDE, "paas-brains.json"), BRAINS_ETC],
+                   "values": {n: {"plugins": (x or {}).get("plugins", []), "env": (x or {}).get("env", []),
+                                  "tabs": (x or {}).get("tabs", []), "version": ((x or {}).get("head") or "")[:7]}
+                              for n, x in (st.get("on") or {}).items()}})
+    pm = obj(os.path.join(CLAUDE, "paas-model.json"))
+    if tool("paas-model"):
+        layers.append({"layer": "model", "title": "Model profile", "source": [os.path.join(CLAUDE, "paas-model.json")],
+                       "values": {"applied": pm.get("applied"), "choice": pm.get("profile"), "engine": pm.get("engine"),
+                                  "env": sorted((pm.get("wrote") or pm.get("written") or {}).keys())}})
+    om = omp_installed()
+    if om:
+        layers.append({"layer": "omp", "title": "omp (copies)", "source": [OMP_AGENT],
+                       "values": {"model files": om.get("managed"), "MCP servers": om.get("mirrored_mcp", [])}})
+    cj = obj(CLAUDE_JSON)
+    brain_plugins = {i for x in (st.get("on") or {}).values() for i in (x or {}).get("plugins", [])}
+    mine_plugins = sorted(k for k, v in (s.get("enabledPlugins") or {}).items()
+                          if v and k not in brain_plugins and k not in (m.get("enabledPlugins") or {}))
+
+    def ls(d, md=False):
+        try:
+            return sorted(f[:-3] if md else f for f in os.listdir(d) if (f.endswith(".md") if md else os.path.isdir(os.path.join(d, f))))
+        except OSError:
+            return []
+    vm_keys = set(w["look"]) | set(SEEDED) | {"env", "enabledPlugins", "extraKnownMarketplaces", "apiKeyHelper"}
+    extras = sorted(k for k in s if k not in vm_keys)
+    personal_env = sorted(k for k in env if k not in owned and k not in (w["env"] or {}))
+    layers.append({"layer": "personal", "title": "Personal (the person's own additions)",
+                   "source": [CLAUDE_JSON, os.path.join(CLAUDE, "skills"), os.path.join(CLAUDE, "agents")],
+                   "values": {"MCP servers": sorted((cj.get("mcpServers") or {}).keys()) if isinstance(cj.get("mcpServers"), dict) else [],
+                              "skills": ls(os.path.join(CLAUDE, "skills")), "agents": ls(os.path.join(CLAUDE, "agents"), True),
+                              "plugins": mine_plugins,
+                              "connections": [k for k, o in owned.items() if o == "personal connection"],
+                              "other settings": extras, "own env": personal_env}})
+    return {"user": user, "layers": layers, "items": check_me(user)}
+
+
+# ---------------------------------------------------------------- the commands
+
+def me():
+    if os.environ.get("PAAS_SETTINGS_ME"):                       # tests: the person this run stands for
+        return os.environ["PAAS_SETTINGS_ME"]
+    try:
+        return pwd.getpwuid(os.geteuid()).pw_name
+    except KeyError:
+        return str(os.geteuid())
+
+
+def targets(a):
+    names = [x for x in a if not x.startswith("-")]
+    if names and not is_root() and names != [me()]:
+        die("only root looks at other people's settings")
+    return names
+
+
+def print_items(n, its, err=None):
+    if err:
+        print(f"{n}: could not check: {err}")
+    elif not its:
+        print(f"{n}: in sync")
+    else:
+        print(f"{n}: {len(its)} difference{'s' if len(its) > 1 else ''}")
+        for i in its:
+            print(f"   [{i['layer']}] {i['what']}{' (' + i['detail'] + ')' if i['detail'] else ''}{'' if i['fix'] else '  [needs a person]'}")
+
+
+def cmd_check(a):
+    js = "--json" in a
+    if "--me" in a or not is_root():
+        targets(a)
+        its = check_me(me())
+        if js:
+            print(json.dumps({"ok": True, "user": me(), "items": its}))
+        else:
+            print_items(me(), its)
+        return 0
+    names = targets(a)
+    res = check_all(names or None)
+    save_status(res, partial=bool(names))
+    if js:
+        print(json.dumps({"ok": True, **res}))
+        return 0
+    for i in res["vm"]:
+        print(f"VM: {i['what']}{' (' + i['detail'] + ')' if i['detail'] else ''}")
+    for n, r in res["people"].items():
+        print_items(n, r["items"], r["error"])
+    return 0
+
+
+def cmd_fix(a):
+    if "--me" in a or not is_root():
+        targets(a)
+        notes = fix_me()
+        for x in notes:
+            print("note: " + x)
+        left = check_me(me())
+        if "--quiet" not in a:
+            print_items(me(), left)
+        return 1 if notes else 0
+    names = targets(a)
+    if not names and "--all" not in a:
+        die("paas-settings fix <user>... | --all")
+    f = lock(wait="--quiet" not in a)
+    if f is None:
+        return 0                                                  # the timer while another fix runs: next time
+    with f:
+        res = fix_people(names or None, quiet="--quiet" in a)
+    if "--json" in a:
+        print(json.dumps({"ok": True, **res}))
+    return 0
+
+
+def cmd_show(a):
+    names = targets(a)
+    js = "--json" in a
+    if is_root() and names and names[0] != me():
+        try:
+            pw = pwd.getpwnam(names[0])
+        except KeyError:
+            die(f"no account {names[0]}")
+        r = as_user(pw, ["show", "--json"], extra={"PAAS_ROOT_ENV": json.dumps(root_env() or {})})
+        if js:
+            print(r.stdout.strip() or json.dumps({"ok": False, "out": r.stderr.strip()[-300:]}))
+            return 0
+        try:
+            out = json.loads(r.stdout)
+        except ValueError:
+            die((r.stderr or r.stdout).strip()[-300:] or "show failed")
+    else:
+        out = {"ok": True, **show_me(me())}
+        if js:
+            print(json.dumps(out))
+            return 0
+    for L in out["layers"]:
+        print(f"{L['title']}  <- {', '.join(L['source'])}")
+        for k, v in L["values"].items():
+            print(f"   {k}: {json.dumps(v) if not isinstance(v, str) else v}")
+        if L.get("copied"):
+            print(f"   copied into the person's settings.json: look {', '.join(L['copied']['look']) or '-'}; env {', '.join(L['copied']['env']) or '-'}")
+    print_items(out["user"], out["items"])
+    return 0
+
+
+def cmd_status(a):
+    st = obj(STATUS)
+    if "--json" in a:
+        print(json.dumps({"ok": True, **st} if st else {"ok": True, "at": None, "vm": [], "people": {}}))
+        return 0
+    if not st:
+        print("no check yet (paas-settings check --all)")
+        return 0
+    print(f"last check: {time.strftime('%Y-%m-%d %H:%M', time.localtime(st['at']))}")
+    for i in st.get("vm", []):
+        print(f"VM: {i['what']}")
+    for n, r in st.get("people", {}).items():
+        print_items(n, r.get("items", []), r.get("error"))
+    return 0
+
+
+def main():
+    cmds = {"check": cmd_check, "fix": cmd_fix, "show": cmd_show, "status": cmd_status,
+            "sync-user": lambda a: sync_user()}
+    if len(sys.argv) < 2 or sys.argv[1] not in cmds:
+        print(__doc__.strip())
+        return 0 if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help") else 1
+    return cmds[sys.argv[1]](sys.argv[2:]) or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

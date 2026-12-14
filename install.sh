@@ -5,7 +5,8 @@
 #                 [--groups "grp1,grp2"] [--people N] [--api-key-file F] [--git-host H --git-token-file F]
 #                 [--library <folder with docs-library-*.part-*>] [--kit-upstream <model url>] [--no-kit]
 #                 [--omp-url <LiteLLM url> --omp-model <id> [--omp-name L] [--omp-context N] [--omp-compat auto|deepseek|none]] [--no-omp]
-#                 [--docs-port N] [--plain-http | --https] [--login-banner | --no-login-banner] [--claude] [--dry-run]
+#                 [--market-git <git url> [--market-branch B]]
+#                 [--docs-port N] [--plain-http | --https] [--login-banner | --no-login-banner] [--sandbox on|off] [--claude] [--dry-run]
 #
 # What it sets up (nothing about any particular brain):
 #   /opt/paas/ui            the web UI (ui/bundle), run once per person by systemd (paas-ui@<user>, 127.0.0.1 only)
@@ -19,13 +20,21 @@
 #   /opt/paas/library       the docs library searched by docs-local (empty unless --library, or filled by root / brains)
 #   /opt/paas/brains/<name> the brains root added (any git repository with Claude Code content)
 #   /etc/paas               settings and secrets: api-key, allowed-groups, users/, tls/, brains/, git/, install.conf
-#   /etc/claude-code/managed-settings.json   API key helper, default model, required brains
+#   /etc/claude-code/managed-settings.json   API key helper, default model, required brains (the platform writes it;
+#                           root's own additions: /etc/claude-code/managed-settings.d/*.json; see docs/SETTINGS.md)
 #
 # --brain NAME=URL     add a brain (cloned once; later runs pull it). Repeat for as many as you want.
 # --default-brain NAME on for people who sign in for the first time.   --required-brain NAME  on for everyone, always.
+# --brain-groups NAME=G1,G2  a team brain: only members of these Linux / AD groups see it; its default / required apply
+#                      to them only (group names with spaces: paas-brain set NAME --groups "..." afterwards).
 # --groups             directory (AD) groups whose members may sign in, besides the local group paas-users.
 # --people N           people working at the same time (sizes each person's memory and CPU budget).
 # --git-host H         with --git-token-file F: a token for every https repository on H (private brains).
+# --market-git URL     keep the Marketplace in this git repository (e.g. https://gitlab.example/ai/marketplace.git, an
+#                      empty project is fine), laid out as a Claude Code plugin marketplace: what people publish is
+#                      committed and pushed as them, and anyone outside the VM adds it with /plugin marketplace add URL
+#                      (omp: omp plugin marketplace add URL). Push access: --git-host H --git-token-file F with a token
+#                      that may write there. --market-branch B: another branch than main. docs/MARKETPLACE-GIT.md
 # --library DIR        install the documentation library from DIR (e.g. storage-mcp-servers/library: its .part-* files).
 # --docs-port N        the docs service for laptops and other VMs (default 8443): the library and each team's knowledge
 #                      over MCP (HTTPS, one token: /etc/paas/docs-token). --plain-http: it and the Marketplace for other
@@ -33,6 +42,8 @@
 # --claude             install the Claude Code in addons/claude-code even when one is installed (it is installed anyway
 #                      when claude is missing); the older version stays in /opt/paas/claude for going back.
 # --login-banner       the banner with a system card at every SSH / console login (--no-login-banner removes it).
+# --sandbox on|off     Claude Code's Bash sandbox (bubblewrap) for everyone: Claude's shell commands write only in the
+#                      person's home and /tmp and reach only the model gateway and git hosts (docs/SANDBOX.md). Off by default.
 # paas-kit (addons/paas-kit: rtk shorter shell output, Headroom smaller model input, ast-grep) is installed too, for
 # everyone; it needs python3.12 (dnf install python3.12). --kit-upstream URL: the model address Headroom forwards to,
 # when it is not found by itself. --no-kit: leave it out (--kit brings it back).
@@ -45,10 +56,15 @@
 # terminal) or read from the --*-file flags; they are never printed.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
+# The usual way is paas (server/paas): one settings file, /etc/paas/paas.yaml (docs/ADMIN.md). Run with no flags, this
+# hands over to `paas install`; paas then runs this script itself (PAAS_FROM_APPLY=1). Flags still work as before.
+if [ $# = 0 ] && [ -z "${PAAS_FROM_APPLY:-}" ] && python3 -c 'import yaml' 2>/dev/null; then
+  exec python3 "$HERE/server/paas" install
+fi
 P=/opt/paas
 ETC=/etc/paas
 CONF=$ETC/install.conf
-DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""; DOCS_PORT=""; SCHEME=""; LOGIN_BANNER=""
+DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; BRAIN_GROUPS=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""; DOCS_PORT=""; SCHEME=""; LOGIN_BANNER=""; SANDBOX=""; MARKET_GIT=""; MARKET_BRANCH=""; MARKET_SERVE=""
 OMP_URL=""; OMP_MODEL=""; OMP_NAME=""; OMP_CONTEXT=""; OMP_COMPAT=""; NO_OMP=""
 [ -f "$CONF" ] && . "$CONF"
 while [ $# -gt 0 ]; do
@@ -58,11 +74,15 @@ while [ $# -gt 0 ]; do
              BRAINS="${kept:+$kept }$2"; shift 2 ;;
     --default-brain) DEFAULTS="$DEFAULTS $2"; shift 2 ;;
     --required-brain) REQUIRED="$REQUIRED $2"; shift 2 ;;
+    --brain-groups) case "$2" in *=?*) ;; *) echo "install: --brain-groups wants <name>=<group>,<group>"; exit 1 ;; esac
+             BRAIN_GROUPS="$BRAIN_GROUPS $2"; shift 2 ;;
     --groups) GROUPS_CSV=$(printf '%s' "$2" | tr 'A-Z' 'a-z' | tr -d ' '); shift 2 ;;
     --people) case "$2" in ''|*[!0-9]*) echo "install: --people wants a number"; exit 1 ;; esac; PEOPLE=$2; shift 2 ;;
     --api-key-file) API_KEY_FILE=$2; shift 2 ;;
     --git-host) GIT_HOST=$(printf '%s' "$2" | tr 'A-Z' 'a-z'); shift 2 ;;
     --git-token-file) GIT_TOKEN_FILE=$2; shift 2 ;;
+    --market-git) MARKET_GIT=$2; shift 2 ;;
+    --market-branch) MARKET_BRANCH=$2; shift 2 ;;
     --no-kit) NO_KIT=1; shift ;;
     --claude) CLAUDE_NEW=1; shift ;;
     --docs-port) case "$2" in ''|*[!0-9]*) echo "install: --docs-port wants a port number"; exit 1 ;; esac; DOCS_PORT=$2; shift 2 ;;
@@ -70,6 +90,7 @@ while [ $# -gt 0 ]; do
     --https) SCHEME=https; shift ;;
     --login-banner) LOGIN_BANNER=1; shift ;;
     --no-login-banner) LOGIN_BANNER=0; shift ;;
+    --sandbox) case "${2:-}" in on|off) SANDBOX=$2 ;; *) echo "install: --sandbox wants on or off"; exit 1 ;; esac; shift 2 ;;
     --kit) NO_KIT=""; shift ;;
     --kit-upstream) KIT_UPSTREAM=$2; shift 2 ;;
     --omp-url) OMP_URL=$2; shift 2 ;;
@@ -111,7 +132,7 @@ if [ -n "$CLAUDE" ]; then note "claude: $CLAUDE ($("$CLAUDE" --version 2>/dev/nu
 else todo "Claude Code is missing: sh addons/claude-code/install.sh"; fi
 mkdir -p "$ETC"; chmod 755 "$ETC"
 { echo "# written by install.sh; run it again without flags to reuse these"
-  for v in BRAINS DEFAULTS REQUIRED GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT SCHEME LOGIN_BANNER OMP_URL OMP_MODEL OMP_NAME OMP_CONTEXT OMP_COMPAT NO_OMP; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
+  for v in BRAINS DEFAULTS REQUIRED BRAIN_GROUPS GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT SCHEME LOGIN_BANNER SANDBOX MARKET_GIT MARKET_BRANCH MARKET_SERVE OMP_URL OMP_MODEL OMP_NAME OMP_CONTEXT OMP_COMPAT NO_OMP; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
 chmod 644 "$CONF"
 
 say "[2/11] accounts group, folders, tools"
@@ -119,11 +140,14 @@ getent group paas-users >/dev/null || groupadd paas-users
 mkdir -p "$P/bin" "$P/brains" "$P/teams" "$ETC/users" "$ETC/tls" "$ETC/brains" "$ETC/git" /etc/claude-code
 chmod 755 "$P" "$P/bin" "$P/brains" "$ETC/brains" "$ETC/git"; chmod 700 "$ETC/users"
 chgrp paas-users "$P/teams"; chmod 750 "$P/teams"            # team repositories (Brain tab, Team section; paas-team)
-for t in paas-user paas-brain paas-omp paas-open paas-git-credential; do install -m 755 "$HERE/server/$t" "$P/bin/$t"; done
+for t in paas-user paas-brain paas-omp paas-open paas-git-credential paas-model; do install -m 755 "$HERE/server/$t" "$P/bin/$t"; done
+install -d -m 750 -o root -g paas-users "$ETC/models"     # model profiles (paas-model): <name>.env, <name>.key, default
 install -m 755 "$HERE/tools/claude-tools/paas-team" "$P/bin/paas-team"; ln -sfn "$P/bin/paas-team" /usr/local/bin/paas-team
 install -m 755 "$HERE/tools/claude-tools/paas-library" "$P/bin/paas-library"
 install -m 755 "$HERE/market/paas_market.py" "$P/bin/paas-market"; ln -sfn "$P/bin/paas-market" /usr/local/bin/paas-market
 ln -sfn "$P/bin/paas-user" /usr/local/sbin/paas-user
+install -m 755 "$HERE/server/paas" "$P/bin/paas"; ln -sfn "$P/bin/paas" /usr/local/sbin/paas   # one admin command, paas.yaml
+ln -sfn "$HERE" "$P/source"                                   # where paas apply finds these files again
 ln -sfn "$P/bin/paas-brain" /usr/local/bin/paas-brain
 ln -sfn "$P/bin/paas-omp" /usr/local/bin/paas-omp
 ln -sfn "$P/bin/paas-open" /usr/local/bin/paas-open
@@ -133,10 +157,22 @@ note "tools in $P/bin"
 
 say "[3/11] the web UI"
 sh "$HERE/ui/install-ui.sh"
+# Schedule tab clock for everyone (root timer, every minute): jobs run while nobody is signed in; the tab's own clock
+# stays off while /etc/systemd/system/paas-schedule.timer exists. Model / spend cap VM-wide: /etc/paas/schedule.env
+install -m 755 "$HERE/server/paas-schedule" "$P/bin/paas-schedule"
+install -m 644 "$HERE/server/paas-schedule.service" "$HERE/server/paas-schedule.timer" /etc/systemd/system/
+systemctl daemon-reload; systemctl enable -q --now paas-schedule.timer 2>/dev/null || true
 rm -rf "$P/ui-tabs.new"; cp -R "$HERE/ui/tabs" "$P/ui-tabs.new"
 find "$P/ui-tabs.new" -maxdepth 1 -type f -delete               # shared.js and the sync script are build-time only
 find "$P/ui-tabs.new" -name 'test_*' -type f -delete             # the tabs' own tests stay in the repository
 rm -rf "$P/ui-tabs"; mv "$P/ui-tabs.new" "$P/ui-tabs"; chmod -R a+rX "$P/ui-tabs"
+# Chats tab: shared chats (docs/CHATS.md). People can write a share but not list the folder; each share is readable by
+# the sign-in groups (paas-users, and the AD groups of --groups through ACLs) and only its owner may delete it
+install -d -m 3730 -o root -g paas-users "$P/shared-chats"
+if command -v setfacl >/dev/null 2>&1; then
+  setfacl -m d:u::rw,d:g::r,d:o::-,d:m::r "$P/shared-chats"
+  for g in $(printf '%s' "$GROUPS_CSV" | tr ',' ' '); do getent group "$g" >/dev/null && setfacl -m "g:$g:wx,d:g:$g:r" "$P/shared-chats"; done
+else todo "setfacl missing (dnf install acl): AD groups cannot share chats yet"; fi
 install -m 644 "$HERE/server/paas-ui@.service" /etc/systemd/system/paas-ui@.service
 # one resource budget per person: their UI and everything it starts live in its cgroup (/etc/paas/limits.env)
 [ -z "$PEOPLE" ] || { [ -f "$ETC/limits.env" ] && sed -i "s/^PAAS_PEOPLE=.*/PAAS_PEOPLE=$PEOPLE/" "$ETC/limits.env" || printf 'PAAS_PEOPLE=%s\n' "$PEOPLE" > "$ETC/limits.env"; }
@@ -230,6 +266,9 @@ setfacl -m u:paas-market:rx "$P/marketplace" 2>/dev/null || true
 [ -s "$ETC/market/token" ] || { umask 077; head -c 24 /dev/urandom | base64 | tr -d '/+=' > "$ETC/market/token"; umask 022; }
 install -m 755 "$HERE/server/paas-market-serve.py" "$P/bin/paas-market-serve"
 install -m 644 "$HERE/server/paas-market-serve.service" /etc/systemd/system/paas-market-serve.service
+# the Marketplace in git (--market-git): root's clone everyone reads, synced every 10 min and right after each Publish
+install -m 644 "$HERE/server/paas-market-git.service" "$HERE/server/paas-market-git.timer" "$HERE/server/paas-market-git.path" /etc/systemd/system/
+systemctl daemon-reload 2>/dev/null || true
 
 say "[5/11] who may sign in"
 if [ -n "$GROUPS_CSV" ] || [ ! -f "$ETC/allowed-groups" ]; then
@@ -251,7 +290,23 @@ fi
 [ -f "$ETC/api-key" ] || : > "$ETC/api-key"
 [ -s "$ETC/api-key" ] || todo "put the Anthropic API key into $ETC/api-key (one line), or pass --api-key-file"
 chown root:paas-users "$ETC/api-key"; chmod 640 "$ETC/api-key"
-python3 "$HERE/server/managed_settings.py" /etc/claude-code/managed-settings.json "$P"
+# --- Bash sandbox (--sandbox on|off, docs/SANDBOX.md): bubblewrap + socat from the VM's RHEL repo, then a real test as an
+# unprivileged account; managed_settings.py writes or removes its "sandbox" block (PAAS_SANDBOX). Not working: left off.
+SB=off
+if [ "$SANDBOX" = on ]; then
+  command -v bwrap >/dev/null 2>&1 && command -v socat >/dev/null 2>&1 || dnf -y -q --setopt=retries=0 --setopt=timeout=15 install bubblewrap socat >/dev/null 2>&1 || true
+  if ! command -v bwrap >/dev/null 2>&1 || ! command -v socat >/dev/null 2>&1; then
+    todo "Bash sandbox left off: bubblewrap / socat missing (dnf install bubblewrap socat from the RHEL 9 BaseOS / AppStream media), then run this again"
+  elif ! runuser -u nobody -- bwrap --ro-bind / / --dev /dev --proc /proc --unshare-all true 2>/dev/null; then
+    todo "Bash sandbox left off: bwrap cannot create a namespace (sysctl user.max_user_namespaces must be > 0; see docs/SANDBOX.md)"
+  else SB=on; note "Bash sandbox: on (bwrap $(bwrap --version 2>/dev/null | awk '{print $2}'))"; fi
+fi
+PAAS_SANDBOX=$SB PAAS_SANDBOX_HOSTS="$GIT_HOST" python3 "$HERE/server/managed_settings.py" /etc/claude-code/managed-settings.json "$P"
+# settings drift: paas-settings checks every person against the layers (VM, team brain, model, omp) and re-applies;
+# it re-runs the platform's managed-settings writer on a copy to find VM pieces that went missing (docs/SETTINGS.md)
+install -m 755 "$HERE/server/managed_settings.py" "$P/bin/paas-managed-settings"
+install -m 755 "$HERE/server/paas-settings" "$P/bin/paas-settings"; ln -sfn "$P/bin/paas-settings" /usr/local/bin/paas-settings
+mkdir -p /etc/claude-code/managed-settings.d; chmod 755 /etc/claude-code/managed-settings.d   # root's own managed additions
 
 say "[7/11] git access for private brains"
 if [ -n "$GIT_HOST" ] && [ -n "$GIT_TOKEN_FILE" ]; then
@@ -269,6 +324,14 @@ for g in $(grep -v '^#' "$ETC/allowed-groups" | sed 's/[[:blank:]]*$//; s/^[[:bl
   for tf in "$ETC"/git/*.token; do [ -f "$tf" ] && setfacl -m "g:$g:r" "$tf" 2>/dev/null || true; done
 done
 
+# the Marketplace in git (--market-git): push access is the token stored above for its host (or paas-user git-token
+# <host>/<group>/<project>.git for that repository alone); people on the VM need no git account of their own
+if [ -n "$MARKET_GIT" ]; then
+  if PAAS_MARKET="$P/marketplace" "$P/bin/paas-market" git setup "$MARKET_GIT" ${MARKET_BRANCH:+--branch "$MARKET_BRANCH"} </dev/null >/dev/null 2>"$ETC/market/git-setup.log"
+  then note "Marketplace in git: $MARKET_GIT (outside the VM: /plugin marketplace add $MARKET_GIT)"
+  else todo "Marketplace in git: $(tail -n1 "$ETC/market/git-setup.log")   (fix it, then: paas-market git sync)"; fi
+fi
+
 say "[8/11] brains"
 for b in $BRAINS; do
   n=${b%%=*}; u=${b#*=}
@@ -278,6 +341,7 @@ for b in $BRAINS; do
 done
 for n in $DEFAULTS; do [ -d "$P/brains/$n" ] && "$P/bin/paas-brain" set "$n" --default >/dev/null && note "$n: default"; done
 for n in $REQUIRED; do [ -d "$P/brains/$n" ] && "$P/bin/paas-brain" set "$n" --required >/dev/null && note "$n: required"; done
+for x in $BRAIN_GROUPS; do n=${x%%=*}; [ -d "$P/brains/$n" ] && "$P/bin/paas-brain" set "$n" --groups "${x#*=}" >/dev/null && note "$n: for groups ${x#*=}"; done
 "$P/bin/paas-brain" managed
 [ -n "$("$P/bin/paas-brain" list 2>/dev/null | grep -v '^no brains')" ] || note "no brains yet: add one with --brain <name>=<git url>, paas-brain add, or root's Brain tab"
 
@@ -289,9 +353,14 @@ if [ -f "$ETC/tls/paas-ui.crt" ]; then
   cp "$ETC/tls/paas-ui.crt" "$ETC/tls/paas-ui.key" "$ETC/market/"
   [ "${SCHEME:-https}" = http ] && echo PAAS_MARKET_TLS=0 > "$ETC/market/market.env" || echo PAAS_MARKET_TLS=1 > "$ETC/market/market.env"
   chown root:paas-market "$ETC/market"/*; chmod 640 "$ETC/market"/*
-  systemctl daemon-reload; systemctl enable -q paas-market-serve; systemctl restart paas-market-serve
-  if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then firewall-cmd -q --permanent --add-port=3443/tcp && firewall-cmd -q --reload; fi
-  note "Marketplace for other VMs: ${SCHEME:-https}://$FQ:3443 (token: cat $ETC/market/token)"
+  if [ "$MARKET_SERVE" = 0 ]; then           # paas.yaml: off once the Marketplace is in git (other VMs add the git url)
+    systemctl disable -q --now paas-market-serve 2>/dev/null || true
+    note "Marketplace server on 3443: off (other VMs and laptops add the Marketplace's git url)"
+  else
+    systemctl daemon-reload; systemctl enable -q paas-market-serve; systemctl restart paas-market-serve
+    if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then firewall-cmd -q --permanent --add-port=3443/tcp && firewall-cmd -q --reload; fi
+    note "Marketplace for other VMs: ${SCHEME:-https}://$FQ:3443 (token: cat $ETC/market/token)"
+  fi
   # the docs service for laptops and other VMs: the library and every team's knowledge over MCP, one token for everyone
   [ -s "$ETC/docs-token" ] || { umask 077; head -c 24 /dev/urandom | base64 | tr -d '/+=' > "$ETC/docs-token"; umask 022; }
   chown root:paas-market "$ETC/docs-token"; chmod 640 "$ETC/docs-token"
@@ -340,11 +409,17 @@ command -v restorecon >/dev/null 2>&1 && restorecon -R "$P" "$ETC" 2>/dev/null |
 chmod -R a+rx "$P/bin" "$P/ui/node/bin" 2>/dev/null || true
 "$P/bin/paas-user" add root >/dev/null && note "root: its UI behind the gate"
 "$P/bin/paas-user" provision --all >/dev/null && note "every account re-provisioned (tabs, brains)"
+install -m 644 "$HERE/server/paas-settings.service" "$HERE/server/paas-apply.service" "$HERE/server/paas-apply.timer" /etc/systemd/system/
+systemctl disable -q --now paas-settings.timer 2>/dev/null || true; rm -f /etc/systemd/system/paas-settings.timer   # paas-apply.timer does it now
+systemctl daemon-reload; systemctl enable -q --now paas-apply.timer 2>/dev/null || todo "systemctl enable --now paas-apply.timer"
+SD=$("$P/bin/paas-settings" check --all --json 2>/dev/null | python3 -c 'import json,sys; r=json.load(sys.stdin); print(sum(1 for p in r["people"].values() if p["items"]) + (1 if r["vm"] else 0))' 2>/dev/null || echo "?")
+note "settings: ${SD} with differences from what root manages (paas doctor; paas-apply.timer fixes it every 15 min)"
 systemctl try-restart 'paas-ui@*' 2>/dev/null || true
 
 GP=$(sed -n 's/^GATE_PORT=//p' "$ETC/gate.env" 2>/dev/null | head -1); GP=${GP:-3001}
 echo
 echo "done. Sign in: https://$FQ:$GP (a Linux or directory account in an allowed group; root always)."
 echo "Add people: paas-user add <name>   (or root's Users tab).  Add brains: paas-brain add <name> <git url>   (or root's Brain tab)."
-echo "Update later: git pull && sh install.sh"
+echo "Settings: /etc/paas/paas.yaml, then paas apply   (paas config import writes it from this install; paas doctor checks)"
+echo "Update later: git pull && paas apply"
 [ -z "$TODO" ] || { echo; echo "left for you:$TODO"; }

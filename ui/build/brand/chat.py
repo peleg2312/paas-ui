@@ -234,29 +234,13 @@ edit("src/modules/chat/composer/CommandMenu.tsx",
      ("    ? ['frequent', 'builtin', 'skill', 'project', 'user', 'other']\n    : ['builtin', 'skill', 'project', 'user', 'other'];",
       "    ? ['frequent', 'builtin', 'claude', 'skill', 'project', 'user', 'other']\n    : ['builtin', 'claude', 'skill', 'project', 'user', 'other'];"))
 
-# --- a queued message goes about 2 s after its turn ends, not on the next 30 s poll (scheduled messages keep 30 s)
-edit("server/modules/scheduled-messages/services/scheduled-message-dispatcher.service.ts",
-     ("let dispatchInFlight = false;\n",
-      "let dispatchInFlight = false;\nlet queuedTimer: ReturnType<typeof setInterval> | null = null;\n"),
-     ("  pollTimer = setInterval(poll, POLL_INTERVAL_MS);\n",
-      "  pollTimer = setInterval(poll, POLL_INTERVAL_MS);\n"
-      "  queuedTimer = setInterval(() => {\n"
-      "    if (dispatchInFlight) return;\n"
-      "    dispatchInFlight = true;\n"
-      "    void dispatchQueuedMessages(runtime)\n"
-      "      .catch((error: unknown) => console.error('[QueuedMessages] Dispatch failed', { error: String(error) }))\n"
-      "      .finally(() => { dispatchInFlight = false; });\n"
-      "  }, 2_000);\n"
-      "  queuedTimer.unref?.();\n"),
-     ("export function closeScheduledMessageDispatcher(): void {\n",
-      "export function closeScheduledMessageDispatcher(): void {\n"
-      "  if (queuedTimer) {\n    clearInterval(queuedTimer);\n    queuedTimer = null;\n  }\n"))
+# (a queued message going as soon as its turn ends: upstream since 1.37.9, #1697)
 
 # --- live text: the reply appears as Claude writes it (SDK partial messages), not only when a whole block is done.
 # The client already buffers stream_delta / stream_end and swaps in the final text; subagents' text stays out, and the
 # pieces stay in a run's replay buffer only until their block ends (a page reloaded mid-reply gets the whole block;
 # afterwards the final text stands in for them), so a long turn cannot push real events out of it.
-edit("server/modules/providers/list/claude/claude-runtime.provider.js",
+edit("server/modules/providers/list/claude/claude-runtime.provider.ts",
      ("  sdkOptions.tools = { type: 'preset', preset: 'claude_code' };\n",
       "  sdkOptions.tools = { type: 'preset', preset: 'claude_code' };\n  sdkOptions.includePartialMessages = true;\n"),
      ("      // Transform and normalize message via adapter\n      const transformedMessage = transformMessage(message);",
@@ -282,7 +266,7 @@ edit("server/modules/websocket/services/chat-run-registry.service.ts",
 edit("server/index.ts",
      ("import { paasRoutes } from './modules/paas/download.routes.js';",
       "import { paasRoutes } from './modules/paas/download.routes.js';\nimport { paasPreview } from './modules/paas/preview.routes.js';"),
-     ("app.use(express.json({", "app.use('/preview', paasPreview);\napp.use(express.json({"))
+     ("app.use('/api', validateApiKey);", "app.use('/preview', paasPreview);\napp.use('/api', validateApiKey);"))
 edit("server/modules/auth/auth.middleware.ts",
      ("import { userDb, appConfigDb } from '../database/index.js';",
       "import { userDb, appConfigDb } from '../database/index.js';\nimport { previewCookie } from '../paas/preview.routes.js';"),
@@ -302,8 +286,8 @@ edit("server/modules/providers/services/claude-cli-liveness.service.ts",
       "  const startedAt = typeof record.statusUpdatedAt === 'number' ? record.statusUpdatedAt\n"
       "    : typeof record.startedAt === 'number' ? record.startedAt : Date.now();"))
 
-# /clear, /new, /reset: a fresh chat in the same project, like the New chat button (sent to Claude, /clear made a new
-# session holding only the text "/clear"). The chat it leaves stays in the sidebar (nothing is deleted behind the
+# /new, /reset: a fresh chat in the same project, like the New chat button. (/clear is upstream's own since 1.37.9:
+# it clears the session's context and keeps its history above a "Context cleared" divider.) The chat it leaves stays in the sidebar (nothing is deleted behind the
 # user's back) and a status line says so.
 edit("src/modules/project-workspace/context/ProjectsStateContext.tsx",
      ("export function useProjectCommandState(): ProjectCommandState {",
@@ -317,23 +301,23 @@ edit("src/modules/chat/hooks/useChatComposerState.ts",
       "import { useOptionalProjectCommandState } from '@/modules/project-workspace/context/ProjectsStateContext';"),
      ("}: UseChatComposerStateArgs) {\n  const { t } = useTranslation('chat');\n",
       "}: UseChatComposerStateArgs) {\n  const { t } = useTranslation('chat');\n  const paasProjectCommands = useOptionalProjectCommandState();\n"
-      "  // /clear, /new, /reset: a fresh chat in the same project; the chat it leaves stays in the sidebar\n"
+      "  // /new, /reset: a fresh chat in the same project; the chat it leaves stays in the sidebar\n"
       "  const paasNewChat = (project: Project) => {\n"
       "    setTimeout(() => {   // after this submit settles\n"
       "      paasProjectCommands?.handleNewSession(project);\n"
       "      setTimeout(() => paasNotice('Started a new chat. The previous one is still in the sidebar.'), 300);\n"
       "    }, 0);\n"
       "  };\n"),
-     ("      if (!command || !selectedProject) {\n        return;\n      }\n\n      try {\n        const effectiveInput = rawInput ?? input;\n",
-      "      if (!command || !selectedProject) {\n        return;\n      }\n"
-      "      if (/^\\/(clear|new|reset)$/.test(command.name) && paasProjectCommands) {   // picked from the / menu\n"
+     ("      if (!command || !selectedProject || refuseUnresolvedRouteSession()) {\n        return;\n      }\n",
+      "      if (!command || !selectedProject || refuseUnresolvedRouteSession()) {\n        return;\n      }\n"
+      "      if (/^\\/(new|reset)$/.test(command.name) && paasProjectCommands) {   // picked from the / menu\n"
       "        paasNewChat(selectedProject);\n"
       "        setInput('');\n"
       "        inputValueRef.current = '';\n"
       "        return;\n"
-      "      }\n\n      try {\n        const effectiveInput = rawInput ?? input;\n"),
+      "      }\n"),
      ("        const matchedCommand =\n          slashCommands.find((cmd: SlashCommand) => cmd.name === commandName) ||",
-      "        if (/^\\/(clear|new|reset)$/.test(commandName) && paasProjectCommands && selectedProject) {\n"
+      "        if (/^\\/(new|reset)$/.test(commandName) && paasProjectCommands && selectedProject) {\n"
       "          paasNewChat(selectedProject);\n"
       "          setInput('');\n"
       "          inputValueRef.current = '';\n"
@@ -423,8 +407,8 @@ edit("src/modules/chat/transcript/MessageComponent.tsx",
       "            )}\n\n"
       "            {/* Outside the branches on purpose: a provider can cite memory on a\n"))
 edit("src/modules/project-workspace/WorkspaceTabs.tsx",
-     ("import { usePlugins,PluginIcon } from '@/modules/plugins';\n",
-      "import { usePlugins,PluginIcon } from '@/modules/plugins';\nimport { PaasNewDot } from '@/modules/chat/transcript/paasReportReady';\n"),
+     ("import { usePlugins, PluginIcon } from '@/modules/plugins';\n",
+      "import { usePlugins, PluginIcon } from '@/modules/plugins';\nimport { PaasNewDot } from '@/modules/chat/transcript/paasReportReady';\n"),
      ("                  {displayLabel}\n                </span>\n              </Pill>",
       "                  {displayLabel}\n                </span>\n                <PaasNewDot tabId={tab.id} active={isActive} />\n              </Pill>"))
 edit("src/modules/quick-settings-panel/QuickSettingsContent.tsx",
@@ -453,7 +437,7 @@ edit("src/modules/chat/ChatInterface.tsx",
       "import ChatComposer from '@/modules/chat/composer/ChatComposer';\nimport { brainOn } from '@/modules/chat/composer/ComposerBrainMenu';\n"),
      ("      options: { model: currentProviderModel, effort: currentProviderEffort, permissionMode },\n",
       "      options: { model: currentProviderModel, effort: currentProviderEffort, permissionMode, brain: brainOn() },\n"))
-edit("server/modules/providers/list/claude/claude-runtime.provider.js",
+edit("server/modules/providers/list/claude/claude-runtime.provider.ts",
      ("// root's sessions in bypass mode: emulated in canUseTool (Claude Code refuses bypass as root)\n",
       "// Brain off (the chip in the message box): a plain chat with no tools, no MCP servers and no settings files\n"
       "const PAAS_PLAIN_PROMPT = " + json.dumps(BRAND["plain_chat"]) + ";\n"

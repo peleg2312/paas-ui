@@ -1,0 +1,10 @@
+[Unit]
+Description=PaaS: keep every person's settings equal to what root manages (paas-settings fix --all)
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/paas/bin/paas-settings fix --all --quiet
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1h

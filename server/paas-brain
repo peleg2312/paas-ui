@@ -8,10 +8,12 @@ person's Claude Code, imports its CLAUDE.md rules, sets the settings root gave i
 Nothing in a brain's repository is ever written except untracked, git-excluded files that describe its shape.
 
 Root (the VM):
-  paas-brain add <name> <git url | directory> [--default] [--required]
+  paas-brain add <name> <git url | directory> [--default] [--required] [--groups g1,g2]
                                   clone it into /opt/paas/brains/<name>; --default: on for new people;
-                                  --required: on for everyone and cannot be switched off (a guard, the house rules)
-  paas-brain set <name> [--default|--no-default] [--required|--no-required]
+                                  --required: on for everyone and cannot be switched off (a guard, the house rules);
+                                  --groups: only for members of these Linux / AD groups: --default picks it as their
+                                  one team brain at sign-in, --required makes it their team brain; nobody else sees it
+  paas-brain set <name> [--default|--no-default] [--required|--no-required] [--groups g1,g2|--no-groups]
   paas-brain update [<name> ...]  pull every brain (or the named ones); people get it at their next sign-in / provision
   paas-brain remove <name>        off for everyone, then deleted from the VM
   paas-brain env <name> [KEY=VALUE ...] [KEY=]   settings the brain's plugins read (server addresses, tokens), put into
@@ -19,6 +21,7 @@ Root (the VM):
 Everyone:
   paas-brain list [--json]        the brains on this VM, which are on for you
   paas-brain show <name> [--json] what a brain holds: plugins, skills, agents, commands, MCP servers, rules, tabs
+  paas-brain use <name>             one brain at a time: switch to it, the others go off (required ones stay)
   paas-brain on <name> | off <name>
   paas-brain sync                 re-apply the brains you have on (after an update); people new to the VM get the defaults
 
@@ -30,6 +33,7 @@ Python 3.9 standard library.
 import hashlib
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -45,6 +49,7 @@ CLAUDE = os.environ.get("CLAUDE_HOME") or os.path.join(HOME, ".claude")
 STATE = os.path.join(CLAUDE, "paas-brains.json")
 UI_PLUGINS = os.path.join(HOME, ".claude-code-ui", "plugins")
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+NAMELIKE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")       # a marketplace name that is one plain folder name
 ENVKEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -88,6 +93,8 @@ def touch(p):
 
 def git(*args, cwd=None, check=True):
     cmd = ["git", "-c", f"credential.helper={CRED}", "-c", "credential.useHttpPath=true"] if os.path.exists(CRED) else ["git"]
+    if cwd:                                                    # the clones are root's: without this git refuses them to
+        cmd += ["-c", f"safe.directory={cwd}"]                 # everyone else ("dubious ownership")
     try:
         r = subprocess.run(cmd + list(args), cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL,
                            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
@@ -110,6 +117,25 @@ def brain_dir(n):
 
 def registry():
     return load(REGISTRY, {})
+
+
+def my_groups(_cache=[]):
+    """The calling person's groups as the gate sees them (id -nG <user>: Linux and sssd / AD groups), lower-cased. By
+    name, not the process's own groups, so a group joined since this session started counts."""
+    if not _cache:
+        try:
+            u = pwd.getpwuid(os.geteuid()).pw_name
+            out = subprocess.run(["id", "-nG", "--", u], capture_output=True, text=True).stdout
+        except (OSError, KeyError):
+            out = ""
+        _cache.append({g.lower() for g in out.split()})
+    return _cache[0]
+
+
+def for_me(r):
+    """A brain without groups is for everyone; one with groups only for their members (compared case-insensitively)."""
+    g = r.get("groups") or []
+    return not g or bool({x.lower() for x in g} & my_groups())
 
 
 def names():
@@ -250,17 +276,43 @@ def describe(n):
     return {"name": n, "title": m.get("title") or n, "description": desc[:400], "url": reg.get("url", ""),
             "version": head, "marketplace": mkt, "plugins": out, "rules": rules_file(n) is not None,
             "tabs": [t for t, _ in tabs_of(n)], "default": bool(reg.get("default")), "required": bool(reg.get("required")),
-            "env": sorted(load_env(n))}
+            "env": sorted(load_env(n)), "groups": reg.get("groups") or [], "for_me": for_me(reg)}
 
 
 def rules_file(n):
     d = brain_dir(n)
     r = meta(n).get("rules")
-    for c in ([r] if r else ["CLAUDE.md", ".claude/CLAUDE.md"]):
+    for c in ([r] if r else ["CLAUDE.md", ".claude/CLAUDE.md", "rules/main.md"]):
         p = os.path.normpath(os.path.join(d, c))
         if p.startswith(d) and os.path.isfile(p):
             return p
     return None
+
+
+TEAM_IMPORT = re.compile(r"(?:^|\s)@~/\.claude/brain/([A-Za-z0-9_.-]+\.md)\b", re.M)
+
+
+def rule_imports(n):
+    """The files to import for the brain's rules. A team brain (storage-mcp-servers' publish.py) keeps them in rules/: its
+    main.md imports its neighbours as @~/.claude/brain/<file>, where a team member's setup links them. A person here
+    without that link gets the brain's own copy imported beside it (imports are relative to the importing file, so
+    plain @persona.md imports need nothing)."""
+    first = rules_file(n)
+    if not first:
+        return []
+    out, todo = [first], [first]
+    while todo:
+        f = todo.pop(0)
+        try:
+            text = open(f, encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        for x in TEAM_IMPORT.findall(text):
+            mine, theirs = os.path.join(CLAUDE, "brain", x), os.path.join(os.path.dirname(f), x)
+            if theirs not in out and not os.path.exists(mine) and os.path.isfile(theirs):
+                out.append(theirs)
+                todo.append(theirs)
+    return out
 
 
 def tabs_of(n):
@@ -293,7 +345,7 @@ def load_env(n):
 def acl(path):
     """The brains are read by everyone who may sign in: group paas-users and the directory groups in allowed-groups."""
     subprocess.run(["chgrp", "-R", "paas-users", path], capture_output=True)
-    subprocess.run(["chmod", "-R", "u+rwX,g+rX,o-rwx", path], capture_output=True)
+    subprocess.run(["chmod", "-R", "u+rwX,g+rX,g-w,o-rwx", path], capture_output=True)
     subprocess.run(["chmod", "755", BRAINS], capture_output=True)
     try:
         groups = [g.strip() for g in open("/etc/paas/allowed-groups") if g.strip() and not g.startswith("#")]
@@ -336,11 +388,21 @@ def need_root():
 
 
 def flags(args, reg):
-    for a in args:
+    args = list(args)
+    while args:
+        a = args.pop(0)
         if a in ("--default", "--no-default"):
             reg["default"] = a == "--default"
         elif a in ("--required", "--no-required"):
             reg["required"] = a == "--required"
+        elif a == "--no-groups":
+            reg.pop("groups", None)
+        elif a == "--groups" or a.startswith("--groups="):
+            v = a.partition("=")[2] if "=" in a else (args.pop(0) if args else "")
+            g = sorted({x.strip().lower() for x in v.split(",") if x.strip()})
+            if not g or any(re.search(r"[\x00-\x1f]", x) for x in g):
+                die("--groups wants g1,g2 (Linux or AD group names as id -nG shows them)")
+            reg["groups"] = g
         else:
             die(f"unknown option {a}")
 
@@ -358,7 +420,8 @@ def write_managed():
         enabled.pop(p, None)
     now = {"marketplaces": [], "plugins": []}
     for n, r in registry().items():
-        if r.get("required") and os.path.isdir(brain_dir(n)):
+        # managed settings are VM-wide: a required brain with groups is forced per person by sync / off instead
+        if r.get("required") and not r.get("groups") and os.path.isdir(brain_dir(n)):
             mkt, plugins = normalize(n)
             known[mkt] = {"source": {"source": "directory", "path": brain_dir(n)}}
             now["marketplaces"].append(mkt)
@@ -409,7 +472,7 @@ def version(d):
 def cmd_add(a):
     need_root()
     if len(a) < 2:
-        die("usage: paas-brain add <name> <git url | directory> [--default] [--required]")
+        die("usage: paas-brain add <name> <git url | directory> [--default] [--required] [--groups g1,g2]")
     n, src = check_name(a[0]), a[1]
     reg = registry()
     d = brain_dir(n)
@@ -429,14 +492,15 @@ def cmd_add(a):
     print(f"brain {n} added: {len(i['plugins'])} plugin(s), "
           f"{sum(len(p.get('skills', [])) for p in i['plugins'])} skills, {sum(len(p.get('agents', [])) for p in i['plugins'])} agents"
           f"{', rules' if i['rules'] else ''}{', tabs ' + ' '.join(i['tabs']) if i['tabs'] else ''}"
-          f"{' (default for new people)' if i['default'] else ''}{' (required for everyone)' if i['required'] else ''}")
+          f"{' (default for new people)' if i['default'] else ''}{' (required for everyone)' if i['required'] else ''}"
+          f"{' (only for groups ' + ','.join(i['groups']) + ')' if i['groups'] else ''}")
     print("people switch it on in the Brain tab (or: paas-brain on " + n + "); paas-user provision --all applies defaults")
 
 
 def cmd_set(a):
     need_root()
     if not a:
-        die("usage: paas-brain set <name> [--default|--no-default] [--required|--no-required]")
+        die("usage: paas-brain set <name> [--default|--no-default] [--required|--no-required] [--groups g1,g2|--no-groups]")
     n = check_name(a[0])
     reg = registry()
     if n not in reg and not os.path.isdir(brain_dir(n)):
@@ -445,7 +509,8 @@ def cmd_set(a):
     flags(a[1:], reg[n])
     save(REGISTRY, reg)
     write_managed()
-    print(f"{n}: default {'yes' if reg[n].get('default') else 'no'}, required {'yes' if reg[n].get('required') else 'no'}")
+    print(f"{n}: default {'yes' if reg[n].get('default') else 'no'}, required {'yes' if reg[n].get('required') else 'no'}, "
+          f"groups {','.join(reg[n].get('groups') or []) or 'everyone'}")
 
 
 def cmd_update(a):
@@ -478,20 +543,70 @@ def cmd_update(a):
     write_managed()
 
 
+def people():
+    """Every account that may have brains on: the web UI's people (/etc/paas/users/<name>.env, directory accounts too)
+    and any local account; with their home."""
+    import pwd
+    seen = {}
+    try:
+        listed = [f[:-4] for f in os.listdir("/etc/paas/users") if f.endswith(".env")]
+    except OSError:
+        listed = []
+    for u in listed + [p.pw_name for p in pwd.getpwall()]:
+        if u in seen:
+            continue
+        try:
+            seen[u] = pwd.getpwnam(u).pw_dir
+        except KeyError:
+            pass
+    return seen
+
+
+def switch_off_everywhere(n):
+    """Switch brain n off for every person who has it on, as that person (as paas-user does), before it leaves the VM."""
+    me = "/opt/paas/bin/paas-brain"                            # people can run the installed one (not root's checkout)
+    me = me if os.path.isfile(me) else os.path.abspath(__file__)
+    done = []
+    for u, home in sorted(people().items()):
+        st = load(os.path.join(home, ".claude", "paas-brains.json"), {})
+        if n not in (st.get("on") or {}):
+            continue
+        env = {**os.environ}
+        env.pop("CLAUDE_HOME", None)
+        try:                                                   # the claude this person's UI uses (paas-user does the same)
+            for line in open(f"/etc/paas/users/{u}.env"):
+                if line.startswith("CLAUDE_CLI_PATH="):
+                    env["CLAUDE_CLI_PATH"] = line.strip().split("=", 1)[1]
+        except OSError:
+            pass
+        try:
+            r = subprocess.run(["runuser", "-u", u, "--", "sh", "-c", 'cd "$HOME" 2>/dev/null || cd /; exec "$@"', "sh",
+                                me, "off", n], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900, env=env)
+            ok = r.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        if ok:
+            done.append(u)
+        else:
+            print(f"note: {n} not switched off for {u} (it is, at their next sync / sign-in)")
+    return done
+
+
 def cmd_remove(a):
     need_root()
     n = check_name(a[0] if a else "")
     reg = registry()
-    reg.pop(n, None)
+    reg.pop(n, None)                                           # first: a required brain may be switched off now
     save(REGISTRY, reg)
     write_managed()
+    off = switch_off_everywhere(n) if os.path.isdir(brain_dir(n)) else []
     market("remove", n)
     if os.path.isdir(brain_dir(n)):
         shutil.rmtree(brain_dir(n))
     for f in (env_path(n), os.path.join(ETC, f"{n}.json")):
         if os.path.exists(f):
             os.remove(f)
-    print(f"brain {n} removed (people who had it on lose it at their next sync / sign-in)")
+    print(f"brain {n} removed" + (f", switched off for {', '.join(off)}" if off else ""))
 
 
 def cmd_env(a):
@@ -607,16 +722,18 @@ def settings_edit(fn):
     save(p, s, 0o600)
 
 
-def set_rules(n, path):
+def set_rules(n, paths):
     p = os.path.join(CLAUDE, "CLAUDE.md")
     s = open(p).read() if os.path.exists(p) else ""
     s = re.sub(rf"\n?# >>> brain {re.escape(n)}\n.*?# <<< brain {re.escape(n)}\n", "", s, flags=re.S)
-    if path:
-        s = s.rstrip("\n") + ("\n\n" if s.strip() else "") + f"# >>> brain {n}\n@{path}\n# <<< brain {n}\n"
+    if paths:
+        s = s.rstrip("\n") + ("\n\n" if s.strip() else "") + f"# >>> brain {n}\n" + "".join(f"@{p}\n" for p in paths) + \
+            f"# <<< brain {n}\n"
     if s or os.path.exists(p):
         os.makedirs(CLAUDE, exist_ok=True)
-        with open(p, "w") as f:
+        with os.fdopen(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644), "w") as f:
             f.write(s)
+            os.fchmod(f.fileno(), os.fstat(f.fileno()).st_mode & 0o7777 & ~0o022)   # never writable by others
 
 
 def apply_on(n, st):
@@ -667,7 +784,7 @@ def apply_on(n, st):
         if not e:
             s.pop("env", None)
     settings_edit(edit)
-    set_rules(n, rules_file(n))
+    set_rules(n, rule_imports(n))
     tabs = []
     for t, src in tabs_of(n):
         dst = os.path.join(UI_PLUGINS, f"brain-{n}-{t}")
@@ -705,6 +822,12 @@ def apply_off(n, st):
                 s.pop(k)
     settings_edit(edit)
     set_rules(n, None)
+    # the plugin copies Claude Code keeps: removed once no marketplace of that name is known (managed settings included)
+    cache = os.path.join(CLAUDE, "plugins", "cache", mkt)
+    if NAMELIKE.match(mkt) and os.path.isdir(cache) and not os.path.islink(cache) and \
+            mkt not in load(os.path.join(CLAUDE, "plugins", "known_marketplaces.json"), {}) and \
+            mkt not in load(MANAGED, {}).get("extraKnownMarketplaces", {}):
+        shutil.rmtree(cache, ignore_errors=True)
     for t in prev.get("tabs", []):
         shutil.rmtree(os.path.join(UI_PLUGINS, t), ignore_errors=True)
 
@@ -713,6 +836,8 @@ def cmd_on(a):
     n = check_name(a[0] if a else "")
     if not os.path.isdir(brain_dir(n)):
         die(f"no brain '{n}' on this VM (paas-brain list)")
+    if not is_root() and not for_me(registry().get(n, {})):
+        die(f"{n} is only for members of {', '.join(registry()[n]['groups'])}")
     st = state()
     st["on"].pop(n, None) if "--force" in a else None
     notes = apply_on(n, st)
@@ -725,8 +850,10 @@ def cmd_on(a):
 
 def cmd_off(a):
     n = check_name(a[0] if a else "")
-    if registry().get(n, {}).get("required") and not is_root():
-        die(f"{n} is required on this VM: only root can change that (paas-brain set {n} --no-required)")
+    r = registry().get(n, {})
+    if r.get("required") and for_me(r) and not is_root():     # with groups: required for its members only
+        die(f"{n} is required {'for your team' if r.get('groups') else 'on this VM'}: only root can change that "
+            f"(paas-brain set {n} --no-required)")
     st = state()
     if n not in st["on"]:
         print(f"{n}: already off")
@@ -737,6 +864,35 @@ def cmd_off(a):
     print(f"{n}: off (start a new chat)")
 
 
+def cmd_use(a):
+    """one brain at a time: switch to <name>, every other brain this person has on goes off (required ones stay)"""
+    n = check_name(a[0] if a else "")
+    if not os.path.isdir(brain_dir(n)):
+        die(f"no brain '{n}' on this VM (paas-brain list)")
+    st, reg = state(), registry()
+    r = reg.get(n, {})
+    if r.get("groups") and not for_me(r):
+        die(f"{n} is a team brain for {', '.join(r['groups'])}; you are not in those groups")
+    forced = next((x for x in names() if reg.get(x, {}).get("required") and reg[x].get("groups") and for_me(reg[x])), None)
+    if forced and n != forced and not (r.get("required") and not r.get("groups")):
+        die(f"your team's brain is {forced} (required for your group); ask root to change it")
+    guard = lambda x: reg.get(x, {}).get("required") and not reg.get(x, {}).get("groups")
+    gone = [x for x in list(st["on"]) if x != n and not guard(x)]
+    for x in gone:
+        apply_off(x, st)
+    notes = apply_on(n, st) if n not in st["on"] else []
+    save(STATE, st, 0o600)
+    # a team profile from the Team section (paas-team) is another brain: one at a time means it goes off too
+    team = os.path.join(CLAUDE, "brain", "team")
+    active = open(team).read().strip() if os.path.isfile(team) else ""
+    if active not in ("", "none") and shutil.which("paas-team") and \
+            subprocess.run(["paas-team", "off"], capture_output=True, text=True).returncode == 0:
+        gone.append(f"team profile {active}")
+    print(f"{n}: in use{' instead of ' + ', '.join(gone) if gone else ''} (start a new chat to use it)")
+    for x in notes:
+        print("note: " + x)
+
+
 def cmd_sync(a):
     st = state()
     reg = registry()
@@ -745,9 +901,37 @@ def cmd_sync(a):
         if not os.path.isdir(brain_dir(n)):
             apply_off(n, st)
             print(f"{n}: removed from the VM, switched off")
-    for n in names():
+    # One team brain at a time (the person's choice): a required brain with no groups is a VM-wide guard and stays on
+    # beside it; every other brain is a team brain. A team brain with groups is only for its members: off for people
+    # who left its groups. A required team brain is forced for its members (in place of any other team brain; it is
+    # not in the VM-wide managed settings). When the person has no team brain on yet, sync picks one: their team's
+    # default (once, remembered in "seeded_groups", so switching to another brain sticks), else on the first sync the
+    # VM's default brain.
+    guard = lambda n: reg.get(n, {}).get("required") and not reg.get(n, {}).get("groups")
+    seeded = st.setdefault("seeded_groups", [])
+    for n in list(st["on"]):
         r = reg.get(n, {})
-        if n in st["on"] or r.get("required") or (first and r.get("default")):
+        if r.get("groups") and not for_me(r):
+            apply_off(n, st)
+            print(f"{n}: you are no longer in its groups, switched off")
+    mine = [n for n in names() if reg.get(n, {}).get("groups") and for_me(reg[n])]
+    forced = next((n for n in mine if reg[n].get("required")), None)
+    team = [n for n in st["on"] if not guard(n)]
+    pick = None
+    if forced and team != [forced]:
+        pick = forced
+    elif not team:
+        pick = next((n for n in mine if reg[n].get("default") and n not in seeded), None)
+        if not pick and first:
+            pick = next((n for n in names() if reg.get(n, {}).get("default") and not reg[n].get("groups")), None)
+    for n in mine:
+        if reg[n].get("default") and n not in seeded:
+            seeded.append(n)
+    if pick:
+        for n in [x for x in st["on"] if not guard(x) and x != pick]:
+            apply_off(n, st)
+    for n in names():
+        if n in st["on"] or n == pick or guard(n):
             for x in apply_on(n, st):
                 print(f"{n}: note: {x}")
     st["seeded"] = True
@@ -760,22 +944,28 @@ def cmd_list(a):
     st, reg = state(), registry()
     rows = []
     for n in names():
-        m = meta(n)
+        m, mine = meta(n), for_me(reg.get(n, {}))
+        if not mine and not is_root() and n not in st["on"]:      # a team brain: only its members see it
+            continue
         rows.append({"name": n, "title": m.get("title") or n, "on": n in st["on"], "default": bool(reg.get(n, {}).get("default")),
-                     "required": bool(reg.get(n, {}).get("required")), "url": reg.get(n, {}).get("url", "")})
+                     "required": bool(reg.get(n, {}).get("required")), "url": reg.get(n, {}).get("url", ""),
+                     "groups": reg.get(n, {}).get("groups") or [], "for_me": mine})
     if "--json" in a:
         print(json.dumps({"ok": True, "root": is_root(), "brains": rows}))
         return
     if not rows:
         print("no brains on this VM yet (root: paas-brain add <name> <git url>)")
     for r in rows:
-        print(f"{'on ' if r['on'] else 'off'}  {r['name']:<20} {'required ' if r['required'] else ''}{'default ' if r['default'] else ''}{r['url']}")
+        print(f"{'on ' if r['on'] else 'off'}  {r['name']:<20} {'required ' if r['required'] else ''}{'default ' if r['default'] else ''}"
+              f"{'groups=' + ','.join(r['groups']) + (' (you) ' if r['for_me'] else ' ') if r['groups'] else ''}{r['url']}")
 
 
 def cmd_show(a):
     n = check_name(a[0] if a else "")
     i = describe(n)
     i["on"] = n in state()["on"]
+    if not i["for_me"] and not is_root() and not i["on"]:
+        die(f"{n} is only for members of {', '.join(i['groups'])}")
     if "--json" in a:
         print(json.dumps({"ok": True, **i}))
         return
@@ -783,13 +973,16 @@ def cmd_show(a):
     for p in i["plugins"]:
         print(f"  plugin {p['name']}: " + ", ".join(f"{len(p.get(k, []))} {k}" for k in ("skills", "agents", "commands", "mcp")))
     print(f"  rules: {'yes' if i['rules'] else 'no'}  tabs: {' '.join(i['tabs']) or 'none'}  settings: {' '.join(i['env']) or 'none'}")
+    if i["groups"]:
+        print(f"  for groups: {', '.join(i['groups'])} ({'you are a member' if i['for_me'] else 'you are not a member'})")
 
 
 def main():
+    os.umask(os.umask(0o022) | 0o022)                          # nothing written here (or by claude) is writable by others
     cmds = {"add": cmd_add, "set": cmd_set, "update": cmd_update, "remove": cmd_remove, "env": cmd_env,
             "managed": lambda a: (need_root(), write_managed()),          # the installer: required brains into managed settings
 
-            "list": cmd_list, "show": cmd_show, "on": cmd_on, "off": cmd_off, "sync": cmd_sync}
+            "list": cmd_list, "show": cmd_show, "on": cmd_on, "off": cmd_off, "use": cmd_use, "sync": cmd_sync}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(__doc__.strip())
         sys.exit(0 if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help") else 1)

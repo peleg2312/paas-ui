@@ -1,0 +1,13 @@
+{
+  "object_kind": "pipeline",
+  "object_attributes": { "id": 3311, "iid": 120, "ref": "main", "tag": false, "sha": "da1560886d4f094c3e6c9ef40349f7d38b5d27d7", "status": "failed", "detailed_status": "failed", "duration": 312,
+    "url": "https://gitlab.corp.local/platform/billing-api/-/pipelines/3311" },
+  "user": { "name": "Dana Levi", "username": "dana" },
+  "project": { "path_with_namespace": "platform/billing-api", "web_url": "https://gitlab.corp.local/platform/billing-api" },
+  "commit": { "id": "da1560886d4f094c3e6c9ef40349f7d38b5d27d7", "title": "Fix rounding in invoice totals", "message": "Fix rounding in invoice totals" },
+  "builds": [
+    { "id": 1, "stage": "build", "name": "compile", "status": "success" },
+    { "id": 2, "stage": "test", "name": "unit", "status": "failed", "failure_reason": "script_failure" },
+    { "id": 3, "stage": "test", "name": "lint", "status": "success" }
+  ]
+}

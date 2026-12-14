@@ -207,7 +207,8 @@ function busy(button, label) {
 }
 // <<< paas shared
 
-// Users tab (root only): the people on this VM, add / password / lock / remove (data: server.js -> paas-user).
+// Users tab (root only): the people on this VM, add / password / lock / remove (data: server.js -> paas-user), and the
+// model profiles (paas-model: Models subtab).
 
 const CSS = `
 .paas .us-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 12px;padding:14px 0}
@@ -218,15 +219,30 @@ const CSS = `
 .paas .us-show{display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:8px}`;
 
 const NAME_RULE = 'Lower-case letters, digits, . _ - ; up to 32 (a local account cannot start with a digit; an AD one may)';
+// one compatibility result (paas-model check --json) as table rows; the Status tab has the same renderer
+const ms = (n) => (n == null ? '' : n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${n} ms`);
+const checkRows = (r) => {
+  if (!r.plain) return `<div class="alert">${esc(r.error || r.out || 'Check failed')}</div>`;
+  const pl = (ok) => `<span class="pill ${ok ? 'ok' : 'fail'}">${ok ? 'OK' : 'Problem'}</span>`;
+  const row = (name, x, detail) => `<tr><td>${name}<div class="sub">${esc(x.ok ? detail : x.error || 'failed')}</div></td><td class="n">${ms(x.ms)}</td><td>${pl(x.ok)}</td></tr>`;
+  return `<div class="table-wrap"><table>
+    ${row('Tool call', r.plain, `tool_use came back${r.plain.input ? `: ${JSON.stringify(r.plain.input)}` : ''}${r.plain.model ? ` · model ${r.plain.model}` : ''}`)}
+    ${row('Streaming', r.stream, `SSE parsed, ${r.stream.events} events, tool input rebuilt${r.stream.first_byte_ms != null ? ` · first byte ${ms(r.stream.first_byte_ms)}` : ''}`)}
+    <tr><td>Engine<div class="sub">${esc(r.engine_version)}</div></td><td></td><td></td></tr></table></div>
+    <div class="sub" style="margin-top:6px">${esc(r.url)}${r.has_key ? '' : ' · no key set'} · checked ${new Date(r.at).toLocaleTimeString()}</div>`;
+};
 const STATE = { Locked: ['fail', 'Cannot sign in'], Active: ['ok', 'Their chat is running now'], Idle: ['warn', 'Idle; starts at their next sign-in'] };
 
 export function mount(container, api) {
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Users', 'Each person signs in with their own VM account and gets their own chats, files and brains. You (root) can see everything.', '<span class="slot"></span>')}
-    <div class="form-slot"></div><div class="card"><div class="list">${skeleton('table')}</div></div>
+    <div class="subtabs" role="tablist"><button role="tab" aria-selected="true" data-pane="people">People</button><button role="tab" aria-selected="false" data-pane="models">Models</button><button role="tab" aria-selected="false" data-pane="vm">This VM</button></div>
+    <div class="pane-vm" hidden></div>
+    <div class="pane-models" hidden><div class="mo-form"></div><div class="card"><div class="mo-list">${skeleton('table')}</div></div></div>
+    <div class="pane-people"><div class="form-slot"></div><div class="card"><div class="list">${skeleton('table')}</div></div>
     <form class="card ctx" novalidate><h3>Chat context window</h3>
       <p class="sub" style="margin:4px 0 12px">How many tokens a chat on the regular model (Opus) holds before Claude summarises it (auto-compact runs at about 80-85% of this). For everyone, web UI and terminal, from their next session. Opus (1M context) in the model picker keeps its 1M window. Set it no higher than the model behind your gateway really accepts.</p>
       <div class="row" style="align-items:flex-end"><div class="field" style="margin:0;max-width:220px"><label for="f-ctx">Window (tokens)</label><input id="f-ctx" class="f-ctx" inputmode="numeric" placeholder="200000"></div>
-      <button type="submit" class="btn f-cs">Save</button><button type="button" class="btn ghost f-cd">Use default (200000)</button><span class="sub f-cst" role="status"></span></div></form></div>`;
+      <button type="submit" class="btn f-cs">Save</button><button type="button" class="btn ghost f-cd">Use default (200000)</button><span class="sub f-cst" role="status"></span></div></form></div></div>`;
   const head = container.querySelector('.actions');
   const addBtn = el('<button class="btn add">' + icon('plus') + ' Add person</button>');
   head.appendChild(addBtn);
@@ -234,6 +250,7 @@ export function mount(container, api) {
   const slot = container.querySelector('.form-slot');
   const status = statusLine(container.querySelector('.paas'));
   const say = (t) => status.say(t);
+  mountSettings(container, api, say, status);
 
   async function load() {
     const r = await api.rpc('GET', 'list').catch((e) => ({ out: String(e.message || e) }));
@@ -243,11 +260,12 @@ export function mount(container, api) {
       const label = u.locked ? 'Locked' : u.running ? 'Active' : 'Idle';
       return `<tr data-n="${esc(u.name)}"><td><b>${esc(u.name)}</b></td><td class="sub">${esc(u.home)}</td>
       <td><span class="pill ${cls}" title="${esc(tip)}">${label}</span></td>
+      <td class="us-set">${settingsPill(u.name)}</td>
       <td>${u.name === 'root' ? '' : `<div class="us-acts"><button class="btn link sm" data-a="passwd">Password</button>
         <button class="btn link sm" data-a="${u.locked ? 'unlock' : 'lock'}">${u.locked ? 'Unlock' : 'Lock'}</button>
         <button class="btn danger sm" data-a="remove">Remove</button></div>`}</td></tr>`;
     }).join('');
-    list.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Home folder</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
+    list.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Home folder</th><th>Status</th><th>Settings</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="sub us-legend">Active = chat running now. Idle = starts at next sign-in. Locked = cannot sign in.</div>`;
     if (r.users.length <= 1) list.appendChild(emptyBlock('Add a person so they can sign in with their own chats and files.', 'Add person', () => addBtn.click(), { icon: 'users', title: 'Nobody else yet' }));
     list.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => act(b.closest('tr').dataset.n, b.dataset.a, b)));
@@ -322,8 +340,277 @@ export function mount(container, api) {
   ctx.querySelector('.f-cd').addEventListener('click', (e) => saveCtx(null, e.currentTarget));
   api.rpc('GET', 'context').then((r) => (r.ok ? showCtx(r) : ctxErr(r.out || 'Could not read the setting'))).catch(() => {});
 
-  addBtn.addEventListener('click', () => passwordForm('Add a person', ''));
+  addBtn.addEventListener('click', () => (container.querySelector('.pane-models').hidden ? passwordForm('Add a person', '') : modelForm(null)));
+
+  // ---- Models: model profiles (paas-model), the VM default, and a compatibility check per profile ----
+  const moList = container.querySelector('.mo-list');
+  const moForm = container.querySelector('.mo-form');
+  let moLoaded = false;
+  let models = { profiles: [], default: null };
+  async function loadModels() {
+    moLoaded = true;
+    const r = await api.rpc('GET', 'models').catch((e) => ({ out: String(e.message || e) }));
+    if (!r.ok) { moList.replaceChildren(errorBlock(r.out, loadModels)); return; }
+    models = r;
+    const opts = `<option value=""${r.default ? '' : ' selected'}>None (the VM's own settings)</option>${r.profiles.map((p) => `<option value="${esc(p.name)}"${p.default ? ' selected' : ''}>${esc(p.label)} (${esc(p.name)})</option>`).join('')}`;
+    moList.innerHTML = `<div class="row mo-def" style="align-items:flex-end;flex-wrap:wrap;margin-bottom:10px"><div class="field" style="margin:0;min-width:260px"><label for="mo-d">VM default (people with no choice of their own)</label><select id="mo-d" class="mo-d">${opts}</select></div>
+      <button type="button" class="btn mo-ds">Set default</button><span class="sub">A person's own choice (Status tab) wins, then a team brain's, then this.</span></div>
+      ${r.profiles.length ? `<div class="table-wrap"><table><thead><tr><th>Profile</th><th>Model</th><th>Server</th><th>Engine</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${r.profiles.map((p) => `<tr data-n="${esc(p.name)}">
+        <td><b>${esc(p.label)}</b> <span class="sub">${esc(p.name)}</span>${p.default ? ' <span class="pill ok">VM default</span>' : ''}${p.has_key ? '' : ' <span class="pill warn" title="No API key saved">No key</span>'}</td>
+        <td>${esc(p.model)}${p.small_model && p.small_model !== p.model ? `<div class="sub">small: ${esc(p.small_model)}</div>` : ''}<div class="sub">${p.context ? `${Number(p.context).toLocaleString()} tokens` : 'default window'}${p.effort ? ` · effort ${esc(p.effort)}` : ''}${p.tool_search ? '' : ' · tool search off'}</div></td>
+        <td class="sub" style="overflow-wrap:anywhere">${esc(p.base_url)}</td><td>${esc(p.engine)}</td>
+        <td><div class="us-acts"><button class="btn link sm" data-m="check">Check</button><button class="btn link sm" data-m="edit">Edit</button><button class="btn danger sm" data-m="remove">Remove</button></div></td></tr>
+        <tr class="mo-res" data-for="${esc(p.name)}" hidden><td colspan="5"></td></tr>`).join('')}</tbody></table></div>`
+        : ''}`;
+    if (!r.profiles.length) moList.appendChild(emptyBlock('A profile points everyone\'s Claude Code (or the omp engine) at a model server, e.g. DeepSeek behind LiteLLM.', 'Add profile', () => modelForm(null), { icon: 'box', title: 'No model profiles yet' }));
+    moList.querySelector('.mo-ds').addEventListener('click', async (e) => {
+      const restore = busy(e.currentTarget, 'Saving…');
+      const x = await api.rpc('POST', 'model-default', { name: moList.querySelector('.mo-d').value || null }).catch((y) => ({ out: String(y.message || y) }));
+      restore();
+      if (x.ok) { say(`${x.out}; applied for everyone, new chats use it`); loadModels(); } else status.error(x.out);
+    });
+    moList.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => modelAct(b.closest('tr').dataset.n, b.dataset.m, b)));
+  }
+
+  async function modelAct(n, a, btn) {
+    say('');
+    const p = models.profiles.find((x) => x.name === n);
+    if (a === 'edit') return modelForm(p);
+    if (a === 'check') {
+      const tr = [...moList.querySelectorAll('tr.mo-res')].find((x) => x.dataset.for === n);
+      const restore = busy(btn, 'Checking…');
+      const r = await api.rpc('POST', 'model-check', { name: n }).catch((x) => ({ out: String(x.message || x) }));
+      restore();
+      tr.hidden = false;
+      tr.firstElementChild.innerHTML = checkRows(r);
+      return;
+    }
+    const c = await confirmInline(btn, { title: `Remove ${n}?`, text: 'People using it fall back to their team brain\'s profile or the VM default.', confirmLabel: 'Remove profile', danger: true });
+    if (!c.ok) return;
+    const restore = busy(btn, 'Removing…');
+    const r = await api.rpc('POST', 'model-remove', { name: n }).catch((x) => ({ out: String(x.message || x) }));
+    restore();
+    if (r.ok) say(`${n} removed`); else status.error(r.out);
+    loadModels();
+  }
+
+  function modelForm(p) {
+    const adding = !p;
+    p = p || { engine: 'claude', tool_search: true };
+    const f = (id, label, v, hint, extra = '') => `<div class="field"><label for="mf-${id}">${label}</label><input id="mf-${id}" class="mf-${id}" value="${esc(v ?? '')}" autocomplete="off" ${extra}>${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
+    const sel = (id, label, v, options, hint) => `<div class="field"><label for="mf-${id}">${label}</label><select id="mf-${id}" class="mf-${id}">${options.map(([k, t]) => `<option value="${k}"${String(v ?? '') === k ? ' selected' : ''}>${t}</option>`).join('')}</select>${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
+    moForm.innerHTML = `<form class="card" novalidate><h3 style="margin:12px 0 0">${adding ? 'Add a model profile' : `Edit ${esc(p.name)}`}</h3><div class="us-form">
+      ${f('name', 'Name', p.name, adding ? 'a-z 0-9 _ -, e.g. deepseek-flash' : '', adding ? '' : 'readonly')}
+      ${f('label', 'Label', p.label, 'What people see, e.g. DeepSeek V4.1 Flash')}
+      ${sel('engine', 'Engine', p.engine, [['claude', 'Claude Code'], ['omp', 'omp']], 'Which agent runs chats with it')}
+      ${f('base_url', 'Server URL', p.base_url, 'LiteLLM (Anthropic /v1/messages), e.g. http://litellm:4000', 'inputmode="url"')}
+      ${f('model', 'Model', p.model, 'As LiteLLM names it; add [1m] for a 1M window in Claude Code')}
+      ${f('small_model', 'Small model', p.small_model, 'Quick tasks (titles, summaries); empty = Model')}
+      ${f('context', 'Context window (tokens)', p.context, 'Auto-compact window, e.g. 786432 for a 1M model', 'inputmode="numeric"')}
+      ${sel('effort', 'Effort', p.effort, [['', 'Engine default'], ['low', 'Low'], ['high', 'High'], ['max', 'Max']])}
+      ${sel('tool_search', 'Tool search', String(p.tool_search), [['true', 'On'], ['false', 'Off (server lacks tool_reference)']])}
+      ${f('extra_env', 'Extra environment', p.extra_env, 'Space-separated KEY=VALUE, e.g. API_TIMEOUT_MS=600000')}
+      <div class="field"><label for="mf-key">API key</label><input id="mf-key" class="mf-key" type="password" autocomplete="new-password" placeholder="${p.has_key ? 'saved; type to replace' : ''}"><span class="hint">Kept in /etc/paas/models/&lt;name&gt;.key, never shown again</span></div></div>
+      <div class="row" style="padding-bottom:14px;justify-content:flex-start"><button type="submit" class="btn mf-s">Save</button><button type="button" class="btn ghost mf-c">Cancel</button><span class="sub mf-st" role="alert" style="color:hsl(var(--destructive))"></span></div></form>`;
+    const q = (x) => moForm.querySelector(x);
+    const err = (t) => { q('.mf-st').textContent = t; };
+    q('.mf-c').addEventListener('click', () => { moForm.innerHTML = ''; addBtn.focus(); });
+    q('form').addEventListener('input', () => err(''));
+    q('form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const v = (k) => q(`.mf-${k}`).value.trim();
+      const b = { adding, name: v('name'), key: q('.mf-key').value.trim() };
+      for (const k of ['label', 'engine', 'base_url', 'model', 'small_model', 'context', 'effort', 'tool_search', 'extra_env']) b[k] = v(k);
+      if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(b.name) || b.name === 'default') return err('Name: a-z 0-9 _ -, up to 32, starts with a letter or digit');
+      if (!/^https?:\/\/\S+$/.test(b.base_url)) return err('Server URL: http:// or https://');
+      if (!b.model) return err('Enter the model name');
+      if (b.context && !/^\d+$/.test(b.context)) return err('Context window: a number of tokens');
+      if (adding && !b.key) return err('Enter the API key (LiteLLM virtual key or master key)');
+      const restore = busy(q('.mf-s'), 'Saving…');
+      const r = await api.rpc('POST', 'model-save', b).catch((x) => ({ out: String(x.message || x) }));
+      restore();
+      if (!r.ok) return err(r.out);
+      moForm.innerHTML = '';
+      say(`${r.out}. New chats use it.`);
+      loadModels();
+    });
+    q(adding ? '.mf-name' : '.mf-label').focus();
+  }
+
+  container.querySelectorAll('.subtabs [data-pane]').forEach((t) => t.addEventListener('click', () => {
+    container.querySelectorAll('.subtabs [data-pane]').forEach((o) => o.setAttribute('aria-selected', String(o === t)));
+    container.querySelector('.pane-people').hidden = t.dataset.pane !== 'people';
+    container.querySelector('.pane-models').hidden = t.dataset.pane !== 'models';
+    container.querySelector('.pane-vm').hidden = t.dataset.pane !== 'vm';
+    addBtn.style.display = t.dataset.pane === 'vm' ? 'none' : '';
+    if (t.dataset.pane === 'vm' && !vmLoaded) { vmLoaded = true; mountVm(container.querySelector('.pane-vm'), api, say, status); }
+    addBtn.innerHTML = icon('plus') + (t.dataset.pane === 'models' ? ' Add profile' : ' Add person');
+    if (t.dataset.pane === 'models' && !moLoaded) loadModels();
+  }));
+  let vmLoaded = false;
+  load();
+}
+
+// ---- This VM: paas doctor, the add-ons, and /etc/paas/paas.yaml itself (server/paas). Saving writes the file only
+// when it validates, then starts paas-apply.service (it never runs the installer, which would restart this UI) ----
+const ADDONS = [
+  ['headroom', 'Headroom', 'Smaller model input (lossless profile), in front of the model'],
+  ['rtk', 'rtk', 'Shorter shell output for Claude'],
+  ['schedule', 'Schedules', 'The Schedule tab\'s clock'],
+  ['sandbox', 'Sandbox', 'Claude\'s shell commands in bubblewrap', true],
+  ['login_banner', 'Login banner', 'A system card at SSH and console logins', true],
+  ['market_server', 'Marketplace on 3443', 'The old read-only Marketplace for other VMs', true],
+];
+function mountVm(pane, api, say, status) {
+  pane.innerHTML = `<div class="card"><h3>Health</h3><div class="vm-health">${skeleton('table')}</div></div>
+    <div class="card"><h3>Add-ons</h3><p class="sub" style="margin:4px 0 10px">Saved in /etc/paas/paas.yaml and applied within a minute. Those marked * need <code>paas apply</code> in a terminal (it restarts everyone's web UI).</p><div class="vm-addons">${skeleton('table')}</div></div>
+    <form class="card vm-file" novalidate><h3>Settings file</h3><p class="sub" style="margin:4px 0 10px">/etc/paas/paas.yaml: everything root sets on this VM (docs/ADMIN.md). Nothing is saved unless the whole file is valid.</p>
+      <div class="field"><label for="vm-text">paas.yaml</label><textarea id="vm-text" class="vm-text" spellcheck="false" style="min-height:320px;font-family:ui-monospace,monospace;font-size:13px"></textarea></div>
+      <div class="vm-probs" role="alert"></div>
+      <div class="row" style="justify-content:flex-start;padding-bottom:14px"><button type="button" class="btn ghost vm-check">Check</button><button type="submit" class="btn vm-save">Save and apply</button><span class="sub vm-st" role="status"></span></div></form>`;
+  const q = (x) => pane.querySelector(x);
+  const probs = (list) => { q('.vm-probs').innerHTML = list && list.length ? `<div class="alert"><b>${list.length} problem${list.length > 1 ? 's' : ''}, nothing saved</b><ul>${list.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>` : ''; };
+  async function load() {
+    const r = await api.rpc('GET', 'vm').catch((e) => ({ out: String(e.message || e) }));
+    if (!r.ok) { q('.vm-health').replaceChildren(errorBlock(r.out, load)); q('.vm-addons').innerHTML = ''; return; }
+    const d = r.doctor || {};
+    const rows = [];
+    rows.push(['Settings file', d.config && d.config.length ? d.config.join('; ') : 'Valid', !(d.config && d.config.length)]);
+    for (const [u, st] of Object.entries(d.services || {})) rows.push([u, st, st === 'active']);
+    if (d.drift && typeof d.drift === 'object') {
+      const people = Object.entries(d.drift.people || {});
+      rows.push(['People\'s settings', !d.drift.vm && !people.length ? 'Everyone matches' : `${people.map(([u, n]) => `${u} ${n}`).join(', ')}${d.drift.vm ? ` · VM ${d.drift.vm}` : ''} (fixed within 15 min)`, !d.drift.vm && !people.length ? true : 'warn']);
+    }
+    q('.vm-health').innerHTML = `<div class="table-wrap"><table><tbody>${rows.map(([a, b, ok]) => `<tr><td>${esc(a)}</td><td class="sub">${esc(b)}</td><td><span class="pill ${ok === 'warn' ? 'warn' : ok ? 'ok' : 'fail'}">${ok === 'warn' ? 'Fixing' : ok ? 'OK' : 'Problem'}</span></td></tr>`).join('')}</tbody></table></div>`;
+    const ad = r.addons || {};
+    q('.vm-addons').innerHTML = `<div class="table-wrap"><table><tbody>${ADDONS.map(([k, label, sub, inst]) => `<tr><td><b>${esc(label)}${inst ? ' *' : ''}</b><div class="sub">${esc(sub)}</div></td>
+      <td><span class="pill ${ad[k] === true ? 'ok' : ad[k] === false ? '' : 'warn'}">${ad[k] === true ? 'On' : ad[k] === false ? 'Off' : 'Not set'}</span></td>
+      <td><button type="button" class="btn sm ${ad[k] === true ? 'ghost' : ''}" data-k="${k}" data-on="${ad[k] === true ? 'off' : 'on'}">${ad[k] === true ? 'Turn off' : 'Turn on'}</button></td></tr>`).join('')}</tbody></table></div>`;
+    q('.vm-addons').querySelectorAll('[data-k]').forEach((b) => b.addEventListener('click', async () => {
+      const restore = busy(b, 'Saving…');
+      const x = await api.rpc('POST', 'vm-addon', { name: b.dataset.k, on: b.dataset.on === 'on' }).catch((e) => ({ out: String(e.message || e) }));
+      restore();
+      if (x.ok) { say(x.out); load(); } else status.error(x.out);
+    }));
+    if (!q('.vm-text').dataset.dirty) q('.vm-text').value = r.text || '';
+  }
+  q('.vm-text').addEventListener('input', (e) => { e.target.dataset.dirty = '1'; probs(null); q('.vm-st').textContent = ''; });
+  q('.vm-check').addEventListener('click', async (e) => {
+    const restore = busy(e.currentTarget, 'Checking…');
+    const r = await api.rpc('POST', 'vm-check', { text: q('.vm-text').value }).catch((x) => ({ problems: [String(x.message || x)] }));
+    restore();
+    probs(r.problems);
+    q('.vm-st').textContent = r.ok ? 'Valid' : '';
+  });
+  q('.vm-file').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const restore = busy(q('.vm-save'), 'Saving…');
+    const r = await api.rpc('POST', 'vm-save', { text: q('.vm-text').value }).catch((x) => ({ problems: [String(x.message || x)] }));
+    restore();
+    probs(r.problems);
+    if (r.ok) { delete q('.vm-text').dataset.dirty; say(r.out || 'Saved; applying now'); setTimeout(load, 4000); }
+  });
   load();
 }
 
 export function unmount(container) { container.innerHTML = ''; }
+
+// ---- Settings (paas-settings): drift per person against what root manages; status cached here so load() can show it
+let settingsStatus = null;
+
+// the people table's Settings cell for one person (load() calls this; mountSettings refreshes the cells after a check/fix)
+function settingsPill(n) {
+  const r = settingsStatus?.people?.[n];
+  if (!settingsStatus) return '';
+  if (!r) return n === 'root' ? '' : `<button type="button" class="pill us-sp" data-sp="${esc(n)}" title="No check has looked at this person yet">Not checked</button>`;
+  const its = r.items || [];
+  const [cls, label, tip] = r.error ? ['fail', 'Could not check', r.error]
+    : !its.length ? ['ok', 'In sync', 'Same as what root manages']
+    : its.some((i) => !i.fix) ? ['fail', 'Needs you', 'Something here cannot be fixed automatically']
+    : ['warn', `${its.length} to fix`, 'Fixed automatically within 15 minutes, or now with Fix'];
+  return `<button type="button" class="pill ${cls} us-sp" data-sp="${esc(n)}" title="${esc(tip)}">${esc(label)}</button>`;
+}
+
+const SETTINGS_CSS = `
+.paas button.pill{font-family:inherit;cursor:pointer;border:0}.paas button.pill.warn{border:1px dashed hsl(var(--muted-foreground))}
+.paas .st-items{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.paas .st-items li{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.paas .st-layer{margin-top:12px;padding-top:12px;border-top:1px solid hsl(var(--border))}
+.paas .st-vals{margin:6px 0 0;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}`;
+
+function mountSettings(container, api, say, status) {
+  const LAYER = { vm: 'VM', brain: 'Team brain', model: 'Model', omp: 'omp' };
+  const card = el(`<div class="card st"><style>${SETTINGS_CSS}</style>
+    <div class="spread"><h3>Settings for everyone</h3><div class="row"><button type="button" class="btn ghost sm st-check">${icon('refresh')}Check now</button><button type="button" class="btn sm st-fixall">${icon('check')}Fix all</button></div></div>
+    <p class="sub" style="margin:4px 0 0">Settings stack in layers: the VM (managed by root), then the team brain, the model profile and the omp copies, then each person's own MCPs and skills. Anything from the first four that differs in a person's files is drift, fixed automatically every 15 minutes.</p>
+    <div class="sub st-at" style="margin-top:6px"></div><div class="st-vm"></div><div class="st-sum" style="margin-top:12px"></div><div class="st-det"></div></div>`);
+  container.querySelector('.list').closest('.card').after(card);
+  const q = (s) => card.querySelector(s);
+  const list = container.querySelector('.list');
+  let open = null;
+  const rpc = (m, p, b) => api.rpc(m, p, b).catch((e) => ({ ok: false, out: String(e.message || e) }));
+  const itemLine = (i) => `<li><span class="tag">${esc(LAYER[i.layer] || i.layer)}</span><span>${esc(i.what)}</span>${i.detail ? `<span class="sub">${esc(i.detail)}</span>` : ''}${i.fix ? '' : '<span class="pill fail">needs a person</span>'}</li>`;
+  const val = (v) => (Array.isArray(v) ? (v.length ? v.join(', ') : '-') : v && typeof v === 'object' ? (Object.keys(v).length ? JSON.stringify(v) : '-') : v == null || v === '' ? '-' : String(v));
+
+  function render() {
+    const st = settingsStatus;
+    list.querySelectorAll('tr[data-n]').forEach((tr) => { const c = tr.querySelector('.us-set'); if (c) c.innerHTML = settingsPill(tr.dataset.n); });
+    if (!st) return;
+    q('.st-at').textContent = st.at ? `Last check: ${fmtTime(st.at * 1000)}` : 'No check yet. Press Check now.';
+    const vm = st.vm || [];
+    q('.st-vm').replaceChildren(...(vm.length ? [el(`<div class="alert" role="alert"><div><b>The VM itself differs from what it should be</b><ul class="st-items">${vm.map(itemLine).join('')}</ul></div></div>`)] : []));
+    const ppl = Object.entries(st.people || {});
+    const off = ppl.filter(([, r]) => r.error || (r.items || []).length);
+    q('.st-sum').innerHTML = !ppl.length ? '' : off.length
+      ? `<div class="row">${off.map(([n]) => `<span class="row" style="gap:6px"><b>${esc(n)}</b>${settingsPill(n)}</span>`).join('')}</div>`
+      : `<span class="pill ok">Everyone is in sync (${ppl.length})</span>`;
+    if (open) details(open, false);
+  }
+
+  async function refresh(method, path, b, btn, label, done) {
+    const restore = btn ? busy(btn, label) : () => {};
+    const r = await rpc(method, path, b);
+    restore();
+    if (!r.ok) { status.error(r.out || 'paas-settings did not answer'); return false; }
+    if (r.people) settingsStatus = { at: r.at, vm: r.vm || [], people: { ...(b?.name ? settingsStatus?.people : {}), ...r.people } };
+    render();
+    if (done) say(done);
+    return true;
+  }
+
+  async function details(n, focus = true) {
+    open = n;
+    const det = q('.st-det');
+    const r = settingsStatus?.people?.[n] || { items: [] };
+    const its = r.items || [];
+    det.innerHTML = `<div class="st-layer"><div class="spread"><div class="row"><h3>${esc(n)}</h3>${settingsPill(n)}</div>
+      <div class="row">${its.some((i) => i.fix) ? `<button type="button" class="btn sm st-fix1">${icon('check')}Fix ${esc(n)}</button>` : ''}<button type="button" class="btn link sm st-close">Close</button></div></div>
+      ${r.error ? `<p class="sub">Could not check: ${esc(r.error)}</p>` : its.length ? `<ul class="st-items">${its.map(itemLine).join('')}</ul>` : '<p class="sub" style="margin:6px 0 0">Nothing to fix.</p>'}
+      <div class="sec-label">Where their settings come from</div><div class="st-layers">${skeleton('list')}</div></div>`;
+    det.querySelector('.st-close').addEventListener('click', () => { open = null; det.innerHTML = ''; });
+    det.querySelector('.st-fix1')?.addEventListener('click', (e) => refresh('POST', 'settings-fix', { name: n }, e.currentTarget, 'Fixing…', `Fixed ${n}`));
+    if (focus) det.scrollIntoView?.({ block: 'nearest' });
+    const s = await rpc('POST', 'settings-show', { name: n });
+    if (open !== n || !det.isConnected) return;
+    const box = det.querySelector('.st-layers');
+    if (!box) return;
+    if (!s.ok) { box.replaceChildren(errorBlock(s.out || 'paas-settings show failed', () => details(n, false))); return; }
+    box.innerHTML = (s.layers || []).map((L) => {
+      const vals = Object.entries(L.values || {}).map(([k, v]) => `<div><b>${esc(k)}:</b> ${esc(val(v))}</div>`).join('');
+      const copied = L.copied ? `<div><b>copied into their settings:</b> ${esc(val([...(L.copied.look || []), ...(L.copied.env || [])]))}</div>` : '';
+      return `<div class="st-layer"><div class="row"><b>${esc(L.layer === 'personal' ? 'Their own additions' : L.title)}</b>${L.layer === 'personal' ? '<span class="tag">never drift</span>' : ''}</div>
+        <div class="sub">${(L.source || []).map(esc).join(', ')}</div><div class="st-vals">${vals || '-'}${copied}</div></div>`;
+    }).join('') || emptyBlock('No layers reported.').outerHTML;
+  }
+
+  list.addEventListener('click', (e) => { const b = e.target.closest('[data-sp]'); if (b) details(b.dataset.sp); });
+  q('.st-sum').addEventListener('click', (e) => { const b = e.target.closest('[data-sp]'); if (b) details(b.dataset.sp); });
+  q('.st-check').addEventListener('click', (e) => refresh('POST', 'settings-check', null, e.currentTarget, 'Checking…', 'Check done'));
+  q('.st-fixall').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const c = await confirmInline(btn, { title: 'Fix everyone now?', text: 'Re-applies the VM, brain, model and omp layers for each person who drifted. Can take a few minutes.', confirmLabel: 'Fix all' });
+    if (c.ok) refresh('POST', 'settings-fix', { all: true }, btn, 'Fixing…', 'Fix done');
+  });
+  q('.st-at').textContent = 'Reading the last check…';
+  refresh('GET', 'settings').then((ok) => { if (!ok) q('.st-at').textContent = 'Could not read the last check.'; });
+}
