@@ -628,43 +628,87 @@ export function toPreview(s) {
 // and back, for the address bar
 const toShort = (p) => (p.startsWith('/preview/~/') ? `~/${p.slice(11)}` : p.replace(/^\/preview\/(\d+)/, 'localhost:$1'));
 
+const RECENT = 'paas-browser-recent';
+const recent = () => { try { return (JSON.parse(store.get(RECENT)) || []).filter((p) => typeof p === 'string' && !isSelf(p)); } catch { return []; } };
+const remember = (p) => { if (!isSelf(p)) store.set(RECENT, JSON.stringify([p, ...recent().filter((x) => x !== p)].slice(0, 6))); };
+const portOf = (p) => (/^\/preview\/(\d+)\//.exec(p) || [])[1] || '';
+
 const CSS = `
 .paas.pb{height:100%;display:flex;flex-direction:column;gap:var(--s2);padding:var(--s3) var(--s4);max-width:none}
-.pb .head{margin-bottom:var(--s1);padding-bottom:var(--s2)}
 .pb .bar{display:flex;gap:var(--s2);align-items:center}
-.pb .bar input{flex:1;min-width:0;min-height:36px;background:hsl(var(--background));border:1px solid hsl(var(--input));border-radius:var(--r);padding:7px var(--s3);color:inherit;font:var(--fs-sm)/1.4 var(--mono)}
-.pb .bar input:focus-visible{outline:none;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.22)}
-.pb .bar input::placeholder{color:hsl(var(--muted-foreground)/.8)}
-.pb .navs{display:flex;gap:var(--s1);flex:none}
-.pb .ic{width:36px;padding:0;flex:none}
+.pb .navs{display:flex;gap:2px;flex:none}
+.pb .navs .icon-btn{width:34px;height:34px}
+.pb .navs .icon-btn:disabled{opacity:.4;cursor:default}
 .pb [data-b] svg{transform:scaleX(-1)}
-.pb .apps{display:flex;gap:var(--s2);align-items:center;font-size:var(--fs-sm);color:hsl(var(--muted-foreground))}
+.pb .omni{position:relative;flex:1;min-width:0;display:flex;align-items:center;gap:var(--s2);min-height:36px;padding:0 4px 0 var(--s3);background:var(--well);border:1px solid hsl(var(--input));border-radius:var(--r-full);transition:border-color .12s,box-shadow .12s}
+.pb .omni:hover:not(:focus-within){border-color:var(--tx2)}
+.pb .omni:focus-within{border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.22)}
+.pb .omni>.ico{flex:none;width:15px;height:15px;color:hsl(var(--muted-foreground))}
+.pb .omni>.ico.on{color:var(--c-ok)}
+.pb .omni input{flex:1;min-width:0;height:34px;border:0;background:none;outline:none;color:inherit;font:var(--fs-sm)/1.4 var(--mono);padding:0}
+.pb .omni input::placeholder{color:hsl(var(--muted-foreground)/.85);font-family:var(--font)}
+.pb .omni .icon-btn{width:28px;height:28px;border-radius:var(--r-full);flex:none}
+.pb .omni .icon-btn .ico{width:15px;height:15px}
+.pb .bar>.btn{border-radius:var(--r-full)}
+.pb .apps{display:flex;gap:var(--s2);align-items:center;font-size:var(--fs-sm);color:hsl(var(--muted-foreground));min-height:30px}
 .pb .apps>.lbl{flex:none;font-weight:600;font-size:var(--fs-xs);letter-spacing:.01em}
-.pb .chips{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;min-width:0}
-.pb .chips .chip{font-family:var(--mono);font-size:var(--fs-xs)}
+.pb .chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center;min-width:0}
+.pb .chips .chip{min-height:28px;padding:0 10px;font:500 var(--fs-xs)/1 var(--mono);color:var(--tx2);background:hsl(var(--card))}
+.pb .chips .chip .ico{width:13px;height:13px;color:hsl(var(--muted-foreground))}
+.pb .chips .none{font-size:var(--fs-xs)}
+.pb .dot{width:7px;height:7px;border-radius:50%;flex:none;border:1.5px solid var(--c-off)}
+.pb .dot.on{background:var(--c-ok);border-color:var(--c-ok);box-shadow:0 0 0 3px var(--t-ok)}
 .pb .live{min-height:0}
-.pb .frame{flex:1;min-height:240px;border:1px solid hsl(var(--border));border-radius:var(--r-lg);overflow:hidden;background:hsl(var(--card))}
+.pb:has(.start) .apps{display:none}
+.pb .frame{position:relative;flex:1;min-height:240px;border:1px solid hsl(var(--border));border-radius:var(--r-lg);overflow:hidden;background:hsl(var(--card));box-shadow:var(--e1)}
 .pb iframe{width:100%;height:100%;border:0;display:block;background:white}
-.pb .frame>.empty{margin:0 auto;height:100%;max-width:64ch;justify-content:center;overflow:auto;padding:var(--s10) var(--s6)}
-.pb .frame>.empty p{margin:0}
-.pb .cr{display:flex;gap:var(--s2) var(--s3);align-items:center;flex-wrap:wrap;font-size:var(--fs-sm);border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:var(--r-lg);padding:var(--s2) var(--s3)}
+.pb .lb{position:absolute;z-index:2;left:0;right:0;top:0;height:2px;background:var(--spectrum);transform-origin:left;transform:scaleX(0);opacity:0;pointer-events:none}
+.pb .frame.loading .lb{opacity:1;animation:pb-load 8s cubic-bezier(.1,.7,.2,1) forwards}
+.pb .frame.loaded .lb{opacity:0;transform:scaleX(1);transition:transform .2s ease-out,opacity .3s .2s}
+@keyframes pb-load{from{transform:scaleX(0)}to{transform:scaleX(.88)}}
+.pb .start{height:100%;overflow:auto;display:flex;flex-direction:column;align-items:center;padding:clamp(24px,8vh,80px) var(--s6) var(--s8);background:radial-gradient(40rem 16rem at 50% -4rem,hsl(var(--primary)/.06),transparent 70%)}
+.pb .start>*{width:100%;max-width:560px;flex:none}
+.pb .s-hero{display:flex;flex-direction:column;align-items:center;text-align:center;gap:var(--s2);margin-bottom:var(--s6)}
+.pb .s-ic{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;background:hsl(var(--card));border:1px solid hsl(var(--border));box-shadow:var(--e2);color:hsl(var(--primary));margin-bottom:var(--s2)}
+.pb .s-ic .ico{width:22px;height:22px}
+.pb .s-hero h2{font-size:20px;line-height:26px;letter-spacing:-.015em;text-wrap:balance}
+.pb .s-hero p{margin:0;color:var(--tx2);font-size:var(--fs-sm);line-height:20px;max-width:46ch;text-wrap:pretty}
+.pb .s-sec{font:600 12px/16px var(--font);color:hsl(var(--muted-foreground));letter-spacing:.01em;margin:var(--s5) 0 var(--s2)}
+.pb .s-list{border:1px solid hsl(var(--border));border-radius:var(--r-lg);background:hsl(var(--card));box-shadow:var(--e1);overflow:hidden}
+.pb .s-row{display:flex;align-items:center;gap:var(--s3);width:100%;min-height:48px;padding:var(--s2) var(--s4);border:0;border-bottom:1px solid hsl(var(--border));background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color .12s}
+.pb .s-row:last-child{border-bottom:0}
+.pb .s-row:hover{background:hsl(var(--accent))}
+.pb .s-row:focus-visible{outline:2px solid hsl(var(--ring));outline-offset:-2px}
+.pb .s-row .fi{flex:none;width:28px;height:28px;border-radius:var(--r-md);display:grid;place-items:center;background:hsl(var(--accent));color:var(--tx2)}
+.pb .s-row .fi .ico{width:15px;height:15px}
+.pb .s-row .tx{flex:1;min-width:0;display:flex;flex-direction:column}
+.pb .s-row .tx b{font:500 var(--fs-sm)/18px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pb .s-row .tx span{font-size:var(--fs-xs);line-height:16px;color:hsl(var(--muted-foreground))}
+.pb .s-row .go{flex:none;color:hsl(var(--muted-foreground));opacity:0;transform:translateX(-2px);transition:opacity .12s,transform .12s}
+.pb .s-row:hover .go,.pb .s-row:focus-visible .go{opacity:1;transform:none}
+@media (hover:none){.pb .s-row .go{opacity:1;transform:none}}
+.pb .s-empty{border:1px dashed var(--border-strong);border-radius:var(--r-lg);padding:var(--s4);font-size:var(--fs-sm);line-height:20px;color:var(--tx2)}
+.pb .s-empty b{color:hsl(var(--foreground));font-weight:600;display:block;margin-bottom:2px}
+.pb .s-tip{margin-top:var(--s5);font-size:var(--fs-xs);line-height:20px;color:hsl(var(--muted-foreground));text-align:center}
+.pb .s-tip code{font-size:11.5px}
+.pb kbd{display:inline-block;min-width:20px;height:20px;padding:0 5px;border-radius:5px;font:500 11px/18px var(--font);text-align:center;border:1px solid hsl(var(--border));border-bottom-width:2px;color:var(--tx2);background:hsl(var(--card))}
+.pb .cr{display:flex;gap:var(--s2) var(--s3);align-items:center;flex-wrap:wrap;font-size:var(--fs-sm);border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:var(--r-lg);padding:var(--s1) var(--s2) var(--s1) var(--s3);min-height:40px}
 .pb .cr[hidden],.pb .howto[hidden]{display:none}
-.pb .cr .dot{width:8px;height:8px;border-radius:50%;border:1.5px solid var(--c-off);flex:none}
-.pb .cr .dot.on{background:var(--c-ok);border-color:var(--c-ok);box-shadow:0 0 0 3px var(--t-ok)}
 .pb .cr b{font-weight:600}
-.pb .cr select{min-height:32px;background:hsl(var(--background));border:1px solid hsl(var(--input));border-radius:var(--r-md);padding:var(--s1) var(--s2);color:inherit;font:inherit;max-width:260px}
+.pb .cr select{min-height:30px;background:var(--well);border:1px solid hsl(var(--input));border-radius:var(--r-md);padding:var(--s1) var(--s2);color:inherit;font:inherit;max-width:260px}
 .pb .cr [data-connect]{margin-left:auto}
-.pb .howto{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:var(--r-lg);padding:var(--s3) var(--s4);font-size:var(--fs-sm)}
+.pb .howto{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:var(--r-lg);padding:var(--s3) var(--s4);font-size:var(--fs-sm);box-shadow:var(--e1)}
 .pb .howto ol{margin:var(--s2) 0 var(--s3);padding-left:var(--s5);list-style:decimal}
 .pb .howto li{margin:2px 0}
 .pb .howto pre{white-space:pre-wrap;word-break:break-all;font-size:var(--fs-xs);max-height:120px;margin:0 0 var(--s2)}
-@media (pointer:coarse){.pb .ic{width:44px}.pb .bar input,.pb .cr select{min-height:44px}}
+@media (pointer:coarse){.pb .navs .icon-btn{width:44px;height:44px}.pb .omni{min-height:44px}.pb .omni input{height:42px}.pb .cr select{min-height:44px}.pb .chips .chip{min-height:36px}}
 @media (max-width:760px){.pb .cr select{max-width:100%}}
-@media (max-width:560px){.pb .head .sub{display:none}
-.pb .bar{flex-wrap:wrap}.pb .bar input{flex:1 1 100%;order:-1}.pb .navs{flex:1 1 auto}
-.pb .apps{align-items:center}.pb .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:2px;margin:-2px}
+@media (max-width:560px){.paas.pb{padding:var(--s2) var(--s3)}
+.pb .bar{flex-wrap:wrap}.pb .omni{flex:1 1 100%;order:-1}.pb .navs{flex:1 1 auto}
+.pb .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:2px;margin:-2px}
 .pb .chips::-webkit-scrollbar{display:none}.pb .chips>*{flex:none}
-.pb .frame>.empty{padding:var(--s6) var(--s4)}}`;
+.pb .start{padding:var(--s6) var(--s4)}.pb .s-hero{margin-bottom:var(--s4)}.pb .s-tip{display:none}}
+@media (prefers-reduced-motion:reduce){.pb .frame.loading .lb{animation:none;transform:scaleX(.6)}}`;
 
 // Chrome DevTools plugin: which PC's Chrome this chat drives, a switch between the connected PCs, how to connect one
 function chromeBar(box, howto, api, status) {
@@ -734,20 +778,20 @@ function chromeBar(box, howto, api, status) {
 
 export function mount(container, api) {
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas pb">
-    ${header('Browser', 'Web apps you run on this VM and files in your home folder, shown inside the UI.')}
-    <div class="bar"><span class="navs"><button type="button" class="btn ghost ic" data-b disabled title="Back" aria-label="Back">${icon('chevron')}</button><button type="button" class="btn ghost ic" data-f disabled title="Forward" aria-label="Forward">${icon('chevron')}</button>
-      <button type="button" class="btn ghost ic" data-r title="Reload" aria-label="Reload">${icon('refresh')}</button></span>
-      <label for="pb-addr" class="sr">Address: a port and path, or a file path</label>
-      <input id="pb-addr" type="text" inputmode="url" enterkeyhint="go" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="8000/docs  ·  ~/reports/…/report.html">
-      <button type="button" class="btn" data-go>Open</button><button type="button" class="btn ghost ic" data-w title="Open in a new browser tab" aria-label="Open in a new browser tab">${icon('external')}</button></div>
+    <h2 class="sr">Browser</h2>
+    <div class="bar"><span class="navs"><button type="button" class="icon-btn" data-b disabled title="Back" aria-label="Back">${icon('chevron')}</button><button type="button" class="icon-btn" data-f disabled title="Forward" aria-label="Forward">${icon('chevron')}</button>
+      <button type="button" class="icon-btn" data-r title="Reload" aria-label="Reload">${icon('refresh')}</button></span>
+      <div class="omni"><span class="kind">${icon('search')}</span>
+        <label for="pb-addr" class="sr">Address: a port and path, or a file path</label>
+        <input id="pb-addr" type="text" inputmode="url" enterkeyhint="go" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="A port or a file, e.g. 8000/docs or ~/reports/">
+        <button type="button" class="icon-btn" data-w title="Open in a new browser tab" aria-label="Open in a new browser tab">${icon('external')}</button></div>
+      <button type="button" class="btn" data-go>Open</button></div>
     <div class="stwrap"></div>
     <div class="apps"><span class="lbl" id="pb-apps">Your apps</span><div class="chips" role="group" aria-labelledby="pb-apps"></div></div>
     <div class="cr" hidden></div><div class="howto" id="pb-howto" hidden></div>
-    <div class="frame"><div class="empty"><span class="ei">${icon('globe')}</span><span class="et">Your own pages, inside the UI</span>
-      <p>Apps you run (a FastAPI service at <code>8000/docs</code>, a Vite dev server, a dashboard) and files in your home folder such as <code>~/reports/</code>.</p>
-      <p>Type a port (<code>8000</code>) or a path (<code>~/</code>) above, or ask Claude: "show me the API docs in the Browser tab".</p>
-      <p>Want Claude to click through your app in a real Chrome? Use <b>Connect a PC</b> above.</p></div></div></div>`;
+    <div class="frame"><div class="lb" aria-hidden="true"></div><div class="start"></div></div></div>`;
   const input = container.querySelector('#pb-addr');
+  const kind = container.querySelector('.omni .kind');
   const status = statusLine(container.querySelector('.stwrap'));
   const nav = ['[data-b]', '[data-f]'].map((q) => container.querySelector(q));
   const frameBox = container.querySelector('.frame');
@@ -755,48 +799,123 @@ export function mount(container, api) {
   let frame = null;
   let stopped = false;
   let here = '';               // the address of the page on show, for Escape in the address bar
+  let herePath = '';
+  let running = [];            // ports with an app of this person's listening
+
+  // the little icon at the start of the address bar says what the address is: a running app, an app that is not running, a file
+  function drawKind(v) {
+    const p = toPreview(v || '');
+    const port = p && portOf(p);
+    const on = port && running.includes(port);
+    const name = !p ? 'search' : port ? 'globe' : 'file';
+    const k2 = `${name}|${on}`;
+    if (kind.dataset.k === k2) return;
+    kind.dataset.k = k2;
+    kind.innerHTML = icon(name).replace('class="ico"', `class="ico${on ? ' on' : ''}"`);
+    kind.title = !p ? '' : port ? (on ? `An app is running on port ${port}` : `Nothing of yours is running on port ${port} right now`) : 'A file in your home folder';
+  }
+
+  const loading = (on) => {
+    frameBox.classList.toggle('loading', on);
+    frameBox.classList.toggle('loaded', !on);
+    if (on) { void frameBox.offsetWidth; }   // restart the bar's animation for a new load
+    frameBox.setAttribute('aria-busy', String(on));
+  };
 
   function open(url) {
     const p = toPreview(url);
     if (!p) { status.error('Type a port such as 8000/docs, or a path such as ~/reports/'); input.focus(); return; }
-    status.say(`Opening ${toShort(p)}…`);
+    status.say('');
     if (!frame) {
-      frameBox.innerHTML = '<iframe title="Page preview"></iframe>';
+      frameBox.querySelector('.start').remove();
+      frameBox.insertAdjacentHTML('beforeend', '<iframe title="Page preview"></iframe>');
       frame = frameBox.querySelector('iframe');
       nav.forEach((b) => { b.disabled = false; });
       frame.addEventListener('load', () => {     // same origin: follow the page's own navigation in the address bar
-        status.say('');
+        loading(false);
         try {
-          const l = frame.contentWindow.location;
+          const w = frame.contentWindow;
+          const l = w.location;
           if (l.pathname.startsWith('/preview/')) {
-            here = toShort(l.pathname + l.search + l.hash);
-            if (document.activeElement !== input) input.value = here;
-            keep(l.pathname + l.search + l.hash);
+            herePath = l.pathname + l.search + l.hash;
+            here = toShort(herePath);
+            if (document.activeElement !== input) { input.value = here; drawKind(here); }
+            keep(herePath); remember(herePath); markChips();
           }
           frame.title = `Page preview: ${frame.contentDocument?.title || here}`;
+          w.addEventListener('beforeunload', () => loading(true));   // a link clicked inside the page: show the bar again
         } catch { /* left /preview: nothing to show */ }
       });
     }
+    loading(true);
     frame.src = p;
+    herePath = p;
     here = toShort(p);
     input.value = here;
+    drawKind(here);
     keep(p);
+    markChips();
+  }
+
+  // the chip of the page on show is pressed
+  function markChips() {
+    const port = portOf(herePath);
+    chips.querySelectorAll('[data-u]').forEach((b) => {
+      const on = b.dataset.port ? b.dataset.port === port : herePath.startsWith(toPreview(b.dataset.u));
+      b.setAttribute('aria-pressed', String(!!(frame && on)));
+    });
+  }
+
+  // starter content while no page is open: the apps running now, recent pages, what to type
+  function drawStart() {
+    const box = frameBox.querySelector('.start');
+    if (!box) return;
+    const rec = recent().filter((p) => !running.some((port) => p === `/preview/${port}/`)).slice(0, 4);
+    const sig = JSON.stringify([running, rec]);
+    if (box.dataset.sig === sig) return;
+    const had = box.contains(document.activeElement) ? document.activeElement.dataset.u : null;
+    box.dataset.sig = sig;
+    const row = (u, ic, title, sub2, dot) => `<button type="button" class="s-row" data-u="${esc(u)}"><span class="fi">${dot ? '<span class="dot on"></span>' : icon(ic)}</span>
+      <span class="tx"><b>${esc(title)}</b><span>${esc(sub2)}</span></span><span class="go">${icon('chevron')}</span></button>`;
+    box.innerHTML = `<div class="s-hero"><span class="s-ic">${icon('globe')}</span><h2>Open one of your apps</h2>
+      <p>Apps you run on this VM and files in your home folder open right here, signed in as you.</p></div>
+      <div class="s-sec">Running now</div>
+      ${running.length ? `<div class="s-list">${running.map((p) => row(`${p}/`, 'globe', `localhost:${p}`, 'Running', true)).join('')}</div>`
+    : '<div class="s-empty"><b>Nothing running yet</b>Start your app in Shell, or ask Claude in a chat: “start my app and show it in the Browser tab”. It shows up here by itself.</div>'}
+      <div class="s-sec">${rec.length ? 'Recent' : 'Files'}</div>
+      <div class="s-list">${rec.length ? rec.map((p) => {
+    const port = portOf(p);
+    return row(toShort(p), port ? 'globe' : 'file', toShort(p), port ? (running.includes(port) ? 'Running' : 'Not running now') : 'File in your home folder');
+  }).join('') : row('~/reports/', 'file', '~/reports/', 'Reports and charts Claude saved for you')}</div>
+      <div class="s-tip">Type <code>8000/docs</code> or <code>~/reports/</code> in the address bar, then <kbd>Enter</kbd></div>`;
+    if (had) box.querySelector(`[data-u="${had}"]`)?.focus();
   }
 
   let portsSig = null;
   async function ports() {
     let d = {};
     try { d = await (await fetch('/preview/_ports', { credentials: 'same-origin' })).json(); } catch { /* signed out */ }
-    const list = d.ports || [];
-    const sig = list.join(',');
+    if (stopped) return;
+    running = (d.ports || []).map(String);
+    drawKind(document.activeElement === input ? input.value : here);
+    drawStart();
+    const last = portOf(store.get(LAST) || '');
+    const off = last && !running.includes(last) && last !== location.port ? [last] : [];
+    const sig = `${running.join(',')}|${off.join()}`;
     if (sig === portsSig) return;       // same list: leave it (keeps keyboard focus on a chip)
     portsSig = sig;
     const had = chips.contains(document.activeElement) ? document.activeElement.dataset.u : null;
-    chips.innerHTML = `${list.map((p) => `<button type="button" class="chip" data-u="${p}/" title="Open the app on port ${p}">Port ${p}</button>`).join('')
-      || '<span>No app is running yet. Ask Claude in a chat to start yours, then press Reload.</span>'}<button type="button" class="chip" data-u="~/reports/" title="Open your reports folder">~/reports</button>`;
-    chips.querySelectorAll('[data-u]').forEach((b) => b.addEventListener('click', () => open(b.dataset.u)));
+    chips.innerHTML = `${running.map((p) => `<button type="button" class="chip" data-u="${p}/" data-port="${p}" title="Open the app running on port ${p}"><span class="dot on" aria-hidden="true"></span>localhost:${p}<span class="sr"> (running)</span></button>`).join('')}
+      ${off.map((p) => `<button type="button" class="chip" data-u="${p}/" data-port="${p}" title="Last opened; nothing of yours is running on port ${p} now"><span class="dot" aria-hidden="true"></span>localhost:${p}<span class="sr"> (not running)</span></button>`).join('')}
+      ${running.length ? '' : '<span class="none">No app running</span>'}
+      <button type="button" class="chip" data-u="~/reports/" title="Open your reports folder">${icon('file')}~/reports</button>`;
     if (had) chips.querySelector(`[data-u="${had}"]`)?.focus();
+    markChips();
   }
+  container.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-u]');
+    if (b && (b.closest('.chips') || b.closest('.start'))) open(b.dataset.u);
+  });
 
   // paas-open (Claude or the person in a terminal) writes the page to open; take each one once
   let ticks = 0;
@@ -806,7 +925,7 @@ export function mount(container, api) {
     if (++ticks % 8 === 0) ports();
     try {
       const d = await (await fetch('/preview/_open', { credentials: 'same-origin', cache: 'no-store' })).json();
-      if (d.url && d.ts > Number(store.get(SEEN) || 0)) { store.set(SEEN, String(d.ts)); open(d.url); }
+      if (!stopped && d.url && d.ts > Number(store.get(SEEN) || 0)) { store.set(SEEN, String(d.ts)); open(d.url); }
     } catch { /* signed out or offline: try again */ }
     setTimeout(poll, 2000);
   }
@@ -815,14 +934,15 @@ export function mount(container, api) {
   container.querySelector('[data-go]').addEventListener('click', go);
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); go(); }
-    if (e.key === 'Escape' && input.value !== here) { e.preventDefault(); e.stopPropagation(); input.value = here; status.say(''); input.select(); }
+    if (e.key === 'Escape' && input.value !== here) { e.preventDefault(); e.stopPropagation(); input.value = here; drawKind(here); status.say(''); input.select(); }
   });
   input.addEventListener('focus', () => input.select());
-  input.addEventListener('input', () => status.say(''));
-  container.querySelector('[data-b]').addEventListener('click', () => frame?.contentWindow.history.back());
-  container.querySelector('[data-f]').addEventListener('click', () => frame?.contentWindow.history.forward());
+  input.addEventListener('input', () => { status.say(''); drawKind(input.value); });
+  input.addEventListener('blur', () => drawKind(input.value || here));
+  container.querySelector('[data-b]').addEventListener('click', () => { if (frame) { loading(true); frame.contentWindow.history.back(); setTimeout(() => { if (frameBox.classList.contains('loading') && frame.contentDocument?.readyState === 'complete') loading(false); }, 600); } });
+  container.querySelector('[data-f]').addEventListener('click', () => { if (frame) { loading(true); frame.contentWindow.history.forward(); setTimeout(() => { if (frameBox.classList.contains('loading') && frame.contentDocument?.readyState === 'complete') loading(false); }, 600); } });
   container.querySelector('[data-r]').addEventListener('click', () => {
-    if (frame) { status.say(`Reloading ${here}…`); frame.contentWindow.location.reload(); }
+    if (frame) { loading(true); frame.contentWindow.location.reload(); }
     portsSig = null; ports();
   });
   container.querySelector('[data-w]').addEventListener('click', () => {
@@ -833,6 +953,7 @@ export function mount(container, api) {
   const stopChrome = chromeBar(container.querySelector('.cr'), container.querySelector('.howto'), api, status);
   container._paasStop = () => { stopped = true; stopChrome(); };
 
+  drawStart();
   ports();
   const last = store.get(LAST);
   if (last && !isSelf(last)) open(last);
