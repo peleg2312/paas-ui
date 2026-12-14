@@ -173,8 +173,9 @@ if command -v setfacl >/dev/null 2>&1; then
   setfacl -m d:u::rw,d:g::r,d:o::-,d:m::r "$P/shared-chats"
   for g in $(printf '%s' "$GROUPS_CSV" | tr ',' ' '); do getent group "$g" >/dev/null && setfacl -m "g:$g:wx,d:g:$g:r" "$P/shared-chats"; done
 else todo "setfacl missing (dnf install acl): AD groups cannot share chats yet"; fi
-install -m 644 "$HERE/server/paas-ui@.service" /etc/systemd/system/paas-ui@.service
-# one resource budget per person: their UI and everything it starts live in its cgroup (/etc/paas/limits.env)
+install -m 644 "$HERE/server/paas-ui@.service" "$HERE/server/paas-runner@.service" "$HERE/server/paas-runner@.socket" /etc/systemd/system/
+# one resource budget per person (/etc/paas/limits.env): their UI, their run host (the chat engines) and everything those
+# start share the slice paas-<name>.slice (paas-user writes it into each person's units); each unit is held to it too
 [ -z "$PEOPLE" ] || { [ -f "$ETC/limits.env" ] && sed -i "s/^PAAS_PEOPLE=.*/PAAS_PEOPLE=$PEOPLE/" "$ETC/limits.env" || printf 'PAAS_PEOPLE=%s\n' "$PEOPLE" > "$ETC/limits.env"; }
 RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo); CORES=$(nproc 2>/dev/null || echo 2)
 [ -f "$ETC/limits.env" ] || cat > "$ETC/limits.env" <<EOL
@@ -185,15 +186,16 @@ EOL
 . "$ETC/limits.env"
 N=${PAAS_PEOPLE:-4}; [ "$N" -ge 1 ] || N=1
 HIGH_MB=$(( (RAM_MB - 3072) / N )); [ "$HIGH_MB" -ge 1536 ] || HIGH_MB=1536
-mkdir -p /etc/systemd/system/paas-ui@.service.d
-cat > /etc/systemd/system/paas-ui@.service.d/limits.conf <<EOL
-# written by install.sh from /etc/paas/limits.env (RAM ${RAM_MB} MB, ${CORES} cores, ${N} people)
-[Service]
-MemoryHigh=${PAAS_MEMORY_HIGH:-${HIGH_MB}M}
-MemoryMax=${PAAS_MEMORY_MAX:-$(( HIGH_MB + HIGH_MB / 2 ))M}
-CPUWeight=${PAAS_CPU_WEIGHT:-100}
-TasksMax=${PAAS_TASKS_MAX:-512}
-EOL
+for d in paas-ui@.service paas-runner@.service paas-.slice; do
+  mkdir -p "/etc/systemd/system/$d.d"
+  { echo "# written by install.sh from /etc/paas/limits.env (RAM ${RAM_MB} MB, ${CORES} cores, ${N} people)"
+    case $d in *.slice) echo "# every paas-<name>.slice: one person's UI and run host together"; echo "[Slice]" ;; *) echo "[Service]" ;; esac
+    echo "MemoryHigh=${PAAS_MEMORY_HIGH:-${HIGH_MB}M}"
+    echo "MemoryMax=${PAAS_MEMORY_MAX:-$(( HIGH_MB + HIGH_MB / 2 ))M}"
+    echo "CPUWeight=${PAAS_CPU_WEIGHT:-100}"
+    echo "TasksMax=${PAAS_TASKS_MAX:-512}"; } > "/etc/systemd/system/$d.d/limits.conf"
+done
+[ ! -f /etc/systemd/system/paas-ui@.service.d/context.conf ] || cp /etc/systemd/system/paas-ui@.service.d/context.conf /etc/systemd/system/paas-runner@.service.d/   # paas-user context: the engine reads it too
 systemctl daemon-reload
 
 say "[4/11] shared tools, plugins, docs library, Marketplace"
@@ -435,7 +437,18 @@ systemctl daemon-reload; systemctl enable -q --now paas-backup.timer paas-cleanu
 note "nightly backup into /var/backups/paas (last 7), daily clean-up ($ETC/cleanup.env)"
 SD=$("$P/bin/paas-settings" check --all --json 2>/dev/null | python3 -c 'import json,sys; r=json.load(sys.stdin); print(sum(1 for p in r["people"].values() if p["items"]) + (1 if r["vm"] else 0))' 2>/dev/null || echo "?")
 note "settings: ${SD} with differences from what root manages (paas doctor; paas-apply.timer fixes it every 15 min)"
-systemctl try-restart 'paas-ui@*' 2>/dev/null || true
+# the people's UIs onto this version, without ending anyone's chat: an instance restarts only if it runs older UI files
+# (a new ui/bundle) or older unit settings, and only if no claude / omp of that person is running right now; the others
+# restart by themselves once their engine stops (the gate retries every 10 s). Nothing changed: nothing restarts.
+US=$(cat /etc/systemd/system/paas-ui@.service /etc/systemd/system/paas-runner@.service /etc/systemd/system/paas-runner@.socket \
+  /etc/systemd/system/paas-ui@.service.d/*.conf /etc/systemd/system/paas-runner@.service.d/*.conf /etc/systemd/system/paas-.slice.d/*.conf 2>/dev/null | sha256sum | cut -c1-16)
+if [ "$US" != "$(cat "$ETC/.ui-units.sum" 2>/dev/null || true)" ]; then
+  mkdir -p /run/paas/restart-pending
+  for f in "$ETC"/users/*.env; do [ -f "$f" ] && touch "/run/paas/restart-pending/$(basename "$f" .env)"; done
+  echo "$US" > "$ETC/.ui-units.sum"
+fi
+RF=$("$P/bin/paas-user" refresh --all 2>&1 || true)
+note "web UIs: $(printf '%s\n' "$RF" | grep -c 'restarted') restarted on this version, $(printf '%s\n' "$RF" | grep -c 'busy') waiting for a running chat to end"
 
 GP=$(sed -n 's/^GATE_PORT=//p' "$ETC/gate.env" 2>/dev/null | head -1); GP=${GP:-3001}
 echo

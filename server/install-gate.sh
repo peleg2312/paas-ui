@@ -2,7 +2,8 @@
 # Multi-user web UI: the sign-in gate on https://<vm>:3001 (GATE-SPEC.md). Run as root; safe to re-run.
 #   sh server/install-gate.sh   (install.sh runs it)
 # Needs the UI app in /opt/paas/ui (ui/install-ui.sh puts it there). Makes /etc/paas/{users,tls}, the gate key, the group paas-users,
-# a self-signed certificate (once), installs paas-gate.service and paas-ui@.service, and opens port 3001.
+# a self-signed certificate (once), installs paas-gate.service, paas-ui@.service and the run host units (paas-runner@),
+# and opens port 3001. The gate restarts only when gate.js, its unit or branding.json changed.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 [ "$(id -u)" = 0 ] || { echo "gate: run as root"; exit 1; }
@@ -35,18 +36,28 @@ if [ ! -f /etc/paas/gate.env ]; then
   chmod 644 /etc/paas/gate.env
 fi
 GATE_PORT=$(sed -n 's/^GATE_PORT=//p' /etc/paas/gate.env | head -1); GATE_PORT=${GATE_PORT:-3001}
+# the gate holds every open page's connection: it restarts only when its own program or unit changed (or it is not
+# running), so re-running the installer does not drop anyone's chat; a page reconnects by itself (0.25-1 s) when it does
+same() { [ -f "$2" ] && [ "$(sha256sum < "$1")" = "$(sha256sum < "$2")" ]; }   # (no cmp: diffutils is not in a minimal RHEL)
+CHANGED=0
+same "$HERE/gate.js" /opt/paas/gate/gate.js || CHANGED=1
+same "$HERE/paas-gate.service" /etc/systemd/system/paas-gate.service || CHANGED=1
+[ ! -f "$HERE/../ui/branding.json" ] || same "$HERE/../ui/branding.json" /opt/paas/gate/branding.json || CHANGED=1
 install -m 644 "$HERE/gate.js" /opt/paas/gate/gate.js
 install -m 644 "$HERE/live-viewer.html" /opt/paas/gate/live-viewer.html   # the page colleagues see a live shared chat in
 mkdir -p /etc/paas/live && chmod 700 /etc/paas/live   # live shares (docs/LIVE-SHARE.md), root only
 [ ! -f "$HERE/../ui/branding.json" ] || install -m 644 "$HERE/../ui/branding.json" /opt/paas/gate/branding.json   # the name on the sign-in page
 command -v restorecon >/dev/null 2>&1 && restorecon -R /opt/paas/gate /opt/paas/ui /etc/paas 2>/dev/null || true   # SELinux: labels of their place
-install -m 644 "$HERE/paas-gate.service" "$HERE/paas-ui@.service" /etc/systemd/system/
+# each person's UI and its run host (the run host owns the chat runs, so a UI restart does not end them)
+install -m 644 "$HERE/paas-gate.service" "$HERE/paas-ui@.service" "$HERE/paas-runner@.service" "$HERE/paas-runner@.socket" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable paas-gate >/dev/null 2>&1
-systemctl restart paas-gate
+if [ $CHANGED = 1 ] || ! systemctl is-active --quiet paas-gate; then
+  systemctl restart paas-gate
+  sleep 1
+else echo "gate: unchanged, kept running (open pages stay connected)"; fi
 if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
   firewall-cmd -q --permanent --add-port="$GATE_PORT/tcp" && firewall-cmd -q --reload
 fi
-sleep 1
 systemctl is-active --quiet paas-gate && echo "gate running: https://$(hostname -f 2>/dev/null || hostname):$GATE_PORT (settings: /etc/paas/gate.env)" \
   || { echo "gate: did not start: journalctl -u paas-gate -n 50"; exit 1; }

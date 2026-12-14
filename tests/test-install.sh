@@ -146,10 +146,15 @@ check "bob signs in"                        "$(curl -ks -c /tmp/bob.jar -o /tmp/
 check "bob: default + required brains"      "$(python3 -c "import json;print(' '.join(sorted(json.load(open('/home/bob/.claude/paas-brains.json'))['on'])))")" "example teamx"
 
 # the installer again, no flags: remembered, idempotent (with PyYAML it hands over to paas install, which writes
-# /etc/paas/paas.yaml from install.conf and runs the installer)
+# /etc/paas/paas.yaml from install.conf and runs the installer); nothing changed, so no UI and not the gate restart
+# (open chats stay connected and keep running)
 cp /etc/paas/install.conf /tmp/install.conf.before
+sleep 11   # the gate's update check (every 10 s) has seen bob's first start
+PIDS=$(systemctl show -p MainPID --value paas-gate paas-ui@root paas-ui@bob | tr '\n' ' ')
 sh /repo/install.sh > /tmp/install2.log 2>&1
 check "install.sh again"                    "$? $(grep -c 'brains: example=' /tmp/install2.log)" "0 1"
+check "second run restarts nothing"         "$(systemctl show -p MainPID --value paas-gate paas-ui@root paas-ui@bob | tr '\n' ' ')" "$PIDS"
+check "UI files: a release, run hosts"      "$(readlink /opt/paas/ui | grep -c '^/opt/paas/ui-releases/') $(systemctl is-active paas-runner@root.socket paas-runner@bob.socket | sort -u)" "1 active"
 check "alice keeps her brains"              "$(python3 -c "import json;print(' '.join(sorted(json.load(open('$H/paas-brains.json'))['on'])))")" "example teamx"
 check "services after the second run"       "$(systemctl is-active paas-gate paas-ui@root | sort -u)" active
 

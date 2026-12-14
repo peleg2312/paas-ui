@@ -1,7 +1,7 @@
 [Unit]
 Description=Peleg As A Service web UI for %i
-After=network.target nss-user-lookup.target
-Wants=nss-user-lookup.target
+After=network.target nss-user-lookup.target paas-runner@%i.socket
+Wants=nss-user-lookup.target paas-runner@%i.socket
 # a crash loop stops after 5 starts in 5 min instead of spinning (the gate's next start resets it)
 StartLimitIntervalSec=300
 StartLimitBurst=5
@@ -27,6 +27,10 @@ Environment=NODE_COMPILE_CACHE=/var/cache/paas-ui/%i
 # two malloc arenas instead of up to 8 per core: a few MB less private memory in the UI and the run host, no cost
 # to a streaming reply (fewer V8 helper threads, --v8-pool-size, was tried too: the heap then grows 2x in bursts)
 Environment=MALLOC_ARENA_MAX=2
+# chat runs live in the person's run host (paas-runner@.service), reached over the socket systemd holds for it: a restart
+# of this unit (update, crash) no longer ends a run; the UI attaches again and the chat keeps streaming. The host is not
+# this unit's child: a child would sit in this cgroup and be killed with it (KillMode=control-group)
+Environment=PAAS_RUNNER=socket PAAS_RUNNER_SOCKET=/run/paas-runner/%i.sock
 WorkingDirectory=/opt/paas/ui/app
 ExecStart=/opt/paas/ui/node/bin/node /opt/paas/ui/app/dist-server/server/index.js
 Restart=on-failure

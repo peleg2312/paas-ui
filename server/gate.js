@@ -484,10 +484,11 @@ const openSockets = new Map(); // user -> Set of { lastUsed } for each open upgr
 const sockets = { get: (u) => [...(openSockets.get(u) || [])].filter((s) => !s.chat || Date.now() - s.lastUsed <= IDLE_MS).length };
 const touch = (user) => lastSeen.set(user, Date.now());
 
-// a running Claude Code of that user: the native binary (comm "claude") or the npm install (node .../claude-code/cli.js);
-// pgrep exit 1 = none; any other failure counts as "running" (do not stop)
+// a running Claude Code (or omp) of that user: the native binary (comm "claude") or the npm install (node
+// .../claude-code/cli.js); pgrep exit 1 = none; any other failure counts as "running" (do not stop). paas-user refresh
+// asks the same before restarting an instance for an update
 const hasClaude = (user) => new Promise((resolve) =>
-  execFile('pgrep', ['-u', user, '-f', '(^|/)claude( |$)|claude-code/cli\\.js'], { timeout: 5000 }, (err) => resolve(!err || err.code !== 1)));
+  execFile('pgrep', ['-u', user, '-f', '(^|/)(claude|omp)( |$)|claude-code/cli\\.js'], { timeout: 5000 }, (err) => resolve(!err || err.code !== 1)));
 
 let sweeping = false;
 async function idleSweep() {
@@ -1191,3 +1192,21 @@ const server = https.createServer({
 server.on('upgrade', upgrade);
 server.listen(PORT, '0.0.0.0', () => log(`gate listening on https://0.0.0.0:${PORT}`));
 if (IDLE_MS) setInterval(() => idleSweep().catch((e) => log(`idle sweep: ${e.message}`)), 60000).unref();
+// ---- updates: an instance an update left on older files (its person had a chat running) restarts once that ends ----
+// install.sh restarts the idle instances at once (paas-user refresh --all) and names the busy ones in PENDING_DIR; this
+// looks there every 10 s (one readdir while nothing waits) and hands those names back to paas-user, which restarts each
+// one whose engine has stopped. Chats are not lost either way: the run host keeps them through a restart.
+const PENDING_DIR = '/run/paas/restart-pending';
+let refreshing = false;
+async function refreshPending() {
+  if (refreshing) return;
+  let waiting;
+  try { waiting = fs.readdirSync(PENDING_DIR).length; } catch { return; }
+  if (!waiting || !fs.existsSync('/opt/paas/bin/paas-user')) return;
+  refreshing = true;
+  try {
+    const out = await run('/opt/paas/bin/paas-user', ['refresh', '--pending'], 120000);
+    for (const line of String(out || '').split('\n')) if (/restarted/.test(line)) log(`update: ${line}`);
+  } finally { refreshing = false; }
+}
+setInterval(() => refreshPending().catch((e) => log(`update refresh: ${e.message}`)), 10000).unref();

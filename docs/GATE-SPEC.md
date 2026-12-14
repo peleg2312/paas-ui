@@ -44,10 +44,22 @@ checks the decision and the allowed-groups parser without touching `/etc/paas`.
 
 ### 3.2 One budget per person
 
-`install.sh` writes `/etc/systemd/system/paas-ui@.service.d/limits.conf` from `/etc/paas/limits.env`: `MemoryHigh`,
-`MemoryMax`, `CPUWeight`, `TasksMax` sized from the VM's RAM and cores for the expected number of concurrent people. The
-instance and everything it starts (Claude Code, hooks, docs-local, shells) live in that cgroup; one person's runaway slows
-and reclaims their own processes first and, at the hard limit, ends their largest process, never another person's.
+`install.sh` writes `limits.conf` from `/etc/paas/limits.env` (`MemoryHigh`, `MemoryMax`, `CPUWeight`, `TasksMax` sized
+from the VM's RAM and cores for the expected number of concurrent people) for `paas-.slice` (every person's slice),
+`paas-ui@.service` and `paas-runner@.service`. A person's UI instance and their run host (`paas-runner@<user>`, which owns
+the chat runs: Claude Code and what it starts) share their slice `paas-<user>.slice` (paas-user writes it into both units),
+so together they get one budget; one person's runaway slows and reclaims their own processes first and, at the hard limit,
+ends their largest process, never another person's.
+
+### 3.3 Updates without ending chats
+
+`/opt/paas/ui` is a link to `/opt/paas/ui-releases/<bundle checksum>`; a running UI or run host keeps the files of the
+release it started from. At the end of `install.sh`, `paas-user refresh --all` restarts only the instances that run older
+files (a new bundle) or older unit settings, and only while no `claude` / `omp` of that person runs (the same check as the
+idle stop); the others are named in `/run/paas/restart-pending/` and the gate restarts each within 10 s of its engine
+stopping. An unchanged install restarts nothing, and the gate itself restarts only when `gate.js`, its unit or
+`branding.json` changed. A restart of `paas-ui@<user>` (update, crash, by hand) does not end a run: it lives in
+`paas-runner@<user>` (socket-activated, exits after 5 idle minutes), and the page reconnects and keeps streaming.
 
 ## 4. Gate behaviour
 
