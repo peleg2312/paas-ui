@@ -29,7 +29,14 @@ So **main's bundle can be stale** after merges that changed `ui/build/**`. `make
 
 ## Merging
 
-1. Merge main into your branch (no rebase or force-push on a shared branch) and run `make test`.
-2. Run the container tests when you changed install.sh, server/, or the UI build: `sh tests/test-install.sh`,
-   `sh tests/test-gate.sh`.
-3. Merge the pull request (merge commit). No rebuild is needed after it; the next release builds the bundle.
+Quick checks gate the merge; the full suites run on main.
+
+1. Merge main into your branch (no rebase or force-push on a shared branch) and run `make test` (a few minutes).
+2. Open the pull request. Only the `quick` CI check runs on it. Merge (merge commit) as soon as it is green:
+   small pull requests, merged right away, so nothing piles up.
+3. The Rocky 9 container suites (`install`, `upgrade`; locally `sh tests/test-install.sh`, `sh tests/test-gate.sh`)
+   run in CI on main after the merge, or by hand from Actions > test > Run workflow. They take 20 to 40 minutes:
+   never wait on them before merging, and run them locally only in the background. When one goes red on main,
+   fix it in a small follow-up pull request.
+4. No UI rebuild is needed after a merge; the next release builds the bundle.
+5. A test that needs root or a tool the runner lacks exits 77 (counted as skipped), never 1.
