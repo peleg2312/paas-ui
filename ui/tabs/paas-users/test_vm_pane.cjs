@@ -47,7 +47,7 @@ const HTML = `<!doctype html><meta charset="utf-8"><title>vm</title><style>:root
   if (!(await page.locator('.add').isHidden())) throw new Error('Add button shown on This VM');
   await page.locator('[data-k=rtk]').click();
   await page.waitForFunction(() => window.__calls.some((c) => c[1] === 'vm-addon' && c[2].name === 'rtk' && c[2].on === true));
-  await page.locator('[data-k=rtk]', { hasText: 'Turn off' }).waitFor({ timeout: 5000 });
+  await page.locator('[data-k=rtk][aria-checked=true]').waitFor({ timeout: 5000 }); // a switch now (was a Turn on/off button)
   if ((await page.locator('.vm-text').inputValue()) !== 'site: {people_at_once: 4}\n') throw new Error('file text not shown');
   await page.locator('.vm-text').fill('site: {people_at_once: nope}\n');
   await page.locator('.vm-check').click();

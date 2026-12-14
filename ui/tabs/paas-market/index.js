@@ -2,82 +2,115 @@
 // Shared UI helpers for the tab plugins. Tabs are loaded through a Blob URL and cannot import siblings,
 // so sync-shared.py pastes this block at the top of every index.js. Use: root element gets class "paas".
 const PAAS_CSS = `
-.paas{font:14px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;color:hsl(var(--foreground));padding:16px 28px 40px;max-width:1120px;margin:0 auto;box-sizing:border-box}
+.paas{--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:20px;--s6:24px;--s8:32px;--s10:40px;--s12:48px;
+--r-sm:6px;--r-md:8px;--r:10px;--r-lg:12px;--r-full:999px;
+--fs-xs:12px;--fs-sm:13px;--fs-md:14px;--fs-lg:16px;--fs-xl:18px;--fs-2xl:24px;--fs-3xl:28px;
+--font:Inter,ui-sans-serif,system-ui,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+--c-ok:rgb(var(--ok,19 116 54));--c-warn:rgb(var(--warn,154 74 7));--c-bad:rgb(var(--bad,185 28 28));--c-info:rgb(var(--info,109 40 217));--c-off:rgb(var(--off,75 85 99));
+--t-ok:rgb(var(--ok,19 116 54)/.12);--t-warn:rgb(var(--warn,154 74 7)/.12);--t-bad:rgb(var(--bad,185 28 28)/.12);--t-info:rgb(var(--info,109 40 217)/.12);--t-off:rgb(var(--off,75 85 99)/.12);
+--measure:72ch;--ease:cubic-bezier(.2,.7,.3,1);
+font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4) var(--s8) var(--s10);max-width:1120px;margin:0 auto;box-sizing:border-box}
 .paas *,.paas *::before,.paas *::after{box-sizing:border-box}
-.paas h2{font-size:18px;font-weight:600;line-height:1.3;margin:0}
-.paas h3{font-size:14px;font-weight:600;margin:0}
-.paas .sub{color:hsl(var(--muted-foreground));font-size:13px}
+.paas,.paas-modal,.paas-toasts{--e1:0 1px 2px rgb(30 27 75/.06);--e2:0 1px 2px rgb(30 27 75/.06),0 8px 24px -10px rgb(30 27 75/.18);--e3:0 2px 4px rgb(30 27 75/.06),0 24px 56px -16px rgb(30 27 75/.28);--shadow-sm:var(--e1);--shadow-md:var(--e2);
+--tonal:color-mix(in srgb,hsl(var(--primary)) 12%,hsl(var(--card)));--tonal-h:color-mix(in srgb,hsl(var(--primary)) 18%,hsl(var(--card)));--tonal-fg:color-mix(in srgb,hsl(var(--primary)) 80%,hsl(var(--foreground)));
+--tx2:color-mix(in srgb,hsl(var(--foreground)) 45%,hsl(var(--muted-foreground)));--border-strong:color-mix(in srgb,hsl(var(--foreground)) 14%,hsl(var(--border)));--well:hsl(var(--card));--spectrum:var(--paas-gradient,hsl(var(--primary)))}
+.dark .paas,.dark .paas-modal,.dark .paas-toasts{--e1:inset 0 1px 0 rgb(255 255 255/.04);--e2:inset 0 1px 0 rgb(255 255 255/.05),0 10px 30px -12px rgb(0 0 0/.6);--e3:inset 0 1px 0 rgb(255 255 255/.06),0 0 0 1px rgb(0 0 0/.4),0 28px 64px -20px rgb(0 0 0/.75);
+--tonal-fg:hsl(var(--primary));--border-strong:color-mix(in srgb,hsl(var(--primary)) 28%,hsl(var(--border)));--well:hsl(var(--background));
+--t-ok:rgb(var(--ok)/.14);--t-warn:rgb(var(--warn)/.14);--t-bad:rgb(var(--bad)/.14);--t-info:rgb(var(--info)/.14);--t-off:rgb(var(--off)/.14)}
+.paas table,.paas .kv,.paas .count,.paas .tile,.paas .pill,.paas .tag,.paas time,.paas .num{font-variant-numeric:tabular-nums}
+.paas h2{font-size:20px;font-weight:600;line-height:26px;letter-spacing:-.015em;margin:0}
+.paas h3{font-size:15px;font-weight:600;line-height:20px;letter-spacing:-.008em;margin:0}
+.paas .sub{color:var(--tx2);font-size:13px;line-height:18px}
 .paas .head{display:flex;gap:8px 16px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:0 0 10px;margin-bottom:16px;border-bottom:1px solid hsl(var(--border))}
 .paas .head>div:first-child{min-width:0;flex:1 1 320px;display:flex;gap:4px 12px;flex-wrap:wrap;align-items:baseline}.paas .head .sub{margin-top:0;max-width:70ch}
 .paas .head .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .paas .row{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:center}
 .paas .spread{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
-.paas .card{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:16px 20px;margin-top:16px;transition:border-color .15s}
-.paas .card[data-id]:hover,.paas .grid .item:hover{border-color:hsl(var(--primary))}
-.paas .grid .item.have{border-color:hsl(var(--primary));box-shadow:0 0 0 3px hsl(var(--ring)/.2)}
-.paas .sec-label{margin:24px 0 8px;font:600 12px/1.4 inherit;color:hsl(var(--muted-foreground));text-transform:uppercase;letter-spacing:.08em}
-.paas .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:0 16px;border:1px solid transparent;border-radius:10px;font:600 13px/1.4 inherit;cursor:pointer;color:hsl(222 47% 11%);background:var(--paas-gradient,hsl(var(--primary)));transition:opacity .15s,background-color .15s,border-color .15s}
-.paas .btn:hover:not(:disabled){opacity:.92}
+.paas .card{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:16px 20px;margin-top:16px;box-shadow:var(--e1);transition:border-color .12s,box-shadow .12s}
+.paas .card[data-id]:hover,.paas .grid .item:hover{border-color:var(--border-strong);box-shadow:var(--e2)}
+.paas .grid .item.have{border-color:hsl(var(--primary));background:var(--tonal)}
+.paas .sec-label{margin:32px 0 8px;font:600 12px/16px var(--font);color:hsl(var(--muted-foreground));letter-spacing:.01em}
+.paas .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 16px;border:1px solid transparent;border-radius:10px;font:600 13.5px/1.4 var(--font);cursor:pointer;color:#0B0D1A;background:var(--spectrum);box-shadow:inset 0 1px 0 rgb(255 255 255/.35),0 6px 16px -8px rgb(129 140 248/.55);transition:filter .12s,background-color .12s,border-color .12s,color .12s,transform .08s var(--ease)}
+.dark .paas .btn{box-shadow:inset 0 1px 0 rgb(255 255 255/.35)}
+.paas .btn:hover:not(:disabled){filter:brightness(1.06)}
+.paas .btn:active:not(:disabled){transform:scale(.98)}
+.paas .btn:is(.ghost,.link,.tonal,.danger){box-shadow:none}.paas .btn:is(.ghost,.link,.tonal,.danger):hover:not(:disabled){filter:none}
+.paas .btn.tonal{background:var(--tonal);color:var(--tonal-fg);border-color:transparent}
+.paas .btn.tonal:hover:not(:disabled){background:var(--tonal-h)}
 .paas .btn.ghost{background:none;color:hsl(var(--foreground));border-color:hsl(var(--border));font-weight:500}
-.paas .btn.ghost:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
+.paas .btn.ghost:hover:not(:disabled){background:hsl(var(--accent))}
 .paas .btn.link{background:none;border-color:transparent;color:hsl(var(--primary));font-weight:500;padding:0 8px}
-.paas .btn.link:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
-.paas .btn.danger{background:none;color:hsl(var(--destructive));border-color:hsl(var(--destructive))}
-.paas .btn.danger.solid{background:hsl(var(--destructive));color:hsl(var(--background))}
-.paas .btn.sm{min-height:30px;padding:0 12px;font-size:12px}
+.paas .btn.link:hover:not(:disabled){background:hsl(var(--accent))}
+.paas .btn.danger{background:none;color:var(--c-bad);border-color:color-mix(in srgb,var(--c-bad) 55%,transparent)}
+.paas .btn.danger:hover:not(:disabled){background:var(--t-bad)}
+.paas .btn.danger.solid{background:var(--c-bad);color:#fff;border-color:transparent}
+.dark .paas .btn.danger.solid{color:hsl(232 28% 7%)}
+.paas .btn.sm{min-height:30px;padding:0 12px;font-size:12.5px}
 .paas .btn.link.sm{padding:0 8px}
 .paas .btn:disabled,.paas .btn[aria-busy=true]{opacity:.55;cursor:not-allowed}
+.paas .btn:not(.ghost):not(.link):not(.tonal):not(.danger):disabled{background:hsl(var(--accent));color:hsl(var(--muted-foreground));box-shadow:none;opacity:1}
 .paas .btn[aria-busy=true]{cursor:progress}
-.paas .btn svg,.paas .ico{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.paas .field{display:flex;flex-direction:column;gap:4px;margin:0 0 12px}
-.paas .field>label{font-weight:600;font-size:13px}
-.paas .field input,.paas .field select,.paas .field textarea{width:100%;min-height:36px;padding:7px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:hsl(var(--background));color:inherit;font:inherit}
+.paas .btn svg,.paas .ico{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.paas .field{display:flex;flex-direction:column;gap:6px;margin:0 0 12px}
+.paas .field>label{font-weight:500;font-size:13px}
+.paas .field input,.paas .field select,.paas .field textarea{width:100%;min-height:36px;padding:7px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:var(--well);color:inherit;font:inherit;transition:border-color .12s,box-shadow .12s}
+.paas :is(.field input,.field select,.field textarea,.search>input):hover:not(:focus):not(:disabled){border-color:var(--tx2)}
 .paas .field textarea{min-height:90px;resize:vertical}
 .paas .field .hint{font-size:12px;color:hsl(var(--muted-foreground))}
-.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea{border-color:hsl(var(--destructive))}
-.paas .field .error{font-size:12px;color:hsl(var(--destructive))}
-.paas .tag,.paas .badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;border-radius:999px;padding:0 8px;color:hsl(var(--muted-foreground));background:none;border:1px solid hsl(var(--border));white-space:nowrap}
+.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea,.paas .field.invalid input:focus-visible,.paas .field.invalid textarea:focus-visible,.paas .field.invalid select:focus-visible{border-color:var(--c-bad)}
+.paas .field .error,.paas .form-actions .error,.paas .err{font-size:12px;color:var(--c-bad)}
+.paas .field .error:not(:empty)::before{content:'\\25B2';font-size:9px;margin-right:6px;vertical-align:1px}
+.paas .tag,.paas .badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;border-radius:6px;padding:0 7px;color:var(--tx2);background:none;border:1px solid hsl(var(--border));white-space:nowrap}
 .paas .tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.paas .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;line-height:20px;border-radius:999px;padding:0 10px;color:hsl(var(--foreground));background:hsl(var(--muted))}
-.paas .pill::before{content:'';width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
-.paas .pill.ok::before{background:hsl(var(--primary))}
-.paas .pill.warn{border:1px dashed hsl(var(--muted-foreground))}.paas .pill.warn::before{background:hsl(var(--muted-foreground));border-radius:2px}
-.paas .pill.fail{color:hsl(var(--destructive));background:color-mix(in srgb,hsl(var(--destructive)) 12%,transparent)}.paas .pill.fail::before{border-radius:0;clip-path:polygon(50% 0,100% 100%,0 100%)}
+.paas .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;line-height:22px;min-height:22px;border-radius:999px;padding:0 8px;letter-spacing:.01em;white-space:nowrap;color:hsl(var(--foreground));background:hsl(var(--muted))}
+.paas .pill::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.paas .pill.ok{color:var(--c-ok);background:var(--t-ok)}
+.paas .pill.warn{color:var(--c-warn);background:var(--t-warn)}.paas .pill.warn::before{border-radius:2px}
+.paas .pill.fail,.paas .pill.bad{color:var(--c-bad);background:var(--t-bad)}.paas .pill.fail::before,.paas .pill.bad::before{border-radius:0;clip-path:polygon(50% 0,100% 100%,0 100%)}
+.paas .pill.info{color:var(--c-info);background:var(--t-info)}
+.paas .pill.off{color:var(--c-off);background:var(--t-off)}.paas .pill.off::before{background:none;border:1.5px solid currentColor}
+.paas .pill.plain::before{display:none}
 .paas .table-wrap{overflow:auto;max-height:min(60vh,560px);-webkit-overflow-scrolling:touch}
 .paas table{width:100%;border-collapse:collapse;font-size:14px}
-.paas th,.paas td{padding:10px 12px;text-align:left;border-bottom:1px solid hsl(var(--border));vertical-align:middle}
-.paas th{position:sticky;top:0;z-index:1;background:hsl(var(--card));color:hsl(var(--muted-foreground));font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.06em;white-space:nowrap}
+.paas th,.paas td{padding:9px 12px;text-align:left;border-bottom:1px solid hsl(var(--border));vertical-align:middle}
+.paas th{position:sticky;top:0;z-index:1;background:hsl(var(--card));color:hsl(var(--muted-foreground));font-weight:600;font-size:12px;letter-spacing:.01em;white-space:nowrap;border-bottom-color:var(--border-strong)}
 .paas tr:last-child td{border-bottom:0}
 .paas th.n,.paas td.n{text-align:right;font-variant-numeric:tabular-nums}
-.paas .seg{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;border:1px solid hsl(var(--border));border-radius:10px;padding:3px;width:max-content;max-width:100%}
+.paas .seg{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;border:1px solid hsl(var(--border));border-radius:10px;padding:3px;background:hsl(var(--background));width:max-content;max-width:100%}
 .paas .seg::-webkit-scrollbar,.paas .subtabs::-webkit-scrollbar{display:none}
-.paas .seg button{flex:none;min-height:30px;padding:0 14px;border:0;border-radius:8px;background:none;color:hsl(var(--muted-foreground));font:500 13px/1.4 inherit;cursor:pointer;white-space:nowrap}
+.paas .seg button{flex:none;min-height:30px;padding:0 14px;border:0;border-radius:8px;background:none;color:var(--tx2);font:500 13px/1.4 var(--font);transition:color .12s,background-color .12s;cursor:pointer;white-space:nowrap}
 .paas .seg button:hover{color:hsl(var(--foreground))}
-.paas .seg button[aria-pressed=true],.paas .seg button[aria-selected=true]{background:hsl(var(--accent));color:hsl(var(--foreground))}
+.paas .seg button[aria-pressed=true],.paas .seg button[aria-selected=true]{background:hsl(var(--card));color:hsl(var(--foreground));font-weight:600;box-shadow:var(--e1),inset 0 0 0 1px hsl(var(--border))}
 .paas .subtabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid hsl(var(--border));margin-bottom:16px}
-.paas .subtabs button{position:relative;flex:none;min-height:40px;padding:0 14px;border:0;background:none;color:hsl(var(--muted-foreground));font:500 14px/1.4 inherit;cursor:pointer;white-space:nowrap}
+.paas .subtabs button{position:relative;flex:none;min-height:40px;padding:0 14px;border:0;background:none;color:var(--tx2);font:500 14px/1.4 var(--font);cursor:pointer;white-space:nowrap;transition:color .12s}
 .paas .subtabs button:hover{color:hsl(var(--foreground))}
 .paas .subtabs button[aria-selected=true]{color:hsl(var(--foreground));font-weight:600}
-.paas .subtabs button[aria-selected=true]::after{content:'';position:absolute;left:10px;right:10px;bottom:-1px;height:2px;border-radius:2px;background:var(--paas-gradient,hsl(var(--primary)))}
+.paas .subtabs button[aria-selected=true]::after{content:'';position:absolute;left:10px;right:10px;bottom:-1px;height:2px;border-radius:1px;background:var(--spectrum);animation:paas-line .2s var(--ease)}
+@keyframes paas-line{from{transform:scaleX(.4);opacity:0}to{transform:none;opacity:1}}
 .paas .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:16px}
-.paas .tile{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:16px;min-width:0}
-.paas .tile .k{font-size:12px;font-weight:500;color:hsl(var(--muted-foreground));text-transform:uppercase;letter-spacing:.06em}
-.paas .tile .v{font-size:28px;line-height:1.2;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.paas .tile{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:16px;min-width:0;box-shadow:var(--e1)}
+.paas .tile .k{font-size:12px;line-height:16px;font-weight:600;color:hsl(var(--muted-foreground));letter-spacing:.01em}
+.paas .tile .v{font-size:28px;line-height:32px;letter-spacing:-.02em;font-weight:600;margin-top:6px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .paas .tile .v.sm{font-size:18px;line-height:1.5}
-.paas .tile .v small,.paas .tile .u{font-size:13px;font-weight:400;color:hsl(var(--muted-foreground))}
-.paas .tile .sub{margin-top:2px}
-.paas .gauge{height:4px;border-radius:4px;background:hsl(var(--muted));margin-top:12px;overflow:hidden}
-.paas .gauge i{display:block;height:100%;border-radius:4px;background:var(--paas-gradient,hsl(var(--primary)))}
+.paas .tile .v small,.paas .tile .u{font-size:13px;font-weight:400;letter-spacing:0;color:var(--tx2)}
+.paas .tile .sub{margin-top:4px}
+.paas .tiles.strip{gap:0;border:1px solid hsl(var(--border));border-radius:12px;background:hsl(var(--card));box-shadow:var(--e1);overflow:hidden}
+.paas .tiles.strip>.tile{border:0;border-radius:0;background:none;box-shadow:-1px 0 0 hsl(var(--border)),0 -1px 0 hsl(var(--border));padding:16px 20px}
+.paas .tiles.strip>.tile.warn .k::after{content:' \\25A0';color:var(--c-warn)}.paas .tiles.strip>.tile.fail .k::after{content:' \\25B2';color:var(--c-bad)}
+.paas .gauge{height:4px;border-radius:2px;background:hsl(var(--accent));margin-top:12px;overflow:hidden}
+.paas .gauge i{display:block;height:100%;border-radius:2px;background:var(--spectrum)}
 .paas .gauge.warn i{background:hsl(var(--foreground)/.55)}.paas .gauge.fail i{background:hsl(var(--destructive))}
 .paas .live{min-height:20px;font-size:13px;color:hsl(var(--muted-foreground))}
 .paas .live:empty{min-height:0}
-.paas .live.err,.paas .alert{color:hsl(var(--destructive))}
-.paas .alert{border:1px solid hsl(var(--destructive));border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
-.paas .empty{padding:48px 16px;margin-top:16px;text-align:center;color:hsl(var(--muted-foreground));display:flex;flex-direction:column;gap:8px;align-items:center;max-width:46ch;margin-inline:auto}
-.paas .empty .ei{width:48px;height:48px;border-radius:50%;background:hsl(var(--muted));color:hsl(var(--muted-foreground));display:grid;place-items:center;margin-bottom:4px}
-.paas .empty .ei svg{width:22px;height:22px}
-.paas .empty .et{font-size:15px;font-weight:600;color:hsl(var(--foreground))}
-.paas .empty .btn{margin-top:8px}
+.paas .live.err,.paas .alert{color:var(--c-bad)}
+.paas .alert{border:1px solid color-mix(in srgb,var(--c-bad) 40%,transparent);background:var(--t-bad);border-radius:12px;padding:12px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.paas .empty{padding:24px 0;margin-top:8px;text-align:left;color:var(--tx2);font-size:13px;line-height:18px;display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+.paas .empty>span:not(.ei):not(.et){max-width:52ch}
+.paas .empty .ei{width:40px;height:40px;border-radius:12px;background:hsl(var(--card));border:1px solid hsl(var(--border));box-shadow:var(--e1);color:var(--tx2);display:grid;place-items:center;margin-bottom:8px}
+.paas .empty .ei svg{width:20px;height:20px}
+.paas .empty .et{font-size:15px;line-height:20px;font-weight:600;letter-spacing:-.008em;color:hsl(var(--foreground))}
+.paas .empty .btn{margin-top:10px}
+.paas .card>.empty:only-child,.paas .list>.empty{padding:8px 0 4px;margin:0}.paas .list>.empty{padding:16px}
 .paas .skel{display:flex;flex-direction:column;gap:12px;margin-top:16px}
 .paas .skel i{display:block;border-radius:8px;background:linear-gradient(90deg,hsl(var(--muted)) 25%,hsl(var(--muted-foreground)/.18) 50%,hsl(var(--muted)) 75%);background-size:200% 100%;animation:paas-shimmer 1.4s linear infinite}
 .paas .skel .sk-card{border:1px solid hsl(var(--border));border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px;background:hsl(var(--card))}
@@ -85,12 +118,111 @@ const PAAS_CSS = `
 .paas .skel .sk-row{height:36px}.paas .skel .sk-head{height:14px;width:100%;opacity:.7}
 @keyframes paas-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
 .paas .confirm{border:1px solid hsl(var(--border));border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:hsl(var(--card))}
-.paas .confirm.danger{border-color:hsl(var(--destructive))}
+.paas .confirm.danger{border-color:var(--c-bad)}
 .paas .confirm label{display:flex;gap:8px;align-items:flex-start;font-size:13px}
 .paas .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .paas :focus-visible{outline:2px solid hsl(var(--ring));outline-offset:2px}
+.paas a:not(.btn){color:hsl(var(--primary));text-decoration:underline;text-decoration-color:hsl(var(--primary)/.35);text-underline-offset:2px}
+.paas a:not(.btn):hover{text-decoration-color:currentColor}
+.paas code,.paas kbd{font:500 .92em/1.4 var(--mono);background:hsl(var(--muted));border-radius:var(--r-sm);padding:1px 6px}
+.paas kbd{border:1px solid hsl(var(--border));border-bottom-width:2px}
+.paas pre,.paas .code{font:13px/1.55 var(--mono);background:hsl(var(--muted));border:1px solid hsl(var(--border));border-radius:var(--r);padding:var(--s3) var(--s4);margin:var(--s2) 0;overflow:auto;white-space:pre;max-height:420px}
+.paas pre code{background:none;padding:0}
+.paas .muted{color:hsl(var(--muted-foreground))}.paas .small{font-size:var(--fs-xs)}.paas .mono{font-family:var(--mono)}
+.paas .truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.paas .clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.paas .stack{display:flex;flex-direction:column;gap:var(--s3)}.paas .stack.tight{gap:var(--s2)}.paas .stack.loose{gap:var(--s4)}
+.paas .grow{flex:1 1 auto;min-width:0}
+.paas .card>h3:first-child,.paas .card>.card-head:first-child{margin-bottom:var(--s1)}
+.paas .card>h3+.sub{margin-bottom:var(--s3)}
+.paas .card-head{display:flex;gap:var(--s2) var(--s3);flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:var(--s3)}
+.paas .card-head>div:first-child{min-width:0;flex:1 1 240px}
+.paas .card-head .sub{margin-top:2px}
+.paas .card.flat{background:none}.paas .card.tight{padding:var(--s3) var(--s4)}
+.paas .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:var(--s3);margin-top:var(--s4)}
+.paas .cards>.card{margin-top:0;display:flex;flex-direction:column;gap:var(--s2);min-width:0}
+.paas .cards>.card .foot{margin-top:auto;padding-top:var(--s2);display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+.paas .toolbar{display:flex;gap:var(--s2) var(--s3);flex-wrap:wrap;align-items:center;margin:0 0 var(--s4)}
+.paas .toolbar .search{flex:1 1 260px}
+.paas .search{position:relative;display:block;min-width:0}
+.paas .search>.ico{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:hsl(var(--muted-foreground));pointer-events:none}
+.paas .search>input{width:100%;min-height:36px;padding:7px 12px 7px 36px;border:1px solid hsl(var(--input));border-radius:var(--r);background:hsl(var(--background));color:inherit;font:inherit}
+.paas .field input:focus-visible,.paas .field select:focus-visible,.paas .field textarea:focus-visible,.paas .search>input:focus-visible,.paas input.input:focus-visible,.paas select.input:focus-visible{outline:none;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.22)}
+.paas .field input::placeholder,.paas .field textarea::placeholder,.paas .search>input::placeholder{color:hsl(var(--muted-foreground)/.8)}
+.paas .field .req{color:hsl(var(--destructive));margin-left:2px}
+.paas .field>label .opt{font-weight:400;color:hsl(var(--muted-foreground));margin-left:4px}
+.paas .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:0 var(--s4)}
+.paas .form-actions{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin-top:var(--s2)}
+.paas .list{border:1px solid hsl(var(--border));border-radius:var(--r-lg);background:hsl(var(--card));box-shadow:var(--e1);margin-top:var(--s4);overflow:hidden}
+.paas .list>.li{display:flex;gap:var(--s2) var(--s4);flex-wrap:wrap;align-items:center;padding:var(--s3) var(--s4);border-bottom:1px solid hsl(var(--border))}
+.paas .list>.li:last-child{border-bottom:0}
+.paas .list>.li>.main{flex:1 1 240px;min-width:0}
+.paas .list>.li .t{font-weight:600;overflow-wrap:anywhere}
+.paas .list>.li .actions{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin-left:auto}
+.paas .kv{display:grid;grid-template-columns:max-content 1fr;gap:var(--s2) var(--s4);margin:0;font-size:var(--fs-sm)}
+.paas .kv dt{color:hsl(var(--muted-foreground))}.paas .kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.paas .callout{display:flex;gap:var(--s3);align-items:flex-start;border:1px solid hsl(var(--border));border-radius:var(--r);padding:var(--s3) var(--s4);margin-top:var(--s4);background:hsl(var(--card));font-size:var(--fs-sm)}
+.paas .callout>.ico{margin-top:2px}
+.paas .callout.info{border-color:color-mix(in srgb,var(--c-info) 30%,transparent);background:var(--t-info)}.paas .callout.info>.ico{color:var(--c-info)}
+.paas .callout.ok{border-color:color-mix(in srgb,var(--c-ok) 30%,transparent);background:var(--t-ok)}.paas .callout.ok>.ico{color:var(--c-ok)}
+.paas .callout.warn{border-color:color-mix(in srgb,var(--c-warn) 30%,transparent);background:var(--t-warn)}.paas .callout.warn>.ico{color:var(--c-warn)}
+.paas .callout.bad{border-color:color-mix(in srgb,var(--c-bad) 30%,transparent);background:var(--t-bad)}.paas .callout.bad>.ico{color:var(--c-bad)}
+.paas .switch{position:relative;flex:none;width:36px;height:20px;border-radius:var(--r-full);border:0;padding:0;background:hsl(var(--input));cursor:pointer;transition:background-color .15s}
+.paas .switch::after{content:'';position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:hsl(var(--background));box-shadow:var(--shadow-sm);transition:transform .15s var(--ease)}
+.paas .switch[aria-checked=true]{background:hsl(var(--primary))}.paas .switch::after{background:hsl(var(--card))}.dark .paas .switch[aria-checked=true]::after{background:hsl(var(--primary-foreground))}.paas .switch[aria-checked=true]::after{transform:translateX(16px)}
+.paas .switch:disabled{opacity:.5;cursor:not-allowed}
+.paas .chip{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 12px;border:1px solid hsl(var(--border));border-radius:var(--r-full);background:none;color:var(--tx2);transition:color .12s,background-color .12s,border-color .12s;font:500 var(--fs-sm)/1.4 var(--font);cursor:pointer;white-space:nowrap}
+.paas .chip:hover{color:hsl(var(--foreground));border-color:var(--border-strong)}
+.paas .chip[aria-pressed=true]{color:var(--tonal-fg);background:var(--tonal);border-color:transparent;font-weight:600}
+.paas .divider{height:1px;background:hsl(var(--border));border:0;margin:var(--s4) 0}
+.paas .count{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 6px;border-radius:var(--r-full);background:hsl(var(--accent));color:var(--tx2);font:600 12px/1 var(--font);font-variant-numeric:tabular-nums}
+.paas .icon-btn{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:var(--r-md);border:1px solid transparent;background:none;color:var(--tx2);cursor:pointer;transition:background-color .12s,color .12s}
+.paas .icon-btn:hover:not(:disabled){background:hsl(var(--accent));color:hsl(var(--foreground))}
+.paas .tiles:not(.strip)>.tile.ok{border-color:rgb(var(--ok)/.45)}.paas .tiles:not(.strip)>.tile.warn{border-color:rgb(var(--warn)/.5)}.paas .tiles:not(.strip)>.tile.fail{border-color:rgb(var(--bad)/.5)}
+.paas .gauge.warn i{background:var(--c-warn)}.paas .gauge.fail i{background:var(--c-bad)}
+.paas-modal{border:1px solid hsl(var(--border));border-radius:14px;padding:0;overflow:hidden;background:hsl(var(--popover));color:hsl(var(--popover-foreground,var(--foreground)));box-shadow:var(--e3);width:min(560px,calc(100vw - 32px));max-height:min(86vh,760px);font:14px/1.5 Inter,ui-sans-serif,system-ui,sans-serif}
+.paas-modal[open]{animation:paas-in .24s var(--ease)}
+.paas-modal::before{content:'';display:block;height:2px;background:var(--spectrum)}
+.paas-modal::backdrop{background:rgb(21 22 31/.32)}
+.dark .paas-modal::backdrop{background:rgb(5 6 12/.62)}
+.paas-modal .m-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px 14px 24px;border-bottom:1px solid hsl(var(--border))}
+.paas-modal .m-head h2{font-size:16px;line-height:22px;letter-spacing:-.008em;margin:0}
+.paas-modal .pm-x:hover{background:hsl(var(--accent))}
+.paas-modal .m-body{padding:20px 24px;overflow:auto;max-height:calc(min(86vh,760px) - 130px)}
+.paas-modal .m-foot{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:14px 24px;border-top:1px solid hsl(var(--border))}
+.paas-toasts{position:fixed;z-index:60;right:16px;bottom:16px;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none;max-width:min(420px,calc(100vw - 32px))}
+.paas-toasts .toast{pointer-events:auto;display:flex;gap:10px;align-items:center;min-height:44px;padding:10px 14px;border-radius:12px;border:1px solid hsl(var(--border));background:hsl(var(--popover));color:hsl(var(--popover-foreground,var(--foreground)));box-shadow:var(--e3);font:400 14px/20px Inter,ui-sans-serif,system-ui,sans-serif;animation:paas-in .18s var(--ease)}
+.paas-toasts .toast .tg{flex:none;font-size:11px;line-height:1;color:var(--c,hsl(var(--primary)))}
+.paas-toasts .toast.out{opacity:0;transform:translateY(4px);transition:opacity .12s,transform .12s}
+.paas-toasts .toast.ok{--c:rgb(var(--ok))}.paas-toasts .toast.bad{--c:rgb(var(--bad))}.paas-toasts .toast.warn{--c:rgb(var(--warn))}
+@keyframes paas-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (max-width:640px){.paas-toasts{right:16px;left:16px;bottom:16px;max-width:none;align-items:center}}
+@media (prefers-reduced-motion:reduce){.paas-modal,.paas-toasts .toast{animation:none!important;transition:none!important}}
+@media (max-width:640px){.paas table.rwd thead{display:none}.paas table.rwd tr{display:block;padding:var(--s3) 0;border-bottom:1px solid hsl(var(--border))}.paas table.rwd tr:last-child{border-bottom:0}
+.paas table.rwd td{display:flex;gap:var(--s3);justify-content:space-between;align-items:center;border:0;padding:4px 0;text-align:right}
+.paas table.rwd td::before{content:attr(data-label);color:hsl(var(--muted-foreground));font-size:var(--fs-xs);font-weight:600;letter-spacing:.01em;text-align:left}
+.paas table.rwd td:not([data-label])::before{display:none}.paas table.rwd td:not([data-label]){justify-content:flex-start}
+.paas .head .actions{flex:0 1 auto}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
+.paas .toolbar>*{flex:1 1 100%}.paas .toolbar .seg{max-width:100%}}
+.paas [hidden]{display:none!important}
+.dark .paas input,.dark .paas select,.dark .paas textarea{color-scheme:dark}
+.paas input[type=checkbox],.paas input[type=radio]{accent-color:hsl(var(--primary));width:16px;height:16px;margin:0;flex:none}
+.paas .check{display:flex;gap:var(--s2);align-items:flex-start;font-size:var(--fs-sm);cursor:pointer}.paas .check input{margin-top:2px}
+.paas fieldset{border:0;padding:0;margin:0 0 var(--s3);min-width:0}.paas legend{font-weight:600;font-size:var(--fs-sm);padding:0;margin-bottom:var(--s1)}
+.paas mark{background:hsl(var(--primary)/.22);color:inherit;border-radius:3px;padding:0 1px}
+.paas .chip .count{height:18px;min-width:18px;font-size:11px}.paas .chip[aria-pressed=true] .count{background:hsl(var(--card));color:var(--tonal-fg)}
+.paas button.pill{border:0;cursor:pointer;white-space:nowrap;min-height:24px}.paas button.pill:hover{box-shadow:0 0 0 2px hsl(var(--ring)/.3)}
+.paas details.fold>summary{list-style:none;cursor:pointer;display:flex;gap:var(--s2);align-items:center;font-weight:600;padding:var(--s2) 0}
+.paas details.fold>summary::-webkit-details-marker{display:none}
+.paas details.fold>summary::before{content:'';width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s;margin:0 4px}
+.paas details.fold[open]>summary::before{transform:rotate(45deg)}
+.paas .sticky{position:sticky;bottom:0;z-index:2;background:hsl(var(--background));padding:var(--s3) 0;border-top:1px solid hsl(var(--border));display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+.paas .card .sticky{background:hsl(var(--card))}
+.paas .steps{list-style:none;padding:0;margin:var(--s3) 0;display:flex;flex-direction:column;gap:var(--s2)}.paas .steps>li{display:flex;gap:var(--s3);align-items:baseline}
+.paas .subtabs.more{mask-image:linear-gradient(90deg,#000 calc(100% - 40px),transparent)}
+.paas .list.rows>.li{flex-wrap:nowrap}.paas .list.rows>.li .pill{flex:none}
 @media (pointer:coarse){.paas .btn,.paas .btn.sm,.paas .seg button,.paas .subtabs button,.paas .field input,.paas .field select{min-height:44px}.paas .confirm input[type=checkbox]{width:24px;height:24px}}
-@media (max-width:640px){.paas{padding:16px 16px 32px}.paas .tiles{grid-template-columns:1fr 1fr;gap:10px}.paas .tile .v{font-size:24px}}
+@media (max-width:640px){.paas{padding:var(--s3) var(--s4) var(--s8)}.paas .tiles{grid-template-columns:1fr 1fr;gap:10px}.paas .tiles.strip{gap:0}.paas .tiles.strip>.tile{padding:14px 16px}.paas .tile .v{font-size:24px;line-height:28px}.paas h2{font-size:18px;line-height:24px}}
 @media (prefers-reduced-motion:reduce){.paas *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}`;
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -123,6 +255,11 @@ const ICONS = {
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0 1 14 0M16 4.5a3.5 3.5 0 0 1 0 7M22 20a7 7 0 0 0-4-6.3"/>',
   box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  link: '<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
 };
 // icon('trash') -> inline SVG markup, decorative (put the words next to it)
@@ -135,7 +272,7 @@ const header = (title, subtitle, actions) => `<div class="head"><div><h2>${esc(t
 function errorBlock(message, onRetry) {
   const b = el(`<div class="alert" role="alert"><span>The UI server did not answer (${esc(message)})</span></div>`);
   if (onRetry) {
-    const r = el(`<button type="button" class="btn ghost">${icon('refresh')}Try again</button>`);
+    const r = el(`<button type="button" class="btn tonal">${icon('refresh')}Try again</button>`);
     r.addEventListener('click', onRetry);
     b.append(r);
   }
@@ -161,7 +298,7 @@ const tags = (list, max = 2) => {
 function emptyBlock(text, actionLabel, onAction, o = {}) {
   const b = el(`<div class="empty"><span class="ei">${icon(o.icon || 'inbox')}</span>${o.title ? `<span class="et">${esc(o.title)}</span>` : ''}<span>${esc(text)}</span></div>`);
   if (actionLabel && onAction) {
-    const a = el(`<button type="button" class="btn ghost">${esc(actionLabel)}</button>`);
+    const a = el(`<button type="button" class="btn tonal">${esc(actionLabel)}</button>`);
     a.addEventListener('click', onAction);
     b.append(a);
   }
@@ -205,79 +342,206 @@ function busy(button, label) {
   if (label) button.textContent = label;
   return () => { button.disabled = false; button.removeAttribute('aria-busy'); button.innerHTML = html; };
 }
+// the modal and toast live on document.body, outside the tab: give them their styles once, in <head>, with low priority
+function paasGlobalCss() {
+  if (document.getElementById('paas-global-css')) return;
+  const st = document.createElement('style');
+  st.id = 'paas-global-css';
+  st.textContent = `@layer paas-global{${PAAS_CSS}}`;
+  document.head.append(st);
+}
+
+// modal({title, body: element|markup, actions: [{label, kind:'ghost'|'danger'|'', onClick(close)}], onClose}) -> {el, close}
+// a native <dialog>: Escape and the X close it, focus returns to whatever had it. Use for forms that would crowd the page.
+function modal(o = {}) {
+  const prev = document.activeElement;
+  const d = el(`<dialog class="paas-modal" aria-labelledby="pm-t"><div class="m-head"><h2 id="pm-t">${esc(o.title || '')}</h2>
+    <button type="button" class="pm-x" aria-label="Close" style="border:0;background:none;cursor:pointer;color:inherit;padding:6px;border-radius:8px;display:grid">${icon('x').replace('class="ico"', 'class="ico" style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2"')}</button></div>
+    <div class="m-body paas" style="padding:20px 24px;max-width:none"></div><div class="m-foot paas" style="padding:14px 24px;max-width:none;margin:0"></div></dialog>`);
+  const body = d.querySelector('.m-body');
+  if (typeof o.body === 'string') body.innerHTML = o.body; else if (o.body) body.append(o.body);
+  const foot = d.querySelector('.m-foot');
+  const close = () => { if (d.open) d.close(); };
+  d.addEventListener('close', () => { d.remove(); o.onClose?.(); prev?.focus?.(); });
+  d.querySelector('.pm-x').addEventListener('click', close);
+  (o.actions || [{ label: 'Close', kind: 'ghost' }]).forEach((a) => {
+    const b = el(`<button type="button" class="btn ${a.kind || ''}">${esc(a.label)}</button>`);
+    b.addEventListener('click', () => (a.onClick ? a.onClick(close, b) : close()));
+    foot.append(b);
+  });
+  if (!foot.children.length) foot.remove();
+  paasGlobalCss();
+  document.body.append(d);
+  d.showModal();
+  (body.querySelector('input,select,textarea,button') || foot.querySelector('button'))?.focus();
+  return { el: d, close };
+}
+
+// toast('Saved', 'ok'|'bad'|'warn'|'') -> a short note (bottom right; bottom centre on phones) with a status glyph; it goes
+// away by itself after ms, waits while the pointer is on it, and is read out by screen readers
+function toast(text, kind = '', ms = 4000) {
+  let box = document.querySelector('.paas-toasts');
+  if (!box) {
+    box = el('<div class="paas-toasts" role="status" aria-live="polite"></div>');
+    paasGlobalCss();
+    document.body.append(box);
+  }
+  const g = { ok: '\u25CF', warn: '\u25A0', bad: '\u25B2' }[kind] || '\u25CF';
+  const t = el(`<div class="toast ${kind}"><span class="tg" aria-hidden="true">${g}</span><span>${esc(text)}</span></div>`);
+  box.append(t);
+  let left = ms, from = 0, timer = 0;
+  const out = () => { t.classList.add('out'); setTimeout(() => t.remove(), 130); };
+  const run = () => { from = Date.now(); timer = setTimeout(out, left); };
+  t.addEventListener('mouseenter', () => { clearTimeout(timer); left = Math.max(800, left - (Date.now() - from)); });
+  t.addEventListener('mouseleave', run);
+  run();
+}
+
+// searchBox('Search skills', value) -> markup: an input with a search icon; put it in a .toolbar
+const searchBox = (label, value = '', cls = '') => `<label class="search ${cls}">${icon('search')}<span class="sr">${esc(label)}</span><input type="search" placeholder="${esc(label)}" value="${esc(value)}" autocomplete="off"></label>`;
+
+// switchEl(on, label) -> markup: <button role=switch>; toggle aria-checked yourself on click
+const switchEl = (on, label, attrs = '') => `<button type="button" class="switch" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(label)}" ${attrs}></button>`;
+
+// callout('info'|'ok'|'warn'|'bad', 'markup (trusted)') -> markup: a tinted note with an icon
+const callout = (kind, html) => `<div class="callout ${kind}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'warning')}<div>${html}</div></div>`;
+// sub-tab strips that scroll sideways on a phone fade at the right edge while more tabs are hidden (runs once per page)
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.__paasSubtabs) {
+  window.__paasSubtabs = true;
+  const mark = () => document.querySelectorAll('.paas .subtabs').forEach((t) => t.classList.toggle('more', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
+  let q = 0;
+  const soon = () => { if (!q) q = requestAnimationFrame(() => { q = 0; mark(); }); };
+  addEventListener('resize', soon);
+  document.addEventListener('scroll', soon, true);
+  new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
+}
 // <<< paas shared
 
 // Marketplace tab: search the VM's skills, agents and MCP servers; add / remove / update them for yourself (data: server.js).
 // Other marketplaces root added (paas-market source add) are their own sections, closed until clicked.
 const KIND = { skill: 'Skill', agent: 'Agent', mcp: 'MCP server', plugin: 'Plugin' };
+const KIND_ICON = { skill: 'file', agent: 'users', mcp: 'globe', plugin: 'box' };
 const MODES = [['shared', 'One token for everyone'], ['personal', 'Each person their own'], ['none', 'No token']];
 const TYPES = [['skill', 'Skill', 'A playbook Claude follows'], ['agent', 'Agent', 'A helper Claude hands tasks to'], ['mcp', 'MCP server', 'A live data source']];
 const SORTS = [['used', 'Most used'], ['recent', 'Recently updated'], ['rated', 'Top rated'], ['name', 'Name']];
+const FILTERS = [['all', 'All'], ['skill', 'Skills'], ['agent', 'Agents'], ['mcp', 'MCP servers'], ['plugin', 'Plugins']];
+const NAME_RE = /^[a-z0-9][a-z0-9-]{1,40}$/;
 const THUMB = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 10v11H4V10zM7 10l4-7c1.3 0 2.5 1 2.2 2.4L12.6 9H19a2 2 0 0 1 2 2.3l-1.4 7.8A2 2 0 0 1 17.6 21H7"/></svg>';
 const people = (n) => `${n} ${n === 1 ? 'person' : 'people'}`;
 const day = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString([], { dateStyle: 'medium' }); };
-const ACT_TEXT = { add: ['Adding...', 'Added'], remove: ['Removing...', 'Removed'], update: ['Updating...', 'Updated'], unshare: ['Working...', 'Unshared'], toggle: ['Working...', 'Done'] };
+const ACT_TEXT = { add: ['Adding...', 'Added'], remove: ['Removing...', 'Removed'], update: ['Updating...', 'Updated'], unshare: ['Unpublishing...', 'Unpublished'], toggle: ['Working...', 'Done'] };
+const clean = (s) => String(s || '').replace(/^paas-market: /, '');
 
-// tab-specific rules only; the rest comes from PAAS_CSS
+// tab-specific rules only (tokens from PAAS_CSS); the rest comes from the shared classes
 const CSS = `
-.mk .bar{margin:0 0 14px}
-.mk .bar .field{flex:1 1 280px;margin:0}
-.mk .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-items:start}
-.mk .grid.plugs{grid-template-columns:repeat(auto-fill,minmax(340px,1fr));margin-bottom:14px}.mk .sec-label{font-size:12px;font-weight:600;color:hsl(var(--muted-foreground));text-transform:uppercase;letter-spacing:.04em;margin:12px 0 8px}
-.mk .item{border:1px solid hsl(var(--border));border-radius:12px;padding:16px;background:hsl(var(--card));display:flex;flex-direction:column;gap:8px;transition:border-color .15s}
-.mk .t{font-size:14px;font-weight:600}.mk .d{color:hsl(var(--muted-foreground));font-size:13px;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
-.mk .bar .mine[aria-pressed=true]{background:hsl(var(--accent));color:hsl(var(--foreground))}
-.mk .item details.pc{margin:6px 0 2px}.mk .item details.pc summary{cursor:pointer;list-style:none}.mk .item details.pc summary::-webkit-details-marker{display:none}.mk .item .pcl{margin:6px 0;display:flex;flex-wrap:wrap;gap:4px;align-items:center}.mk .item .pcl b{margin-right:4px}
-.mk .acts{display:flex;gap:8px;margin-top:auto;padding-top:4px;flex-wrap:wrap;align-items:center}
-.mk .setup{display:grid;gap:6px;margin-top:6px}
-.mk .nf{margin:0 0 14px;gap:14px}
-.mk .types{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.mk .types button{text-align:left;border:1px solid hsl(var(--border));border-radius:10px;background:hsl(var(--background));color:inherit;padding:10px 12px;cursor:pointer;font:inherit;min-height:44px}
-.mk .types button b{display:block;font-size:13.5px}.mk .types button span{color:hsl(var(--muted-foreground));font-size:12px}
-.mk .types button[aria-pressed=true]{border-color:hsl(var(--primary));background:hsl(var(--accent));box-shadow:0 0 0 1px hsl(var(--primary))}
-.mk .types button[aria-pressed=true] b::before{content:'\\2713  '}
-.mk .fields{display:grid;grid-template-columns:1fr 2fr;gap:0 12px}
-.mk .fields .wide{grid-column:1/-1}
-.mk .grp{margin:0 0 12px;padding:0;border:0;min-width:0}
-.mk .grp>legend{font-weight:600;font-size:13px;padding:0;margin-bottom:4px}
-.mk textarea.mono{font:12.5px/1.55 ui-monospace,Menlo,monospace;min-height:150px}
-.mk .tm{display:flex;gap:6px;flex-wrap:wrap}
-.mk .tm button{border:1px solid hsl(var(--border));background:hsl(var(--background));color:inherit;border-radius:8px;padding:5px 10px;font:500 13px/1.4 inherit;cursor:pointer;min-height:36px}
-.mk .tm button[aria-checked=true]{border-color:hsl(var(--primary));background:hsl(var(--accent))}
-.mk .tm button[aria-checked=true]::before{content:'\\2713  '}
-.mk .sec{margin-bottom:10px}.mk .sec>.sh{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid hsl(var(--border));color:inherit;font:inherit;padding:10px 2px;cursor:pointer;min-height:44px}
-.mk .sec>.sh b{font-size:14px}.mk .sec>.sh .car{display:inline-flex;transition:transform .15s;color:hsl(var(--muted-foreground))}
-.mk .sec.open>.sh .car{transform:rotate(90deg)}.mk .sec>.body{margin-top:12px}.mk .sec:not(.open)>.body{display:none}
-.mk .viewer{width:100%;font:12.5px/1.55 ui-monospace,Menlo,monospace;min-height:260px;background:hsl(var(--background));color:inherit;border:1px solid hsl(var(--input));border-radius:10px;padding:8px 12px}
-.mk .bar .sortf{flex:0 0 auto}.mk .bar .sortf select{width:auto}
-.mk .foot{display:flex;gap:6px 10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
-.mk .meta{font-size:12px}
-.mk .votes{display:flex;gap:4px}
-.mk .vote{min-height:28px;padding:0 8px;gap:4px;font-variant-numeric:tabular-nums}
-.mk .vote[aria-pressed=true]{border-color:hsl(var(--primary));background:hsl(var(--accent));color:hsl(var(--foreground))}
-.mk .vote.dn svg{transform:rotate(180deg)}
-.mk .cx-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0 0 12px}
-.mk .cx td{vertical-align:top}.mk .cx .nm{font-weight:600}.mk .cx .addr{font:12px/1.5 ui-monospace,Menlo,monospace;color:hsl(var(--muted-foreground));word-break:break-all;max-width:340px}
-.mk .cx .acts{margin:0;padding:0}.mk .cx tr.tk td{border-top:0;padding-top:0}.mk .cx .tkbox{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}.mk .cx .tkbox .field{margin:0;flex:1 1 260px}
-.mk .gitc{margin-bottom:16px}.mk .gitc code{font:12px/1.5 ui-monospace,monospace;background:hsl(var(--muted));border-radius:6px;padding:2px 6px;user-select:all;word-break:break-all}.mk .gitc .cmds{display:grid;gap:6px;margin-top:8px}.mk .gitc .alert{display:block;margin-top:8px}
-.mk .pub td{vertical-align:top}.mk .pub .nm{font-weight:600}.mk .pub .acts{margin:0;padding:0}.mk .pub .d{-webkit-line-clamp:2}
-.mk .pv .files{max-height:260px;margin:4px 0 12px}.mk .pv .files td{padding:6px 10px;font-size:13px}.mk .pv .files .p{font:12.5px/1.5 ui-monospace,Menlo,monospace;word-break:break-all}
-.mk .pv .left td{color:hsl(var(--muted-foreground))}.mk .pv ul{margin:4px 0 0;padding-left:20px}.mk .pv .alert{display:block}
-@media (pointer:coarse){.mk .tm button{min-height:44px}.mk .acts{gap:10px}}
-@media (max-width:640px){.mk .grid,.mk .fields,.mk .types{grid-template-columns:1fr}}`;
+:is(.paas.mk,.paas .mk) [hidden]{display:none!important}
+:is(.paas.mk,.paas .mk) .bar .search{flex:1 1 240px}
+:is(.paas.mk,.paas .mk) .filters{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+:is(.paas.mk,.paas .mk) .chip .count{margin-left:2px;height:18px;min-width:18px}
+:is(.paas.mk,.paas .mk) .chip[aria-pressed=true] .count{background:hsl(var(--background))}
+:is(.paas.mk,.paas .mk) .sortf{display:flex;gap:var(--s2);align-items:center;font-size:var(--fs-sm);color:hsl(var(--muted-foreground))}
+:is(.paas.mk,.paas .mk) .sortf select{min-height:36px;padding:0 var(--s3);border:1px solid hsl(var(--input));border-radius:var(--r);background:hsl(var(--background));color:hsl(var(--foreground));font:inherit;font-size:var(--fs-sm)}
+:is(.paas.mk,.paas .mk) .sortf select:focus-visible{outline:none;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.22)}
+:is(.paas.mk,.paas .mk) .cards{align-items:stretch}
+:is(.paas.mk,.paas .mk) .cards>.card{padding:var(--s4);gap:var(--s2)}
+:is(.paas.mk,.paas .mk) .ihead{display:flex;gap:var(--s1) var(--s2);flex-wrap:wrap;align-items:center}
+:is(.paas.mk,.paas .mk) .ihead .tag .ico{width:13px;height:13px}
+:is(.paas.mk,.paas .mk) .ihead .pill{line-height:18px;padding:0 var(--s2);font-size:var(--fs-xs)}
+:is(.paas.mk,.paas .mk) .card .t{font-size:var(--fs-lg);font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+:is(.paas.mk,.paas .mk) .card .d{color:hsl(var(--muted-foreground));font-size:var(--fs-sm);line-height:1.5;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+:is(.paas.mk,.paas .mk) .card .for{font-size:var(--fs-sm)}
+:is(.paas.mk,.paas .mk) .card .meta{font-size:var(--fs-xs);color:hsl(var(--muted-foreground))}
+:is(.paas.mk,.paas .mk) .cards>.card .foot{border-top:1px solid hsl(var(--border));padding-top:var(--s3);margin-top:auto}
+:is(.paas.mk,.paas .mk) .cards>.card .meta+.foot{margin-top:0}
+:is(.paas.mk,.paas .mk) .cards>.card .meta{margin-top:auto}
+:is(.paas.mk,.paas .mk) .foot .votes{margin-left:auto}
+:is(.paas.mk,.paas .mk) .foot>.confirm,:is(.paas.mk,.paas .mk) .foot>.live{flex:1 1 100%}
+:is(.paas.mk,.paas .mk) .votes{display:flex;gap:var(--s1)}
+:is(.paas.mk,.paas .mk) .vote{min-height:30px;padding:0 var(--s2);gap:var(--s1);font-variant-numeric:tabular-nums;color:hsl(var(--muted-foreground))}
+:is(.paas.mk,.paas .mk) .vote[aria-pressed=true]{border-color:hsl(var(--primary));background:hsl(var(--accent));color:hsl(var(--foreground))}
+:is(.paas.mk,.paas .mk) .vote.dn svg{transform:rotate(180deg)}
+:is(.paas.mk,.paas .mk) td .confirm{text-align:left}
+:is(.paas.mk,.paas .mk) .btn.danger.solid{color:hsl(var(--destructive-foreground,0 0% 100%))}
+:is(.paas.mk,.paas .mk) details.pc summary{cursor:pointer;font-size:var(--fs-sm);color:hsl(var(--muted-foreground))}
+:is(.paas.mk,.paas .mk) details.pc .pcl{margin:var(--s2) 0 0;display:flex;flex-wrap:wrap;gap:var(--s1);align-items:center;font-size:var(--fs-sm)}
+:is(.paas.mk,.paas .mk) details.pc .pcl b{margin-right:var(--s1)}
+:is(.paas.mk,.paas .mk) .setup{display:grid;gap:var(--s2);padding-top:var(--s3);border-top:1px solid hsl(var(--border))}
+:is(.paas.mk,.paas .mk) .setup .field{margin:0}
+:is(.paas.mk,.paas .mk) .types{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s2);margin-bottom:var(--s4)}
+:is(.paas.mk,.paas .mk) .types button{text-align:left;border:1px solid hsl(var(--border));border-radius:var(--r);background:hsl(var(--background));color:inherit;padding:var(--s2) var(--s3);cursor:pointer;font:inherit;min-height:44px}
+:is(.paas.mk,.paas .mk) .types button b{display:block;font-size:var(--fs-sm)}:is(.paas.mk,.paas .mk) .types button span{color:hsl(var(--muted-foreground));font-size:var(--fs-xs)}
+:is(.paas.mk,.paas .mk) .types button[aria-pressed=true]{border-color:hsl(var(--primary));background:hsl(var(--accent));box-shadow:0 0 0 1px hsl(var(--primary))}
+:is(.paas.mk,.paas .mk) .types button[aria-pressed=true] b::before{content:'\\2713  '}
+:is(.paas.mk,.paas .mk) .fields .wide{grid-column:1/-1}
+:is(.paas.mk,.paas .mk) .grp{margin:0 0 var(--s3)}
+:is(.paas.mk,.paas .mk) .grp>.gl{font-weight:600;font-size:var(--fs-sm);margin-bottom:var(--s1)}
+:is(.paas.mk,.paas .mk) textarea.mono{font:12.5px/1.55 var(--mono);min-height:150px}
+:is(.paas.mk,.paas .mk) .tm{display:flex;gap:var(--s2);flex-wrap:wrap}
+:is(.paas.mk,.paas .mk) .tm button{border:1px solid hsl(var(--border));background:hsl(var(--background));color:inherit;border-radius:var(--r-md);padding:0 var(--s3);font:500 var(--fs-sm)/1.4 var(--font);cursor:pointer;min-height:36px}
+:is(.paas.mk,.paas .mk) .tm button[aria-checked=true]{border-color:hsl(var(--primary));background:hsl(var(--accent))}
+:is(.paas.mk,.paas .mk) .tm button[aria-checked=true]::before{content:'\\2713  '}
+:is(.paas.mk,.paas .mk) .sec{margin-bottom:var(--s3)}
+:is(.paas.mk,.paas .mk) .sec>.sh{display:flex;align-items:center;gap:var(--s2) var(--s3);flex-wrap:wrap;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid hsl(var(--border));color:inherit;font:inherit;padding:var(--s2) var(--s1);cursor:pointer;min-height:44px}
+:is(.paas.mk,.paas .mk) .sec>.sh b{font-size:var(--fs-md)}:is(.paas.mk,.paas .mk) .sec>.sh .car{display:inline-flex;transition:transform .15s;color:hsl(var(--muted-foreground))}
+:is(.paas.mk,.paas .mk) .sec.open>.sh .car{transform:rotate(90deg)}:is(.paas.mk,.paas .mk) .sec:not(.open)>.body{display:none}
+:is(.paas.mk,.paas .mk) .sec .sec-label{margin-top:var(--s4)}
+:is(.paas.mk,.paas .mk) .sec .none{padding:var(--s3) 0}
+:is(.paas.mk,.paas .mk) .viewer{width:100%;font:12.5px/1.55 var(--mono);min-height:320px;background:hsl(var(--background));color:inherit;border:1px solid hsl(var(--input));border-radius:var(--r);padding:var(--s2) var(--s3);resize:vertical}
+:is(.paas.mk,.paas .mk) .vmeta{margin-bottom:var(--s3)}
+:is(.paas.mk,.paas .mk) .intro{display:flex;gap:var(--s2) var(--s4);align-items:flex-start;justify-content:space-between;flex-wrap:wrap;margin:0 0 var(--s4)}
+:is(.paas.mk,.paas .mk) .intro .sub{flex:1 1 360px;max-width:var(--measure)}
+:is(.paas.mk,.paas .mk) .intro .row{flex:none}
+:is(.paas.mk,.paas .mk) .cx .nm,:is(.paas.mk,.paas .mk) .pub .nm{font-weight:600;overflow-wrap:anywhere}
+:is(.paas.mk,.paas .mk) .cx td,:is(.paas.mk,.paas .mk) .pub td{vertical-align:top}
+:is(.paas.mk,.paas .mk) .cx .addr{font:var(--fs-xs)/1.5 var(--mono);color:hsl(var(--muted-foreground));word-break:break-all;max-width:340px}
+:is(.paas.mk,.paas .mk) .acts{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;justify-content:flex-end}
+:is(.paas.mk,.paas .mk) tr.tk td{padding-top:0}:is(.paas.mk,.paas .mk) .tkbox{display:flex;gap:var(--s2) var(--s3);align-items:flex-end;flex-wrap:wrap}:is(.paas.mk,.paas .mk) .tkbox .field{margin:0;flex:1 1 260px}
+:is(.paas.mk,.paas .mk) .tkbox .acts{justify-content:flex-start}
+:is(.paas.mk,.paas .mk) .gitc{margin:0 0 var(--s4)}:is(.paas.mk,.paas .mk) .gitc code{user-select:all;word-break:break-all}:is(.paas.mk,.paas .mk) .gitc .cmds{display:grid;gap:var(--s2);margin-top:var(--s2)}
+:is(.paas.mk,.paas .mk) .gitc details{margin-top:var(--s3)}:is(.paas.mk,.paas .mk) .gitc summary{cursor:pointer;font-weight:600;font-size:var(--fs-sm)}
+:is(.paas.mk,.paas .mk) .gitc .fields{margin-top:var(--s3)}
+:is(.paas.mk,.paas .mk) .pub .d{-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
+:is(.paas.mk,.paas .mk) .pv{margin-top:0;margin-bottom:var(--s4)}
+:is(.paas.mk,.paas .mk) .pv .files{max-height:260px;margin:var(--s1) 0 var(--s3)}:is(.paas.mk,.paas .mk) .pv .files td{padding:6px 10px;font-size:var(--fs-sm)}:is(.paas.mk,.paas .mk) .pv .files .p{font:12.5px/1.5 var(--mono);word-break:break-all}
+:is(.paas.mk,.paas .mk) .pv .left td{color:hsl(var(--muted-foreground))}:is(.paas.mk,.paas .mk) .pv ul{margin:var(--s1) 0 0;padding-left:var(--s5)}
+:is(.paas.mk,.paas .mk) .pv .form-actions,:is(.paas.mk,.paas .mk) .nfc .form-actions{margin-top:var(--s4)}
+:is(.paas.mk,.paas .mk) .nfc{margin-top:0;margin-bottom:var(--s4)}
+@media (max-width:640px){:is(.paas.mk,.paas .mk) .types{grid-template-columns:1fr}:is(.paas.mk,.paas .mk) .bar .filters,:is(.paas.mk,.paas .mk) .bar .sortf{flex:1 1 100%}:is(.paas.mk,.paas .mk) .sortf select{flex:1}
+:is(.paas.mk,.paas .mk) .acts{justify-content:flex-start}:is(.paas.mk,.paas .mk) .cx .addr{max-width:none}:is(.paas.mk,.paas .mk) table.rwd td .acts{justify-content:flex-end}}
+@media (pointer:coarse){:is(.paas.mk,.paas .mk) .tm button,:is(.paas.mk,.paas .mk) .vote,:is(.paas.mk,.paas .mk) .sortf select{min-height:44px}}`;
 
 // My connections: the status of each MCP server, as paas-market connections reports it
-const CX_PILL = { ok: ['ok', 'Connected'], needs_token: ['warn', 'Needs token'], unreachable: ['fail', 'Unreachable'], sign_in: ['warn', 'Sign in with /mcp'] };
-const CX_NOTE = 'The MCP servers your Claude loads: from your team brain, Marketplace items you added, and your own. A token you add here is used by you only; the team and other people never see it.';
-const PUB_NOTE = 'Your own skills and agents. Publish one and everyone on this VM (and, when the Marketplace is kept in git, anyone outside it) can add it; Update sends your changes, Unpublish takes it out (people who added it keep their copy). Anything that looks like a token, key or password blocks publishing.';
-const TEAM_NOTE = "A team plugin is a whole brain profile: rules, skills, agents, MCP servers and a shared team memory. Open \"What is inside\" on a card to see its contents; turning one on makes it your team (the Brain tab, Team, has the full picture).";
+const CX_PILL = { ok: ['ok', 'Connected'], needs_token: ['warn', 'Needs token'], unreachable: ['bad', 'Unreachable'], sign_in: ['warn', 'Sign in with /mcp'] };
+const CX_NOTE = 'The MCP servers your Claude loads: from your team, from the Marketplace and your own. A token you add here is used by you only.';
+const PUB_NOTE = 'Your own skills and agents. Publish one so everyone on this VM can add it from Browse; people who added it keep their copy if you unpublish. Anything that looks like a token, key or password blocks publishing.';
+const TEAM_NOTE = 'A team plugin is a whole brain profile: rules, skills, agents, MCP servers and a shared team memory. Turning one on makes it your team (see Brain, Team).';
 let seq = 0;
-// label + control with a real for/id pair; extra is the hint text
-const field = (label, control, cls = '', hint = '') => { const id = `mk${++seq}`; return `<div class="field ${cls}"><label for="${id}">${label}</label>${control.replace(/^<(\w+)/, `<$1 id="${id}"`)}${hint ? `<span class="hint" id="${id}h">${hint}</span>` : ''}</div>`; };
-const tmHtml = (cls, label) => `<div class="grp ${cls.includes('wide') ? 'wide' : ''}"><div class="sub" style="font-weight:600;margin-bottom:4px" id="${cls}l">${label}</div><div class="tm ${cls}" role="radiogroup" aria-labelledby="${cls}l">${MODES.map(([m, l]) => `<button type="button" role="radio" aria-checked="false" data-m="${m}">${l}</button>`).join('')}</div></div>`;
-const setRadio = (root, m) => root.querySelectorAll('button[data-m]').forEach((x) => x.setAttribute('aria-checked', String(x.dataset.m === m)));
+// label + control with a real for/id pair; extra is the hint text (aria-describedby)
+const field = (label, control, cls = '', hint = '') => { const id = `mk${++seq}`; return `<div class="field ${cls}"><label for="${id}">${label}</label>${control.replace(/^<(\w+)/, `<$1 id="${id}"${hint ? ` aria-describedby="${id}h"` : ''}`)}${hint ? `<span class="hint" id="${id}h">${hint}</span>` : ''}</div>`; };
+const tmHtml = (cls, label) => `<div class="grp"><div class="gl" id="${cls}l">${label}</div><div class="tm ${cls}" role="radiogroup" aria-labelledby="${cls}l">${MODES.map(([m, l]) => `<button type="button" role="radio" aria-checked="false" data-m="${m}">${l}</button>`).join('')}</div></div>`;
+// radio group: aria-checked on the picked one, roving tabindex, arrow keys move and pick
+const setRadio = (root, m) => root.querySelectorAll('button[data-m]').forEach((x) => { const on = x.dataset.m === m; x.setAttribute('aria-checked', String(on)); x.tabIndex = on ? 0 : -1; });
+const radioKeys = (group, pick) => group.addEventListener('keydown', (e) => {
+  const k = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (!k) return;
+  e.preventDefault();
+  const bs = [...group.querySelectorAll('button[data-m]')];
+  const n = bs.findIndex((b) => b.getAttribute('aria-checked') === 'true');
+  const nx = bs[(n + k + bs.length) % bs.length];
+  pick(nx.dataset.m); nx.focus();
+});
 const msgOf = (e) => ({ ok: false, out: String(e.message || e) });
 const goTo = (n, block) => n.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block });
+// mark a field invalid with a message under it; returns false so callers can `return bad(...)`
+const bad = (input, msg) => {
+  const f = input.closest('.field');
+  f.classList.add('invalid'); input.setAttribute('aria-invalid', 'true');
+  let er = f.querySelector('.error');
+  if (!er) { er = el(`<span class="error" id="${input.id}e"></span>`); f.append(er); input.setAttribute('aria-describedby', `${input.getAttribute('aria-describedby') || ''} ${input.id}e`.trim()); }
+  er.textContent = msg; input.focus();
+  input.addEventListener('input', () => { f.classList.remove('invalid'); input.removeAttribute('aria-invalid'); er.textContent = ''; }, { once: true });
+  return false;
+};
 
 export function mount(container, api) {
   let items = [];
@@ -286,92 +550,143 @@ export function mount(container, api) {
   let kind = 'all';
   let mineOnly = false;                 // "Mine": what is added, comes with your team, or is yours; combines with the type
   let sort = 'used';
-  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas mk">${header('Marketplace', 'Skills, agents, MCP servers and plugins on this VM. Add what you need: it goes into your own Claude only.', '<span class="slot"></span>')}
+  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas mk">${header('Marketplace', 'Skills, agents, MCP servers and plugins on this VM. What you add goes into your own Claude only.', '<span class="slot"></span>')}
     <div class="subtabs" role="tablist" aria-label="Marketplace sections"><button type="button" role="tab" id="mkt-b" aria-controls="mkp-b" aria-selected="true" data-p="b">Browse</button><button type="button" role="tab" id="mkt-p" aria-controls="mkp-p" aria-selected="false" tabindex="-1" data-p="p">Publish</button><button type="button" role="tab" id="mkt-c" aria-controls="mkp-c" aria-selected="false" tabindex="-1" data-p="c">My connections</button></div>
     <div class="stwrap"></div>
     <div class="pane-c" id="mkp-c" role="tabpanel" aria-labelledby="mkt-c" hidden></div>
     <div class="pane-p" id="mkp-p" role="tabpanel" aria-labelledby="mkt-p" hidden></div>
     <div class="pane-b" id="mkp-b" role="tabpanel" aria-labelledby="mkt-b">
-    <div class="newform"></div>
-    <div class="row bar"><div class="field"><label for="mkq">Search the marketplace</label><input id="mkq" class="q" type="search" placeholder="Search: excel, review, design, slides..."></div>
-    <div class="seg" role="group" aria-label="Type">${[['all', 'All types'], ['skill', 'Skills'], ['agent', 'Agents'], ['mcp', 'MCP servers'], ['plugin', 'Plugins']].map(([v, l]) => `<button type="button" data-k="${v}" aria-pressed="${v === kind}">${l}</button>`).join('')}</div>
-    <button type="button" class="btn ghost sm mine" aria-pressed="false" title="Only what is added, comes with your team, or is yours">Mine</button>
-    <div class="field sortf"><label for="mksort">Sort by</label><select id="mksort" class="sort">${SORTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></div></div>
+    <div class="toolbar bar">${searchBox('Search the marketplace')}
+    <div class="filters" role="group" aria-label="Filters">${FILTERS.map(([v, l]) => `<button type="button" class="chip" data-k="${v}" aria-pressed="${v === kind}">${l}<span class="count" data-n="${v}" hidden></span></button>`).join('')}
+    <button type="button" class="chip mine" aria-pressed="false" title="Only what you added, what comes with your team, and your own">Mine<span class="count" hidden></span></button></div>
+    <label class="sortf">Sort<select class="sort">${SORTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label></div>
     <div class="groups">${skeleton('cards')}</div></div></div>`;
-  container.querySelector('.actions').insertAdjacentHTML('beforeend', `<button type="button" class="btn ghost upd-all" style="display:none">Update all</button><button type="button" class="btn new">${icon('plus')} New</button>`);
+  container.querySelector('.actions').insertAdjacentHTML('beforeend', `<button type="button" class="btn ghost upd-all" hidden>${icon('refresh')}<span>Update all</span></button><button type="button" class="btn new">${icon('plus')}Create</button>`);
   const st = statusLine(container.querySelector('.stwrap'));
   const grid = container.querySelector('.groups');
-  const slot = container.querySelector('.newform');
   const opened = new Set(['']);
-  const q = container.querySelector('.q');
+  const q = container.querySelector('.bar input[type=search]');
   const updAll = container.querySelector('.upd-all');
+  const newBtn = container.querySelector('.new');
+  const isMine = (i) => !!(i.added || i.team || (i.author && i.author === me));
+  // success: a toast (seen wherever you are scrolled) and the status line cleared; errors stay in the status line
+  const done = (text) => { st.say(''); toast(text, 'ok'); };
 
+  // stale-while-revalidate: the host mounts the tab afresh on every visit, so the last list (kept on the page for
+  // this session) is shown at once and replaced when paas-market answers (it takes about half a second)
+  const swr = (globalThis.__paasSWR ||= new Map());
+  let shown = false;
   async function load() {
+    const last = !shown && swr.get('paas-market:list');
+    if (last) show(last);
     const r = await api.rpc('GET', 'list').catch(msgOf);
-    if (!r.ok) { grid.replaceChildren(errorBlock(r.out, load)); return; }
+    if (!r.ok) { if (last) st.error(r.out); else grid.replaceChildren(errorBlock(r.out, () => { grid.innerHTML = skeleton('cards'); load(); })); return; }
+    swr.set('paas-market:list', r);
+    if (!last || JSON.stringify(r) !== JSON.stringify(last)) show(r);   // unchanged: no second render
+  }
+  function show(r) {
+    shown = true;
     items = r.items; root = r.root; me = r.me;
     const n = items.filter((i) => i.update).length;
-    const mineN = items.filter((i) => i.added || i.team || (i.author && i.author === me)).length;
-    container.querySelector('.mine').textContent = `Mine (${mineN})`;
-    updAll.style.display = n && !container.querySelector('.pane-b').hidden ? '' : 'none';
-    updAll.textContent = `Update all (${n})`;
+    const setCount = (c, v) => { c.textContent = v; c.hidden = !v; };
+    setCount(container.querySelector('.mine .count'), items.filter(isMine).length);
+    FILTERS.forEach(([v]) => setCount(container.querySelector(`.count[data-n="${v}"]`), v === 'all' ? items.length : items.filter((i) => i.kind === v).length));
+    updAll.hidden = !n || container.querySelector('.pane-b').hidden;
+    updAll.querySelector('span').textContent = `Update all (${n})`;
     render();
   }
 
-  // "Updated Dec 3, 2026 · by alice · 3 people"
+  // "Updated Dec 3, 2026 · by alice · used by 3 people"
   const metaHtml = (i) => {
     const who = i.author && i.author === me ? 'you' : i.by === 'platform' ? '' : i.by;
-    const bits = [i.updated && day(i.updated) ? `Updated ${day(i.updated)}` : '', who ? `by ${who}` : '', people(i.users || 0)].filter(Boolean);
-    return `<span class="sub meta">${esc(bits.join(' · '))}</span>`;
+    const bits = [i.updated && day(i.updated) ? `Updated ${day(i.updated)}` : '', who ? `by ${who}` : '', i.users ? `used by ${people(i.users)}` : ''].filter(Boolean);
+    return bits.length ? `<div class="meta">${esc(bits.join(' · '))}</div>` : '';
   };
   const votesHtml = (i) => {
     const short = (i.title || i.name || '').split('@')[0];
     const b = (v, n, cls, what) => `<button type="button" class="btn ghost sm vote ${cls}" data-a="rate" data-v="${v}" aria-pressed="${i.mine === v}" aria-label="${esc(`${what} ${short}: ${people(n)}${i.mine === v ? ', including you' : ''}`)}" title="${i.mine === v ? 'Take back your vote' : what}">${THUMB}<span aria-hidden="true">${n}</span></button>`;
     return `<span class="votes" role="group" aria-label="Rate ${esc(short)}">${b('up', i.up || 0, 'up', 'Thumbs up')}${b('down', i.down || 0, 'dn', 'Thumbs down')}</span>`;
   };
+  // status first (coloured pills, each with its own shape), then quiet tags
+  const badges = (i, mine, teamItem, teamPlug) => {
+    const p = (cls, t, tip = '') => `<span class="pill ${cls}"${tip ? ` title="${esc(tip)}"` : ''}>${esc(t)}</span>`;
+    const t = (x, tip = '') => `<span class="tag"${tip ? ` title="${esc(tip)}"` : ''}>${esc(x)}</span>`;
+    const out = [`<span class="tag">${icon(KIND_ICON[i.kind])}${KIND[i.kind]}</span>`];
+    if (teamPlug) out.push(i.enabled ? p('ok', 'Your team') : i.added ? p('off', 'Added, off') : '');
+    else if (teamItem) out.push(p('ok', 'From your team', `Comes with the ${i.team} team plugin`));
+    else if (i.added) out.push(i.kind === 'plugin' && !i.enabled ? p('off', 'Added, off', 'Added but switched off') : p('ok', 'Added'));
+    if (i.update && !teamItem) out.push(p('info', 'Update available', 'A newer version is available'));
+    if (!i.ready) out.push(i.kind === 'plugin' ? p('off', 'Needs internet', 'This VM is offline, so plugins cannot be fetched') : p('off', 'Waiting for admin', 'An admin has to enter the server address first'));
+    if (i.risky) out.push(p('warn', 'Can run commands', i.risky));
+    if (mine) out.push(t('Yours'));
+    if (teamPlug) out.push(t(`Team ${i.team}`, 'Your team profile: switching it changes rules, skills, agents and MCP servers'));
+    if (!teamItem && !teamPlug && (i.teams || []).length) out.push(t(`In team ${i.teams.map((x) => x.toUpperCase()).join(', ')}`, 'Part of that team plugin: it comes with the team when the team is on'));
+    if (i.token_mode === 'personal') out.push(t('Asks for your token', 'Each person uses their own token'));
+    return `<div class="ihead">${out.join('')}</div>`;
+  };
+  // the card's buttons: the one main action first (primary), then the quieter ones, rating on the right
+  const actsHtml = (i, mine) => {
+    if (mine) return '<button type="button" class="btn ghost sm" data-a="edit">Edit</button><button type="button" class="btn link sm" data-a="view">View</button><button type="button" class="btn ghost sm" data-a="unshare">Unpublish</button>';
+    const b = [];
+    if (i.added && i.kind === 'plugin') b.push(`<button type="button" class="btn ${i.enabled ? 'ghost ' : ''}sm" data-a="toggle" data-on="${i.enabled ? 0 : 1}">${i.enabled ? 'Turn off' : 'Turn on'}</button>`);
+    if (i.added && !i.team) { if (i.update) b.push('<button type="button" class="btn tonal sm" data-a="add" data-upd="1">Update</button>'); b.push('<button type="button" class="btn ghost sm" data-a="remove">Remove</button>'); }
+    else if (!i.added) b.push(i.ready ? '<button type="button" class="btn tonal sm" data-a="add">Add</button>' : i.kind === 'plugin' || !root ? `<span class="small muted">${i.kind === 'plugin' ? 'Needs internet' : 'Ask root to set it up'}</span>` : '');
+    if (root && i.kind === 'mcp' && !i.author && !i.local) b.push(`<button type="button" class="btn ${i.ready ? 'link' : ''} sm" data-a="setup">Set up</button>`);
+    if (i.kind !== 'plugin') b.push('<button type="button" class="btn link sm" data-a="view">View</button>');
+    return b.join('');
+  };
 
   function render() {
     const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const shown0 = items.filter((i) => (kind === 'all' || i.kind === kind) && (!mineOnly || i.added || i.team || (i.author && i.author === me))
-      && words.every((w) => `${i.name} ${i.description} ${KIND[i.kind]} ${i.source_title || ''} ${i.summary || ''} ${(i.tags || []).join(' ')}`.toLowerCase().includes(w)));
+    const shown0 = items.filter((i) => (kind === 'all' || i.kind === kind) && (!mineOnly || isMine(i))
+      && words.every((w) => `${i.name} ${i.title || ''} ${i.description} ${KIND[i.kind]} ${i.source_title || ''} ${i.summary || ''} ${(i.tags || []).join(' ')}`.toLowerCase().includes(w)));
     const nm = (i) => (i.title || i.name || '').toLowerCase();
     const by = { used: (x, y) => (y.users || 0) - (x.users || 0), recent: (x, y) => String(y.updated || '').localeCompare(String(x.updated || '')),
       rated: (x, y) => ((y.up || 0) - (y.down || 0)) - ((x.up || 0) - (x.down || 0)) || (y.up || 0) - (x.up || 0) || (y.users || 0) - (x.users || 0),
       name: (x, y) => nm(x).localeCompare(nm(y)) }[sort];
     if (by) shown0.sort(by);      // stable: ties keep the marketplace's own order
-    const card = (i) => { const mine = i.author && i.author === me; const teamItem = !!i.team && i.kind !== 'plugin'; const teamPlug = !!i.team && i.kind === 'plugin'; return `<div class="item${(teamPlug ? i.enabled : i.added || i.team || mine) ? ' have' : ''}" data-id="${esc(i.id)}">
-      ${tags([KIND[i.kind], mine ? 'yours' : '', teamItem ? ['from your team', `Comes with the ${i.team} team plugin`] : teamPlug ? [`team ${i.team}`, 'Your team profile: switching it changes rules, skills, agents and MCP servers'] : i.added ? 'added' : '', !teamItem && !teamPlug && (i.teams || []).length ? [`in team ${i.teams.map((t) => t.toUpperCase()).join(', ')}`, 'Part of that team plugin: it comes with the team when the team is on'] : '', i.update && !teamItem ? ['update available', 'A newer version is available'] : '', i.added && i.kind === 'plugin' && !i.enabled ? ['off', 'Added but switched off'] : '', i.ready ? '' : i.kind === 'plugin' ? ['needs internet', 'This VM is offline, so plugins cannot be fetched'] : ['waiting for admin', 'An admin has to enter the server address first'], i.token_mode === 'personal' ? ['asks for your token', 'Each person uses their own token'] : '', i.risky ? ['can run commands', i.risky] : ''], 3)}
-      <div class="t">${teamPlug ? esc(i.title || i.name) : `${i.kind === 'skill' ? '/' : ''}${esc(i.name.split('@')[0], 3)}`}</div><div class="d" title="${esc(i.description)}">${esc(i.description)}</div>
-      ${i.summary ? `<div class="sub"><b>For:</b> ${esc(i.summary)}</div>` : ''}${(i.tags || []).length ? `<div class="tags">${i.tags.map((t) => `<span class="tag">#${esc(t)}</span>`).join('')}</div>` : ''}
-      ${teamPlug ? `<details class="pc"><summary class="sub">What is inside: ${(i.skills || []).length} skills, ${(i.agents || []).length} agents, ${(i.mcp || []).length} MCP servers · ${i.enabled ? 'your team now' : i.added ? 'added, off' : 'not added'}</summary>
-        <div class="sub pcl"><b>Skills</b> ${(i.skills || []).map((s) => `<span class="tag">/${esc(s)}</span>`).join(' ') || 'none'}</div>
-        <div class="sub pcl"><b>Agents</b> ${(i.agents || []).map((s) => `<span class="tag">${esc(s)}</span>`).join(' ') || 'none'}</div>
-        <div class="sub pcl"><b>MCP servers</b> ${(i.mcp || []).map((s) => `<span class="tag">${esc(s)}</span>`).join(' ') || 'none'}</div>
-        <div class="sub">Turning the plugin on makes this your team: its rules, these skills and agents, its MCP servers and the team's shared memory. One team at a time; the next chat uses it.</div></details>` : ''}
-      <div class="foot">${metaHtml(i)}${votesHtml(i)}</div>
-      <div class="acts">${mine ? '<button type="button" class="btn ghost sm" data-a="edit">Edit</button><button type="button" class="btn ghost sm" data-a="unshare">Unshare</button>'
-        : `${i.added && i.kind === 'plugin' ? `<button type="button" class="btn ghost sm" data-a="toggle" data-on="${i.enabled ? 0 : 1}">${i.enabled ? 'Turn off' : 'Turn on'}</button>` : ''}${i.added && !i.team ? `<button type="button" class="btn ghost danger sm" data-a="remove">Remove</button>${i.update ? '<button type="button" class="btn sm" data-a="add">Update</button>' : ''}`
-        : i.added ? '' : i.ready ? '<button type="button" class="btn sm" data-a="add">Add</button>' : `<span class="sub">${i.kind === 'plugin' ? 'Needs internet (this VM is offline)' : root ? '' : 'Ask root to set it up'}</span>`}
-        ${root && i.kind === 'mcp' && !i.author && !i.local ? '<button type="button" class="btn link sm" data-a="setup">Set up</button>' : ''}
-        ${i.kind !== 'plugin' ? '<button type="button" class="btn link sm" data-a="view">View</button>' : ''}`}</div>
-    </div>`; };
+    const card = (i) => {
+      const mine = !!(i.author && i.author === me); const teamItem = !!i.team && i.kind !== 'plugin'; const teamPlug = !!i.team && i.kind === 'plugin';
+      const name = teamPlug ? (i.title || i.name) : `${i.kind === 'skill' ? '/' : ''}${i.name.split('@')[0]}`;
+      return `<article class="card item${(teamPlug ? i.enabled : i.added || i.team) ? ' have' : ''}" data-id="${esc(i.id)}" aria-label="${esc(`${KIND[i.kind]} ${name}`)}">
+      ${badges(i, mine, teamItem, teamPlug)}
+      <h3 class="t">${esc(name)}</h3><div class="d" title="${esc(i.description)}">${esc(i.description || 'No description')}</div>
+      ${i.summary ? `<div class="for"><b>For:</b> ${esc(i.summary)}</div>` : ''}${(i.tags || []).length ? tags(i.tags.map((x) => `#${x}`), 4) : ''}
+      ${teamPlug ? `<details class="pc"><summary>What is inside: ${(i.skills || []).length} skills, ${(i.agents || []).length} agents, ${(i.mcp || []).length} MCP servers</summary>
+        <div class="pcl"><b>Skills</b> ${(i.skills || []).map((s) => `<span class="tag">/${esc(s)}</span>`).join(' ') || '<span class="muted">none</span>'}</div>
+        <div class="pcl"><b>Agents</b> ${(i.agents || []).map((s) => `<span class="tag">${esc(s)}</span>`).join(' ') || '<span class="muted">none</span>'}</div>
+        <div class="pcl"><b>MCP servers</b> ${(i.mcp || []).map((s) => `<span class="tag">${esc(s)}</span>`).join(' ') || '<span class="muted">none</span>'}</div>
+        <div class="pcl muted">Turning it on makes this your team: its rules, these skills and agents, its MCP servers and the team's shared memory. One team at a time; the next chat uses it.</div></details>` : ''}
+      ${metaHtml(i)}
+      <div class="foot">${actsHtml(i, mine)}${votesHtml(i)}</div>
+    </article>`;
+    };
     const secs = [...new Set(['', ...items.map((i) => i.source || '')])];
     const title = (s) => (s ? (items.find((i) => i.source === s) || {}).source_title || s : 'This VM');
-    grid.innerHTML = secs.map((s) => {
+    const filtered = words.length || kind !== 'all' || mineOnly;
+    grid.innerHTML = shown0.length || !filtered ? secs.map((s) => {
       const shown = shown0.filter((i) => (i.source || '') === s);
       const total = items.filter((i) => (i.source || '') === s).length;
-      if (!shown.length && (words.length || kind !== 'all' || mineOnly) && s) return '';
+      if (!shown.length && filtered) return '';
       const open = opened.has(s) || (words.length && shown.length);
       const added = shown.filter((i) => i.added).length;
-      return `<div class="sec${open ? ' open' : ''}" data-s="${esc(s)}"><button type="button" class="sh" aria-expanded="${!!open}"><span class="car" aria-hidden="true">${icon('chevron')}</span><b>${esc(title(s))}</b>
+      return `<section class="sec${open ? ' open' : ''}" data-s="${esc(s)}"><button type="button" class="sh" aria-expanded="${!!open}"><span class="car" aria-hidden="true">${icon('chevron')}</span><b>${esc(title(s))}</b>
         <span class="sub">${shown.length === total ? total : `${shown.length} of ${total}`} items${added ? ` · ${added} added` : ''}${s ? ` · ${esc(s)}` : ''}</span></button>
         <div class="body">${(() => {
           const plugs = shown.filter((i) => i.team && i.kind === 'plugin'); const rest = shown.filter((i) => !(i.team && i.kind === 'plugin'));
-          if (!shown.length) return `<div class="sub" style="padding:8px 0">${total ? 'Nothing matches' : 'The marketplace is empty'}</div>`;
-          return `${plugs.length ? `<div class="sec-label">Team plugins</div><div class="sub" style="margin-bottom:8px">${esc(TEAM_NOTE)}</div><div class="grid plugs">${plugs.map(card).join('')}</div>` : ''}
-            ${rest.length ? `${plugs.length ? '<div class="sec-label">Skills, agents and MCP servers</div>' : ''}<div class="grid">${rest.map(card).join('')}</div>` : ''}`;
-        })()}</div></div>`;
-    }).join('') || emptyBlock('Try fewer words, or pick All above.', '', null, { icon: 'search', title: 'Nothing matches' }).outerHTML;
+          if (!shown.length) return `<div class="sub none">${total ? 'Nothing here matches.' : 'Nothing in this marketplace yet.'}</div>`;
+          return `${plugs.length ? `<div class="sec-label">Team plugins</div><div class="sub">${esc(TEAM_NOTE)}</div><div class="cards">${plugs.map(card).join('')}</div>` : ''}
+            ${rest.length ? `${plugs.length ? '<div class="sec-label">Skills, agents and MCP servers</div>' : ''}<div class="cards">${rest.map(card).join('')}</div>` : ''}`;
+        })()}</div></section>`;
+    }).join('') : '';
+    if (!grid.children.length) {
+      grid.replaceChildren(emptyBlock(mineOnly && !words.length ? 'Nothing added yet. Add something from All, and it shows up here.' : 'Try fewer words, or show all types.', 'Clear filters', () => {
+        q.value = ''; kind = 'all'; mineOnly = false;
+        container.querySelectorAll('.bar [data-k]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.k === 'all')));
+        container.querySelector('.mine').setAttribute('aria-pressed', 'false');
+        render(); q.focus();
+      }, { icon: 'search', title: 'Nothing matches' }));
+    }
     grid.querySelectorAll('.sec>.sh').forEach((h) => h.addEventListener('click', () => {
       const sec = h.parentElement; const s = sec.dataset.s;
       const o = sec.classList.toggle('open');
@@ -381,69 +696,84 @@ export function mount(container, api) {
     grid.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => act(b.closest('.item'), b.dataset.a, b)));
   }
 
-  // reload the list but keep the page where it was
-  async function reload() { const y = window.scrollY; await load(); window.scrollTo(0, y); }
+  // reload the list but keep the page where it was, and put focus back on the card that was acted on
+  async function reload(focusId) {
+    const y = window.scrollY; await load(); window.scrollTo(0, y);
+    if (focusId) grid.querySelector(`.item[data-id="${window.CSS.escape(focusId)}"] .foot button`)?.focus({ preventScroll: true });
+  }
+  // an error that belongs to one card: shown in the card, read out at once
+  const cardErr = (card, text) => {
+    let e = card.querySelector('.foot>.live');
+    if (!e) { e = el('<div class="live err" role="alert"></div>'); card.querySelector('.foot').append(e); }
+    e.textContent = clean(text);
+  };
 
   async function act(card, a, btn) {
     const id = card.dataset.id;
     const it = items.find((x) => x.id === id) || {};
     const short = id.split('/').pop();
+    card.querySelector('.foot>.live')?.remove();
     if (a === 'setup') {
-      if (card.querySelector('.setup')) return;
+      if (card.querySelector('.setup')) { card.querySelector('.setup input').focus(); return; }
       let mode = it.token_mode === 'none' || it.token_mode === 'personal' ? it.token_mode : 'shared';
       card.insertAdjacentHTML('beforeend', `<div class="setup">${field('Address', `<input class="u" autocomplete="off" placeholder="http://host:8000/mcp" value="${esc(it.url || '')}">`)}
-        ${tmHtml('tm', 'Token')}
+        ${tmHtml(`tm${seq}`, 'Token')}
         ${field('Token (shared by everyone)', '<input class="tk" type="password" autocomplete="new-password">', 'tkf')}
-        <div class="acts"><button type="button" class="btn sm s">Save</button><button type="button" class="btn ghost sm cx">Cancel</button><span class="sub st" role="alert"></span></div></div>`);
+        <div class="form-actions"><button type="button" class="btn sm s">Save</button><button type="button" class="btn ghost sm cx">Cancel</button></div><div class="live err st" role="alert"></div></div>`);
       const box = card.querySelector('.setup');
       const tk = card.querySelector('.tk');
-      const pick = () => { setRadio(box, mode); box.querySelector('.tkf').style.display = mode === 'shared' ? '' : 'none'; };
-      box.querySelectorAll('.tm button').forEach((x) => x.addEventListener('click', () => { mode = x.dataset.m; pick(); }));
-      pick();
+      const pick = (m) => { mode = m; setRadio(box, mode); box.querySelector('.tkf').hidden = mode !== 'shared'; };
+      box.querySelectorAll('.tm button').forEach((x) => x.addEventListener('click', () => pick(x.dataset.m)));
+      radioKeys(box.querySelector('.tm'), pick);
+      pick(mode);
+      const close = () => { box.remove(); btn.focus(); };
       const save = async () => {
         const sb = box.querySelector('.s');
         if (sb.disabled) return;
-        const done = busy(sb, 'Saving...');
-        const r = await api.rpc('POST', 'setup-mcp', { name: id.split('/')[1], url: box.querySelector('.u').value.trim(), mode, token: mode === 'shared' ? tk.value.trim() : '' }).catch(msgOf);
-        done();
-        if (!r.ok) { box.querySelector('.st').textContent = r.out; return; }
-        st.say(`Saved the address for ${short}.`);
-        reload();
+        const u = box.querySelector('.u');
+        if (!u.value.trim()) { bad(u, 'Enter the server address.'); return; }
+        const restore = busy(sb, 'Saving...');
+        const r = await api.rpc('POST', 'setup-mcp', { name: id.split('/')[1], url: u.value.trim(), mode, token: mode === 'shared' ? tk.value.trim() : '' }).catch(msgOf);
+        restore();
+        if (!r.ok) { box.querySelector('.st').textContent = clean(r.out); return; }
+        done(`Saved the address for ${short}.`);
+        reload(id);
       };
       box.querySelector('.s').addEventListener('click', save);
-      box.querySelector('.cx').addEventListener('click', () => { box.remove(); btn.focus(); });
-      box.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); }));
+      box.querySelector('.cx').addEventListener('click', close);
+      box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } else if (e.key === 'Enter' && e.target.matches('input')) save(); });
       box.querySelector('.u').focus();
       return;
     }
     if (a === 'add' && it.token_mode === 'personal' && !it.added) {
-      if (card.querySelector('.setup')) return;
-      card.insertAdjacentHTML('beforeend', `<div class="setup">${field('Your token (optional)', '<input class="ptk" type="password" autocomplete="new-password">', '', 'Only you use it.')}
-        <div class="acts"><button type="button" class="btn sm pa">Add</button><button type="button" class="btn ghost sm cx">Cancel</button><span class="sub st" role="alert"></span></div></div>`);
+      if (card.querySelector('.setup')) { card.querySelector('.setup input').focus(); return; }
+      card.insertAdjacentHTML('beforeend', `<div class="setup">${field('Your token <span class="opt">optional</span>', '<input class="ptk" type="password" autocomplete="new-password">', '', 'Only you use it. You can add it later in My connections.')}
+        <div class="form-actions"><button type="button" class="btn sm pa">Add</button><button type="button" class="btn ghost sm cx">Cancel</button></div><div class="live err st" role="alert"></div></div>`);
       const box = card.querySelector('.setup');
+      const close = () => { box.remove(); btn.focus(); };
       const add = async () => {
         const pb = box.querySelector('.pa');
         if (pb.disabled) return;
-        const done = busy(pb, 'Adding...');
+        const restore = busy(pb, 'Adding...');
         const r = await api.rpc('POST', 'add', { ids: [id], token: box.querySelector('.ptk').value.trim() }).catch(msgOf);
-        done();
-        if (!r.ok) { box.querySelector('.st').textContent = r.out; return; }
-        st.say(`Added ${short}. Start a new chat to use it.`);
-        reload();
+        restore();
+        if (!r.ok) { box.querySelector('.st').textContent = clean(r.out); return; }
+        done(`Added ${short}. Start a new chat to use it.`);
+        reload(id);
       };
       box.querySelector('.pa').addEventListener('click', add);
-      box.querySelector('.cx').addEventListener('click', () => { box.remove(); btn.focus(); });
-      box.querySelector('.ptk').addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+      box.querySelector('.cx').addEventListener('click', close);
+      box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } else if (e.key === 'Enter' && e.target.matches('input')) add(); });
       box.querySelector('.ptk').focus();
       return;
     }
-    if (a === 'edit') { editForm(id); return; }
+    if (a === 'edit') { const restore = busy(btn, 'Opening...'); await editForm(id, card); restore(); return; }
     if (a === 'rate') {
       const vote = it.mine === btn.dataset.v ? 'clear' : btn.dataset.v;
-      const done = busy(btn);
+      const restore = busy(btn);
       const r = await api.rpc('POST', 'rate', { ids: [id], vote }).catch(msgOf);
-      done();
-      if (!r.ok) { st.error(r.out); return; }
+      restore();
+      if (!r.ok) { cardErr(card, r.out); return; }
       if (it.mine) it[it.mine] = Math.max(0, (it[it.mine] || 0) - 1);      // the vote moves here, no full reload
       it.mine = vote === 'clear' ? '' : vote;
       if (it.mine) it[it.mine] = (it[it.mine] || 0) + 1;
@@ -455,141 +785,145 @@ export function mount(container, api) {
       return;
     }
     if (a === 'view') {
-      const done = busy(btn, 'Opening...');
+      const restore = busy(btn, 'Opening...');
       const v = await api.rpc('POST', 'view', { id }).catch(msgOf);
-      done();
-      const risk = it.risky ? `<div class="sub">Runs commands or uses tools without asking (${esc(it.risky)}): read it before you add it.</div>` : '';
-      slot.innerHTML = `<div class="card nf"><div><h3>${esc(id)}${it.author ? ` <span class="sub">shared by ${esc(it.author)}</span>` : ''}</h3>${risk}</div>
-        ${v.ok ? '<textarea class="viewer" rows="18" readonly spellcheck="false" aria-label="File contents"></textarea>' : `<div class="alert" role="alert">${esc(v.out || 'Could not read it')}</div>`}
-        <div class="acts"><button type="button" class="btn ghost sm ec">Close</button></div></div>`;
-      if (v.ok) slot.querySelector('.viewer').value = v.out;
-      const close = () => { slot.innerHTML = ''; goTo(card, 'nearest'); btn.focus(); };
-      slot.querySelector('.ec').addEventListener('click', close);
-      slot.onkeydown = (e) => { if (e.key === 'Escape') close(); };
-      goTo(slot, 'start');
-      slot.querySelector('.ec').focus();
+      restore();
+      const name = `${it.kind === 'skill' ? '/' : ''}${short.split('@')[0]}`;
+      const facts = [['Type', KIND[it.kind]], ['Shared by', it.author || (it.by && it.by !== 'platform' ? it.by : '')], ['Updated', day(it.updated)], ['Used by', it.users ? people(it.users) : ''], ['From', it.source_title || it.source || '']].filter((f) => f[1]);
+      const body = el(`<div class="mk"><style>${CSS}</style>
+        ${it.risky ? callout('warn', `Runs commands or uses tools without asking (${esc(it.risky)}). Read it before you add it.`) : ''}
+        <div class="sub vmeta">${esc(it.description || '')}</div>
+        <dl class="kv vmeta">${facts.map(([k, x]) => `<dt>${esc(k)}</dt><dd>${esc(x)}</dd>`).join('')}</dl>
+        ${v.ok ? '<textarea class="viewer" rows="16" readonly spellcheck="false" aria-label="What Claude reads"></textarea>' : `<div class="alert" role="alert">${esc(clean(v.out) || 'Could not read it')}</div>`}</div>`);
+      if (v.ok) body.querySelector('.viewer').value = v.out;
+      const addB = card.querySelector('.foot [data-a=add]');
+      const mv = modal({ title: name, body, actions: [{ label: 'Close', kind: 'ghost' }, ...(addB && !addB.hidden ? [{ label: addB.textContent.trim(), onClick: (close) => { close(); addB.click(); } }] : [])] });
+      mv.el.querySelector('.m-body').scrollTop = 0;
+      if (v.ok) body.querySelector('.viewer').scrollTop = 0;
+      mv.el.querySelector('.m-foot .btn').focus();
       return;
     }
     // confirmations (inline, no native dialogs)
     let ask = null;
     if (a === 'remove' && it.kind === 'mcp' && it.token_mode === 'personal') ask = { title: `Remove ${short}?`, text: 'Your copy and your token are deleted. You can add it again, but you will need to enter the token again.', confirmLabel: 'Remove', danger: true };
-    else if (a === 'add' && it.author && it.author !== me) ask = { title: `Add ${short}?`, text: `Shared by ${it.author}${it.risky ? `. It runs commands or uses tools without asking (${it.risky})` : ''}. It works with your permissions.`, confirmLabel: 'Add' };
-    else if (a === 'unshare') ask = { title: `Take ${short} out of the marketplace?`, text: 'People who added it keep their copy.', confirmLabel: 'Unshare', danger: true };
+    else if (a === 'remove') ask = { title: `Remove ${short}?`, text: 'It leaves your own Claude. You can add it again any time.', confirmLabel: 'Remove', danger: true };
+    else if (a === 'add' && it.author && it.author !== me && !btn.dataset.upd) ask = { title: `Add ${short}?`, text: `Shared by ${it.author}${it.risky ? `. It runs commands or uses tools without asking (${it.risky})` : ''}. It works with your permissions.`, confirmLabel: 'Add' };
+    else if (a === 'unshare') ask = { title: `Unpublish ${short}?`, text: 'It leaves the Marketplace. Your own copy stays, and people who added it keep theirs.', confirmLabel: 'Unpublish', danger: true };
     if (ask && !(await confirmInline(btn, ask)).ok) return;
     const [doing, did] = ACT_TEXT[a] || ACT_TEXT.toggle;
-    const upd = a === 'add' && btn.textContent.trim() === 'Update';
-    const done = busy(btn, upd ? 'Updating...' : doing);
+    const upd = a === 'add' && !!btn.dataset.upd;
+    const restore = busy(btn, upd ? 'Updating...' : doing);
     const r = await api.rpc('POST', a, { ids: [id], on: btn.dataset.on === '1' }).catch(msgOf);
-    done();
-    if (!r.ok) { st.error(r.out); return; }
-    st.say(a === 'toggle' ? `Turned ${btn.dataset.on === '1' ? 'on' : 'off'} ${short}.` : `${upd ? 'Updated' : did} ${short}.${a === 'add' ? ' Start a new chat to use it.' : ''}`);
-    await reload();
+    restore();
+    if (!r.ok) { cardErr(card, r.out); return; }
+    done(a === 'toggle' ? `Turned ${btn.dataset.on === '1' ? 'on' : 'off'} ${short}. The next chat uses it.` : `${upd ? 'Updated' : did} ${short}.${a === 'add' ? ' Start a new chat to use it.' : ''}`);
+    await reload(id);
+    if (a === 'unshare' && pubRows) loadPub();
   }
 
+  // Create (header): a dialog, so the form does not push the list down
   function newForm() {
-    slot.innerHTML = `<div class="card nf"><div><h3>New for everyone</h3>
-      <div class="sub">Added to your own Claude and shared in the marketplace, where everyone can add it.</div></div>
+    const body = el(`<div class="mk"><style>${CSS}</style>
+      <div class="sub" style="margin-bottom:var(--s3)">Added to your own Claude and shared in the Marketplace, where everyone can add it.</div>
       <div class="types" role="group" aria-label="What are you creating">${TYPES.map(([k, t, d]) => `<button type="button" data-t="${k}" aria-pressed="${k === 'skill'}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
       <div class="fields">
-        ${field('Name', '<input class="nn" autocomplete="off" placeholder="e.g. vm-patching">', '', 'Lower-case letters, digits and dashes.')}
+        ${field('Name <span class="req" aria-hidden="true">*</span>', '<input class="nn" autocomplete="off" spellcheck="false" placeholder="e.g. vm-patching" aria-required="true">', '', 'Lower-case letters, digits and dashes.')}
         ${field('Description', '<input class="nd" autocomplete="off" placeholder="What it does and when to use it">')}
-        ${field('Trigger phrases (optional)', '<input class="nw" autocomplete="off" placeholder="e.g. patch the vms, vm patching">', 'wide f-skill')}
-        ${field('Tools (optional)', '<input class="nt" autocomplete="off" placeholder="e.g. Read, Grep, Bash">', 'f-agent')}
-        ${field('Model (optional)', '<input class="nm" autocomplete="off" placeholder="sonnet, opus or haiku">', 'f-agent', 'Default: same as yours.')}
-        ${field('Address', '<input class="nu" autocomplete="off" placeholder="http://host:8000/mcp">', 'f-mcp')}
+        ${field('Trigger phrases <span class="opt">optional</span>', '<input class="nw" autocomplete="off" placeholder="e.g. patch the vms, vm patching">', 'wide f-skill')}
+        ${field('Tools <span class="opt">optional</span>', '<input class="nt" autocomplete="off" placeholder="e.g. Read, Grep, Bash">', 'f-agent')}
+        ${field('Model <span class="opt">optional</span>', '<input class="nm" autocomplete="off" placeholder="sonnet, opus or haiku">', 'f-agent', 'Default: same as yours.')}
+        ${field('Address <span class="req" aria-hidden="true">*</span>', '<input class="nu" autocomplete="off" placeholder="http://host:8000/mcp">', 'wide f-mcp')}
         <div class="wide f-mcp">${tmHtml('ntm', 'Token')}</div>
         ${field('<span class="ntl">The token everyone uses</span>', '<input class="ntk" type="password" autocomplete="new-password">', 'wide f-mcp f-tok')}
         ${field('Instructions (Markdown)', '<textarea class="nb mono" rows="8" placeholder="Steps, commands, checks, what to report"></textarea>', 'wide f-body')}
-      </div>
-      <div class="acts"><button type="button" class="btn ns">Create and share</button><button type="button" class="btn ghost nc">Cancel</button><span class="sub nst" role="alert"></span></div></div>`;
+      </div><div class="nst"></div></div>`);
+    const s = statusLine(body.querySelector('.nst'));
     let nk = 'skill';
     let ntm = 'shared';
     const tokLabel = { shared: 'The token everyone uses', personal: 'Your own token (optional, only you use it)' };
     const tmVis = () => {
-      setRadio(slot.querySelector('.ntm'), ntm);
-      slot.querySelector('.f-tok').style.display = nk === 'mcp' && ntm !== 'none' ? '' : 'none';
-      slot.querySelector('.ntl').textContent = tokLabel[ntm] || '';
+      setRadio(body.querySelector('.ntm'), ntm);
+      body.querySelector('.f-tok').hidden = !(nk === 'mcp' && ntm !== 'none');
+      body.querySelector('.ntl').textContent = tokLabel[ntm] || '';
     };
-    const v = (c) => slot.querySelector(c).value;
+    const v = (c) => body.querySelector(c).value;
     const kindVis = () => {
       const show = { skill: ['f-skill', 'f-body'], agent: ['f-agent', 'f-body'], mcp: ['f-mcp'] }[nk];
-      slot.querySelectorAll('.f-skill,.f-agent,.f-mcp,.f-body').forEach((n) => { n.style.display = show.some((c) => n.classList.contains(c)) ? '' : 'none'; });
-      slot.querySelectorAll('.types button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.t === nk)));
+      body.querySelectorAll('.f-skill,.f-agent,.f-mcp,.f-body').forEach((n) => { n.hidden = !show.some((c) => n.classList.contains(c)); });
+      body.querySelectorAll('.types button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.t === nk)));
     };
-    slot.querySelectorAll('.types button').forEach((x) => x.addEventListener('click', () => { nk = x.dataset.t; kindVis(); tmVis(); }));
-    slot.querySelectorAll('.ntm button').forEach((x) => x.addEventListener('click', () => { ntm = x.dataset.m; tmVis(); }));
+    body.querySelectorAll('.types button').forEach((x) => x.addEventListener('click', () => { nk = x.dataset.t; kindVis(); tmVis(); }));
+    body.querySelectorAll('.ntm button').forEach((x) => x.addEventListener('click', () => { ntm = x.dataset.m; tmVis(); }));
+    radioKeys(body.querySelector('.ntm'), (m) => { ntm = m; tmVis(); });
     kindVis();
     tmVis();
-    slot.querySelector('.nn').focus();
-    const close = () => { slot.innerHTML = ''; slot.onkeydown = null; container.querySelector('.new').focus(); };
-    slot.querySelector('.nc').addEventListener('click', close);
-    const create = async () => {
-      const nb = slot.querySelector('.ns');
+    const create = async (close, nb) => {
       if (nb.disabled) return;
-      const done = busy(nb, 'Creating...');
-      const r = await api.rpc('POST', 'new', { kind: nk, name: v('.nn').trim(), description: v('.nd'), when: v('.nw'), tools: v('.nt'),
-        model: v('.nm').trim(), url: v('.nu').trim(), token: ntm === 'none' ? '' : v('.ntk').trim(), token_mode: ntm, body: v('.nb') }).catch(msgOf);
-      done();
-      if (!r.ok) { slot.querySelector('.nst').textContent = r.out; return; }
       const nm = v('.nn').trim();
+      if (!NAME_RE.test(nm)) { bad(body.querySelector('.nn'), 'Use 2 to 41 lower-case letters, digits and dashes, e.g. vm-patching.'); return; }
+      if (nk === 'mcp' && !v('.nu').trim()) { bad(body.querySelector('.nu'), 'Enter the server address.'); return; }
+      const restore = busy(nb, 'Creating...');
+      const r = await api.rpc('POST', 'new', { kind: nk, name: nm, description: v('.nd'), when: v('.nw'), tools: v('.nt'),
+        model: v('.nm').trim(), url: v('.nu').trim(), token: ntm === 'none' ? '' : v('.ntk').trim(), token_mode: ntm, body: v('.nb') }).catch(msgOf);
+      restore();
+      if (!r.ok) { s.error(clean(r.out)); return; }
       close();
-      st.say(`Created and shared ${nm}. Start a new chat to use it.`);
-      reload();
+      done(`Created and shared ${nm}. Start a new chat to use it.`);
+      reload(`${nk}/${nm}`);
     };
-    slot.querySelector('.ns').addEventListener('click', create);
-    slot.onkeydown = (e) => {
-      if (e.key === 'Escape') close();
-      else if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); create(); }
-    };
+    const m = modal({ title: 'Create and share', body, actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Create and share', onClick: create }] });
+    const primary = m.el.querySelector('.m-foot .btn:not(.ghost)');
+    body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); create(m.close, primary); } });
+    body.querySelector('.nn').focus();
   }
 
-  async function editForm(id) {
+  async function editForm(id, card) {
     const r = await api.rpc('POST', 'show', { id }).catch(msgOf);
-    if (!r.ok) { st.error(r.out); return; }
+    if (!r.ok) { if (card) cardErr(card, r.out); else st.error(clean(r.out)); return; }
     const mcp = id.startsWith('mcp/');
     const m = mcp ? JSON.parse(r.out) : null;
-    slot.innerHTML = `<div class="card nf"><div><h3>Edit ${esc(id.replace('skill/', '/').replace(/^(agent|mcp)\//, ''))}</h3>
-      <div class="sub">Saved to your own Claude and to the marketplace. People who added it see an update.</div></div>
+    const body = el(`<div class="mk"><style>${CSS}</style>
+      <div class="sub" style="margin-bottom:var(--s3)">Saved to your own Claude and to the Marketplace. People who added it see an update.</div>
       <div class="fields">${mcp ? `
         ${field('Description', `<input class="ed" value="${esc(m.description)}">`, 'wide')}
-        ${field('Address', `<input class="eu" autocomplete="off" value="${esc(m.url)}">`)}
+        ${field('Address', `<input class="eu" autocomplete="off" value="${esc(m.url)}">`, 'wide')}
         <div class="wide">${tmHtml('etm', 'Token')}</div>
-        ${field('Token', '<input class="et" type="password" autocomplete="new-password">', 'e-tok', m.has_token ? 'Leave blank to keep the current one.' : 'Optional.')}`
-        : field('The file: header (name, description) between the --- lines, then the instructions', '<textarea class="ex mono" rows="18" spellcheck="false"></textarea>', 'wide')}
-      </div>
-      <div class="acts"><button type="button" class="btn es">Save</button><button type="button" class="btn ghost ec">Cancel</button><span class="sub nst" role="alert"></span></div></div>`;
-    if (!mcp) slot.querySelector('.ex').value = r.out;
+        ${field('Token', '<input class="et" type="password" autocomplete="new-password">', 'wide e-tok', m.has_token ? 'Leave blank to keep the current one.' : 'Optional.')}`
+        : field('The file: a header (name, description) between the --- lines, then the instructions', '<textarea class="ex mono" rows="18" spellcheck="false"></textarea>', 'wide')}
+      </div><div class="nst"></div></div>`);
+    const s = statusLine(body.querySelector('.nst'));
+    if (!mcp) body.querySelector('.ex').value = r.out;
     let etm = mcp ? m.token_mode : '';
     const etmVis = () => {
       if (!mcp) return;
-      setRadio(slot.querySelector('.etm'), etm);
-      slot.querySelector('.e-tok').style.display = etm === 'none' ? 'none' : '';
+      setRadio(body.querySelector('.etm'), etm);
+      body.querySelector('.e-tok').hidden = etm === 'none';
     };
-    slot.querySelectorAll('.etm button').forEach((x) => x.addEventListener('click', () => { etm = x.dataset.m; etmVis(); }));
+    body.querySelectorAll('.etm button').forEach((x) => x.addEventListener('click', () => { etm = x.dataset.m; etmVis(); }));
+    if (mcp) radioKeys(body.querySelector('.etm'), (x) => { etm = x; etmVis(); });
     etmVis();
-    goTo(slot, 'start');
-    const close = () => { slot.innerHTML = ''; slot.onkeydown = null; };
-    slot.querySelector('.ec').addEventListener('click', close);
-    slot.onkeydown = (e) => { if (e.key === 'Escape') close(); };
-    slot.querySelector('.es').addEventListener('click', async (e) => {
-      const done = busy(e.currentTarget, 'Saving...');
-      const v = (c) => slot.querySelector(c).value;
-      const body = mcp ? { id, description: v('.ed'), url: v('.eu').trim(), token: etm === 'none' ? '' : v('.et').trim(), token_mode: etm } : { id, text: v('.ex') };
-      const s = await api.rpc('POST', 'edit', body).catch(msgOf);
-      done();
-      if (!s.ok) { slot.querySelector('.nst').textContent = s.out; return; }
+    const save = async (close, b) => {
+      if (b.disabled) return;
+      const restore = busy(b, 'Saving...');
+      const v = (c) => body.querySelector(c).value;
+      const payload = mcp ? { id, description: v('.ed'), url: v('.eu').trim(), token: etm === 'none' ? '' : v('.et').trim(), token_mode: etm } : { id, text: v('.ex') };
+      const x = await api.rpc('POST', 'edit', payload).catch(msgOf);
+      restore();
+      if (!x.ok) { s.error(clean(x.out)); return; }
       close();
-      st.say(`Saved ${id.split('/').pop()}.`);
-      reload();
-    });
+      done(`Saved ${id.split('/').pop()}. People who added it see an update.`);
+      reload(id);
+    };
+    modal({ title: `Edit ${id.replace('skill/', '/').replace(/^(agent|mcp)\//, '')}`, body, actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Save', onClick: save }] });
   }
-  container.querySelector('.new').addEventListener('click', newForm);
+  newBtn.addEventListener('click', newForm);
 
   // do not rebuild the list under an open setup form
   q.addEventListener('input', () => { if (!grid.querySelector('.setup')) render(); });
-  container.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
+  q.addEventListener('keydown', (e) => { if (e.key === 'Escape' && q.value) { e.stopPropagation(); q.value = ''; render(); } });
+  container.querySelectorAll('.bar [data-k]').forEach((b) => b.addEventListener('click', () => {
     kind = b.dataset.k;
-    container.querySelectorAll('.seg button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    container.querySelectorAll('.bar [data-k]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     render();
   }));
   container.querySelector('.sort').addEventListener('change', (e) => { sort = e.target.value; if (!grid.querySelector('.setup')) render(); });
@@ -599,11 +933,11 @@ export function mount(container, api) {
     render();
   });
   updAll.addEventListener('click', async () => {
-    const done = busy(updAll, 'Updating...');
+    const restore = busy(updAll, 'Updating...');
     const r = await api.rpc('POST', 'update', {}).catch(msgOf);
-    done();
-    if (!r.ok) { st.error(r.out); return; }
-    st.say('Updated everything that had a newer version.');
+    restore();
+    if (!r.ok) { st.error(clean(r.out)); return; }
+    done('Updated everything that had a newer version. Start a new chat to use them.');
     reload();
   });
 
@@ -613,54 +947,60 @@ export function mount(container, api) {
   const paneP = container.querySelector('.pane-p');
   const tabs = [...container.querySelectorAll('.subtabs [role=tab]')];
   let cxRows = null;
-  paneC.innerHTML = `<div class="cx-bar"><div class="sub">${esc(CX_NOTE)}</div><button type="button" class="btn ghost sm cx-ref">${icon('refresh')}Refresh</button></div><div class="cx-body">${skeleton('table')}</div>`;
+  paneC.innerHTML = `<div class="intro"><div class="sub">${esc(CX_NOTE)}</div><div class="row"><button type="button" class="btn ghost sm cx-ref">${icon('refresh')}Check again</button></div></div><div class="cx-body">${skeleton('table')}</div>`;
   const cxBody = paneC.querySelector('.cx-body');
   const cxRef = paneC.querySelector('.cx-ref');
   function showPane(p, focus) {
     tabs.forEach((t) => { const on = t.dataset.p === p; t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1; if (on && focus) t.focus(); });
     paneB.hidden = p !== 'b'; paneC.hidden = p !== 'c'; paneP.hidden = p !== 'p';
-    container.querySelector('.new').style.display = p === 'b' ? '' : 'none';
-    if (p !== 'b') updAll.style.display = 'none'; else updAll.style.display = items.some((i) => i.update) ? '' : 'none';
+    newBtn.hidden = p !== 'b';
+    updAll.hidden = p !== 'b' || !items.some((i) => i.update);
+    st.say('');
     if (p === 'c' && !cxRows) loadCx(false);
     if (p === 'p' && !pubRows) loadPub();
   }
   tabs.forEach((t, n) => {
     t.addEventListener('click', () => showPane(t.dataset.p));
     t.addEventListener('keydown', (e) => {
-      const k = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-      if (k) { e.preventDefault(); showPane(tabs[(n + k + tabs.length) % tabs.length].dataset.p, true); }
+      const to = { ArrowRight: n + 1, ArrowLeft: n - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (to !== undefined) { e.preventDefault(); showPane(tabs[(to + tabs.length) % tabs.length].dataset.p, true); }
     });
   });
 
   async function loadCx(fresh) {
     if (!cxRows) cxBody.innerHTML = skeleton('table');
-    const done = busy(cxRef, 'Checking...');
+    const restore = busy(cxRef, 'Checking...');
     const r = await api.rpc('POST', 'connections', { fresh }).catch(msgOf);
-    done();
+    restore();
     if (!r.ok) { cxBody.replaceChildren(errorBlock(r.out, () => loadCx(true))); return; }
     cxRows = r.rows || [];
     renderCx();
   }
 
   function renderCx() {
-    if (!cxRows.length) { cxBody.replaceChildren(emptyBlock('No MCP servers yet. Add one in Browse (MCP servers), or turn on a team in the Brain tab.', '', null, { icon: 'globe', title: 'No connections' })); return; }
+    if (!cxRows.length) {
+      cxBody.replaceChildren(emptyBlock('Add an MCP server in Browse, or turn on a team in the Brain tab. It shows up here with its status.', 'Browse MCP servers', () => {
+        showPane('b', true); container.querySelector('.bar [data-k=mcp]').click();
+      }, { icon: 'globe', title: 'No MCP servers yet' }));
+      return;
+    }
     const order = { needs_token: 0, sign_in: 1, unreachable: 2, ok: 3 };
     const rows = [...cxRows].sort((a, b) => (order[a.status] ?? 4) - (order[b.status] ?? 4) || a.name.localeCompare(b.name));
     const acts = (c) => {
       if (c.status === 'sign_in' && !c.token_set) return '<span class="sub">Sign in from a chat with <code>/mcp</code></span>';
       const b = [];
       if (c.can_connect && c.token_set) b.push('<button type="button" class="btn ghost sm" data-x="connect">Replace token</button>');
-      else if (c.can_connect && (c.needs_token || c.status === 'needs_token')) b.push('<button type="button" class="btn sm" data-x="connect">Connect</button>');
-      if (c.can_disconnect) b.push('<button type="button" class="btn ghost danger sm" data-x="disconnect">Disconnect</button>');
+      else if (c.can_connect && (c.needs_token || c.status === 'needs_token')) b.push('<button type="button" class="btn tonal sm" data-x="connect">Connect</button>');
+      if (c.can_disconnect) b.push('<button type="button" class="btn ghost sm" data-x="disconnect">Disconnect</button>');
       if (!b.length && c.status === 'needs_token') b.push(`<span class="sub">${c.scope === 'project' ? 'Added for one folder: change it there' : 'Ask the admin or the team brain owner'}</span>`);
       return b.join('');
     };
-    cxBody.innerHTML = `<div class="table-wrap"><table class="cx"><thead><tr><th scope="col">Name</th><th scope="col">From</th><th scope="col">Status</th><th scope="col">Address</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${rows.map((c) => {
+    cxBody.innerHTML = `<div class="table-wrap"><table class="cx rwd"><thead><tr><th scope="col">Name</th><th scope="col">From</th><th scope="col">Status</th><th scope="col">Address</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${rows.map((c) => {
       const [cls, label] = CX_PILL[c.status] || ['warn', c.status];
       const tok = c.token_set ? 'your token is set' : c.needs_token ? 'needs a token' : '';
-      return `<tr data-id="${esc(c.id)}"><td><div class="nm">${esc(c.name)}</div><div class="sub">${esc(c.transport)}${tok ? ` · ${esc(tok)}` : ''}</div></td>
-        <td>${esc(c.from)}</td><td><span class="pill ${cls}" title="${esc(c.detail || '')}">${esc(label)}</span><div class="sub">${esc(c.detail || '')}</div></td>
-        <td><div class="addr" title="${esc(c.address)}">${esc(c.address)}</div></td><td><div class="acts">${acts(c)}</div></td></tr>`;
+      return `<tr data-id="${esc(c.id)}"><td data-label="Name"><div><div class="nm">${esc(c.name)}</div><div class="sub">${esc(c.transport)}${tok ? ` · ${esc(tok)}` : ''}</div></div></td>
+        <td data-label="From">${esc(c.from)}</td><td data-label="Status"><div><span class="pill ${cls}">${esc(label)}</span>${c.detail ? `<div class="sub">${esc(c.detail)}</div>` : ''}</div></td>
+        <td data-label="Address"><div class="addr" title="${esc(c.address)}">${esc(c.address)}</div></td><td><div class="acts">${acts(c)}</div></td></tr>`;
     }).join('')}</tbody></table></div>`;
     cxBody.querySelectorAll('[data-x]').forEach((b) => b.addEventListener('click', () => cxAct(b.closest('tr'), b.dataset.x, b)));
   }
@@ -669,30 +1009,30 @@ export function mount(container, api) {
     const c = cxRows.find((r) => r.id === tr.dataset.id) || {};
     if (x === 'disconnect') {
       if (!(await confirmInline(btn, { title: `Disconnect ${c.name}?`, text: 'Your token is removed (only yours). You can connect again with a token.', confirmLabel: 'Disconnect', danger: true })).ok) return;
-      const done = busy(btn, 'Removing...');
+      const restore = busy(btn, 'Disconnecting...');
       const r = await api.rpc('POST', 'disconnect', { id: c.id }).catch(msgOf);
-      done();
-      if (!r.ok) { st.error(r.out); return; }
-      st.say(`Disconnected ${c.name}. Start a new chat for it to take effect.`);
+      restore();
+      if (!r.ok) { st.error(clean(r.out)); return; }
+      done(`Disconnected ${c.name}. Start a new chat for it to take effect.`);
       loadCx(true);
       return;
     }
     if (tr.nextElementSibling?.classList.contains('tk')) { tr.nextElementSibling.querySelector('input').focus(); return; }
     const row = el(`<table><tbody><tr class="tk"><td colspan="5"><div class="tkbox">${field(`Your token for ${esc(c.name)}`, '<input class="ctk" type="password" autocomplete="new-password" spellcheck="false">', '', esc(`Stored in ${c.stored || 'your own settings'}; used by you only.`))}
-      <div class="acts"><button type="button" class="btn sm cs">Save</button><button type="button" class="btn ghost sm cc">Cancel</button><span class="sub st" role="alert"></span></div></div></td></tr></tbody></table>`).querySelector('tr');
+      <div class="acts"><button type="button" class="btn sm cs">Save</button><button type="button" class="btn ghost sm cc">Cancel</button></div></div><div class="live err st" role="alert"></div></td></tr></tbody></table>`).querySelector('tr');
     tr.after(row);
     const inp = row.querySelector('.ctk');
     const close = () => { row.remove(); btn.focus(); };
     const save = async () => {
       const sb = row.querySelector('.cs');
       if (sb.disabled) return;
-      if (!inp.value.trim()) { row.querySelector('.st').textContent = 'Enter the token first.'; inp.focus(); return; }
-      const done = busy(sb, 'Saving...');
+      if (!inp.value.trim()) { bad(inp, 'Enter the token first.'); return; }
+      const restore = busy(sb, 'Saving...');
       const r = await api.rpc('POST', 'connect', { id: c.id, token: inp.value }).catch(msgOf);
-      done();
+      restore();
       inp.value = '';
-      if (!r.ok) { row.querySelector('.st').textContent = r.out; inp.focus(); return; }
-      st.say(`Connected ${c.name}. Start a new chat to use it.`);
+      if (!r.ok) { row.querySelector('.st').textContent = clean(r.out); inp.focus(); return; }
+      done(`Connected ${c.name}. Start a new chat to use it.`);
       loadCx(true);
     };
     row.querySelector('.cs').addEventListener('click', save);
@@ -703,8 +1043,8 @@ export function mount(container, api) {
 
   // ---- Publish: your own skills / agents into the Marketplace (paas-market mine / preview / share / unshare) ----
   let pubRows = null;
-  paneP.innerHTML = `<div class="cx-bar"><div class="sub">${esc(PUB_NOTE)}</div><div class="row"><button type="button" class="btn ghost sm pub-new">${icon('plus')}New skill</button><button type="button" class="btn ghost sm pub-ref">${icon('refresh')}Refresh</button></div></div>
-    <div class="pub-git"></div><div class="pub-slot"></div><div class="pub-body">${skeleton('table')}</div>`;
+  paneP.innerHTML = `<div class="intro"><div class="sub">${esc(PUB_NOTE)}</div><div class="row"><button type="button" class="btn sm pub-new">${icon('plus')}New skill</button><button type="button" class="btn ghost sm pub-ref">${icon('refresh')}Refresh</button></div></div>
+    <div class="pub-slot"></div><div class="pub-body">${skeleton('table')}</div><div class="pub-git"></div>`;
   const pubBody = paneP.querySelector('.pub-body');
   const pubSlot = paneP.querySelector('.pub-slot');
   const pubRef = paneP.querySelector('.pub-ref');
@@ -715,82 +1055,91 @@ export function mount(container, api) {
   async function loadGit() {
     const r = await api.rpc('GET', 'git').catch(msgOf);
     gitSt = r.ok ? r.git || {} : {};
-    const root = !!r.root;
-    if (!gitSt.url && !root) { pubGit.innerHTML = ''; return; }
+    const isRoot = !!r.root;
+    if (!gitSt.url && !isRoot) { pubGit.innerHTML = ''; return; }
     const mk = gitSt.name || 'paas';
-    pubGit.innerHTML = `<div class="card gitc">${gitSt.url ? `<h3>Shared in git</h3>
-      <div class="sub">Everything published here is also in <code>${esc(gitSt.url)}</code> (branch ${esc(gitSt.branch || 'main')}), a standard plugin marketplace${gitSt.synced ? `, last synced ${esc(day(gitSt.synced))} ${esc(new Date(gitSt.synced).toLocaleTimeString([], { timeStyle: 'short' }))}` : ''}. People outside this VM use it like any other marketplace:</div>
+    const wasOpen = pubGit.querySelector('details')?.open;
+    pubGit.innerHTML = `<div class="sec-label">Outside this VM</div><div class="card gitc">${gitSt.url ? `<div class="card-head"><div><h3>Shared in git</h3><div class="sub">Branch ${esc(gitSt.branch || 'main')}${gitSt.synced ? ` · last synced ${esc(day(gitSt.synced))} ${esc(new Date(gitSt.synced).toLocaleTimeString([], { timeStyle: 'short' }))}` : ''}</div></div>
+      <span class="pill ${gitSt.error ? 'bad' : 'ok'}">${gitSt.error ? 'Sync failed' : 'In sync'}</span></div>
+      <div class="sub">Everything published here is also in <code>${esc(gitSt.url)}</code>, a standard plugin marketplace. People outside this VM add it like any other:</div>
       <div class="cmds"><div class="sub">Claude Code: <code>/plugin marketplace add ${esc(gitSt.url)}</code> then <code>/plugin install &lt;name&gt;@${esc(mk)}</code></div>
       <div class="sub">omp: <code>omp plugin marketplace add ${esc(gitSt.url)}</code> then <code>omp plugin install &lt;name&gt;@${esc(mk)}</code></div></div>
-      ${gitSt.error ? `<div class="alert" role="alert"><b>The last sync failed:</b> ${esc(gitSt.error)}</div>` : ''}
-      ${(gitSt.conflicts || []).length ? `<div class="sub"><b>Not in git</b> (the name is taken there):<ul>${gitSt.conflicts.map((c) => `<li>${esc(c)}</li>`).join('')}</ul></div>` : ''}`
-      : '<h3>Keep the Marketplace in git</h3><div class="sub">Give an empty GitLab project (or an existing plugin marketplace). Everything published here is committed there as the person who published it, and people outside the VM add it with /plugin marketplace add (Claude Code) or omp plugin marketplace add.</div>'}
-      ${root ? `<details${gitSt.url ? '' : ' open'}><summary class="sub">${gitSt.url ? 'Change' : 'Set up'} (root)</summary><div class="row" style="align-items:flex-end;flex-wrap:wrap;gap:8px;margin-top:8px">
-        ${field('Repository URL', `<input class="gu" type="url" placeholder="https://gitlab.example/ai/marketplace.git" value="${esc(gitSt.url || '')}" style="min-width:320px">`)}
-        ${field('Branch', `<input class="gb" value="${esc(gitSt.branch || 'main')}" style="width:110px">`)}
-        ${field('Token that may push (optional)', '<input class="gt" type="password" autocomplete="new-password" placeholder="kept from before when blank">', '', 'Blank: the token stored for this GitLab host (paas-user git-token) is used')}
-        <button type="button" class="btn sm gs">Save and sync</button>${gitSt.url ? '<button type="button" class="btn ghost sm gn">Sync now</button>' : ''}<span class="sub gst" role="status"></span></div></details>` : ''}</div>`;
+      ${gitSt.error ? callout('bad', `<b>The last sync failed.</b> ${esc(gitSt.error)}`) : ''}
+      ${(gitSt.conflicts || []).length ? callout('warn', `<b>Not in git</b> (the name is taken there):<ul>${gitSt.conflicts.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>`) : ''}`
+      : '<h3>Keep the Marketplace in git</h3><div class="sub">Give an empty GitLab project (or an existing plugin marketplace). Everything published here is committed there as the person who published it, and people outside the VM can add it to Claude Code or omp.</div>'}
+      ${isRoot ? `<details${gitSt.url && !wasOpen ? '' : ' open'}><summary>${gitSt.url ? 'Change the repository' : 'Set it up'}</summary><div class="fields">
+        ${field('Repository URL', `<input class="gu" type="url" placeholder="https://gitlab.example/ai/marketplace.git" value="${esc(gitSt.url || '')}">`, 'wide')}
+        ${field('Branch', `<input class="gb" value="${esc(gitSt.branch || 'main')}">`)}
+        ${field('Token that may push <span class="opt">optional</span>', '<input class="gt" type="password" autocomplete="new-password" placeholder="Kept from before when blank">', '', 'Blank: the token stored for this GitLab host is used.')}
+        </div><div class="form-actions"><button type="button" class="btn sm gs">Save and sync</button>${gitSt.url ? '<button type="button" class="btn ghost sm gn">Sync now</button>' : ''}</div><div class="gst"></div></details>` : ''}</div>`;
+    const gs = pubGit.querySelector('.gst') ? statusLine(pubGit.querySelector('.gst')) : null;
     const go = async (btn, path, body) => {
-      const done = busy(btn, 'Syncing...');
+      const restore = busy(btn, 'Syncing...');
       const x = await api.rpc('POST', path, body).catch(msgOf);
-      done();
-      pubGit.querySelector('.gst').textContent = x.ok ? 'Done.' : (x.out || 'Failed');
-      if (x.ok) { await loadGit(); loadPub(); }
+      restore();
+      if (!x.ok) { gs.error(clean(x.out) || 'The sync failed.'); return; }
+      done('Synced the Marketplace with git.');
+      await loadGit(); loadPub();
     };
-    pubGit.querySelector('.gs')?.addEventListener('click', (e) => go(e.currentTarget, 'git-setup', { url: pubGit.querySelector('.gu').value.trim(), branch: pubGit.querySelector('.gb').value.trim(), token: pubGit.querySelector('.gt').value }));
+    pubGit.querySelector('.gs')?.addEventListener('click', (e) => {
+      const u = pubGit.querySelector('.gu');
+      if (!u.value.trim()) { bad(u, 'Enter the repository URL.'); return; }
+      go(e.currentTarget, 'git-setup', { url: u.value.trim(), branch: pubGit.querySelector('.gb').value.trim(), token: pubGit.querySelector('.gt').value });
+    });
     pubGit.querySelector('.gn')?.addEventListener('click', (e) => go(e.currentTarget, 'git-sync', {}));
   }
 
   async function loadPub() {
-    const done = busy(pubRef, 'Loading...');
+    const restore = busy(pubRef, 'Loading...');
     loadGit();
     const r = await api.rpc('GET', 'mine').catch(msgOf);
-    done();
+    restore();
     if (!r.ok) { pubBody.replaceChildren(errorBlock(r.out, loadPub)); return; }
     pubRows = r.rows || [];
     renderPub();
   }
 
-  const pubState = (m) => (m.taken_by ? ['fail', `Name taken by ${m.taken_by}`] : m.published && m.changed ? ['warn', 'Changed since published']
-    : m.published ? ['ok', 'Published'] : ['', 'Not published']);
+  const pubState = (m) => (m.taken_by ? ['bad', `Name taken by ${m.taken_by}`] : m.published && m.changed ? ['warn', 'Changed since published']
+    : m.published ? ['ok', 'Published'] : ['off', 'Not published']);
 
-  function renderPub() {
+  function renderPub(focusId) {
     if (!pubRows.length) {
-      pubBody.replaceChildren(emptyBlock('Skills live in ~/.claude/skills/<name>/SKILL.md and agents in ~/.claude/agents/<name>.md. Make one with New skill, or ask Claude to write one.', 'New skill', newSkill, { icon: 'box', title: 'No skills or agents of your own yet' }));
+      pubBody.replaceChildren(emptyBlock('Make one with New skill, or ask Claude in a chat to write one. Skills live in ~/.claude/skills and agents in ~/.claude/agents.', 'New skill', newSkill, { icon: 'box', title: 'No skills or agents of your own yet' }));
       return;
     }
     const acts = (m) => {
       if (m.taken_by) return '<span class="sub">Rename yours to publish it</span>';
-      if (!m.published) return '<button type="button" class="btn sm" data-p="publish">Publish</button>';
-      return `${m.changed ? '<button type="button" class="btn sm" data-p="publish">Update</button>' : '<button type="button" class="btn ghost sm" data-p="publish">Details</button>'}<button type="button" class="btn ghost danger sm" data-p="unpublish">Unpublish</button>`;
+      if (!m.published) return '<button type="button" class="btn tonal sm" data-p="publish">Publish</button>';
+      return `${m.changed ? '<button type="button" class="btn tonal sm" data-p="publish">Update</button>' : '<button type="button" class="btn ghost sm" data-p="publish">Details</button>'}<button type="button" class="btn ghost sm" data-p="unpublish">Unpublish</button>`;
     };
-    pubBody.innerHTML = `<div class="table-wrap"><table class="pub"><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col" class="n">Files</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${pubRows.map((m) => {
+    pubBody.innerHTML = `<div class="table-wrap"><table class="pub rwd"><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col" class="n">Files</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${pubRows.map((m) => {
       const [cls, label] = pubState(m);
-      return `<tr data-id="${esc(m.id)}"><td><div class="row"><span class="tag">${KIND[m.kind]}</span><span class="nm">${m.kind === 'skill' ? '/' : ''}${esc(m.name)}</span></div>
-        <div class="sub d" title="${esc(m.description)}">${esc(m.description || 'No description')}</div>${m.summary ? `<div class="sub"><b>For:</b> ${esc(m.summary)}</div>` : ''}</td>
-        <td><span class="pill ${cls}">${esc(label)}</span>${m.published && m.updated ? `<div class="sub">${esc(day(m.updated))}</div>` : ''}${m.secrets ? '<div class="sub">Contains what looks like a secret</div>' : ''}${m.git === 'in git' && !m.changed ? '<div class="sub">In git</div>' : m.git ? '<div class="sub" title="Sent to the git marketplace within a minute">Going to git...</div>' : ''}</td>
-        <td class="n">${m.files}<div class="sub">${fmtSize(m.total || 0)}</div></td><td><div class="acts">${acts(m)}</div></td></tr>`;
+      return `<tr data-id="${esc(m.id)}"><td><div class="stack tight"><div class="row"><span class="tag">${icon(KIND_ICON[m.kind])}${KIND[m.kind]}</span><span class="nm">${m.kind === 'skill' ? '/' : ''}${esc(m.name)}</span></div>
+        <div class="sub d" title="${esc(m.description)}">${esc(m.description || 'No description')}</div>${m.summary ? `<div class="sub"><b>For:</b> ${esc(m.summary)}</div>` : ''}</div></td>
+        <td data-label="Status"><div class="stack tight" style="align-items:flex-start"><span class="pill ${cls}">${esc(label)}</span>${m.published && m.updated ? `<div class="sub">${esc(day(m.updated))}</div>` : ''}${m.secrets ? '<div class="sub">Contains what looks like a secret</div>' : ''}${m.git === 'in git' && !m.changed ? '<div class="sub">In git</div>' : m.git ? '<div class="sub" title="Sent to the git marketplace within a minute">Going to git...</div>' : ''}</div></td>
+        <td class="n" data-label="Files">${m.files} · ${fmtSize(m.total || 0)}</td><td><div class="acts">${acts(m)}</div></td></tr>`;
     }).join('')}</tbody></table></div>`;
     pubBody.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => pubAct(b.closest('tr').dataset.id, b.dataset.p, b)));
+    if (focusId) pubBody.querySelector(`tr[data-id="${window.CSS.escape(focusId)}"] .acts button`)?.focus({ preventScroll: true });
   }
 
   async function pubAct(id, a, btn) {
     const m = pubRows.find((r) => r.id === id) || {};
     if (a === 'unpublish') {
       if (!(await confirmInline(btn, { title: `Unpublish ${m.name}?`, text: 'It leaves the Marketplace. Your own copy stays, and people who added it keep theirs.', confirmLabel: 'Unpublish', danger: true })).ok) return;
-      const done = busy(btn, 'Working...');
+      const restore = busy(btn, 'Unpublishing...');
       const r = await api.rpc('POST', 'unshare', { ids: [id] }).catch(msgOf);
-      done();
-      if (!r.ok) { st.error(r.out); return; }
-      st.say(`Unpublished ${m.name}.`);
+      restore();
+      if (!r.ok) { st.error(clean(r.out)); return; }
+      done(`Unpublished ${m.name}. Your own copy stays.`);
       pubSlot.innerHTML = '';
-      await loadPub(); load();
+      await loadPub(); renderPub(id); load();
       return;
     }
-    const done = busy(btn, 'Checking...');
+    const restore = busy(btn, 'Checking...');
     const r = await api.rpc('POST', 'preview', { id }).catch(msgOf);
-    done();
-    if (!r.ok) { st.error(r.out); return; }
+    restore();
+    if (!r.ok) { st.error(clean(r.out)); return; }
     previewForm(r.preview, btn);
   }
 
@@ -799,48 +1148,55 @@ export function mount(container, api) {
     const verb = p.published ? (p.changed ? 'Update' : 'Save') : 'Publish';
     const blocked = p.secrets.length || p.taken_by;
     const inc = p.files.filter((f) => f.included);
-    pubSlot.innerHTML = `<div class="card nf pv"><div><h3>${verb} ${p.kind === 'skill' ? '/' : ''}${esc(p.name)} <span class="sub">${KIND[p.kind]}</span></h3>
-      ${note ? `<div class="sub">${esc(note)}</div>` : ''}<div class="sub">${esc(p.description || 'No description in its header.')}</div></div>
-      ${p.taken_by ? `<div class="alert" role="alert"><b>The name is taken.</b> ${esc(p.taken_by)} already has a ${esc(KIND[p.kind].toLowerCase())} called ${esc(p.name)} in the Marketplace. Rename yours (folder or file, and name: in its header) to publish it.</div>` : ''}
-      ${p.secrets.length ? `<div class="alert" role="alert"><b>Publishing is blocked: this looks like it contains a secret.</b> Everyone on the VM could read it. Take it out (use a placeholder such as &lt;your-token&gt;, or read it from an environment variable), then try again.
-        <ul>${p.secrets.slice(0, 20).map((x) => `<li>${esc(x.file)}, line ${x.line}: ${esc(x.what)}</li>`).join('')}</ul></div>` : ''}
-      <div class="fields">
-        ${field('What it is for (optional)', `<input class="ps" maxlength="200" autocomplete="off" placeholder="One line, e.g. Morning health check of the VMs" value="${esc(p.summary)}">`)}
-        ${field('Tags (optional)', `<input class="pt" autocomplete="off" placeholder="ops, vm, reports" value="${esc((p.tags || []).join(', '))}">`, '', 'Comma-separated, up to 8.')}
+    const left = p.files.length - inc.length;
+    pubSlot.innerHTML = `<section class="card pv" aria-labelledby="mkpv-t"><div class="card-head"><div><h3 id="mkpv-t">${verb} ${p.kind === 'skill' ? '/' : ''}${esc(p.name)}</h3>
+      <div class="sub">${esc(p.description || 'No description in its header.')}</div></div><span class="tag">${icon(KIND_ICON[p.kind])}${KIND[p.kind]}</span></div>
+      ${note ? callout('ok', esc(note)) : ''}
+      ${p.taken_by ? callout('bad', `<b>The name is taken.</b> ${esc(p.taken_by)} already has a ${esc(KIND[p.kind].toLowerCase())} called ${esc(p.name)} in the Marketplace. Rename yours (folder or file, and name: in its header) to publish it.`) : ''}
+      ${p.secrets.length ? callout('bad', `<b>Publishing is blocked: this looks like it contains a secret.</b> Everyone on the VM could read it. Take it out (use a placeholder such as &lt;your-token&gt;, or read it from an environment variable), then check again.
+        <ul>${p.secrets.slice(0, 20).map((x) => `<li>${esc(x.file)}, line ${x.line}: ${esc(x.what)}</li>`).join('')}</ul>`) : ''}
+      ${p.warnings.length ? callout('warn', `<b>Check before publishing</b><ul>${p.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>`) : ''}
+      <div class="fields" style="margin-top:var(--s4)">
+        ${field('What it is for <span class="opt">optional</span>', `<input class="ps" maxlength="200" autocomplete="off" placeholder="One line, e.g. Morning health check of the VMs" value="${esc(p.summary)}">`, '', 'Shown on its card in Browse.')}
+        ${field('Tags <span class="opt">optional</span>', `<input class="pt" autocomplete="off" placeholder="ops, vm, reports" value="${esc((p.tags || []).join(', '))}">`, '', 'Comma-separated, up to 8. People find it by them.')}
       </div>
-      <div><div class="sub"><b>Files</b>: ${inc.length} included, ${fmtSize(p.total)} of ${fmtSize(p.limit)}</div>
-      <div class="table-wrap files"><table><thead><tr><th scope="col">File</th><th scope="col" class="n">Size</th><th scope="col">In it</th></tr></thead><tbody>${p.files.map((f) => `<tr class="${f.included ? '' : 'left'}"><td class="p">${esc(f.path)}</td><td class="n">${fmtSize(f.size)}</td><td>${f.included ? 'Included' : `Left out: ${esc(f.why)}`}</td></tr>`).join('')}</tbody></table></div></div>
-      ${p.warnings.length ? `<div class="sub"><b>Check before publishing</b><ul>${p.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
-      <div class="acts"><button type="button" class="btn pp"${blocked ? ' disabled' : ''}>${verb}</button><button type="button" class="btn ghost pc">Cancel</button><span class="sub pst" role="alert"></span></div></div>`;
+      <details${left || blocked ? ' open' : ''}><summary class="sub"><b>Files</b>: ${inc.length} included${left ? `, ${left} left out` : ''} · ${fmtSize(p.total)} of ${fmtSize(p.limit)}</summary>
+      <div class="table-wrap files"><table><thead><tr><th scope="col">File</th><th scope="col" class="n">Size</th><th scope="col">In it</th></tr></thead><tbody>${p.files.map((f) => `<tr class="${f.included ? '' : 'left'}"><td class="p">${esc(f.path)}</td><td class="n">${fmtSize(f.size)}</td><td>${f.included ? 'Included' : `Left out: ${esc(f.why)}`}</td></tr>`).join('')}</tbody></table></div></details>
+      <div class="form-actions"><button type="button" class="btn pp"${blocked ? ' disabled' : ''}>${verb}</button><button type="button" class="btn ghost pc">${note ? 'Keep it to myself' : 'Cancel'}</button></div><div class="pst"></div></section>`;
+    const s = statusLine(pubSlot.querySelector('.pst'));
+    if (blocked) s.say(`${verb} is turned off until the problem above is fixed.`);
     const close = () => { pubSlot.innerHTML = ''; pubSlot.onkeydown = null; if (back?.isConnected) back.focus(); };
     pubSlot.querySelector('.pc').addEventListener('click', close);
     pubSlot.onkeydown = (e) => { if (e.key === 'Escape') close(); };
     const go = async () => {
       const b = pubSlot.querySelector('.pp');
       if (b.disabled) return;
-      const done = busy(b, `${verb === 'Publish' ? 'Publishing' : 'Saving'}...`);
+      const restore = busy(b, `${verb === 'Publish' ? 'Publishing' : 'Saving'}...`);
+      s.say(verb === 'Publish' ? 'Publishing: checking the files and copying them to the Marketplace...' : 'Saving your changes to the Marketplace...');
       const r = await api.rpc('POST', 'share', { id: p.id, summary: pubSlot.querySelector('.ps').value, tags: pubSlot.querySelector('.pt').value }).catch(msgOf);
-      done();
-      if (!r.ok) { pubSlot.querySelector('.pst').textContent = r.out.replace(/^paas-market: /, ''); return; }
+      restore();
+      if (!r.ok) { s.error(clean(r.out)); return; }
       pubSlot.innerHTML = ''; pubSlot.onkeydown = null;
-      st.say(verb === 'Publish' ? `Published ${p.name}: everyone can add it from Browse.` : `Updated ${p.name} in the Marketplace.`);
-      await loadPub(); load();
+      const msg = verb === 'Publish' ? `Published ${p.name}. Everyone can add it from Browse.` : `Updated ${p.name} in the Marketplace.`;
+      done(msg);
+      await loadPub(); renderPub(p.id); load();
     };
     pubSlot.querySelector('.pp').addEventListener('click', go);
     pubSlot.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } }));
     goTo(pubSlot, 'start');
-    (blocked ? pubSlot.querySelector('.pc') : pubSlot.querySelector('.ps')).focus();
+    (blocked ? pubSlot.querySelector('.pc') : pubSlot.querySelector('.ps')).focus({ preventScroll: true });
   }
 
   // New skill: created in your own Claude only, then the preview offers to publish it
   function newSkill() {
-    pubSlot.innerHTML = `<div class="card nf"><div><h3>New skill</h3><div class="sub">Created in your own Claude (~/.claude/skills). Publishing it is the next step, and optional.</div></div>
-      <div class="fields">
-        ${field('Name', '<input class="sn" autocomplete="off" placeholder="e.g. vm-patching">', '', 'Lower-case letters, digits and dashes. You run it as /name.')}
+    pubSlot.innerHTML = `<section class="card nfc" aria-labelledby="mkns-t"><h3 id="mkns-t">New skill</h3><div class="sub">Created in your own Claude only. Publishing it is the next step, and optional.</div>
+      <div class="fields" style="margin-top:var(--s3)">
+        ${field('Name <span class="req" aria-hidden="true">*</span>', '<input class="sn" autocomplete="off" spellcheck="false" placeholder="e.g. vm-patching" aria-required="true">', '', 'Lower-case letters, digits and dashes. You run it as /name.')}
         ${field('Description', '<input class="sd" autocomplete="off" placeholder="What it does and when to use it">', '', 'Claude reads this to know when to use it.')}
         ${field('Instructions (Markdown)', '<textarea class="sb mono" rows="8" placeholder="Steps, commands, checks, what to report"></textarea>', 'wide')}
       </div>
-      <div class="acts"><button type="button" class="btn sc">Create</button><button type="button" class="btn ghost sx">Cancel</button><span class="sub sst" role="alert"></span></div></div>`;
+      <div class="form-actions"><button type="button" class="btn sc">Create</button><button type="button" class="btn ghost sx">Cancel</button></div><div class="sst"></div></section>`;
+    const s = statusLine(pubSlot.querySelector('.sst'));
     const v = (c) => pubSlot.querySelector(c).value;
     const close = () => { pubSlot.innerHTML = ''; pubSlot.onkeydown = null; paneP.querySelector('.pub-new').focus(); };
     pubSlot.querySelector('.sx').addEventListener('click', close);
@@ -848,14 +1204,15 @@ export function mount(container, api) {
       const b = pubSlot.querySelector('.sc');
       if (b.disabled) return;
       const name = v('.sn').trim();
-      const done = busy(b, 'Creating...');
+      if (!NAME_RE.test(name)) { bad(pubSlot.querySelector('.sn'), 'Use 2 to 41 lower-case letters, digits and dashes, e.g. vm-patching.'); return; }
+      const restore = busy(b, 'Creating...');
       const r = await api.rpc('POST', 'new', { kind: 'skill', local: true, name, description: v('.sd'), body: v('.sb') }).catch(msgOf);
-      done();
-      if (!r.ok) { pubSlot.querySelector('.sst').textContent = r.out.replace(/^paas-market: /, ''); return; }
+      restore();
+      if (!r.ok) { s.error(clean(r.out)); return; }
       await loadPub();
       const p = await api.rpc('POST', 'preview', { id: `skill/${name}` }).catch(msgOf);
-      if (!p.ok) { close(); st.say(`Created /${name}. Start a new chat to use it.`); return; }
-      previewForm(p.preview, paneP.querySelector('.pub-new'), `Created /${name} in your own Claude. Publish it so others can add it, or Cancel to keep it to yourself.`);
+      if (!p.ok) { close(); done(`Created /${name}. Start a new chat to use it.`); return; }
+      previewForm(p.preview, paneP.querySelector('.pub-new'), `Created /${name} in your own Claude. Publish it so others can add it, or keep it to yourself.`);
     };
     pubSlot.querySelector('.sc').addEventListener('click', create);
     pubSlot.onkeydown = (e) => {
@@ -863,7 +1220,7 @@ export function mount(container, api) {
       else if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); create(); }
     };
     goTo(pubSlot, 'start');
-    pubSlot.querySelector('.sn').focus();
+    pubSlot.querySelector('.sn').focus({ preventScroll: true });
   }
   paneP.querySelector('.pub-new').addEventListener('click', newSkill);
   pubRef.addEventListener('click', loadPub);

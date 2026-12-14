@@ -89,11 +89,11 @@ const HTML = `<!doctype html><meta charset="utf-8"><title>chats</title><style>:r
     check(`copy then opens it in Chat (${nav.replace(base, '')})`, /\/session\/[0-9a-f-]{36}$/.test(nav) && await page.evaluate(() => localStorage.getItem('activeTab')) === 'chat');
     await page.goto(`${base}/`);
     await page.click('[data-v=mine]');
-    await page.waitForSelector('tbody tr', { timeout: 10000 });
-    check('My shares lists it', (await page.locator('tbody tr').count()) === 1);
-    await page.click('tbody [data-rm]');
+    await page.waitForSelector('[data-shares] .li', { timeout: 10000 });
+    check('My shares lists it', (await page.locator('[data-shares] .li').count()) === 1);
+    await page.click('[data-shares] [data-rm]');
     await page.click('.confirm .c-yes');
-    await page.waitForFunction(() => !document.querySelector('tbody tr'), null, { timeout: 10000 });
+    await page.waitForFunction(() => !document.querySelector('[data-shares] .li'), null, { timeout: 10000 });
     check('Remove deletes the file', !fs.existsSync(path.join(share, `${id}.json`)));
     await page.goto(`${base}/#share=${id}`);
     await page.waitForSelector('.empty .et', { timeout: 10000 });
