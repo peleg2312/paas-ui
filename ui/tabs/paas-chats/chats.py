@@ -165,6 +165,29 @@ def app_titles():
         return {}
 
 
+def app_sessions():
+    """the chats the Chat sidebar lists (the web UI's own database, not archived), newest first; [] when unreadable.
+    The sidebar reads this list, the index reads the chat files: a chat the index has not reached yet (first index
+    of a big history) or whose file is gone still shows here, so the two lists never disagree."""
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % APP_DB, uri=True, timeout=1)
+        try:
+            rows = con.execute("SELECT COALESCE(provider_session_id, session_id), custom_name, project_path, created_at, updated_at "
+                               "FROM sessions WHERE COALESCE(isArchived, 0) = 0").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+    out = []
+    for sid, name, folder, created, updated in rows:
+        if not sid:
+            continue
+        last = ts_ms(updated) or ts_ms(created)
+        out.append({"id": sid, "title": name if name and name != UNTITLED else UNTITLED, "folder": folder or "", "project": "",
+                    "first": ts_ms(created), "last": last, "messages": 0, "size": 0, "unindexed": True})
+    return out
+
+
 # ---------------------------------------------------------------- the index
 
 def has_fts5():
@@ -359,6 +382,12 @@ def cmd_chats(req):
     rows = con.execute("SELECT * FROM files f WHERE %s ORDER BY f.last_ts DESC" % " AND ".join(sql), args).fetchall()
     con.close()
     out = [chat_json(r, titles) for r in rows if r["msgs"]]
+    have = {r["sid"] for r in con_sids()}
+    for c in app_sessions():                       # chats the sidebar lists that the index does not hold (yet)
+        if c["id"] in have or (req.get("folder") and c["folder"] != req["folder"]) or not lo <= c["last"] <= hi:
+            continue
+        out.append(c)
+    out.sort(key=lambda c: -(c["last"] or 0))
     q = (req.get("title") or "").strip().lower()
     if q:
         out = [c for c in out if q in c["title"].lower()]
@@ -366,11 +395,28 @@ def cmd_chats(req):
     return {"chats": out[off:off + lim], "total": len(out)}
 
 
+def con_sids():
+    """every chat id the index knows (with or without messages)"""
+    con = db()
+    try:
+        return con.execute("SELECT sid FROM files").fetchall()
+    finally:
+        con.close()
+
+
 def cmd_folders(req):
     con = db()
     rows = con.execute("SELECT cwd, COUNT(*) n, MAX(last_ts) last FROM files WHERE cwd IS NOT NULL AND msgs > 0 GROUP BY cwd ORDER BY last DESC").fetchall()
     con.close()
-    return {"folders": [{"folder": r["cwd"], "chats": r["n"], "last": r["last"]} for r in rows]}
+    out = {r["cwd"]: {"folder": r["cwd"], "chats": r["n"], "last": r["last"]} for r in rows}
+    have = {r["sid"] for r in con_sids()}
+    for c in app_sessions():
+        if c["id"] in have or not c["folder"]:
+            continue
+        f = out.setdefault(c["folder"], {"folder": c["folder"], "chats": 0, "last": 0})
+        f["chats"] += 1
+        f["last"] = max(f["last"] or 0, c["last"] or 0)
+    return {"folders": sorted(out.values(), key=lambda f: -(f["last"] or 0))}
 
 
 def fts_query(q):

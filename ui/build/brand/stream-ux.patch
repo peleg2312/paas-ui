@@ -22,13 +22,13 @@ index d0feb764..e7a8f75e 100644
          // Image attachments sent through the SDK are persisted as base64
          // `image` blocks next to the prompt text. Collect them so the UI can
 diff --git a/src/index.css b/src/index.css
-index ea8e08de..82e3fe59 100644
+index 854cda59..f52f5500 100644
 --- a/src/index.css
 +++ b/src/index.css
-@@ -1420,3 +1420,10 @@ body > .bg-gray-900.pointer-events-none { background: #15161f; color: #f3f3f6; b
- /* A thought reads as an aside: a size down and muted, under its rule */
- .paas-reasoning-body .paas-msg.prose, .paas-reasoning-body .paas-msg.prose :where(p, li, td, th, blockquote, div) { font-size: 14px; line-height: 1.65; }
- .paas-reasoning-body .prose { --tw-prose-body: hsl(var(--muted-foreground)); color: hsl(var(--muted-foreground)); }
+@@ -1465,3 +1465,10 @@ body > .bg-gray-900.pointer-events-none { background: #15161f; color: #f3f3f6; b
+ 
+ /* tab plugins: map their shadow tokens to the elevation scale */
+ #root .paas { --shadow-sm: var(--e1); --shadow-md: var(--e2); }
 +
 +/* ---- stream UX: a long code block opens folded, its last lines fading out ---- */
 +.paas-code-folded { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.5rem), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 3.5rem), transparent); }
@@ -37,7 +37,7 @@ index ea8e08de..82e3fe59 100644
 +.chat-message .paas-code-block pre, .chat-message .paas-code-block pre code { white-space: pre !important; word-break: normal; overflow-wrap: normal; }
 +.chat-message .paas-code-block pre { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 diff --git a/src/modules/chat/ChatInterface.tsx b/src/modules/chat/ChatInterface.tsx
-index c62a734f..1db81c68 100644
+index b0d608ce..5bfc45a3 100644
 --- a/src/modules/chat/ChatInterface.tsx
 +++ b/src/modules/chat/ChatInterface.tsx
 @@ -495,6 +495,50 @@ function ChatInterface({

@@ -6,7 +6,7 @@ import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAncho
 import { ComposerMenuSurface } from '@/modules/chat/composer/ComposerMenuPrimitives';
 
 /**
- * "Share live", a chip next to the Brain chip: the owner shares this chat, while it runs, with colleagues signed in to
+ * "Share live", a chip next to the Tools on chip: the owner shares this chat, while it runs, with colleagues signed in to
  * the same VM (docs/LIVE-SHARE.md). Each person watches, or watches and sends. The gate's owner API does the work:
  * GET /paas-gate/live-people, GET /paas-gate/live?session=, POST /paas-gate/live, POST /paas-gate/live/<id>/revoke.
  * No gate (dev, 404/401 on live-people): nothing is drawn and nothing is polled.

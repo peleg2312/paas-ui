@@ -10,7 +10,7 @@ sh ui/build/build-bundle.sh        # needs git, node/npm, curl and docker (colim
 
 1. Clones [CloudCLI](https://github.com/siteboon/claudecodeui) at the commit pinned in `build-bundle.sh` (`COMMIT`).
 2. `ui/build/brand/brand.py` brands it: the words from `ui/branding.json`, the logo, colours, and the additions in
-   `brand/overlay` (system sign-in, download and preview routes, the Brain chip, the context meter, git sign-in).
+   `brand/overlay` (system sign-in, download and preview routes, the Tools on / Plain chat chip, the context meter, git sign-in).
    Every edit checks that the upstream text is still there, so an upstream change fails loudly.
 3. Builds the client and server on this machine.
 4. Installs the runtime `node_modules` in a `node:22-bullseye` container (Linux x86_64; its glibc is older than RHEL 9's,
@@ -29,7 +29,7 @@ Change `ui/branding.json` and rebuild:
 | `tagline` | under the name in the sidebar |
 | `examples` | example prompts on the empty chat page |
 | `notice` | the line under the examples |
-| `plain_chat` | the instructions of a "Plain chat" message (Brain chip off: no tools) |
+| `plain_chat` | the instructions of a "Plain chat" message (Tools on chip off: no tools) |
 
 The logo is `ui/build/brand/logo.svg`; the PNG icons are in `ui/build/brand/overlay/public`.
 

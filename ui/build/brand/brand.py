@@ -193,6 +193,7 @@ edit("src/modules/chat/transcript/ProviderSelectionEmptyState.tsx",
       '                {example}\n'
       '              </button>\n'
       '            ))}\n'
+      '            <PaasPickBrain />\n'
       '          </div>\n'
       '          <p className="mb-6 text-center text-xs text-muted-foreground">' + BRAND.get("notice", "").replace("<", "&lt;").replace("{", "&#123;") + '</p>\n'))
 strings("chat.json", providerSelection__description="What are we working on today?")
@@ -515,7 +516,11 @@ edit("src/modules/project-workspace/WorkspaceTabs.tsx",
      ("className=\"flex h-3.5 w-3.5 shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full\"",
       "className=\"flex h-4 w-4 shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full\""),
      ("<span className={`${isActive ? 'inline max-w-28' : 'hidden'} truncate sm:max-w-36 lg:inline`}>",
-      "<span className={`${isActive ? 'inline max-w-32' : 'hidden'} truncate sm:inline sm:max-w-40`}>"))
+      "<span className={`${isActive ? 'inline max-w-32' : 'hidden'} truncate sm:inline sm:max-w-40`}>"),
+     # the label is visible (sm and up, and the active tab on phones): no tooltip repeating it; paas.css shows the tip
+     # only on phones for icon-only tabs, after 400 ms (one wrapper either way, so keyboard focus is never remounted)
+     ('<Tooltip content={displayLabel} position="bottom">',
+      "<Tooltip content={displayLabel} position=\"bottom\" delay={400} className={isActive ? 'paas-tab-tip is-active' : 'paas-tab-tip'}>"))
 # Conversations list: reloaded whenever the projects / sessions change (upstream loaded it only on opening the tab,
 # so a new chat did not appear); the refresh button in the sidebar header reloads it too
 edit("src/modules/sidebar/hooks/useSidebarController.ts",
@@ -682,6 +687,23 @@ exec(open(os.path.join(HERE, "chat.py"), encoding="utf-8").read())    # chat fix
 exec(open(os.path.join(HERE, "live.py"), encoding="utf-8").read())    # live shared chats (docs/LIVE-SHARE.md)
 # a shared-chat link (https://<host>/#share=<id>, the Chats tab) opens that tab: the app otherwise starts on the last tab and
 # its router drops the fragment, so the id is also kept in sessionStorage ('paas-share') for the tab to read
+# "Pick your brain" under the example prompts (overlay PaasPickBrain.tsx) when the person has no brain in use: it asks
+# the Brain tab for its Brains section (sessionStorage 'paas-brain-tab') and switches to that tab with a 'paas-open-tab' event
+edit("src/modules/chat/transcript/ProviderSelectionEmptyState.tsx",
+     ('import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";\n',
+      'import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";\n'
+      "import PaasPickBrain from '@/modules/chat/transcript/PaasPickBrain';\n"))
+edit("src/modules/project-workspace/hooks/useProjectsState.ts",
+     ("      localStorage.setItem('activeTab', activeTab);\n    } catch {\n      // Silently ignore storage errors\n    }\n  }, [activeTab]);\n",
+      "      localStorage.setItem('activeTab', activeTab);\n    } catch {\n      // Silently ignore storage errors\n    }\n  }, [activeTab]);\n\n"
+      "  useEffect(() => {\n"
+      "    const open = (event: Event) => {\n"
+      "      const tab = (event as CustomEvent<string>).detail;\n"
+      "      if (typeof tab === 'string' && isValidTab(tab)) setActiveTab(tab as AppTab);\n"
+      "    };\n"
+      "    window.addEventListener('paas-open-tab', open);\n"
+      "    return () => window.removeEventListener('paas-open-tab', open);\n"
+      "  }, []);\n"))
 edit("src/modules/project-workspace/hooks/useProjectsState.ts",
      ("const readPersistedTab = (): AppTab => {\n  try {\n",
       "const readPersistedTab = (): AppTab => {\n  try {\n    if (/^#share=[\\w.-]{1,120}$/.test(window.location.hash)) {\n      sessionStorage.setItem('paas-share', window.location.hash.slice(7));\n      return 'plugin:paas-chats' as AppTab;\n    }\n"))
@@ -705,7 +727,14 @@ if _cc.returncode:
 _ln = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "lean.patch")], cwd=SRC, capture_output=True, text=True)
 if _ln.returncode:
     sys.exit(f"brand: lean.patch does not apply (upstream, brand.py or chatcore.patch changed: rebuild it)\n{_ln.stderr}")
-# chat transcript UX (after lean.patch): a failed turn is one card that says why (overloaded, rate limited, gateway down,
+# message box (after lean.patch): one elevated card with a focus ring, a round Send that turns into a Stop that reads as stop,
+# labelled chips of one height that scroll sideways on phones, attachment chips with thumbnail / kind / size, a key-hint line
+# on wide desktop screens, "Reconnecting..." in the box while the socket is down (sends wait in its outbox), 16 px text and
+# 40 px targets on touch screens. New file src/modules/chat/composer/composer.css; one patch against the branded files.
+_cx = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "composer.patch")], cwd=SRC, capture_output=True, text=True)
+if _cx.returncode:
+    sys.exit(f"brand: composer.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_cx.stderr}")
+# chat transcript UX (after composer.patch): a failed turn is one card that says why (overloaded, rate limited, gateway down,
 # context full) with Retry; Regenerate on the last reply; a stop leaves the partial reply with a "Stopped" marker (live
 # and in history); long code blocks open folded and scroll sideways on phones; a polite live line when a reply ends.
 _su = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "stream-ux.patch")], cwd=SRC, capture_output=True, text=True)
