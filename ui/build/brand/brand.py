@@ -734,7 +734,13 @@ if _ln.returncode:
 _cx = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "composer.patch")], cwd=SRC, capture_output=True, text=True)
 if _cx.returncode:
     sys.exit(f"brand: composer.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_cx.stderr}")
-# run host on demand (after composer.patch): the per-person run host starts when the person starts typing (the composer sends
+# chat transcript UX (after composer.patch): a failed turn is one card that says why (overloaded, rate limited, gateway down,
+# context full) with Retry; Regenerate on the last reply; a stop leaves the partial reply with a "Stopped" marker (live
+# and in history); long code blocks open folded and scroll sideways on phones; a polite live line when a reply ends.
+_su = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "stream-ux.patch")], cwd=SRC, capture_output=True, text=True)
+if _su.returncode:
+    sys.exit(f"brand: stream-ux.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_su.stderr}")
+# run host on demand (after stream-ux.patch): the per-person run host starts when the person starts typing (the composer sends
 # chat.warm once a minute while they type) or on the send, never because a chat page is open; under socket activation the
 # UI reattaches at start only to a host that is up (its pid file) or that a run log says was mid-turn.
 _lz = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "lazyhost.patch")], cwd=SRC, capture_output=True, text=True)
