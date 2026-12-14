@@ -32,6 +32,8 @@ const routes = {
   'POST /add': async (b) => (ids(b).length ? market(['add', ...ids(b)], String(b.token ?? '')) : { ok: false, out: 'Nothing to add' }),
   'POST /remove': async (b) => (ids(b).length ? market(['remove', ...ids(b)]) : { ok: false, out: 'Nothing to remove' }),
   'POST /update': async () => market(['update']),
+  // thumbs up / down (or clear) for one item: your own feedback file in the marketplace
+  'POST /rate': async (b) => (ids(b).length === 1 && ['up', 'down', 'clear'].includes(b.vote) ? market(['rate', ids(b)[0], b.vote]) : { ok: false, out: 'Nothing to rate' }),
   'POST /toggle': async (b) => (ids(b).length ? market([b.on ? 'enable' : 'disable', ...ids(b)]) : { ok: false, out: 'Nothing to switch' }),
   // create a skill / agent / MCP server of your own and share it with everyone (details go on stdin, not argv)
   'POST /new': async (b) => {

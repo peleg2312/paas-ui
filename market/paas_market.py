@@ -37,12 +37,21 @@ The marketplace is a folder (PAAS_MARKET, default /opt/paas/marketplace): items/
 items/agents/<name>.md, items/mcp/<name>.json, index.json (kind, name, description, version) and defaults.json.
 Other marketplaces (paas-market source add) are copied into PAAS_SOURCES (default /opt/paas/plugin-sources/<name>/).
 What you added is recorded in ~/.claude/paas-market.json; your own skills and agents are never touched.
+
+  paas-market rate <kind>/<name> up|down|clear   thumbs up / down for an item (list --json: users, up, down, mine)
+
+Each item also carries "updated" (ISO time it last changed) and "by" (who shared it, the source, or "platform"): kept
+in index.json (root's items), contrib/<user>/meta.json (shared ones) and sources.json (sync time), so list stays cheap.
+Usage and ratings need no daemon: <market>/feedback/ (1777, sticky) holds one <user>.json per person, written only by
+that person: {"installed": [ids], "ratings": {id: 1 | -1}}. Files not owned by the user they are named after, and
+anything that is not a plain file, are ignored.
 """
 import getpass
 import hashlib
 import io
 import json
 import os
+import pwd
 import re
 import shutil
 import ssl
@@ -134,7 +143,8 @@ def plugin_market():
 def plugin_items():
     m = plugin_market()
     return [{"kind": "plugin", "name": p["name"], "description": p.get("description", ""), "author": None,
-             "version": digest(os.path.join(PLUGINS, p["source"])), "path": os.path.join(PLUGINS, p["source"])}
+             "version": digest(os.path.join(PLUGINS, p["source"])), "path": os.path.join(PLUGINS, p["source"]),
+             "updated": iso(newest_mtime(os.path.join(PLUGINS, p["source"]))), "by": "platform"}
             for p in m["plugins"] if os.path.isdir(os.path.join(PLUGINS, p["source"]))]
 
 
@@ -208,7 +218,7 @@ def source_items():
         base = os.path.join(SOURCES, src)
         mk = source_market(src)
         title = info.get(src, {}).get("title") or mk.get("name") or src
-        common = {"author": None, "source": src, "source_title": title}
+        common = {"author": None, "source": src, "source_title": title, "by": src, "updated": source_updated(info.get(src, {}))}
         for p in mk.get("plugins", []):
             if not NAME.match(str(p.get("name", ""))):
                 continue
@@ -294,6 +304,7 @@ def source_cmd(args):
     else:
         sys.exit("usage: paas-market source add <git-url|folder> [<name>] | list | sync [<name>] | remove <name>")
     os.makedirs(SOURCES, mode=0o755, exist_ok=True)
+    feedback_dir(create=True)
     for name, origin in todo.items():
         new = os.path.join(SOURCES, f".{name}.new")
         shutil.rmtree(new, ignore_errors=True)
@@ -304,7 +315,7 @@ def source_cmd(args):
             os.rename(os.path.join(SOURCES, name), old)
         os.rename(new, os.path.join(SOURCES, name))
         shutil.rmtree(old, ignore_errors=True)
-        info[name] = {**info.get(name, {}), "origin": origin, "synced": time.strftime("%Y-%m-%d %H:%M")}
+        info[name] = {**info.get(name, {}), "origin": origin, "synced": time.strftime("%Y-%m-%d %H:%M"), "updated": iso()}
         json.dump(info, open(os.path.join(SOURCES, "sources.json"), "w"), indent=2)
         os.chmod(os.path.join(SOURCES, "sources.json"), 0o644)
         n = sum(1 for i in source_items() if i["source"] == name)
@@ -315,6 +326,7 @@ def contrib_items():
     out = []
     base = os.path.join(MARKET, "contrib")
     for user in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        meta = read_json(os.path.join(base, user, "meta.json"), {})
         for kind, sub, ext in (("skill", "skills", ""), ("agent", "agents", ".md"), ("mcp", "mcp", ".json")):
             d = os.path.join(base, user, sub)
             for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
@@ -326,9 +338,199 @@ def contrib_items():
                     desc = json.load(open(f)).get("description", "") if kind == "mcp" else frontmatter(open(f).read()).get("description", "")
                 except ValueError:
                     continue
-                out.append({"kind": kind, "name": n[:-len(ext)] if ext else n, "description": desc,
-                            "version": digest(p), "author": user, "path": p})
+                name = n[:-len(ext)] if ext else n
+                out.append({"kind": kind, "name": name, "description": desc, "version": digest(p), "author": user, "path": p,
+                            "by": user, "updated": str(meta.get(f"{kind}/{name}") or iso(newest_mtime(p)))})
     return out
+
+
+def iso(t=None):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if t is None else t))
+
+
+def newest_mtime(path):
+    """the newest mtime of a file, or of the files in a folder"""
+    try:
+        if not os.path.isdir(path):
+            return os.path.getmtime(path)
+        return max([os.path.getmtime(path)] + [os.lstat(os.path.join(r, f)).st_mtime for r, _, fs in os.walk(path) for f in fs])
+    except OSError:
+        return 0
+
+
+def read_json(path, default):
+    try:
+        return json.load(open(path))
+    except (OSError, ValueError):
+        return default
+
+
+def source_updated(info):
+    """when root last synced a source (older sources.json: only "synced", local time)"""
+    if info.get("updated"):
+        return info["updated"]
+    try:
+        return iso(time.mktime(time.strptime(info.get("synced", ""), "%Y-%m-%d %H:%M")))
+    except ValueError:
+        return ""
+
+
+def shared_meta(mine, key, when):
+    """contrib/<you>/meta.json: {"<kind>/<name>": time shared}; when None: forget it"""
+    p = os.path.join(mine, "meta.json")
+    meta = read_json(p, {})
+    if when:
+        meta[key] = when
+    else:
+        meta.pop(key, None)
+    json.dump(meta, open(p + ".tmp", "w"), indent=1)
+    os.replace(p + ".tmp", p)
+
+
+# ---------------------------------------------------------------------------
+# Usage and ratings: <market>/feedback/<user>.json, each written by that person only (no daemon)
+# ---------------------------------------------------------------------------
+
+def me_name():
+    """the account really running this (not $USER, which anyone can set)"""
+    return pwd.getpwuid(os.geteuid()).pw_name
+
+
+def feedback_dir(create=False):
+    """<market>/feedback, made world-writable with the sticky bit (like /tmp) by root, or lazily when it can be"""
+    d = os.path.join(MARKET, "feedback")
+    if (create or not os.path.isdir(d)) and not REMOTE and os.access(MARKET, os.W_OK):
+        try:
+            os.makedirs(d, exist_ok=True)
+            if os.stat(d).st_uid == os.geteuid():
+                os.chmod(d, 0o1777)
+        except OSError:
+            pass
+    return d
+
+
+def _fb_file(user):
+    return os.path.join(feedback_dir(), user + ".json") if re.match(r"^[^/\x00.][^/\x00]{0,200}$", user) else None
+
+
+def read_feedback(path, uid):
+    """one person's feedback file, or None when it is not a plain file owned by uid"""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not (st.st_mode & 0o170000 == 0o100000 and st.st_uid == uid and st.st_size < 1 << 20):
+            return None
+        d = json.loads(os.read(fd, st.st_size + 1))
+    except (OSError, ValueError):
+        return None
+    finally:
+        os.close(fd)
+    return d if isinstance(d, dict) else None
+
+
+def my_feedback():
+    p = _fb_file(me_name())
+    d = (read_feedback(p, os.geteuid()) if p else None) or {}
+    inst = d.get("installed") if isinstance(d.get("installed"), list) else []
+    rat = d.get("ratings") if isinstance(d.get("ratings"), dict) else {}
+    return {"installed": [str(i) for i in inst], "ratings": {str(k): v for k, v in rat.items() if v in (1, -1)}}
+
+
+def save_feedback(fb):
+    """write your own file: a new temp file, renamed over it (a link someone planted is replaced, never followed)"""
+    p = _fb_file(me_name())
+    if REMOTE or not p or not os.path.isdir(os.path.dirname(p)) or not os.access(os.path.dirname(p), os.W_OK):
+        return
+    tmp = os.path.join(os.path.dirname(p), f".{me_name()}.{os.getpid()}.tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        with os.fdopen(fd, "w") as f:
+            os.fchmod(f.fileno(), 0o644)
+            json.dump({"installed": sorted(set(fb["installed"]))[:5000], "ratings": dict(list(fb["ratings"].items())[:5000])}, f)
+        os.replace(tmp, p)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def note_installed(key, have):
+    """add / remove one id in your installed list"""
+    fb = my_feedback()
+    s = set(fb["installed"])
+    if (key in s) != have:
+        fb["installed"] = sorted(s | {key} if have else s - {key})
+        save_feedback(fb)
+
+
+def feedback_counts():
+    """{id: [users, up, down]} over every valid file"""
+    d = os.path.join(MARKET, "feedback")
+    out, uids = {}, {}
+    try:
+        entries = list(os.scandir(d))
+    except OSError:
+        return out
+    for e in entries:
+        if not e.name.endswith(".json") or e.name.startswith(".") or not e.is_file(follow_symlinks=False):
+            continue
+        user = e.name[:-5]
+        if user not in uids:
+            try:
+                uids[user] = pwd.getpwnam(user).pw_uid
+            except KeyError:
+                uids[user] = None
+        if uids[user] is None:
+            continue
+        fb = read_feedback(e.path, uids[user])
+        if not fb:
+            continue
+        inst = fb.get("installed") if isinstance(fb.get("installed"), list) else []
+        for i in set(map(str, inst)):
+            out.setdefault(i, [0, 0, 0])[0] += 1
+        rat = fb.get("ratings") if isinstance(fb.get("ratings"), dict) else {}
+        for i, v in rat.items():
+            if v in (1, -1):
+                out.setdefault(str(i), [0, 0, 0])[1 if v == 1 else 2] += 1
+    return out
+
+
+def rate(kind, name, vote):
+    if vote not in ("up", "down", "clear"):
+        sys.exit("usage: paas-market rate <kind>/<name> up|down|clear")
+    key = f"{kind}/{name}"
+    known = {f"{i['kind']}/{i['name']}" for i in load_index() + source_items() + team_plugin_items()}
+    if key not in known and not (kind == "plugin" and name.startswith("brain-")):
+        sys.exit(f"paas-market: {key} is not in the marketplace")
+    p = _fb_file(me_name())
+    if REMOTE or not p or not os.access(os.path.dirname(p), os.W_OK):
+        sys.exit("paas-market: ratings are not open here (root runs paas-market publish to make the feedback folder)")
+    fb = my_feedback()
+    if vote == "clear":
+        fb["ratings"].pop(key, None)
+    else:
+        fb["ratings"][key] = 1 if vote == "up" else -1
+    save_feedback(fb)
+    if (read_feedback(p, os.geteuid()) or {}).get("ratings", {}).get(key) != fb["ratings"].get(key):
+        sys.exit(f"paas-market: could not save your rating ({p})")
+    audit("market-rate", key, vote)
+    print(f"rated {key}: {vote}")
+
+
+def audit(event, key, vote=None):
+    """best effort: the platform's audit log (paas-audit), never stops the work"""
+    tool = os.environ.get("PAAS_AUDIT_BIN", "/opt/paas/bin/paas-audit")
+    if not os.path.isfile(tool):
+        return
+    try:
+        subprocess.run([tool, "log", event, f"item={key}"] + ([f"vote={vote}"] if vote else []),
+                       capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def own_path(kind, name):
@@ -369,6 +571,7 @@ def share(ids):
             shutil.copytree(src, dst, ignore=shutil.ignore_patterns(".user-skill", "*.bak"))
         else:
             shutil.copy(src, dst)
+        shared_meta(mine, f"{kind}/{name}", iso())
         print(f"shared {kind}/{name}")
 
 
@@ -510,6 +713,7 @@ def unshare(ids):
         if not os.path.exists(dst):
             sys.exit(f"paas-market: you did not share {kind}/{name}")
         shutil.rmtree(dst) if os.path.isdir(dst) else os.remove(dst)
+        shared_meta(os.path.join(MARKET, "contrib", me), f"{kind}/{name}", None)
         print(f"unshared {kind}/{name} (people who added it keep their copy)")
 
 
@@ -738,6 +942,25 @@ def listing(words=None):
     return out
 
 
+def with_feedback(rows, sync=False):
+    """updated / by / users / up / down / mine on every row; sync: your installed list follows what you have now"""
+    fb = my_feedback()
+    if sync:
+        have = sorted(r["id"] for r in rows if r.get("added"))
+        if have != sorted(set(fb["installed"])):
+            fb["installed"] = have
+            save_feedback(fb)
+    counts = feedback_counts()
+    for r in rows:
+        c = counts.get(r["id"], [0, 0, 0])
+        r.setdefault("by", "platform" if not r.get("author") and not r.get("source") else r.get("author") or r.get("source"))
+        if not r.get("updated") and r.get("kind") in KINDS and not r.get("source") and not r.get("author"):
+            r["updated"] = iso(os.path.getmtime(item_path(r["kind"], r["name"]))) if os.path.exists(item_path(r["kind"], r["name"])) else ""
+        r.setdefault("updated", "")
+        r.update(users=c[0], up=c[1], down=c[2], mine={1: "up", -1: "down"}.get(fb["ratings"].get(r["id"]), ""))
+    return rows
+
+
 def parse_ids(args):
     ids = []
     for a in args:
@@ -898,7 +1121,7 @@ def team_guard(ids, action):
     return rest
 
 
-def add(ids, quiet=False, token=None):
+def add(ids, quiet=False, token=None, log=False):
     ids = team_guard(ids, "add")
     index = {(i["kind"], i["name"]): i for i in load_index() + source_items()}
     state = load_state()
@@ -910,6 +1133,9 @@ def add(ids, quiet=False, token=None):
             if it.get("offline") is False:
                 sys.exit(f"paas-market: plugin/{name} is fetched from the internet by Claude Code; it cannot be added here")
             plugin_cmd("install", name)
+            note_installed(f"plugin/{name}", True)
+            if log:
+                audit("market-add", f"plugin/{name}")
             continue
         src = it.get("path") or item_path(kind, name)
         real, from_source = name.split("@")[0], "@" in name
@@ -944,16 +1170,22 @@ def add(ids, quiet=False, token=None):
                 sys.exit(f"paas-market: could not add MCP server {name}: {(r.stderr or r.stdout).strip()}")
         state["installed"][f"{kind}/{name}"] = it["version"]
         save_state(state)
+        note_installed(f"{kind}/{name}", True)
+        if log:
+            audit("market-add", f"{kind}/{name}")
         if not quiet:
             print(f"added {kind}/{name}")
 
 
-def remove(ids):
+def remove(ids, log=False):
     ids = team_guard(ids, "remove")
     state = load_state()
     for kind, name in ids:
         if kind == "plugin":
             plugin_cmd("uninstall", name)
+            note_installed(f"plugin/{name}", False)
+            if log:
+                audit("market-remove", f"plugin/{name}")
             continue
         if f"{kind}/{name}" not in state["installed"] and ("@" in name or not already_have(kind, name)):
             sys.exit(f"paas-market: you do not have {kind}/{name}, or you created it yourself (remove it in the Brain tab)")
@@ -981,6 +1213,9 @@ def remove(ids):
         key = next((k for k in state["installed"] if k.split("@")[0] == f"{kind}/{name}"), f"{kind}/{name}")
         state["installed"].pop(key, None)
         save_state(state)
+        note_installed(key, False)
+        if log:
+            audit("market-remove", key)
         print(f"removed {key}")
 
 
@@ -1014,6 +1249,7 @@ def publish(brain, mcp_file=None):
     hand in items/ (only the brain's own items are overwritten). defaults.json is created once, then root's."""
     for sub in ("skills", "agents", "mcp"):
         os.makedirs(os.path.join(MARKET, "items", sub), exist_ok=True)
+    feedback_dir(create=True)
     for n in sorted(os.listdir(os.path.join(brain, "skills"))):
         if os.path.isfile(os.path.join(brain, "skills", n, "SKILL.md")):
             dst = item_path("skill", n)
@@ -1064,6 +1300,8 @@ def publish(brain, mcp_file=None):
 
 
 def reindex():
+    """index.json; "updated" stays while an item's version does not change (new item: its newest file time)"""
+    old = {(i.get("kind"), i.get("name")): i for i in read_json(os.path.join(MARKET, "index.json"), []) if isinstance(i, dict)}
     items = []
     for kind in KINDS:
         d = os.path.join(MARKET, "items", {"skill": "skills", "agent": "agents", "mcp": "mcp"}[kind])
@@ -1074,7 +1312,9 @@ def reindex():
                 desc = json.load(open(p)).get("description", "")
             else:
                 desc = frontmatter(open(os.path.join(p, "SKILL.md") if kind == "skill" else p).read()).get("description", "")
-            items.append({"kind": kind, "name": name, "description": desc, "version": digest(p)})
+            ver, was = digest(p), old.get((kind, name), {})
+            when = (was["updated"] if was.get("version") == ver else iso()) if was.get("updated") else iso(newest_mtime(p))
+            items.append({"kind": kind, "name": name, "description": desc, "version": ver, "updated": when, "by": "platform"})
     tmp = os.path.join(MARKET, "index.json.tmp")
     json.dump(items, open(tmp, "w"), indent=1)
     os.replace(tmp, os.path.join(MARKET, "index.json"))
@@ -1207,13 +1447,13 @@ def main(argv):
         return source_cmd(args)
     if cmd == "pull":
         return pull() if REMOTE else sys.exit("paas-market: not connected to another VM (paas-market connect)")
-    if REMOTE and cmd in ("share", "unshare", "new", "edit", "publish", "setup-mcp", "setup-docs", "import-mcp", "reindex", "source"):
+    if REMOTE and cmd in ("share", "unshare", "new", "edit", "publish", "rate", "setup-mcp", "setup-docs", "import-mcp", "reindex", "source"):
         sys.exit(f"paas-market: the marketplace here is {REMOTE['url']} (read-only): create and share there")
     fresh()
     as_json = "--json" in args
     args = [a for a in args if a != "--json"]
     if cmd in ("list", "search"):
-        rows = listing(args if cmd == "search" else None)
+        rows = with_feedback(listing(args if cmd == "search" else None), sync=cmd == "list")
         if as_json:
             print(json.dumps(rows))
         else:
@@ -1247,9 +1487,14 @@ def main(argv):
     elif cmd == "unshare":
         unshare(parse_ids(args))
     elif cmd == "add":
-        add(parse_ids(args))
+        add(parse_ids(args), log=True)
     elif cmd == "remove":
-        remove(parse_ids(args))
+        remove(parse_ids(args), log=True)
+    elif cmd == "rate":
+        ids = parse_ids(args[:1])
+        if len(ids) != 1 or len(args) != 2:
+            sys.exit("usage: paas-market rate <kind>/<name> up|down|clear")
+        rate(*ids[0], args[1])
     elif cmd == "update":
         update()
     elif cmd == "defaults":

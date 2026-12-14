@@ -212,6 +212,10 @@ function busy(button, label) {
 const KIND = { skill: 'Skill', agent: 'Agent', mcp: 'MCP server', plugin: 'Plugin' };
 const MODES = [['shared', 'One token for everyone'], ['personal', 'Each person their own'], ['none', 'No token']];
 const TYPES = [['skill', 'Skill', 'A playbook Claude follows'], ['agent', 'Agent', 'A helper Claude hands tasks to'], ['mcp', 'MCP server', 'A live data source']];
+const SORTS = [['used', 'Most used'], ['recent', 'Recently updated'], ['rated', 'Top rated'], ['name', 'Name']];
+const THUMB = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 10v11H4V10zM7 10l4-7c1.3 0 2.5 1 2.2 2.4L12.6 9H19a2 2 0 0 1 2 2.3l-1.4 7.8A2 2 0 0 1 17.6 21H7"/></svg>';
+const people = (n) => `${n} ${n === 1 ? 'person' : 'people'}`;
+const day = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString([], { dateStyle: 'medium' }); };
 const ACT_TEXT = { add: ['Adding...', 'Added'], remove: ['Removing...', 'Removed'], update: ['Updating...', 'Updated'], unshare: ['Working...', 'Unshared'], toggle: ['Working...', 'Done'] };
 
 // tab-specific rules only; the rest comes from PAAS_CSS
@@ -245,6 +249,13 @@ const CSS = `
 .mk .sec>.sh b{font-size:14px}.mk .sec>.sh .car{display:inline-flex;transition:transform .15s;color:hsl(var(--muted-foreground))}
 .mk .sec.open>.sh .car{transform:rotate(90deg)}.mk .sec>.body{margin-top:12px}.mk .sec:not(.open)>.body{display:none}
 .mk .viewer{width:100%;font:12.5px/1.55 ui-monospace,Menlo,monospace;min-height:260px;background:hsl(var(--background));color:inherit;border:1px solid hsl(var(--input));border-radius:10px;padding:8px 12px}
+.mk .bar .sortf{flex:0 0 auto}.mk .bar .sortf select{width:auto}
+.mk .foot{display:flex;gap:6px 10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.mk .meta{font-size:12px}
+.mk .votes{display:flex;gap:4px}
+.mk .vote{min-height:28px;padding:0 8px;gap:4px;font-variant-numeric:tabular-nums}
+.mk .vote[aria-pressed=true]{border-color:hsl(var(--primary));background:hsl(var(--accent));color:hsl(var(--foreground))}
+.mk .vote.dn svg{transform:rotate(180deg)}
 @media (pointer:coarse){.mk .tm button{min-height:44px}.mk .acts{gap:10px}}
 @media (max-width:640px){.mk .grid,.mk .fields,.mk .types{grid-template-columns:1fr}}`;
 
@@ -263,12 +274,14 @@ export function mount(container, api) {
   let me = '';
   let kind = 'all';
   let mineOnly = false;                 // "Mine": what is added, comes with your team, or is yours; combines with the type
+  let sort = 'used';
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas mk">${header('Marketplace', 'Skills, agents, MCP servers and plugins on this VM. Add what you need: it goes into your own Claude only.', '<span class="slot"></span>')}
     <div class="stwrap"></div>
     <div class="newform"></div>
     <div class="row bar"><div class="field"><label for="mkq">Search the marketplace</label><input id="mkq" class="q" type="search" placeholder="Search: excel, review, design, slides..."></div>
     <div class="seg" role="group" aria-label="Type">${[['all', 'All types'], ['skill', 'Skills'], ['agent', 'Agents'], ['mcp', 'MCP servers'], ['plugin', 'Plugins']].map(([v, l]) => `<button type="button" data-k="${v}" aria-pressed="${v === kind}">${l}</button>`).join('')}</div>
-    <button type="button" class="btn ghost sm mine" aria-pressed="false" title="Only what is added, comes with your team, or is yours">Mine</button></div>
+    <button type="button" class="btn ghost sm mine" aria-pressed="false" title="Only what is added, comes with your team, or is yours">Mine</button>
+    <div class="field sortf"><label for="mksort">Sort by</label><select id="mksort" class="sort">${SORTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></div></div>
     <div class="groups">${skeleton('cards')}</div></div>`;
   container.querySelector('.actions').insertAdjacentHTML('beforeend', `<button type="button" class="btn ghost upd-all" style="display:none">Update all</button><button type="button" class="btn new">${icon('plus')} New</button>`);
   const st = statusLine(container.querySelector('.stwrap'));
@@ -290,18 +303,36 @@ export function mount(container, api) {
     render();
   }
 
+  // "Updated Dec 3, 2026 · by alice · 3 people"
+  const metaHtml = (i) => {
+    const who = i.author && i.author === me ? 'you' : i.by === 'platform' ? '' : i.by;
+    const bits = [i.updated && day(i.updated) ? `Updated ${day(i.updated)}` : '', who ? `by ${who}` : '', people(i.users || 0)].filter(Boolean);
+    return `<span class="sub meta">${esc(bits.join(' · '))}</span>`;
+  };
+  const votesHtml = (i) => {
+    const short = (i.title || i.name || '').split('@')[0];
+    const b = (v, n, cls, what) => `<button type="button" class="btn ghost sm vote ${cls}" data-a="rate" data-v="${v}" aria-pressed="${i.mine === v}" aria-label="${esc(`${what} ${short}: ${people(n)}${i.mine === v ? ', including you' : ''}`)}" title="${i.mine === v ? 'Take back your vote' : what}">${THUMB}<span aria-hidden="true">${n}</span></button>`;
+    return `<span class="votes" role="group" aria-label="Rate ${esc(short)}">${b('up', i.up || 0, 'up', 'Thumbs up')}${b('down', i.down || 0, 'dn', 'Thumbs down')}</span>`;
+  };
+
   function render() {
     const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
     const shown0 = items.filter((i) => (kind === 'all' || i.kind === kind) && (!mineOnly || i.added || i.team || (i.author && i.author === me))
       && words.every((w) => `${i.name} ${i.description} ${KIND[i.kind]} ${i.source_title || ''}`.toLowerCase().includes(w)));
+    const nm = (i) => (i.title || i.name || '').toLowerCase();
+    const by = { used: (x, y) => (y.users || 0) - (x.users || 0), recent: (x, y) => String(y.updated || '').localeCompare(String(x.updated || '')),
+      rated: (x, y) => ((y.up || 0) - (y.down || 0)) - ((x.up || 0) - (x.down || 0)) || (y.up || 0) - (x.up || 0) || (y.users || 0) - (x.users || 0),
+      name: (x, y) => nm(x).localeCompare(nm(y)) }[sort];
+    if (by) shown0.sort(by);      // stable: ties keep the marketplace's own order
     const card = (i) => { const mine = i.author && i.author === me; const teamItem = !!i.team && i.kind !== 'plugin'; const teamPlug = !!i.team && i.kind === 'plugin'; return `<div class="item${(teamPlug ? i.enabled : i.added || i.team || mine) ? ' have' : ''}" data-id="${esc(i.id)}">
-      ${tags([KIND[i.kind], mine ? 'yours' : i.author ? `by ${i.author}` : '', teamItem ? ['from your team', `Comes with the ${i.team} team plugin`] : teamPlug ? [`team ${i.team}`, 'Your team profile: switching it changes rules, skills, agents and MCP servers'] : i.added ? 'added' : '', !teamItem && !teamPlug && (i.teams || []).length ? [`in team ${i.teams.map((t) => t.toUpperCase()).join(', ')}`, 'Part of that team plugin: it comes with the team when the team is on'] : '', i.update && !teamItem ? ['update available', 'A newer version is available'] : '', i.added && i.kind === 'plugin' && !i.enabled ? ['off', 'Added but switched off'] : '', i.ready ? '' : i.kind === 'plugin' ? ['needs internet', 'This VM is offline, so plugins cannot be fetched'] : ['waiting for admin', 'An admin has to enter the server address first'], i.token_mode === 'personal' ? ['asks for your token', 'Each person uses their own token'] : '', i.risky ? ['can run commands', i.risky] : ''], 3)}
+      ${tags([KIND[i.kind], mine ? 'yours' : '', teamItem ? ['from your team', `Comes with the ${i.team} team plugin`] : teamPlug ? [`team ${i.team}`, 'Your team profile: switching it changes rules, skills, agents and MCP servers'] : i.added ? 'added' : '', !teamItem && !teamPlug && (i.teams || []).length ? [`in team ${i.teams.map((t) => t.toUpperCase()).join(', ')}`, 'Part of that team plugin: it comes with the team when the team is on'] : '', i.update && !teamItem ? ['update available', 'A newer version is available'] : '', i.added && i.kind === 'plugin' && !i.enabled ? ['off', 'Added but switched off'] : '', i.ready ? '' : i.kind === 'plugin' ? ['needs internet', 'This VM is offline, so plugins cannot be fetched'] : ['waiting for admin', 'An admin has to enter the server address first'], i.token_mode === 'personal' ? ['asks for your token', 'Each person uses their own token'] : '', i.risky ? ['can run commands', i.risky] : ''], 3)}
       <div class="t">${teamPlug ? esc(i.title || i.name) : `${i.kind === 'skill' ? '/' : ''}${esc(i.name.split('@')[0], 3)}`}</div><div class="d" title="${esc(i.description)}">${esc(i.description)}</div>
       ${teamPlug ? `<details class="pc"><summary class="sub">What is inside: ${(i.skills || []).length} skills, ${(i.agents || []).length} agents, ${(i.mcp || []).length} MCP servers · ${i.enabled ? 'your team now' : i.added ? 'added, off' : 'not added'}</summary>
         <div class="sub pcl"><b>Skills</b> ${(i.skills || []).map((s) => `<span class="tag">/${esc(s)}</span>`).join(' ') || 'none'}</div>
         <div class="sub pcl"><b>Agents</b> ${(i.agents || []).map((s) => `<span class="tag">${esc(s)}</span>`).join(' ') || 'none'}</div>
         <div class="sub pcl"><b>MCP servers</b> ${(i.mcp || []).map((s) => `<span class="tag">${esc(s)}</span>`).join(' ') || 'none'}</div>
         <div class="sub">Turning the plugin on makes this your team: its rules, these skills and agents, its MCP servers and the team's shared memory. One team at a time; the next chat uses it.</div></details>` : ''}
+      <div class="foot">${metaHtml(i)}${votesHtml(i)}</div>
       <div class="acts">${mine ? '<button type="button" class="btn ghost sm" data-a="edit">Edit</button><button type="button" class="btn ghost sm" data-a="unshare">Unshare</button>'
         : `${i.added && i.kind === 'plugin' ? `<button type="button" class="btn ghost sm" data-a="toggle" data-on="${i.enabled ? 0 : 1}">${i.enabled ? 'Turn off' : 'Turn on'}</button>` : ''}${i.added && !i.team ? `<button type="button" class="btn ghost danger sm" data-a="remove">Remove</button>${i.update ? '<button type="button" class="btn sm" data-a="add">Update</button>' : ''}`
         : i.added ? '' : i.ready ? '<button type="button" class="btn sm" data-a="add">Add</button>' : `<span class="sub">${i.kind === 'plugin' ? 'Needs internet (this VM is offline)' : root ? '' : 'Ask root to set it up'}</span>`}
@@ -391,6 +422,22 @@ export function mount(container, api) {
       return;
     }
     if (a === 'edit') { editForm(id); return; }
+    if (a === 'rate') {
+      const vote = it.mine === btn.dataset.v ? 'clear' : btn.dataset.v;
+      const done = busy(btn);
+      const r = await api.rpc('POST', 'rate', { ids: [id], vote }).catch(msgOf);
+      done();
+      if (!r.ok) { st.error(r.out); return; }
+      if (it.mine) it[it.mine] = Math.max(0, (it[it.mine] || 0) - 1);      // the vote moves here, no full reload
+      it.mine = vote === 'clear' ? '' : vote;
+      if (it.mine) it[it.mine] = (it[it.mine] || 0) + 1;
+      const box = card.querySelector('.votes');
+      box.outerHTML = votesHtml(it);
+      card.querySelectorAll('.votes [data-a]').forEach((x) => x.addEventListener('click', () => act(card, 'rate', x)));
+      card.querySelector(`.votes [data-v="${btn.dataset.v}"]`).focus();
+      st.say(vote === 'clear' ? `Took back your vote on ${short}.` : `Rated ${short} thumbs ${vote}.`);
+      return;
+    }
     if (a === 'view') {
       const done = busy(btn, 'Opening...');
       const v = await api.rpc('POST', 'view', { id }).catch(msgOf);
@@ -529,6 +576,7 @@ export function mount(container, api) {
     container.querySelectorAll('.seg button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     render();
   }));
+  container.querySelector('.sort').addEventListener('change', (e) => { sort = e.target.value; if (!grid.querySelector('.setup')) render(); });
   container.querySelector('.mine').addEventListener('click', (e) => {
     mineOnly = !mineOnly;
     e.currentTarget.setAttribute('aria-pressed', String(mineOnly));

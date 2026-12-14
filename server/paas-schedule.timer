@@ -1,0 +1,9 @@
+[Unit]
+Description=Peleg As A Service: Schedule tab clock, every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

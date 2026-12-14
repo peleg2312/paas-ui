@@ -211,6 +211,13 @@ function busy(button, label) {
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const WHY = { scheduled: 'Scheduled', 'run now': 'Run by you' };
 const dur = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`);
+// a run's conversation in the main Chat: the app's own route /session/<id> (it finds the project from the id);
+// a full page load with the Chat tab chosen, as a tab cannot reach the app's router
+function openChat(session) {
+  try { localStorage.setItem('activeTab', 'chat'); } catch { /* storage blocked: the app opens its last tab */ }
+  const base = (window.__ROUTER_BASENAME__ || window.location.pathname.replace(/\/session\/[^/]*\/?$/, '')).replace(/\/+$/, '');
+  window.location.assign(`${base}/session/${encodeURIComponent(session)}`);
+}
 
 const CSS = `
 .paas .p{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:hsl(var(--muted-foreground));margin-top:4px;white-space:pre-wrap;max-height:60px;overflow:hidden;cursor:pointer}
@@ -228,6 +235,7 @@ const CSS = `
 export function mount(container, api) {
   let jobs = [];
   let tz = '';
+  let info = {};          // clock ('system' | 'ui'), model, budget
   let open = null;        // job id whose history is shown
   const fmt = (iso) => (iso ? new Date(iso).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...(tz ? { timeZone: tz } : {}) }) : '—');
   const when = (j) => (j.repeat === 'weekly' ? `Every ${DAYS[j.day]} at ${j.time}` : j.repeat === 'weekdays' ? `Weekdays at ${j.time}` : `Every day at ${j.time}`);
@@ -242,7 +250,7 @@ export function mount(container, api) {
   newBtn.addEventListener('click', () => form({}));
 
   async function load() {
-    try { const r = await api.rpc('GET', 'jobs'); jobs = r.jobs; tz = r.tz || ''; } catch (e) {
+    try { const r = await api.rpc('GET', 'jobs'); jobs = r.jobs; tz = r.tz || ''; info = r; } catch (e) {
       body.innerHTML = ''; body.appendChild(errorBlock(e.message || e, load)); return;
     }
     list();
@@ -274,8 +282,8 @@ export function mount(container, api) {
         <div class="acts"><button class="btn ghost" data-a="run">${icon('play')} Run now</button><button class="btn ghost" data-a="toggle">${paused ? `${icon('play')} Resume` : `${icon('pause')} Pause`}</button>
           <button class="btn ghost" data-a="edit">${icon('edit')} Edit</button><button class="btn link" data-a="hist">${open === j.id ? 'Hide runs' : `Runs (${j.runs?.length || 0})`}</button>
           <button class="btn danger" data-a="del">${icon('trash')} Delete</button></div>
-        ${open === j.id ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>Result</th><th>Details</th><th><span class="sr">Report</span></th></tr></thead><tbody>${(j.runs || []).map((r) => `<tr><td>${esc(fmt(r.at))}</td><td>${r.ok ? '<span class="pill ok">OK</span>' : '<span class="pill fail">Failed</span>'}</td>
-          <td class="sub">${esc(WHY[r.why] || r.why)} · ${esc(dur(r.seconds))}</td><td><button class="btn link sm" data-rep="${esc(r.report)}">View</button></td></tr>`).join('') || '<tr><td colspan="4" class="sub">No runs yet</td></tr>'}</tbody></table></div><div class="rep" aria-live="polite"></div>` : ''}
+        ${open === j.id ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>Result</th><th>Details</th><th><span class="sr">Report and chat</span></th></tr></thead><tbody>${(j.runs || []).map((r) => `<tr><td>${esc(fmt(r.at))}</td><td>${r.ok ? '<span class="pill ok">OK</span>' : '<span class="pill fail">Failed</span>'}</td>
+          <td class="sub">${esc(WHY[r.why] || r.why)} · ${esc(dur(r.seconds))}</td><td><div class="row"><button class="btn link sm" data-rep="${esc(r.report)}">View</button>${r.session ? `<button class="btn link sm" data-chat="${esc(r.session)}" title="Open this run's conversation in Chat and ask follow-up questions">Continue in Chat</button>` : ''}</div></td></tr>`).join('') || '<tr><td colspan="4" class="sub">No runs yet</td></tr>'}</tbody></table></div><div class="rep" aria-live="polite"></div>` : ''}
       </div>`;
     }).join('');
     body.querySelectorAll('.p').forEach((p) => {
@@ -284,6 +292,7 @@ export function mount(container, api) {
       p.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tog(); } });
     });
     body.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => act(b.closest('.card').dataset.id, b.dataset.a, b)));
+    body.querySelectorAll('[data-chat]').forEach((b) => b.addEventListener('click', () => openChat(b.dataset.chat)));
     body.querySelectorAll('[data-rep]').forEach((b) => b.addEventListener('click', async () => {
       const rep = b.closest('.card').querySelector('.rep');
       rep.innerHTML = skeleton('list');
@@ -326,7 +335,8 @@ export function mount(container, api) {
           <div class="field"><label for="f-time">Time</label><input id="f-time" class="f-time" type="time" aria-describedby="h-time" value="${esc(j.time || '07:00')}"><small class="sub" id="h-time">VM clock${tz ? ` (${esc(tz)})` : ''}</small></div>
         </div>
         <div class="field"><label for="f-folder">Folder</label><input id="f-folder" class="f-folder" aria-describedby="h-folder" value="${esc(j.folder || '~/chats')}"><small class="sub" id="h-folder">~/chats for a plain chat, or a project folder</small></div>
-        <div class="sub">Runs without anyone watching: anything that would ask for permission is skipped, so keep scheduled prompts to checks and reports. Each run uses the Sonnet model, stops after 30 minutes or about $2, and the last 20 runs are kept.</div>
+        <div class="sub">Runs without anyone watching: anything that would ask for permission is skipped, so keep scheduled prompts to checks and reports. Each run uses the ${esc(info.model || 'sonnet')} model, stops after 30 minutes or about $${esc(info.budget || '2')}, and the last 20 runs are kept.
+          ${info.clock === 'system' ? 'Jobs run on time even when you are signed out.' : 'Jobs run only while your workspace is open (signed in in the last hour); a missed run is caught up within an hour.'}</div>
         <div class="acts"><button type="submit" class="btn f-save">Save</button><button type="button" class="btn ghost f-cancel">Cancel</button><span class="f-st" role="status" aria-live="polite"></span></div>
       </form></div>`;
     const v = (c) => body.querySelector(c).value;

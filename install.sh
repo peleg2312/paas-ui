@@ -117,6 +117,11 @@ note "tools in $P/bin"
 
 say "[3/11] the web UI"
 sh "$HERE/ui/install-ui.sh"
+# Schedule tab clock for everyone (root timer, every minute): jobs run while nobody is signed in; the tab's own clock
+# stays off while /etc/systemd/system/paas-schedule.timer exists. Model / spend cap VM-wide: /etc/paas/schedule.env
+install -m 755 "$HERE/server/paas-schedule" "$P/bin/paas-schedule"
+install -m 644 "$HERE/server/paas-schedule.service" "$HERE/server/paas-schedule.timer" /etc/systemd/system/
+systemctl daemon-reload; systemctl enable -q --now paas-schedule.timer 2>/dev/null || true
 rm -rf "$P/ui-tabs.new"; cp -R "$HERE/ui/tabs" "$P/ui-tabs.new"
 find "$P/ui-tabs.new" -maxdepth 1 -type f -delete               # shared.js and the sync script are build-time only
 find "$P/ui-tabs.new" -name 'test_*' -type f -delete             # the tabs' own tests stay in the repository
