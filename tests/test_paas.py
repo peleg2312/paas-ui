@@ -29,7 +29,7 @@ case "$(basename "$0") $1 $2" in
   "paas-settings check --all") echo '{{"vm":[],"people":{{"bob":{{"items":[1]}}}}}}' ;;
   "paas-user list --json") echo '[{{"name":"bob","home":"/nonexistent"}}]' ;;
   "paas-model key"*) cat > "{log}.key" ;;
-  "systemctl is-active"*) echo active ;;
+  "systemctl is-active"*) [ -e "{log}.down" ] && echo failed || echo active ;;
   "installer "*) cp "{etc}/install.conf" "{log}.conf" ;;
 esac
 exit 0
@@ -302,6 +302,77 @@ class Paas(unittest.TestCase):
         self.write("model: {base_url: https://m, name: b}\naddons: {headroom: on}\n")
         self.paas("apply")
         self.assertTrue([x for x in self.calls() if "--model b" in x])
+
+    def make_source(self):
+        src = os.path.join(self.t, "src")
+        os.makedirs(os.path.join(src, "server"))
+        for f, body in (("install.sh", "# installer\n"), ("a.txt", "old a\n"), ("old.txt", "going\n")):
+            with open(os.path.join(src, f), "w") as fh:
+                fh.write(body)
+        self.env["PAAS_SOURCE"] = src
+        return src
+
+    def make_pack(self, damage=False):
+        import hashlib
+        w = os.path.join(self.t, "w", "update-aaa-bbb")
+        os.makedirs(os.path.join(w, "files"))
+        for f, body in (("a.txt", "new a\n"), ("new.txt", "added\n")):
+            with open(os.path.join(w, "files", f), "w") as fh:
+                fh.write(body)
+        with open(os.path.join(w, "REMOVED.txt"), "w") as fh:
+            fh.write("old.txt\n")
+        with open(os.path.join(w, "SHA256SUMS"), "w") as fh:
+            for f in ("a.txt", "new.txt"):
+                h = hashlib.sha256(open(os.path.join(w, "files", f), "rb").read()).hexdigest()
+                fh.write(f"{'0' * 64 if damage and f == 'a.txt' else h}  {f}\n")
+        with open(os.path.join(w, "CHANGES.txt"), "w") as fh:
+            fh.write("paas-ui update pack: aaa -> bbb\n")
+        with open(os.path.join(w, "apply-update.sh"), "w") as fh:
+            fh.write('H=$(cd "$(dirname "$0")" && pwd); cp -R "$H/files/." "$1/"; '
+                     'while read -r f; do rm -f "$1/$f"; done < "$H/REMOVED.txt"; head -n1 "$H/CHANGES.txt" > "$1/UPDATE-LEVEL"\n')
+        pack = os.path.join(self.t, "paas-ui-update-aaa-bbb.tar.gz")
+        with tarfile.open(pack, "w:gz") as t:
+            t.add(w, arcname="update-aaa-bbb")
+        return pack
+
+    def read(self, *p):
+        try:
+            with open(os.path.join(*p)) as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def test_upgrade_with_a_pack_and_rollback(self):
+        src = self.make_source()
+        self.write("site: {people_at_once: 3}\n")
+        self.paas("apply")
+        open(self.log, "w").close()
+        out = self.paas("upgrade", self.make_pack()).stdout
+        self.assertIn("upgraded", out)
+        self.assertEqual((self.read(src, "a.txt"), self.read(src, "new.txt"), self.read(src, "old.txt")),
+                         ("new a\n", "added\n", None))
+        self.assertTrue([x for x in self.calls() if x.startswith("installer")], "upgrade runs the installer")
+        snaps = os.listdir(os.path.join(self.opt, "rollback"))
+        self.assertTrue(os.path.exists(os.path.join(self.opt, "rollback", snaps[0], "backup.tar.gz")))
+        self.paas("rollback")
+        self.assertEqual((self.read(src, "a.txt"), self.read(src, "new.txt"), self.read(src, "old.txt"),
+                          self.read(src, "UPDATE-LEVEL")), ("old a\n", None, "going\n", None))
+        self.paas("rollback", ok=False)                      # only once
+
+    def test_upgrade_refuses_a_damaged_pack(self):
+        src = self.make_source()
+        self.write("site: {people_at_once: 3}\n")
+        r = self.paas("upgrade", self.make_pack(damage=True), ok=False)
+        self.assertIn("damaged", r.stderr)
+        self.assertEqual(self.read(src, "a.txt"), "old a\n")
+
+    def test_upgrade_undoes_itself_when_the_gate_is_down(self):
+        src = self.make_source()
+        self.write("site: {people_at_once: 3}\n")
+        open(self.log + ".down", "w").close()
+        r = self.paas("upgrade", self.make_pack(), ok=False)
+        self.assertIn("undone", r.stderr)
+        self.assertEqual((self.read(src, "a.txt"), self.read(src, "old.txt")), ("old a\n", "going\n"))
 
     def test_tool_verbs_pass_through(self):
         self.paas("user", "list", "--json")
