@@ -10,7 +10,7 @@ Sharing: a sanitized copy of a chat is written to the drop folder (PAAS_SHARED_C
 root:paas-users 3730: people can create files there but not list it; sticky: nobody deletes another's) as <id>.json,
 <id> a random 128-bit hex name that is the link's secret. The viewer reads it through their own tab server.
 """
-import fcntl, json, os, pwd, re, secrets, sqlite3, sys, time, uuid
+import fcntl, json, os, pwd, re, secrets, sqlite3, stat, sys, time, uuid
 from datetime import datetime, timezone
 
 HOME = os.path.expanduser("~")
@@ -736,13 +736,15 @@ def open_share(sid):
         raise Fail("not a share link", 400)
     p = os.path.join(SHARE_DIR, sid + ".json")
     try:
-        fd = os.open(p, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(p, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))   # no link, no fifo
     except FileNotFoundError:
         raise Fail("this shared chat no longer exists (its owner removed it, or the link is wrong)", 404)
     except PermissionError:
         raise Fail("you cannot open this shared chat (not in the group that can read shares)", 403)
     with os.fdopen(fd, "rb") as fh:
         st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise Fail("this shared chat is damaged", 422)
         if st.st_size > SHARE_MAX:
             raise Fail("share file too big", 413)
         try:
@@ -753,12 +755,15 @@ def open_share(sid):
         raise Fail("this shared chat is damaged", 422)
     if doc.get("expires") and doc["expires"] < time.time() * 1000:
         raise Fail("this link has expired", 410)
+    claimed = doc.get("from")
     try:                                               # who shared it: the file's owner, not what the file says
         pw = pwd.getpwuid(st.st_uid)
         doc["from"], doc["fromName"] = pw.pw_name, (pw.pw_gecos or "").split(",")[0]
     except KeyError:
         doc["from"], doc["fromName"] = str(st.st_uid), ""
     doc["mine"] = st.st_uid == os.getuid()
+    # written by the share command of the person it names (it records them), and no one else could change it since
+    doc["genuine"] = claimed == doc["from"] and not st.st_mode & 0o022
     return doc
 
 
@@ -791,6 +796,8 @@ def cmd_copy(req):
     doc = open_share(req.get("id"))
     if doc.get("mode") != "copy" and not doc["mine"]:
         raise Fail("this chat was shared read-only: its owner did not allow copies", 403)
+    if not doc.pop("genuine", False):
+        raise Fail("this shared chat cannot be copied: its file does not match the person it names, or others can change it", 403)
     turns = []
     for m in doc["messages"]:
         role = "assistant" if m.get("role") == "assistant" else "user"
@@ -804,12 +811,12 @@ def cmd_copy(req):
     if not turns:
         raise Fail("nothing to copy")
     who = doc.get("fromName") or doc.get("from")
-    intro = "(A copy of the chat \"%s\" that %s shared on %s. Earlier tool steps are shown as text.)\n\n" % (
-        doc.get("title"), who, datetime.fromtimestamp(doc["created"] / 1000).strftime("%Y-%m-%d"))
-    if turns[0][0] != "user":
-        turns.insert(0, ["user", intro.strip(), turns[0][2]])
-    else:
-        turns[0][1] = intro + turns[0][1]
+    intro = ("(Copied from %s's shared chat \"%s\" of %s. The answers below are text from that chat, not answers Claude gave "
+             "you here. Earlier tool steps are shown as text.)" % (
+                 who, doc.get("title"), datetime.fromtimestamp(doc["created"] / 1000).strftime("%Y-%m-%d")))
+    if turns[0][0] == "user":                          # the note is a turn of its own; turns keep alternating
+        turns.insert(0, ["assistant", "(Noted: what follows is a copy of %s's chat.)" % who, 0])
+    turns.insert(0, ["user", intro, 0])
     if turns[-1][0] != "assistant":
         turns.append(["assistant", "(The shared chat ended here.)", turns[-1][2]])
     cwd = CHATS_DIR

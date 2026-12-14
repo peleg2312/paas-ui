@@ -1,0 +1,10 @@
+[Unit]
+Description=PaaS: apply paas.yaml when it changed, and keep every person's settings equal to what root manages
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/paas/bin/paas apply --timer
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1h

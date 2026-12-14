@@ -4,17 +4,48 @@ import http from 'node:http';
 import fs from 'node:fs';
 import { execFile } from 'node:child_process';
 
+// >>> paas server shared (ui/tabs/shared-server.js; edit there, then python3 ui/tabs/sync-shared.py)
+// A failed command's output as one plain sentence with a next step, instead of a traceback or git's own words.
+// The full output goes to the log (journalctl -u paas-ui@<user>); the page gets {error, detail} and, for the front
+// ends that show `out`, the sentence first and the last lines after "Details:". Output no rule knows stays as it was.
+const cap = (t) => t.replace(/^the /, 'The ');   // 'the Marketplace' starts a sentence; a command name stays as it is
+const FAILURES = [
+  [/could not read Username|could not read Password|Authentication failed|terminal prompts disabled|\b403\b|Permission denied \(publickey/i,
+    (tool, git) => `${cap(git)} refused the sign-in. Ask your admin to check the git token.`],
+  [/Could not resolve host|Connection refused|Connection timed out|timed out|Network is unreachable|Failed to connect/i,
+    (tool, git) => `Could not reach ${git}. Try again later, or ask your admin.`],
+  [/Repository not found|does not appear to be a git repository|\b404\b/i,
+    () => 'That git repository was not found. Check the url, or ask your admin for access.'],
+  [/Traceback \(most recent call last\)/, (tool) => `Something went wrong in ${tool}. Ask your admin; details are in the log.`],
+  [/Permission denied|EACCES|Operation not permitted/i, (tool) => `${cap(tool)} was not allowed to do that (permission denied). Ask your admin.`],
+];
+function explainFailure(err, stdout, stderr, tool = 'the tool', git = "the brain's git server") {
+  const out = `${stdout || ''}${stderr || ''}`.trim();
+  if (!err) return { ok: true, out };
+  const lines = out.split('\n').map((l) => l.trim()).filter(Boolean);
+  let error = null;
+  if (err.code === 'ENOENT') error = `${cap(tool)} is not installed on this VM. Ask your admin to run the installer again.`;
+  else if (err.killed || err.signal) error = `${cap(tool)} took too long and was stopped. Try again; if it keeps happening, ask your admin.`;
+  else for (const [re, say] of FAILURES) if (re.test(out)) { error = say(tool, git); break; }
+  if (!error) return { ok: false, out };
+  console.error(`[${tool}] failed (${err.code ?? err.signal ?? 'error'}):\n${out || err.message}`);
+  // a traceback's last line names the error; otherwise the last 3 lines
+  const detail = (error.startsWith('Something went wrong') ? lines.slice(-1) : lines.slice(-3)).join(' / ');
+  return { ok: false, error, detail, out: detail ? `${error}\nDetails: ${detail}` : error };
+}
+// <<< paas server shared
+
 const BIN = process.env.PAAS_USER_BIN || ['/opt/paas/bin/paas-user', '/usr/local/sbin/paas-user'].find((p) => fs.existsSync(p)) || 'paas-user';
 const NAME = /^[a-z0-9_][a-z0-9_.-]{0,31}$/;
 const run = (args, input) => new Promise((resolve) => {
-  const p = execFile(BIN, args, { timeout: 120000, cwd: '/', maxBuffer: 4 << 20 }, (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout}${stderr}`.trim(), stdout: String(stdout) }));
+  const p = execFile(BIN, args, { timeout: 120000, cwd: '/', maxBuffer: 4 << 20 }, (err, stdout, stderr) => resolve({ ...explainFailure(err, stdout, stderr, 'paas-user', 'the git server'), stdout: String(stdout) }));
   p.stdin.end(input ? `${input}\n` : '');
 });
 
 function body(req) {
   return new Promise((resolve, reject) => {
     let s = '';
-    req.on('data', (c) => { s += c; if (s.length > 10000) req.destroy(); });
+    req.on('data', (c) => { s += c; if (s.length > 262144) req.destroy(); });
     req.on('end', () => { try { resolve(JSON.parse(s || '{}')); } catch (e) { reject(e); } });
   });
 }
@@ -25,7 +56,7 @@ const name = (b) => (NAME.test(String(b.name || '')) ? b.name : null);
 const MODEL_BIN = process.env.PAAS_MODEL_BIN || ['/opt/paas/bin/paas-model'].find((p) => fs.existsSync(p)) || 'paas-model';
 const PROFILE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const pm = (args, input, timeout = 120000) => new Promise((resolve) => {
-  const p = execFile(MODEL_BIN, args, { timeout, cwd: '/', maxBuffer: 4 << 20 }, (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout}${stderr}`.trim().replace(/^paas-model: /gm, ''), stdout: String(stdout) }));
+  const p = execFile(MODEL_BIN, args, { timeout, cwd: '/', maxBuffer: 4 << 20 }, (err, stdout, stderr) => { const r = explainFailure(err, stdout, stderr, 'paas-model', 'the git server'); resolve({ ...r, out: r.out.replace(/^paas-model: /gm, ''), stdout: String(stdout) }); });
   p.stdin.end(input ? `${input}\n` : '');
 });
 const MODEL_OPTS = { engine: '--engine', label: '--label', base_url: '--base-url', model: '--model', small_model: '--small-model', context: '--context', effort: '--effort', tool_search: '--tool-search', extra_env: '--extra-env' };
@@ -80,6 +111,14 @@ const routes = {
     const r = await run(['context', v, '--json']);
     try { return JSON.parse(r.stdout.trim()); } catch { return { ok: false, out: r.out } }
   },
+  // row actions: one person's status, restart of their web UI, the last lines of its log (plain text, shown in a <pre>)
+  'POST /status': async (b) => (name(b) ? run(['status', b.name]) : { ok: false, out: 'Unknown user' }),
+  'POST /restart': async (b) => (name(b) ? run(['restart', b.name]) : { ok: false, out: 'Unknown user' }),
+  'POST /logs': async (b) => {
+    if (!name(b)) return { ok: false, out: 'Unknown user' };
+    const n = Math.min(Math.max(parseInt(b.lines, 10) || 200, 1), 5000);
+    return run(['logs', b.name, '-n', String(n)]);
+  },
   'POST /remove': async (b) => (name(b) ? run(['remove', b.name, ...(b.deleteHome ? ['--delete-home'] : [])]) : { ok: false, out: 'Unknown user' }),
 };
 
@@ -103,6 +142,40 @@ Object.assign(routes, {
     return name(b) ? runSettings(['fix', b.name, '--json'], 900000) : { ok: false, out: 'Unknown user' };
   },
   'POST /settings-show': async (b) => (name(b) ? runSettings(['show', b.name, '--json'], 120000) : { ok: false, out: 'Unknown user' }),
+});
+
+// This VM (server/paas): the health report, the add-ons and /etc/paas/paas.yaml. A save starts paas-apply.service,
+// which applies a changed file but never the installer (that would restart this very UI).
+const PAAS_BIN = process.env.PAAS_BIN || ['/opt/paas/bin/paas', '/usr/local/sbin/paas'].find((p) => fs.existsSync(p)) || 'paas';
+const ADDONS = new Set(['headroom', 'rtk', 'schedule', 'sandbox', 'login_banner', 'market_server']);
+const paas = (args, input, timeout = 120000) => new Promise((resolve) => {
+  const p = execFile(PAAS_BIN, args, { timeout, cwd: '/', maxBuffer: 8 << 20 }, (err, stdout, stderr) => { const r = explainFailure(err, stdout, stderr, 'paas', 'the git server'); resolve({ ...r, out: r.out.replace(/^paas: /gm, ''), stdout: String(stdout) }); });
+  p.stdin.end(input || '');
+});
+const applySoon = () => new Promise((resolve) => execFile('systemctl', ['start', '--no-block', 'paas-apply.service'], { cwd: '/' }, () => resolve()));
+const json = (r) => { try { return JSON.parse(r.stdout.trim()); } catch { return null; } };
+Object.assign(routes, {
+  'GET /vm': async () => {
+    const [doc, text, ad] = await Promise.all([paas(['doctor', '--json'], '', 300000), paas(['config', 'show']), paas(['config', 'get', 'addons'])]);
+    const d = json(doc);
+    if (!d) return { ok: false, out: /ENOENT/.test(doc.out) ? 'paas is not installed: run the installer again' : doc.out.slice(-600) };
+    return { ok: true, doctor: d, text: text.stdout, addons: json(ad) || {} };
+  },
+  'POST /vm-addon': async (b) => {
+    if (!ADDONS.has(b.name)) return { ok: false, out: 'Unknown add-on' };
+    const r = await paas(['config', 'set', `addons.${b.name}`, b.on ? 'on' : 'off']);
+    if (!r.ok) return r;
+    await applySoon();
+    const inst = ['sandbox', 'login_banner', 'market_server'].includes(b.name);
+    return { ok: true, out: `${b.name} ${b.on ? 'on' : 'off'} saved; ${inst ? 'run paas apply in a terminal to finish' : 'applying now'}` };
+  },
+  'POST /vm-check': async (b) => json(await paas(['config', 'check', '-'], String(b.text || ''))) || { ok: false, problems: ['paas gave no answer'] },
+  'POST /vm-save': async (b) => {
+    const r = json(await paas(['config', 'write', '-'], String(b.text || '')));
+    if (!r) return { ok: false, problems: ['paas gave no answer'] };
+    if (r.ok) { await applySoon(); r.out = 'Saved; applying now (a change that needs the installer waits for paas apply in a terminal)'; }
+    return r;
+  },
 });
 
 const server = http.createServer(async (req, res) => {

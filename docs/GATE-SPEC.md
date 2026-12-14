@@ -89,6 +89,8 @@ and reclaims their own processes first and, at the hard limit, ends their larges
   5. Set the gate session cookie (4.4) and answer with a small HTML page that stores the token and opens the app:
      `localStorage.setItem('auth-token', <token as a JSON string>); location.replace('/');`
 - Never write passwords anywhere: no logs, no files, no command-line arguments (only into the pty).
+- A sign-in `POST` whose `Origin` is not the gate's own, or whose `Sec-Fetch-Site` is not `same-origin`/`none`, is
+  refused with 403 (login CSRF). Clients that send neither header (curl, scripts) are unaffected.
 
 ### 4.4 Gate session
 - Cookie `paas_gate` = `<user>.<expiry unix seconds>.<HMAC-SHA256(user.expiry) hex>`, key from `/etc/paas/gate.key`
@@ -106,6 +108,12 @@ and reclaims their own processes first and, at the hard limit, ends their larges
 - The instance is stopped (crash, reboot): start it again as in 4.3 step 3 before forwarding (not for a locked user).
 - Large bodies (file uploads up to ~60 MB) and streamed responses (chat streaming, downloads) must pass through
   without buffering everything in memory.
+- The gate talks to an instance port only when every socket listening where `127.0.0.1:<port>` lands belongs to that
+  user's uid (`/proc/net/tcp` and `tcp6`): another account that binds a stopped instance's port gets no request, cookie,
+  token or password (`port <n> of paas-ui@<user> is held by another account` in the log, 502 to the person).
+- No response headers within `GATE_UPSTREAM_WAIT_SECONDS` (default 60, counted after the request body is sent): the gate
+  checks `/health`; a slow but healthy instance is waited for, one that fails `/health` twice is restarted
+  (`systemctl restart`) and the person gets a plain "being restarted" page (503). Streams run on once headers came.
 
 ### 4.6 Sign-out
 - `POST /api/auth/logout` (the UI's own sign-out) and `GET /paas-gate/logout`: clear the cookie

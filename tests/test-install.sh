@@ -145,11 +145,26 @@ printf 'username=bob&password=%s' "$PW" > /tmp/bob.form
 check "bob signs in"                        "$(curl -ks -c /tmp/bob.jar -o /tmp/bob.out -w %{http_code} -d @/tmp/bob.form https://127.0.0.1:3001/paas-gate/login)" 200
 check "bob: default + required brains"      "$(python3 -c "import json;print(' '.join(sorted(json.load(open('/home/bob/.claude/paas-brains.json'))['on'])))")" "example teamx"
 
-# the installer again, no flags: remembered, idempotent
+# the installer again, no flags: remembered, idempotent (with PyYAML it hands over to paas install, which writes
+# /etc/paas/paas.yaml from install.conf and runs the installer)
+cp /etc/paas/install.conf /tmp/install.conf.before
 sh /repo/install.sh > /tmp/install2.log 2>&1
 check "install.sh again"                    "$? $(grep -c 'brains: example=' /tmp/install2.log)" "0 1"
 check "alice keeps her brains"              "$(python3 -c "import json;print(' '.join(sorted(json.load(open('$H/paas-brains.json'))['on'])))")" "example teamx"
 check "services after the second run"       "$(systemctl is-active paas-gate paas-ui@root | sort -u)" active
+
+# paas.yaml from this install, then paas apply: the same settings, no installer run when nothing changed
+if python3 -c 'import yaml' 2>/dev/null; then
+  check "install.sh wrote paas.yaml"        "$(grep -c '^brains:' /etc/paas/paas.yaml) $(paas config import >/dev/null 2>&1; echo $?)" "1 1"
+  paas apply > /tmp/paas-apply1.log 2>&1
+  check "paas apply keeps install.conf"     "$?:$(grep -v '^#' /etc/paas/install.conf | tr -d "'" | sed 's/= */=/; s/ *$//' | tr -s ' ' | sort)" \
+                                            "0:$(grep -v '^#' /tmp/install.conf.before | tr -d "'" | sed 's/= */=/; s/ *$//' | tr -s ' ' | sort)"
+  paas apply > /tmp/paas-apply2.log 2>&1
+  check "paas apply again skips installer"  "$? $(grep -c 'nothing changed' /tmp/paas-apply2.log)" "0 1"
+  check "one timer: paas-apply"             "$(systemctl is-enabled paas-apply.timer) $(systemctl is-enabled paas-settings.timer >/dev/null 2>&1 && echo still || echo gone)" "enabled gone"
+  check "paas apply --timer: no installer"  "$(paas apply --timer 2>&1 | grep -c '== installer')" "0"
+  check "paas doctor config ok"             "$(paas doctor --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["config"])')" "[]"
+else echo "skip paas checks (no python3-pyyaml in the image)"; fi
 
 # removing a brain
 paas-brain remove example >/dev/null; paas-user provision --all >/dev/null 2>&1

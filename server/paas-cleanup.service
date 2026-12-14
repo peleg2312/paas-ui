@@ -1,0 +1,8 @@
+[Unit]
+Description=PaaS: delete old scheduled reports, old or expired shared chats and stale /tmp/paas-* files (/etc/paas/cleanup.env)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/paas/bin/paas-cleanup
+Nice=10
+IOSchedulingClass=idle

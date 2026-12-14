@@ -73,10 +73,10 @@ js = f"""
 import {{ sandboxChecks }} from {json.dumps(STATUS)};
 const fake = (status, stderr) => () => ({{ status, stderr }});
 const out = {{
-  on_ok: sandboxChecks({{ managed: {json.dumps(path)}, PATH: '/nonexistent', run: fake(0, '') }}),
-  on_fail: sandboxChecks({{ managed: {json.dumps(path)}, PATH: '/nonexistent', run: fake(1, 'bwrap: No permissions to creating new namespace') }}),
-  off: sandboxChecks({{ managed: '/nonexistent/x.json', PATH: '/nonexistent', run: fake(0, '') }}),
-  real: sandboxChecks({{ managed: {json.dumps(path)} }}),
+  on_ok: await sandboxChecks({{ managed: {json.dumps(path)}, PATH: '/nonexistent', run: fake(0, '') }}),
+  on_fail: await sandboxChecks({{ managed: {json.dumps(path)}, PATH: '/nonexistent', run: fake(1, 'bwrap: No permissions to creating new namespace') }}),
+  off: await sandboxChecks({{ managed: '/nonexistent/x.json', PATH: '/nonexistent', run: fake(0, '') }}),
+  real: await sandboxChecks({{ managed: {json.dumps(path)} }}),
 }};
 console.log('RESULT ' + JSON.stringify(out));
 process.exit(0);

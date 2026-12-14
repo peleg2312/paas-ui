@@ -22,7 +22,7 @@ H=$(getent passwd $U | cut -d: -f6)
 cat > $T/claude <<'EOF'
 #!/bin/sh
 # fake claude: keeps its prompt, answers like `claude -p --output-format json`
-n=$(date +%s%N); printf '%s' "$2" > /tmp/paas-hooktest/out/prompt-$n
+n=$(date +%s%N); printf '%s' "$2" > /tmp/paas-hooktest/out/prompt-$n; shift 2; echo "$*" > /tmp/paas-hooktest/out/args-$n
 echo '{"type":"result","is_error":false,"result":"fake answer","session_id":"sess-hooktest"}'
 EOF
 chmod 755 $T/claude
@@ -85,6 +85,7 @@ check "raw payload kept beside it"       "$(grep -c '"user_username": "dana"' "$
 P=$(ls $T/out/prompt-* | head -1)
 check "prompt: person's prompt first"    "$(head -1 "$P")" "Review what the event points at"
 check "prompt: event as untrusted data"  "$(grep -c 'untrusted' "$P") $(grep -c '^~~~~ event$' "$P") $(grep -c '^branch: main$' "$P")" "1 1 1"
+check "webhook run: no shell, no edits"  "$(grep -c -- '--permission-mode default --disallowedTools Bash Write Edit MultiEdit NotebookEdit' $(ls $T/out/args-* | head -1))" 1
 check "prompt: commit titles"            "$(grep -c 'b6568db1 Fix rounding in invoice totals' "$P")" 1
 check "runs[]: webhook, event, session"  "$(grep -c '"why": "webhook"' $J) $(grep -c '"event": "push platform/billing-api"' $J) $(grep -c sess-hooktest $J)" "1 1 1"
 
@@ -102,6 +103,11 @@ check "new token: the old one is refused" "$(code $FX/gitlab-mr-update.json -H "
 mv $J $J.real; ln -s $J.real $J
 check "jobs.json a symlink: refused"     "$(code $FX/gitlab-mr-update.json -H "X-Gitlab-Token: $T2" $URL)" 403
 rm $J; mv $J.real $J
+touch /etc/paas/users/$U.locked                 # a locked person: the webhook and the clock start nothing
+check "locked: webhook refused"          "$(code $FX/gitlab-mr-update.json -H "X-Gitlab-Token: $T2" $URL)" 403
+tab POST job "{\"name\":\"Due now\",\"prompt\":\"hi\",\"time\":\"$(date +%H:%M)\"}" >/dev/null
+check "locked: --tick starts nothing"    "$(PAAS_USERS_DIR=/etc/paas/users "$NODE" "$REPO/ui/tabs/paas-schedule/server.js" --tick | grep -c $U)" 0
+rm -f /etc/paas/users/$U.locked
 check "gate log names refusals"          "$(grep -c 'webhook refused.*wrong token' $T/gate.log)" 3
 cd "$REPO" && check "gate self-test"     "$("$NODE" server/gate.js --self-test)" "gate self-test ok"
 [ $FAIL = 0 ] && echo "webhook tests: all ok" || { echo "--- gate log"; tail -20 $T/gate.log; }

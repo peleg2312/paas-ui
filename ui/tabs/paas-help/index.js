@@ -395,7 +395,7 @@ const SECTIONS = [
       <div class="card"><h3>Yours</h3><p>Your chats, files, reports and notes are your own. Nobody else sees them unless you share a chat.</p></div>
     </div>
     <h3>Try this first</h3>
-    <ol><li>Press <b>New chat</b> in the left menu (${k('☰')} on a phone) and ask something, e.g. "what can the brains I have on do?".</li>
+    <ol><li>Press <b>New chat</b> in the left menu (${k('☰')} on a phone) and ask something, e.g. "what can my brain do?".</li>
     <li>Type ${k('/')} in the message box to see every command.</li>
     <li>Ask for "an Excel of this list, sorted by size" and find it in ${tab('Reports')}.</li>
     <li>Writing code? Create a <b>project</b> and set your Git name once (see <i>Projects</i>).</li>
@@ -434,7 +434,7 @@ const SECTIONS = [
     <li><b>Paste a log line, alert or code</b> and ask "explain this": Claude looks it up in the docs library and answers with sources.</li>
     <li><b>Open a document</b>: "show me the start of the backup runbook". <b>Ask several things at once</b>: Claude searches for all of them together.</li></ul>
     <h3>Ideas</h3>
-    <ul class="ex"><li>What can the brains I have on do?</li><li>Summarize this log and tell me what failed first.</li>
+    <ul class="ex"><li>What can my brain do?</li><li>Summarize this log and tell me what failed first.</li>
     <li>What does this error mean and what do I do?</li><li>Make an Excel of these numbers with a chart.</li>
     <li>Turn these notes into a runbook.</li><li>Build a FastAPI endpoint that lists orders, with tests.</li><li>Show me my app in the Browser tab.</li></ul>` },
 
@@ -567,6 +567,7 @@ const SECTIONS = [
     <h3>Model</h3>
     <ul><li>The model card shows the <b>model profile</b> your new chats use, and why (your choice, your team brain's, or the VM default).</li>
     <li>Pick another under <b>Use for my chats</b> and press <b>Switch</b>. New chats use it; open chats keep theirs. <b>Automatic</b> goes back to your team brain's profile, else the VM default.</li>
+    <li>The same setting is <b>Engine · model</b> in the brain menu. The model chip next to <b>Send</b> changes it for one chat only, within that setting.</li>
     <li><b>Test tool calls</b> asks the model server for a tool call, plain and streamed, to show it works. It can take up to a minute.</li></ul>
     <h3>Usage</h3>
     <p>Tokens and estimated cost (at API list prices, not a bill) for the last days: cost per day, by project, by model, and the most expensive sessions. Choose <b>Show 90 days</b> to look further back.</p>

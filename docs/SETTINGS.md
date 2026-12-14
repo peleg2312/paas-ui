@@ -9,7 +9,7 @@ A higher layer always wins. Nobody edits a lower copy of a value: change it at i
 
 | Layer | Where it lives | Who writes it | Who may edit |
 |---|---|---|---|
-| VM | `/etc/claude-code/managed-settings.json` | The installer (`managed_settings.py`: API key helper, default model, status line, theme, tips, deny `/etc/paas`), `paas-brain` (required brains), `paas-model` (key helper, tool search), `paas-user context` (context window) | Nobody by hand. Rerun the tool that wrote the value. |
+| VM | `/etc/claude-code/managed-settings.json` | The installer (`managed_settings.py`: API key helper, default model, status line, theme, tips, deny `/etc/paas`, chats kept 10 years: `cleanupPeriodDays` 3650), `paas-brain` (required brains), `paas-model` (key helper, tool search), `paas-user context` (context window) | Nobody by hand. Rerun the tool that wrote the value. |
 | VM, root's additions | `/etc/claude-code/managed-settings.d/*.json` | Root | Root. Claude Code merges these after the main file, in name order: a single value is replaced, lists are joined, blocks are merged key by key. |
 | VM copies in each person's files | `~/.claude/settings.json`, `~/.claude-code-ui/plugins` | `paas-settings sync-user` (run by `paas-user provision`) | Nobody. See the list below. |
 | Team brain | `~/.claude/paas-brains.json` (what switching on did), `/etc/paas/brains/` (registry, `<name>.env`) | `paas-brain` as the person: plugins, marketplace, env, rules in `~/.claude/CLAUDE.md`, tabs | Root changes the brain (`paas-brain update`, `paas-brain env`). The person picks one brain at a time in the Brain tab. |
@@ -84,7 +84,7 @@ marked "needs a person" are shown but not touched.
 
 ## The timer and the Users tab
 
-`paas-settings.timer` runs `paas-settings fix --all --quiet` 5 minutes after boot and then every 15 minutes, so a change
+`paas-apply.timer` runs `paas apply --timer` (which runs `paas-settings fix --all --quiet`) 5 minutes after boot and then every 15 minutes, so a change
 root makes reaches everyone without a sign-in. Only one fix runs at a time: the timer skips a run while another holds the
 lock. The result of the last check is in `/var/lib/paas/settings-status.json` (root only).
 
@@ -111,7 +111,7 @@ paas-brain env <name> KEY=VALUE       a setting a brain's plugins read; KEY= rem
 paas-brain set <name> --required      a brain on for everyone (written into the VM managed settings)
 paas-user context <tokens>|default    the context window for everyone
 paas-user provision <user>|--all      re-apply the VM pieces for people
-systemctl list-timers paas-settings.timer
+systemctl list-timers paas-apply.timer
 ```
 
 ## How do I change X for everyone
