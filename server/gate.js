@@ -106,6 +106,19 @@ function foreignPost(headers) {
   } catch { return true; } // "null" (a sandboxed page) and anything unreadable
 }
 
+/** Headers that end at this hop: the fixed hop-by-hop ones and any the Connection header names (RFC 9110 7.6.1). */
+const HOP = ['connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'upgrade'];
+function hopHeaders(connection) {
+  const names = new Set(HOP);
+  for (const n of String(connection || '').toLowerCase().split(',')) if (n.trim() && n.trim() !== 'transfer-encoding') names.add(n.trim());
+  return names;
+}
+
+/** May a failed forward be sent again on a fresh connection? Only a bodiless GET/HEAD that a pooled connection lost
+ * before any answer (the instance closed that idle connection at the moment it was reused). */
+const retryable = (method, headers, reused, code) => (method === 'GET' || method === 'HEAD') && reused
+  && !headers['content-length'] && !headers['transfer-encoding'] && (code === 'ECONNRESET' || code === 'EPIPE');
+
 if (process.argv.includes('--self-test')) {
   const assert = require('assert');
   const M = 60000;
@@ -155,6 +168,11 @@ if (process.argv.includes('--self-test')) {
   assert.ok(foreignPost({ ...H, origin: 'https://evil.example' }) && foreignPost({ ...H, origin: 'null' }));
   assert.ok(foreignPost({ ...H, origin: 'http://vm:3001' }) && foreignPost({ ...H, 'sec-fetch-site': 'cross-site' }));
   assert.ok(foreignPost({ ...H, 'sec-fetch-site': 'same-site', origin: 'https://vm:3001' }));
+  assert.deepStrictEqual([...hopHeaders('keep-alive, Upgrade, X-Secret-Hop')].slice(-1), ['x-secret-hop']);
+  assert.ok(hopHeaders(undefined).has('te') && !hopHeaders('close, transfer-encoding').has('transfer-encoding'));
+  assert.ok(retryable('GET', {}, true, 'ECONNRESET') && !retryable('GET', {}, false, 'ECONNRESET'));
+  assert.ok(!retryable('POST', {}, true, 'ECONNRESET') && !retryable('GET', { 'content-length': '3' }, true, 'ECONNRESET'));
+  assert.ok(!retryable('GET', {}, true, 'ENOINSTANCE'));
   console.log('gate self-test ok');
   process.exit(0);
 }
@@ -458,6 +476,7 @@ function instanceHung(user) {
       }
       log(`paas-ui@${user} answered nothing for ${UPSTREAM_WAIT_MS / 1000} s and failed /health twice: restarting it`);
       owned.delete(user);
+      dropPool(user);
       await run('systemctl', ['reset-failed', `paas-ui@${user}`]);
       await run('systemctl', ['restart', `paas-ui@${user}`], 60000);
       return true;
@@ -509,6 +528,7 @@ async function idleSweep() {
       lastSeen.delete(u);
       await run('systemctl', ['stop', `paas-ui@${u}`], 30000);
       owned.delete(u); // after the stop: a request during it must not leave a stale "ok" behind
+      dropPool(u); // its idle pooled connections went with it
     }
   } finally { sweeping = false; }
 }
@@ -725,11 +745,12 @@ async function login(req, res, asJson) {
 
 // ---- forwarding ------------------------------------------------------------------------------------------------
 
-const DROP = new Set(['connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'upgrade', 'cookie',
-  'x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-host']);
+const DROP = ['cookie', 'x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-host'];
 function forwardHeaders(req) {
   const h = {};
-  for (const [k, v] of Object.entries(req.headers)) if (!DROP.has(k)) h[k] = v;
+  const drop = hopHeaders(req.headers.connection);
+  for (const k of DROP) drop.add(k);
+  for (const [k, v] of Object.entries(req.headers)) if (!drop.has(k)) h[k] = v;
   const others = splitCookies(req.headers.cookie)[1];
   if (others) h.cookie = others;
   h['x-forwarded-for'] = clientIp(req);
@@ -759,57 +780,94 @@ async function serveStatic(req, res, user) {
   return false; // not on disk (an older bundle, another path): the instance answers
 }
 
+// One keep-alive pool of connections to each person's instance. Before, every request opened its own TCP connection
+// and left a TIME_WAIT socket behind (54,000 after two 15 s bursts of 20 people; a busy page can run a host out of
+// ports). A new connection still goes through connectUpstream, so a stopped instance is started on demand as before.
+const pools = new Map(); // user -> http.Agent
+function poolOf(user) {
+  let agent = pools.get(user);
+  if (!agent) {
+    agent = new http.Agent({ keepAlive: true, maxFreeSockets: 8, scheduling: 'lifo' });
+    agent.createConnection = (_options, done) => {
+      connectUpstream(user).then((s) => done(s ? null : Object.assign(new Error('instance not running'), { code: 'ENOINSTANCE' }), s || undefined), done);
+    };
+    pools.set(user, agent);
+  }
+  return agent;
+}
+/** A stopped or restarted instance: forget its idle connections (a request in flight keeps its own until it ends). */
+function dropPool(user) {
+  const agent = pools.get(user);
+  if (!agent) return;
+  pools.delete(user);
+  for (const list of Object.values(agent.freeSockets)) for (const s of list) s.destroy();
+}
+
 async function proxy(req, res, user) {
   touch(user);
   res.on('close', () => touch(user)); // a long download or chat stream counts until it ends
-  const sock = await connectUpstream(user);
-  if (!sock) return sendJson(res, 502, { error: 'Your workspace did not start. Try again in a minute.' });
+  const headers = forwardHeaders(req);
+  const bodiless = retryable(req.method, req.headers, true, 'ECONNRESET'); // a GET/HEAD without a body: safe to send twice
+  let up = null;
   let waiting = null;
   let gaveUp = false;
-  const up = http.request({ method: req.method, path: req.url, headers: forwardHeaders(req), createConnection: () => sock }, (ur) => {
-    clearTimeout(waiting); // headers came: a stream may now run as long as it likes
-    const h = { ...ur.headers };
-    delete h.connection;
-    delete h['keep-alive'];
-    const mine = res.getHeader('set-cookie');   // the gate's own (sign-out clears its cookie): kept beside the instance's
-    if (mine) h['set-cookie'] = [].concat(mine, h['set-cookie'] || []);
-    const enc = req.method !== 'HEAD' && ur.statusCode >= 200 && ur.statusCode < 300 && ur.statusCode !== 204 && !h['content-encoding']
-      && !h['content-range'] && compressible(h['content-type']) && !(Number(h['content-length']) < 1024) ? pickEncoding(req.headers['accept-encoding']) : null;
-    if (!enc) {
-      res.writeHead(ur.statusCode, h);
-      ur.pipe(res); // streamed: chat, downloads
-      return;
-    }
-    // compressed on the way through, flushed per chunk so anything written bit by bit still arrives bit by bit
-    delete h['content-length'];
-    h['content-encoding'] = enc;
-    h.vary = h.vary ? `${h.vary}, Accept-Encoding` : 'Accept-Encoding';
-    const z = enc === 'br'
-      ? zlib.createBrotliCompress({ flush: zlib.constants.BROTLI_OPERATION_FLUSH, params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4, [zlib.constants.BROTLI_PARAM_LGWIN]: 18 } }) // small window: the gate has 256 MB
-      : zlib.createGzip({ level: 6, flush: zlib.constants.Z_SYNC_FLUSH });
-    z.on('error', () => res.destroy());
-    res.writeHead(ur.statusCode, h);
-    ur.pipe(z).pipe(res);
-  });
   // the clock starts once the whole request is sent (a long upload is not a hang); a slow but healthy instance is waited for
-  const wait = () => {
+  const wait = (mine) => {
+    clearTimeout(waiting);
     waiting = setTimeout(async () => {
       if (res.headersSent || res.destroyed) return;
-      if (!(await instanceHung(user))) { if (!res.headersSent && !res.destroyed) wait(); return; }
+      if (!(await instanceHung(user))) { if (!res.headersSent && !res.destroyed) wait(mine); return; }
       if (res.headersSent || res.destroyed) return;
       gaveUp = true;
       sendHung(req, res);
-      up.destroy();
+      mine.destroy();
     }, UPSTREAM_WAIT_MS);
   };
-  up.on('finish', wait);
-  up.on('error', () => {
-    clearTimeout(waiting);
-    if (gaveUp) return;
-    if (!res.headersSent) sendJson(res, 502, { error: 'Your workspace stopped answering' }); else res.destroy();
-  });
-  res.on('close', () => { clearTimeout(waiting); if (!res.writableFinished) up.destroy(); });
-  req.pipe(up); // streamed: uploads
+  res.on('close', () => { clearTimeout(waiting); if (!res.writableFinished && up) up.destroy(); });
+  const forward = (again) => {
+    up = http.request({ host: '127.0.0.1', port: instancePort(user) || 0, method: req.method, path: req.url, headers, agent: poolOf(user) }, (ur) => {
+      clearTimeout(waiting); // headers came: a stream may now run as long as it likes
+      answer(req, res, ur);
+    });
+    const mine = up;
+    mine.on('finish', () => wait(mine));
+    mine.on('error', (e) => {
+      clearTimeout(waiting);
+      if (gaveUp) return;
+      // a pooled connection the instance closed just as it was reused: once more, on a new connection
+      if (again && retryable(req.method, req.headers, mine.reusedSocket, e.code) && !res.headersSent && !res.destroyed) return forward(false);
+      if (res.headersSent) res.destroy();
+      else if (e.code === 'ENOINSTANCE') sendJson(res, 502, { error: 'Your workspace did not start. Try again in a minute.' });
+      else sendJson(res, 502, { error: 'Your workspace stopped answering' });
+    });
+    if (bodiless) mine.end(); else req.pipe(mine); // streamed: uploads
+  };
+  forward(true);
+}
+
+/** The instance's answer to the browser: hop-by-hop headers dropped, compressed on the way when worth it. */
+function answer(req, res, ur) {
+  const h = { ...ur.headers };
+  for (const k of hopHeaders(ur.headers.connection)) delete h[k];
+  const mine = res.getHeader('set-cookie');   // the gate's own (sign-out clears its cookie): kept beside the instance's
+  if (mine) h['set-cookie'] = [].concat(mine, h['set-cookie'] || []);
+  const enc = req.method !== 'HEAD' && ur.statusCode >= 200 && ur.statusCode < 300 && ur.statusCode !== 204 && !h['content-encoding']
+    && !h['content-range'] && compressible(h['content-type']) && !(Number(h['content-length']) < 1024) ? pickEncoding(req.headers['accept-encoding']) : null;
+  if (!enc) {
+    res.writeHead(ur.statusCode, h);
+    ur.pipe(res); // streamed: chat, downloads (pipe waits for a slow browser: nothing piles up here)
+    return;
+  }
+  // compressed on the way through, flushed per chunk so anything written bit by bit still arrives bit by bit
+  delete h['content-length'];
+  h['content-encoding'] = enc;
+  h.vary = h.vary ? `${h.vary}, Accept-Encoding` : 'Accept-Encoding';
+  const z = enc === 'br'
+    ? zlib.createBrotliCompress({ flush: zlib.constants.BROTLI_OPERATION_FLUSH, params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4, [zlib.constants.BROTLI_PARAM_LGWIN]: 18 } }) // small window: the gate has 256 MB
+    : zlib.createGzip({ level: 6, flush: zlib.constants.Z_SYNC_FLUSH });
+  z.on('error', () => res.destroy());
+  res.writeHead(ur.statusCode, h);
+  ur.pipe(z).pipe(res);
 }
 
 function upgrade(req, socket, head) {
@@ -1189,6 +1247,9 @@ const server = https.createServer({
   log(`error ${req.method} ${req.url.split('?')[0]}: ${e.message}`);
   if (!res.headersSent) sendJson(res, 500, { error: 'Gate error' }); else res.destroy();
 }));
+// A browser keeps its connections to the gate while a person reads or types: with Node's 5 s default every request
+// after a short pause paid a new TCP + TLS handshake (one more round trip or two over a VPN, ~2 ms of gate CPU each).
+server.keepAliveTimeout = 75000;
 server.on('upgrade', upgrade);
 server.listen(PORT, '0.0.0.0', () => log(`gate listening on https://0.0.0.0:${PORT}`));
 if (IDLE_MS) setInterval(() => idleSweep().catch((e) => log(`idle sweep: ${e.message}`)), 60000).unref();
