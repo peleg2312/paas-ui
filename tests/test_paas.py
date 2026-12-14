@@ -273,6 +273,36 @@ class Paas(unittest.TestCase):
         self.paas("apply")
         self.assertEqual(self.conf()["MARKET_SERVE"], "1")
 
+    def test_config_set_get_unset_and_write(self):
+        self.write("site: {people_at_once: 3}\n")
+        self.paas("config", "set", "addons.headroom", "on")
+        self.paas("config", "set", "sign_in.groups", "[paas-users, eng]")
+        self.assertEqual(self.paas("config", "get", "addons.headroom").stdout.strip(), "true")
+        self.assertEqual(json.loads(self.paas("config", "get", "sign_in.groups").stdout), ["paas-users", "eng"])
+        r = self.paas("config", "set", "addons.headroom", "maybe", ok=False)
+        self.assertIn("addons.headroom: should be on or off", r.stderr)
+        self.assertEqual(self.paas("config", "get", "addons.headroom").stdout.strip(), "true", "a bad value is not saved")
+        self.paas("config", "unset", "addons.headroom")
+        self.assertEqual(self.paas("config", "get", "addons.headroom").stdout.strip(), "null")
+        bad = self.paas("config", "check", "-", stdin="site: {people_at_once: x}\n", ok=False)
+        self.assertEqual(json.loads(bad.stdout)["ok"], False)
+        self.assertEqual(json.loads(self.paas("config", "check", "-", stdin="site: {}\n").stdout)["ok"], True)
+        self.paas("config", "write", "-", stdin="# mine\nsite: {people_at_once: [}\n", ok=False)
+        self.paas("config", "write", "-", stdin="# my comment stays\nsite: {people_at_once: 8}\n")
+        self.assertIn("# my comment stays", open(os.path.join(self.etc, "paas.yaml")).read())
+
+    def test_model_is_reapplied_only_when_its_section_changed(self):
+        self.write("model: {base_url: https://m, name: a}\naddons: {headroom: on}\n")
+        self.paas("apply")
+        open(self.log, "w").close()
+        self.paas("apply")
+        calls = self.calls()
+        self.assertFalse([x for x in calls if x.startswith("paas-model add")], "a Users tab edit is not overwritten")
+        self.assertNotIn("paas-kit headroom on", calls)
+        self.write("model: {base_url: https://m, name: b}\naddons: {headroom: on}\n")
+        self.paas("apply")
+        self.assertTrue([x for x in self.calls() if "--model b" in x])
+
     def test_tool_verbs_pass_through(self):
         self.paas("user", "list", "--json")
         self.assertIn("paas-user list --json", self.calls())

@@ -20,6 +20,7 @@ if command -v node >/dev/null; then
   run server "gate.js --self-test" node                     # idle stop and allowed-groups logic
   run ui/tabs/paas-brain "test_team_card.cjs" node          # the Team card in headless Chromium (SKIP without playwright)
   run ui/tabs/paas-brain "test_external_brain.cjs" node     # an external brain in the Brain tab (SKIP without playwright)
+  run ui/tabs/paas-users "test_vm_pane.cjs" node            # This VM: health, add-ons, paas.yaml check and save
   for f in ui/tabs/*/index.js ui/tabs/*/server.js; do node --check "$f" >/dev/null 2>&1 || { echo "FAIL  node --check $f"; F=$((F+1)); }; done
 else echo "SKIP  node tests (no node)"; S=$((S+1)); fi
 run ui/tabs "sync-shared.py --check" "$PY"                  # every tab carries the current shared block
