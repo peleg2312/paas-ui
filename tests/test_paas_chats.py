@@ -2,7 +2,7 @@
 search (prefix, phrase, filters, odd input), titles as the Chat sidebar shows them, share sanitizing, share / open /
 copy / revoke, scan fallback.  python3 tests/test_paas_chats.py
 The multi-account test (permissions between people, claude --resume of a copy) is ui/tabs/paas-chats/test_chats.sh."""
-import json, os, shutil, sqlite3, subprocess, sys, tempfile, time
+import json, os, re, shutil, sqlite3, subprocess, sys, tempfile, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 tab = os.path.join(here, "..", "ui", "tabs", "paas-chats")
@@ -79,7 +79,7 @@ try:
     check("open: sharer is the file's owner", d["mine"] and d["mode"] == "copy" and d["messages"])
     c = call("copy", {"id": sh["id"]})
     L = [json.loads(l) for l in open(c["path"])]
-    check("copy: ~/chats project, fresh ids, alternating", c["path"].startswith(os.path.join(proj, home.replace("/", "-").replace(".", "-") + "-chats"))
+    check("copy: ~/chats project, fresh ids, alternating", c["path"].startswith(os.path.join(proj, re.sub(r"[^a-zA-Z0-9]", "-", home) + "-chats"))
           and all(l["sessionId"] == c["session"] for l in L)
           and [l["type"] for l in L if l["type"] in ("user", "assistant")][:2] == ["user", "assistant"])
     check("my shares", [x["id"] for x in call("myshares")["shares"]] == [sh["id"]])
