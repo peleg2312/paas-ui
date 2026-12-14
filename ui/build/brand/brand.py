@@ -203,8 +203,9 @@ edit("src/shared/api.ts", ("    if (response.status === 401 && response.headers.
 edit("server/index.ts",
      ("import { taskmasterRoutes } from './modules/taskmaster/index.js';",
       "import { taskmasterRoutes } from './modules/taskmaster/index.js';\nimport { paasRoutes } from './modules/paas/download.routes.js';"),
-     ("app.use('/api/file-tree', authenticateToken, fileTreeRoutes);",
-      "app.use('/api/file-tree', authenticateToken, fileTreeRoutes);\napp.use('/api/paas', authenticateToken, paasRoutes);"))
+     ("app.use('/api/file-tree', authenticateToken, parseAuthenticatedBody, fileTreeRoutes);",
+      "app.use('/api/file-tree', authenticateToken, parseAuthenticatedBody, fileTreeRoutes);\n"
+      "app.use('/api/paas', authenticateToken, parseAuthenticatedBody, paasRoutes);"))
 edit("src/modules/chat/transcript/Markdown.tsx",
      ("import { usePaletteOps } from '@/modules/command-palette';",
       "import { usePaletteOps } from '@/modules/command-palette';\n"
@@ -214,7 +215,9 @@ edit("src/modules/chat/transcript/Markdown.tsx",
       "  const { openFileInEditor, openDirectory } = usePaletteOps();\n  const paasProjectId = useMarkdownWorkspaceProjectId();\n"),
      ("          return (\n            <a\n              href={href || fileRef}",
       "          return (\n            <>\n            <a\n              href={href || fileRef}"),
-     ("              {linkChildren}\n            </a>\n          );\n        }\n",
+     ("                openFileInEditor(filePath, lineFromRef(reference));\n              }}\n            >\n"
+      "              {linkChildren}\n            </a>\n          );\n        }\n",
+      "                openFileInEditor(filePath, lineFromRef(reference));\n              }}\n            >\n"
       "              {linkChildren}\n            </a>\n"
       "            {PAAS_DOWNLOADABLE.test(stripLineSuffix(fileRef.trim())) && (\n"
       "              <button type=\"button\" className=\"paas-dl\" title=\"Download to this computer\" aria-label={`Download ${fileRef}`}\n"
@@ -223,7 +226,7 @@ edit("src/modules/chat/transcript/Markdown.tsx",
       "              </button>\n"
       "            )}\n"
       "            </>\n          );\n        }\n"),
-     ("    [openFileInEditor, openDirectory],\n", "    [openFileInEditor, openDirectory, paasProjectId],\n"))
+     ("    [openFileInEditor, openDirectory, onQuoteClick],\n", "    [openFileInEditor, openDirectory, onQuoteClick, paasProjectId],\n"))
 # the read-only guard's "ask" (cluster changes, database writes) must reach the user, except in bypass (the user
 # approved every change on the server; the guard's blocks on storage stay): the allowed-tools shortcut must not
 # answer it. Bypass is emulated in canUseTool for every account (Claude Code refuses bypass as root, and its own
@@ -231,11 +234,13 @@ edit("src/modules/chat/transcript/Markdown.tsx",
 # approval comes here and is allowed, except the guard's "Read-only guard: CRITICAL:" ones (cluster sign-in, delete,
 # reboot...), which reach the user in every mode. Auto runs as itself. install-ui.sh applies the same two edits to an
 # installed bundle built before this rule.
-P = "server/modules/providers/list/claude/claude-runtime.provider.js"
+P = "server/modules/providers/list/claude/claude-runtime.provider.ts"
 edit(P,
-     ("function mapCliOptionsToSDK(options = {}) {",
+     ("export function mapCliOptionsToSDK(options: AnyRecord = {}) {",
       "// root's sessions in bypass mode: emulated in canUseTool (Claude Code refuses bypass as root)\n"
-      "const PAAS_BYPASS = new WeakSet();\n\nfunction mapCliOptionsToSDK(options = {}) {"),
+      "const PAAS_BYPASS = new WeakSet<object>();\n\nexport function mapCliOptionsToSDK(options: AnyRecord = {}) {"),
+     ("    sdkOptions.canUseTool = async (toolName: string, input: unknown, context?: { signal?: AbortSignal }) => {",
+      "    sdkOptions.canUseTool = async (toolName: string, input: unknown, context?: { signal?: AbortSignal; decisionReason?: string }) => {"),
      ("  if (settings.skipPermissions && permissionMode !== 'plan') {\n    sdkOptions.permissionMode = 'bypassPermissions';\n  }\n",
       "  if (settings.skipPermissions && permissionMode !== 'plan') {\n    sdkOptions.permissionMode = 'bypassPermissions';\n  }\n"
       "  if (sdkOptions.permissionMode === 'bypassPermissions') {\n"
@@ -252,8 +257,8 @@ edit(P,
       "        if (PAAS_BYPASS.has(sdkOptions)) {"))
 # prompt bar like Claude desktop: a clear "/" commands button instead of a speech bubble with a count badge
 edit("src/modules/chat/composer/ChatComposer.tsx",
-     ("import { PaperclipIcon, MessageSquareIcon, XIcon, Loader2, ArrowUpIcon, PencilIcon } from 'lucide-react';",
-      "import { PaperclipIcon, XIcon, Loader2, ArrowUpIcon, PencilIcon } from 'lucide-react';"),
+     ("import { EraserIcon, PaperclipIcon, MessageSquareIcon, XIcon, Loader2, PencilIcon } from 'lucide-react';",
+      "import { EraserIcon, PaperclipIcon, XIcon, Loader2, PencilIcon } from 'lucide-react';"),
      ("              <MessageSquareIcon />\n"
       "              {slashCommandsCount > 0 && (\n"
       "                <span\n"
@@ -271,8 +276,8 @@ edit("src/modules/chat/transcript/MessageComponent.tsx",
      ('rounded-full bg-blue-600 text-sm text-white sm:flex">\n              U\n',
       'rounded-full paas-avatar text-sm font-semibold sm:flex" title={paasUser || undefined}>\n'
       "              {(paasUser || 'U').charAt(0).toUpperCase()}\n"),
-     ("import { GitBranchIcon, PencilIcon } from 'lucide-react';\n",
-      "import { GitBranchIcon, PencilIcon } from 'lucide-react';\nimport { useAuth } from '@/modules/auth';\n"),
+     ("import { Bot, GitBranchIcon, PencilIcon, XIcon } from 'lucide-react';\n",
+      "import { Bot, GitBranchIcon, PencilIcon, XIcon } from 'lucide-react';\nimport { useAuth } from '@/modules/auth';\n"),
      ("  const formattedTime = useMemo(() => new Date(message.timestamp).toLocaleTimeString(), [message.timestamp]);",
       "  const formattedTime = useMemo(() => new Date(message.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), [message.timestamp]);\n"
       "  // who asked, so a shared screen shows it (no sign-in provider around the component in tests: then just 'U')\n"
@@ -414,18 +419,20 @@ strings("common.json", projectWizard__step2__githubUrl="Git URL (optional)",
         projectWizard__step2__githubHelp="Optional: a GitLab repository URL to clone into the workspace")
 strings("settings.json", mainTabs__agents="Claude")
 # the plugin key stays out of Claude's environment (its Bash tool could print it into the transcript)
-edit("server/modules/providers/list/claude/claude-runtime.provider.js",
+edit("server/modules/providers/list/claude/claude-runtime.provider.ts",
      ("  sdkOptions.env = buildClaudeSdkEnv();\n", "  sdkOptions.env = buildClaudeSdkEnv();\n  delete sdkOptions.env.PAAS_PLUGIN_KEY;\n"))
 # Claude's reasoning is shown (summaries), not only a "Thinking" spinner: the API omits it unless asked
-edit("server/modules/providers/list/claude/claude-runtime.provider.js",
+edit("server/modules/providers/list/claude/claude-runtime.provider.ts",
      ("  sdkOptions.systemPrompt = {\n    type: 'preset',\n",
       "  // ponytail: Haiku has no adaptive thinking; other non-adaptive models would need { type: 'enabled' } here\n"
       "  if (!/haiku/i.test(sdkOptions.model)) sdkOptions.thinking = { type: 'adaptive', display: 'summarized' };\n\n"
       "  sdkOptions.systemPrompt = {\n    type: 'preset',\n    excludeDynamicSections: true,\n"))
 # fonts shipped with the app (the VM has no Google Fonts): Inter for UI and replies, Source Serif for headings
 edit("index.html",
-     ("    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n"
-      "    <link\n      href=\"https://fonts.googleapis.com/css2?family=Encode+Sans:wght@400;500;600;700&family=Merriweather:ital,wght@0,400;0,700;1,400;1,700&display=swap\"\n      rel=\"stylesheet\"\n    />\n",
+     ("    <!-- Load optional fonts without blocking startup when Google Fonts is unreachable. -->\n"
+      "    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n"
+      "    <link\n      href=\"https://fonts.googleapis.com/css2?family=Encode+Sans:wght@400;500;600;700&family=Merriweather:ital,wght@0,400;0,700;1,400;1,700&display=swap\"\n"
+      "      rel=\"stylesheet\"\n      media=\"print\"\n      onload=\"this.onload=null;this.media='all'\"\n    />\n",
       "    <link rel=\"preload\" href=\"/fonts/inter.woff2\" as=\"font\" type=\"font/woff2\" crossorigin />\n"))
 edit("tailwind.config.js",
      ("sans: ['\"Encode Sans\"', ", "sans: ['Inter', "),
@@ -460,7 +467,9 @@ edit("src/modules/settings/tabs/git-settings/GitSettingsTab.tsx",
 edit("server/index.ts",
      ("import { paasRoutes } from './modules/paas/download.routes.js';",
       "import { paasRoutes } from './modules/paas/download.routes.js';\nimport { paasGitCredentials } from './modules/paas/git-credentials.routes.js';"),
-     ("app.use('/api/paas', authenticateToken, paasRoutes);", "app.use('/api/paas', authenticateToken, paasRoutes);\napp.use('/api/paas', authenticateToken, paasGitCredentials);"))
+     ("app.use('/api/paas', authenticateToken, parseAuthenticatedBody, paasRoutes);",
+      "app.use('/api/paas', authenticateToken, parseAuthenticatedBody, paasRoutes);\n"
+      "app.use('/api/paas', authenticateToken, parseAuthenticatedBody, paasGitCredentials);"))
 edit("src/modules/settings/PremiumFeatureCard.tsx",
      ("  const { t } = useTranslation('settings');\n  const resolvedCta", "  return null;\n  const { t } = useTranslation('settings');\n  const resolvedCta"))
 edit("src/modules/mcp/McpServers.tsx",
@@ -468,7 +477,7 @@ edit("src/modules/mcp/McpServers.tsx",
 # plain chats (~/chats) have no project to browse: only Chat and the brain's tabs there; projects keep all of them
 edit("src/modules/project-workspace/WorkspaceHeader.tsx",
      # the title column takes only what a title needs, so the tab strip fits without scrolling on laptop screens
-     ('sm:max-w-[min(34%,24rem)] sm:flex-[1_1_18rem]', 'sm:max-w-[min(30%,20rem)] sm:flex-[0_1_14rem]'),
+     ('sm:max-w-[min(34%,24rem)] sm:flex-[1_1_18rem]', 'sm:max-w-[min(26%,16rem)] sm:flex-[0_1_10rem]'),
      ("                shouldShowBrowserTab={shouldShowBrowserTab}\n              />",
       "                shouldShowBrowserTab={shouldShowBrowserTab}\n                isChats={/[\\/]chats$/.test(selectedProject.fullPath)}\n              />"))
 edit("src/modules/project-workspace/WorkspaceTabs.tsx",
@@ -476,7 +485,7 @@ edit("src/modules/project-workspace/WorkspaceTabs.tsx",
      ("  shouldShowBrowserTab,\n}: WorkspaceTabsProps) {", "  shouldShowBrowserTab,\n  isChats,\n}: WorkspaceTabsProps) {"),
      ("    ...BASE_TABS,\n", "    ...(isChats ? BASE_TABS.slice(0, 1) : BASE_TABS),\n"),
      # the tab strip is the main navigation: taller pills, larger icons, the labels always shown (phones: the active one)
-     ('className="h-8 max-w-44 px-2.5 py-[5px]"', 'className="h-9 max-w-52 px-3"'),
+     ('className="h-8 max-w-44 px-2.5 py-[5px]"', 'className="h-9 max-w-52 px-2.5"'),
      ('<tab.icon className="h-3.5 w-3.5 shrink-0"', '<tab.icon className="h-4 w-4 shrink-0"'),
      ("className=\"flex h-3.5 w-3.5 shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full\"",
       "className=\"flex h-4 w-4 shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full\""),
@@ -517,8 +526,7 @@ edit("src/modules/sidebar/SidebarProjectItem.tsx",
 edit("src/modules/sidebar/SidebarProjectItem.tsx",
      ("const getSessionCountDisplay = (project: Project, sessions: SessionWithProvider[]): string => {\n  const total = Number(project.sessionMeta?.total ?? sessions.length);\n  return String(total);",
       "const getSessionCountDisplay = (project: Project, sessions: SessionWithProvider[]): string => {\n  const total = Number(project.sessionMeta?.total ?? sessions.length);\n  return `${total} chat${total === 1 ? '' : 's'}`;"))
-edit("src/modules/sidebar/SidebarProjectSessions.tsx",
-     ('    <div className="ml-3 space-y-1 border-l border-border pl-3">', '    <div className="mb-2 ml-[18px] space-y-0.5 border-l-2 border-border/70 pl-2">'))
+# (the session list's indent: upstream's own since 1.37.6, drawn with the fork tree's lines)
 edit("src/modules/sidebar/SidebarProjectSessions.tsx",
      ("        <Button\n          variant=\"default\"\n          size=\"sm\"\n          className=\"flex h-8 w-full justify-start gap-2 bg-primary text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90\"\n"
       "          onClick={() => onNewSession(project)}\n        >\n          <Plus className=\"h-3 w-3\" />\n          {t('sessions.newSession')}\n",
@@ -606,14 +614,14 @@ edit("server/modules/providers/list/claude/claude-session-synchronizer.provider.
 # the composer's context counter ("0 tokens" until a page refresh, and a number nobody could read):
 # 1. the server never sends an all-zero reading: a model behind a proxy (GLM) streams its usage only at the end of a
 #    request, so the first assistant message carried zeros, counted as "sent", and the real reading never followed
-edit("server/modules/providers/list/claude/claude-runtime.provider.js",
+edit("server/modules/providers/list/claude/claude-runtime.provider.ts",
      ("      if (tokenBudgetData) {\n        if (message.type === 'assistant') {\n          assistantBudgetSent = true;\n        }",
       "      if (tokenBudgetData && tokenBudgetData.used > 0) {\n        if (message.type === 'assistant') {\n          assistantBudgetSent = true;\n        }"))
 # 2. the page ignores a zero reading too, and at the end of every turn reads the real one from the saved transcript (what
 #    a page refresh did), again 1.5 s later when the transcript was still being written
 edit("src/modules/chat/hooks/useChatRealtimeHandlers.ts",
-     ("import { collectRunningBackgroundTasks } from '@/modules/chat/utils/backgroundTasks';\n",
-      "import { collectRunningBackgroundTasks } from '@/modules/chat/utils/backgroundTasks';\nimport { api } from '@/shared/api';\n"),
+     ("import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';\n",
+      "import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';\nimport { api } from '@/shared/api';\n"),
      ("            if (sid === activeViewSessionId) {\n              setTokenBudget(msg.tokenBudget as Record<string, unknown>);",
       "            if (sid === activeViewSessionId && Number((msg.tokenBudget as Record<string, unknown>).used) > 0) {\n"
       "              setTokenBudget(msg.tokenBudget as Record<string, unknown>);"),
@@ -646,4 +654,9 @@ strings("chat.json", misc__modalMeta__costEyebrow="Chat memory", misc__modalMeta
         misc__modalMeta__costSubtitle="What Claude keeps in mind for this conversation, and what to do when it fills up.",
         misc__showTokenUsage="Show chat memory")
 exec(open(os.path.join(HERE, "chat.py"), encoding="utf-8").read())    # chat fixes, same edit()
+# a shared-chat link (https://<host>/#share=<id>, the Chats tab) opens that tab: the app otherwise starts on the last tab and
+# its router drops the fragment, so the id is also kept in sessionStorage ('paas-share') for the tab to read
+edit("src/modules/project-workspace/hooks/useProjectsState.ts",
+     ("const readPersistedTab = (): AppTab => {\n  try {\n",
+      "const readPersistedTab = (): AppTab => {\n  try {\n    if (/^#share=[\\w.-]{1,120}$/.test(window.location.hash)) {\n      sessionStorage.setItem('paas-share', window.location.hash.slice(7));\n      return 'plugin:paas-chats' as AppTab;\n    }\n"))
 print(f"branded {SRC} as {NAME}")

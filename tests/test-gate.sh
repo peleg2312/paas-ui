@@ -61,7 +61,7 @@ check "3  similar time (${t2} ms / ${t3} ms)" "$(( (t2 > t3 ? t2 - t3 : t3 - t2)
 # 4
 check "4  peleg signs in: 200, cookie"   "$(signin peleg pj) $(has_cookie pj)" "200 1"
 TP=$(token peleg)
-check "4  page stores a token"           "$([ -n "$TP" ] && grep -c "location.replace('/')" /tmp/peleg.out)" 1
+check "4  page stores a token"           "$([ -n "$TP" ] && grep -c "location.replace('/'" /tmp/peleg.out)" 1
 # 5, 6
 check "5  peleg's projects"              "$(api pj "$TP" /api/projects | grep -c /home/peleg)" 1
 check "6  dana signs in"                 "$(signin dana dj) $(has_cookie dj)" "200 1"

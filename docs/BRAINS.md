@@ -14,12 +14,15 @@ only* (untracked, listed in that clone's `.git/info/exclude`). Nothing is commit
 | `.claude-plugin/plugin.json` at the top (one plugin) | that plugin |
 | `skills/`, `agents/`, `commands/`, `hooks/` or `.mcp.json` at the top | one plugin named `brain-<name>` |
 | a `.claude/` folder with those (a project-style setup) | one plugin made from `.claude/` |
-| only a `CLAUDE.md` | its rules, nothing else |
+| only a `CLAUDE.md` (or `rules/main.md`) | its rules, nothing else |
 
 Also picked up when present:
 
-- `CLAUDE.md` (or `.claude/CLAUDE.md`): imported into each person's `~/.claude/CLAUDE.md` while the brain is on, inside
-  a marked block (`# >>> brain <name>` ... `# <<< brain <name>`). Removed again when the brain is switched off.
+- `CLAUDE.md` (or `.claude/CLAUDE.md`, or `rules/main.md` as in the team brains storage-mcp-servers' `publish.py`
+  writes): imported into each person's `~/.claude/CLAUDE.md` while the brain is on, inside a marked block
+  (`# >>> brain <name>` ... `# <<< brain <name>`). Removed again when the brain is switched off. A team brain's
+  `main.md` imports its neighbours as `@~/.claude/brain/<file>`; for a person who has no such file, the brain's own
+  `rules/<file>` is imported in the same block.
 - `paas/tabs/<tab>/manifest.json`: UI tabs the brain adds (same format as [`ui/tabs`](../ui/tabs/README.md)). They
   appear for people who have the brain on, after a page reload.
 - `paas-brain.json`: optional description of the brain for the Brain tab, and paths for unusual layouts:
@@ -40,7 +43,13 @@ Root can set the same keys without changing the repository: `/etc/paas/brains/<n
 3. The settings root gave the brain (`paas-brain env`) go into `~/.claude/settings.json` `"env"`.
 4. The brain's tabs are copied into `~/.claude-code-ui/plugins/brain-<name>-<tab>`.
 
-What was done is kept in `~/.claude/paas-brains.json`, so `off` undoes exactly that and nothing of the person's own.
+What was done is kept in `~/.claude/paas-brains.json`, so `off` undoes exactly that and nothing of the person's own
+(and deletes Claude Code's copy of the plugins, `~/.claude/plugins/cache/<marketplace>`).
+
+`paas-brain remove <name>` (root) switches the brain off for every person who has it on, as that person, before it
+deletes the VM's copy.
+
+The VM's copies are owned by root and readable (never writable) by group `paas-users`.
 
 ## Default and required brains
 
@@ -48,6 +57,25 @@ What was done is kept in `~/.claude/paas-brains.json`, so `off` undoes exactly t
 - **Required**: on for everyone, always. Its plugins are also written into
   `/etc/claude-code/managed-settings.json`, which people cannot override. Use it for guards (a hook that blocks
   dangerous commands) or house rules.
+
+## Team brains (by Linux / AD group)
+
+A brain can belong to teams: `paas-brain add <name> <url> --groups storage-team,storage-ops` (or later
+`paas-brain set <name> --groups g1,g2`, `--no-groups` to open it to everyone; installer: `--brain-groups name=g1,g2`).
+Group names are the ones `id -nG <person>` prints (local groups, or AD groups as sssd shows them) and are compared
+case-insensitively, like `/etc/paas/allowed-groups` at sign-in.
+
+Each person works with **one team brain at a time**. A required brain without groups (a VM-wide guard, the house
+rules) stays on beside it; every other brain is a team brain, and switching to one replaces the last.
+
+- Only members see a brain with groups (`paas-brain list`, the Brain tab) and only members can switch to it. Root sees
+  every brain; `list --json` and `show --json` carry `groups` and `for_me` (whether the person running it is a member).
+- At sign-in (`paas-brain sync`), a person with no team brain on gets one: their team's **default** brain (once:
+  switching to another brain sticks), else, at their first sign-in, the VM's default brain without groups.
+- **Required** with groups: it is the team brain of every member, at every sync, in place of any other, and
+  `paas-brain off` refuses it for them. It is not written into the managed settings (those apply to everyone on the VM).
+- Someone who leaves all of a brain's groups has it switched off at their next sync.
+- Personal extras (Marketplace items, their own MCP servers) stay theirs on top of the team brain.
 
 ## Updates
 

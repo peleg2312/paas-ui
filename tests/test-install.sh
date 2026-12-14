@@ -52,7 +52,7 @@ tail -12 /tmp/install.log
 check "gate running"                        "$(systemctl is-active paas-gate)" active
 check "root's UI running"                   "$(systemctl is-active paas-ui@root)" active
 M=/etc/claude-code/managed-settings.json
-check "managed: API key helper"             "$(has '"apiKeyHelper": "/opt/paas/bin/paas-api-key"' $M)" yes
+check "managed: API key helper"             "$(has '"apiKeyHelper": "/opt/paas/bin/paas-model api-key"' $M)" yes
 check "managed: required brain's plugins"   "$(has '"ops@teamx": true' $M) $(has '"guard@teamx": true' $M)" "yes yes"
 check "brains on the VM"                    "$(paas-brain list | awk '{print $1 $2}' | tr '\n' ' ')" "onexample onteamx "
 check "brain files readable by paas-users"  "$(stat -c %G /opt/paas/brains/teamx)" paas-users

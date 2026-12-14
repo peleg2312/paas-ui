@@ -1,5 +1,5 @@
-// Status backend: health checks that need no model (machine, Claude Code, brains), and Claude Code usage (tokens, estimated
-// cost). Read-only and local: files under ~/.claude, `claude mcp list`, and the machine's disk / memory / load.
+// Status backend: health checks that need no model (machine, Claude Code, brains), Claude Code usage (tokens, estimated
+// cost), and the person's model profile (paas-model: pick one, compatibility check). Read-only and local: files under ~/.claude, `claude mcp list`, and the machine's disk / memory / load.
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -76,7 +76,37 @@ function brain() {
   if (mk) { try { add('Marketplace', 'Added items', 'ok', `${Object.keys(JSON.parse(mk).installed || {}).length} items`); } catch { /* unreadable: not shown */ } }
   const ui = read('/opt/paas/ui/VERSION')?.trim();
   if (ui) add('Web UI', 'Version', 'ok', ui);
+  for (const c of sandboxChecks()) add('Sandbox', c.name, c.status, c.detail, c.fix, c.cmd);
   return out;
+}
+
+// ---- Bash sandbox (install.sh --sandbox on, docs/SANDBOX.md): is it on in the managed settings, are bubblewrap and
+// socat there, and can bubblewrap make its namespaces as this person (run here, as them). On + not working = Claude
+// Code refuses to start (sandbox.failIfUnavailable), so that is a fail; off, a missing bwrap is only worth a look.
+const MANAGED_SETTINGS = process.env.PAAS_MANAGED_SETTINGS || '/etc/claude-code/managed-settings.json';
+export function sandboxChecks({ managed = MANAGED_SETTINGS, PATH = process.env.PATH, run = spawnSync } = {}) {
+  let sb = {};
+  try { sb = JSON.parse(read(managed) || '{}').sandbox || {}; } catch { /* unreadable: treated as off */ }
+  const on = sb.enabled === true;
+  const which = (bin, own) => [own, ...String(PATH || '').split(':').filter(Boolean).map((d) => path.join(d, bin)), `/usr/bin/${bin}`]
+    .find((p) => p && fs.existsSync(p));
+  const bad = on ? 'fail' : 'warn';
+  const ADMIN = 'Ask your admin: dnf install bubblewrap socat, then sh install.sh --sandbox on (docs/SANDBOX.md).';
+  const res = [{ name: 'Sandbox for Claude\'s commands', status: 'ok',
+    detail: on ? `on: writes only in your home, /tmp and the project; ${(sb.network?.allowedDomains || []).length} allowed hosts`
+      : 'off on this VM (your admin can turn it on: install.sh --sandbox on)' }];
+  const bwrap = which('bwrap', sb.bwrapPath);
+  const socat = which('socat', sb.socatPath);
+  res.push({ name: 'bubblewrap (bwrap)', status: bwrap ? 'ok' : bad, detail: bwrap || 'not installed', fix: ADMIN });
+  res.push({ name: 'socat', status: socat ? 'ok' : bad, detail: socat || 'not installed', fix: ADMIN });
+  if (bwrap) {
+    const r = run(bwrap, ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--unshare-all', 'true'], { encoding: 'utf8', timeout: 10000 });
+    const err = String(r.stderr || r.error?.message || '').trim().split('\n')[0];
+    res.push({ name: 'Namespaces', status: r.status === 0 ? 'ok' : bad,
+      detail: r.status === 0 ? 'bwrap can start a sandbox for you' : `bwrap failed: ${err || `exit ${r.status ?? 'timeout'}`}`,
+      fix: 'Ask your admin: sysctl user.max_user_namespaces must be above 0 (docs/SANDBOX.md, RHEL 9).', cmd: 'sysctl user.max_user_namespaces' });
+  }
+  return res;
 }
 
 // ---- usage: tokens and estimated cost from Claude Code's own session logs (~/.claude/projects/**/*.jsonl),
@@ -202,6 +232,41 @@ function mcp(fresh) {
   return mcpRun;
 }
 
+// ---- model profiles (paas-model): the person's own choice, applied to their settings.json; the compatibility check
+const MODEL_BIN = process.env.PAAS_MODEL_BIN || ['/opt/paas/bin/paas-model'].find((p) => fs.existsSync(p)) || 'paas-model';
+const PROFILE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const pm = (args, timeout = 30000) => new Promise((resolve) => {
+  execFile(MODEL_BIN, args, { timeout, cwd: HOME, maxBuffer: 1 << 20 }, (err, stdout, stderr) => resolve({ ok: !err, stdout: String(stdout || ''), out: `${stdout || ''}${stderr || ''}`.trim() || String(err?.message || '') }));
+});
+const pmJson = async (args, timeout) => {
+  const r = await pm(args, timeout);
+  try { return { ok: true, ...JSON.parse(r.stdout.trim()) }; } catch { return { ok: false, out: r.out || 'paas-model gave no JSON' }; }
+};
+async function modelInfo() {
+  const [list, cur] = await Promise.all([pmJson(['list', '--json']), pmJson(['current', '--json'])]);
+  if (!list.ok) return { ok: false, out: /ENOENT/.test(list.out) ? 'paas-model is not installed: ask your admin to run the installer again.' : list.out };
+  return { ok: true, default: list.default, profiles: list.profiles.map(({ key_file, ...p }) => p), current: cur.ok ? cur : null };
+}
+const routesModel = {
+  'GET /model': () => modelInfo(),
+  // switch: my own choice (null = back to the team brain's / VM default), then apply it to settings.json
+  'POST /model-use': async (b) => {
+    const n = b.name === null || b.name === '' ? '--clear' : String(b.name || '');
+    if (n !== '--clear' && !PROFILE.test(n)) return { ok: false, out: 'Unknown profile' };
+    const u = await pm(['use', n]);
+    if (!u.ok) return { ok: false, out: u.out };
+    const a = await pm(['apply']);
+    return a.ok ? { ...(await modelInfo()), said: a.out } : { ok: false, out: a.out };
+  },
+  'POST /model-apply': async () => { const a = await pm(['apply']); return a.ok ? { ...(await modelInfo()), said: a.out } : { ok: false, out: a.out }; },
+  'POST /model-check': async (b) => (PROFILE.test(String(b.name || '')) ? pmJson(['check', b.name, '--json'], 90000) : { ok: false, out: 'Unknown profile' }),
+};
+const readBody = (req) => new Promise((resolve) => {
+  let s = '';
+  req.on('data', (c) => { s += c; if (s.length > 10000) req.destroy(); });
+  req.on('end', () => { try { resolve(JSON.parse(s || '{}')); } catch { resolve({}); } });
+});
+
 const server = http.createServer(async (req, res) => {
   // only this user's UI may call (it sends the key it gave this process; other users on the VM cannot read it)
   if (process.env.PAAS_PLUGIN_KEY && req.headers['x-paas-key'] !== process.env.PAAS_PLUGIN_KEY) { res.writeHead(403); res.end('{"error":"forbidden"}'); return; }
@@ -213,6 +278,8 @@ const server = http.createServer(async (req, res) => {
       const days = Math.min(Math.max(parseInt(url.searchParams.get('days') || '30', 10) || 30, 1), 365);
       return res.end(JSON.stringify(summary(days)));
     }
+    const mf = routesModel[`${req.method} ${url.pathname}`];
+    if (mf) return res.end(JSON.stringify(await mf(req.method === 'POST' ? await readBody(req) : {})));
     if (req.method === 'GET' && url.pathname === '/mcp') return res.end(JSON.stringify(await mcp(url.searchParams.get('fresh') === '1')));
   } catch (e) {
     res.writeHead(500); return res.end(JSON.stringify({ error: String(e) }));

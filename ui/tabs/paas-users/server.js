@@ -21,7 +21,44 @@ function body(req) {
 const pw = (b) => String(b.password || '');
 const name = (b) => (NAME.test(String(b.name || '')) ? b.name : null);
 
+// model profiles (paas-model): root adds / edits / removes them and sets the VM default; the key goes on stdin only
+const MODEL_BIN = process.env.PAAS_MODEL_BIN || ['/opt/paas/bin/paas-model'].find((p) => fs.existsSync(p)) || 'paas-model';
+const PROFILE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const pm = (args, input, timeout = 120000) => new Promise((resolve) => {
+  const p = execFile(MODEL_BIN, args, { timeout, cwd: '/', maxBuffer: 4 << 20 }, (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout}${stderr}`.trim().replace(/^paas-model: /gm, ''), stdout: String(stdout) }));
+  p.stdin.end(input ? `${input}\n` : '');
+});
+const MODEL_OPTS = { engine: '--engine', label: '--label', base_url: '--base-url', model: '--model', small_model: '--small-model', context: '--context', effort: '--effort', tool_search: '--tool-search', extra_env: '--extra-env' };
+async function modelSave(b) {
+  if (!PROFILE.test(String(b.name || '')) || b.name === 'default') return { ok: false, out: 'Name: a-z 0-9 _ -, up to 32, starts with a letter or digit' };
+  const key = String(b.key || '').trim();
+  if (/\s/.test(key)) return { ok: false, out: 'The key is one line with no spaces' };
+  const args = [b.adding ? 'add' : 'set', b.name];
+  for (const [k, opt] of Object.entries(MODEL_OPTS)) {
+    if (b[k] === undefined || b[k] === null) continue;
+    const v = typeof b[k] === 'boolean' ? String(b[k]) : String(b[k]).trim();
+    if (b.adding && v === '') continue;
+    args.push(opt, v);
+  }
+  if (key) args.push('--no-apply');   // applied once, after the key is in
+  const r = await pm(args);
+  if (!r.ok || !key) return r;
+  const k = await pm(['key', b.name], key);
+  if (!k.ok) return k;
+  const a = await pm(['apply-all']);
+  return { ok: true, out: `${r.out.split('(no key yet')[0].trim()}; ${k.out}${a.ok ? '' : `; ${a.out}`}` };
+}
+
 const routes = {
+  'GET /models': async () => { const r = await pm(['list', '--json']); try { return { ok: true, ...JSON.parse(r.stdout.trim()) }; } catch { return { ok: false, out: /ENOENT/.test(r.out) ? 'paas-model is not installed: run the installer again' : r.out }; } },
+  'POST /model-save': async (b) => modelSave(b),
+  'POST /model-remove': async (b) => (PROFILE.test(String(b.name || '')) ? pm(['remove', b.name]) : { ok: false, out: 'Unknown profile' }),
+  'POST /model-default': async (b) => (b.name === null || b.name === '' ? pm(['default', '--clear']) : PROFILE.test(String(b.name || '')) ? pm(['default', b.name]) : { ok: false, out: 'Unknown profile' }),
+  'POST /model-check': async (b) => {
+    if (!PROFILE.test(String(b.name || ''))) return { ok: false, out: 'Unknown profile' };
+    const r = await pm(['check', b.name, '--json'], '', 90000);
+    try { return JSON.parse(r.stdout.trim()); } catch { return { ok: false, out: r.out }; }
+  },
   'GET /list': async () => {
     const r = await run(['list', '--json']);
     if (!r.ok) return r;
@@ -73,8 +110,9 @@ const server = http.createServer(async (req, res) => {
   if (process.env.PAAS_PLUGIN_KEY && req.headers['x-paas-key'] !== process.env.PAAS_PLUGIN_KEY) { res.writeHead(403); res.end('{"error":"forbidden"}'); return; }
   res.setHeader('Content-Type', 'application/json');
   if (process.getuid?.() !== 0) { res.end('{"ok":false,"out":"Only root manages users"}'); return; }
-  const fn = routes[`${req.method} ${new URL(req.url, 'http://x').pathname}`];
+  const url = new URL(req.url, 'http://x');
+  const fn = routes[`${req.method} ${url.pathname}`];
   if (!fn) { res.writeHead(404); res.end('{"error":"not found"}'); return; }
-  try { res.end(JSON.stringify(await fn(req.method === 'POST' ? await body(req) : {}))); } catch (e) { res.writeHead(500); res.end(JSON.stringify({ error: String(e.message || e) })); }
+  try { res.end(JSON.stringify(await fn(req.method === 'POST' ? await body(req) : {}, url.searchParams))); } catch (e) { res.writeHead(500); res.end(JSON.stringify({ error: String(e.message || e) })); }
 });
 server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ ready: true, port: server.address().port })));
