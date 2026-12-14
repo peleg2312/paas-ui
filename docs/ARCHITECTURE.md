@@ -7,6 +7,7 @@
 | Sign-in gate | `server/gate.js` → `/opt/paas/gate`, `paas-gate.service` | root | `https://0.0.0.0:3001` |
 | One UI per person | `ui/bundle` → `/opt/paas/ui`, `paas-ui@<user>.service` | that person | `http://127.0.0.1:41000+` |
 | UI tabs | `ui/tabs` → `/opt/paas/ui-tabs` → each person's `~/.claude-code-ui/plugins` | that person | (inside their UI) |
+| Live shared chats | gate `/paas-gate/live*` + `server/live-viewer.html`, owner instance `/paas-live` ([LIVE-SHARE.md](LIVE-SHARE.md)) | root (gate), owner (instance) | (through the gate) |
 | People | `server/paas-user` → `/opt/paas/bin` | root | - |
 | Brains | `server/paas-brain` → `/opt/paas/bin`, clones in `/opt/paas/brains` | root (add, update), each person (on, off) | - |
 | Claude Code | `claude` from the system | that person, started by their UI or their shell | - |

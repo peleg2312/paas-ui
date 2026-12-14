@@ -61,7 +61,7 @@ addons/paas-kit/      rtk + Headroom + ast-grep: fresh-main's paas-kit code (c02
 brains/example/       a minimal brain to copy
 scripts/              run_tests.sh (quick tests), update-pack.sh (update for a VM without git), make-paas-kit.sh,
                       make-plugin-kit.sh (from storage-mcp-servers/scripts, paths adapted)
-docs/                 BRAINS.md, ARCHITECTURE.md, BUILD.md, GATE-SPEC.md, MIGRATING.md, HANDOFF.md (this file)
+docs/                 BRAINS.md, ARCHITECTURE.md, BUILD.md, GATE-SPEC.md, LIVE-SHARE.md (live shared chats), MIGRATING.md, HANDOFF.md (this file)
 tests/                test-install.sh (53 checks, Rocky 9 container), test-gate.sh (16 gate checks + extras),
                       test_deck/report/git_credential/ui_patches/db_mcp.py (from storage-mcp-servers/brain)
 ```
