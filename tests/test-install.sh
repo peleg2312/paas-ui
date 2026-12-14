@@ -11,13 +11,13 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 C=paas-install-test
 I=${TEST_IMAGE:-geerlingguy/docker-rockylinux9-ansible:latest}     # Rocky 9 with systemd
-: "${CLAUDE_PKG:?set CLAUDE_PKG to a folder with node_modules/.bin/claude}"
+# CLAUDE_PKG is optional: without it Claude Code comes from addons/claude-code (what a VM without it gets)
 docker rm -f $C >/dev/null 2>&1 || true
 EXTRA=""; [ -z "${GIT_PREFIX:-}" ] || EXTRA="-v $GIT_PREFIX:$GIT_PREFIX:ro -e GIT_PREFIX=$GIT_PREFIX"
 [ -z "${PY312_PREFIX:-}" ] || EXTRA="$EXTRA -v $PY312_PREFIX:$PY312_PREFIX:ro -e PY312_PREFIX=$PY312_PREFIX -e PY312=1"   # conda: same path
 # shellcheck disable=SC2086
 docker run -d --name $C --platform linux/amd64 --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
-  -v "$ROOT:/repo:ro" -v "$CLAUDE_PKG:/opt/claude-pkg:ro" $EXTRA $I /usr/lib/systemd/systemd >/dev/null
+  -v "$ROOT:/repo:ro" ${CLAUDE_PKG:+-v "$CLAUDE_PKG:/opt/claude-pkg:ro" -e CLAUDE_PKG=1} $EXTRA $I /usr/lib/systemd/systemd >/dev/null
 trap 'docker rm -f $C >/dev/null 2>&1' EXIT
 docker exec -i $C bash -s <<'EOS'
 set -u
@@ -26,7 +26,7 @@ for i in $(seq 30); do systemctl is-system-running 2>/dev/null | grep -Eq 'runni
 sed -i '/pam_systemd/d' /etc/pam.d/system-auth /etc/pam.d/password-auth
 if [ -n "${GIT_PREFIX:-}" ]; then cp -a "$GIT_PREFIX" /opt/gitenv && chmod -R a+rX /opt/gitenv && ln -sf /opt/gitenv/bin/git /usr/local/bin/git; fi
 [ -z "${PY312:-}" ] || ln -sf "$PY312_PREFIX/bin/python3.12" /usr/local/bin/python3.12
-ln -sf /opt/claude-pkg/node_modules/.bin/claude /usr/local/bin/claude
+[ -z "${CLAUDE_PKG:-}" ] || ln -sf /opt/claude-pkg/node_modules/.bin/claude /usr/local/bin/claude
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 FAIL=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2', want '$3'"; FAIL=1; fi; }
@@ -46,7 +46,7 @@ git -C $B init -q -b main && git -C $B add -A && git -C $B commit -qm one
 echo sk-test-not-a-real-key > /tmp/key
 
 sh /repo/install.sh --brain example=/repo/brains/example --brain teamx=$B --default-brain example --required-brain teamx \
-  --api-key-file /tmp/key --people 4 --kit-upstream http://127.0.0.1:9 > /tmp/install.log 2>&1
+  --api-key-file /tmp/key --people 4 --kit-upstream http://127.0.0.1:9 --login-banner > /tmp/install.log 2>&1
 check "install.sh exits 0"                  "$?" 0
 tail -12 /tmp/install.log
 check "gate running"                        "$(systemctl is-active paas-gate)" active
@@ -64,6 +64,12 @@ check "paas-kit: Headroom running"          "$(systemctl is-active paas-headroom
 systemctl is-active -q paas-headroom || journalctl -u paas-headroom -n 25 --no-pager
 check "paas-kit: status"                    "$(paas-kit status >/dev/null 2>&1; echo $?)" 0
 fi
+[ -n "${CLAUDE_PKG:-}" ] || check "Claude Code from addons/claude-code" "$(readlink /usr/local/bin/claude | grep -c '^/opt/paas/claude/') $(claude --version >/dev/null 2>&1; echo $?)" "1 0"
+for i in $(seq 20); do curl -ks -o /dev/null https://127.0.0.1:8443/health && break; sleep 1; done
+check "docs service on 8443"                "$(systemctl is-active paas-docs) $(curl -ks -o /dev/null -w %{http_code} https://127.0.0.1:8443/health)" "active 200"
+check "docs service wants its token"        "$(curl -ks -o /dev/null -w %{http_code} -X POST https://127.0.0.1:8443/mcp -d '{}')" 401
+check "Marketplace for other VMs on 3443"    "$(systemctl is-active paas-market-serve)" active
+check "login banner"                        "$(test -f /etc/profile.d/zz-paas-banner.sh && echo 1) $(test -f /usr/local/share/paas/paas-banner.py && echo 1)" "1 1"
 check "no storage words in the platform"    "$(grep -rilE 'powermax|powerflex|ontap|netapp|storage (array|brain|system|team)' /opt/paas/ui-tabs /opt/paas/bin | wc -l)" 0
 
 # a new person: the default and the required brain, installed into their own Claude Code

@@ -1,0 +1,33 @@
+#!/bin/sh
+# Every quick test of the repository (no containers): sh scripts/run_tests.sh   (PY=python3 by default)
+# The container tests are separate: sh tests/test-install.sh (needs CLAUDE_PKG, see its header) and sh tests/test-gate.sh.
+# A suite that cannot import its deps prints SKIP.
+cd "$(dirname "$0")/.." || exit 1
+PY=${PY:-python3}
+case $PY in */*) PY=$(cd "$(dirname "$PY")" && pwd)/$(basename "$PY") ;; esac   # absolute: run() cds
+P=0; F=0; S=0
+run() { # dir command interpreter
+  out=$(cd "$1" && "$3" $2 2>&1); rc=$?
+  if [ $rc = 0 ] && ! echo "$out" | grep -q "SKIPPED\|skipped"; then echo "PASS  $1/$2"; P=$((P+1))
+  elif [ $rc = 77 ] || [ $rc = 0 ] || echo "$out" | grep -q -E "ModuleNotFoundError|ImportError"; then
+    echo "SKIP  $1/$2 ($(echo "$out" | tail -1 | cut -c1-90))"; S=$((S+1))
+  else echo "FAIL  $1/$2"; echo "$out" | tail -15; F=$((F+1)); fi
+}
+for t in tests/test_*.py; do run tests "$(basename "$t")" "$PY"; done
+run addons/paas-kit test_rtk_hook.py "$PY"                  # the kit guard: model-typed calls refused, mentions allowed
+if command -v node >/dev/null; then
+  run ui/tabs/paas-schedule "server.js --self-test" node
+  run server "gate.js --self-test" node                     # idle stop and allowed-groups logic
+  run ui/tabs/paas-brain "test_team_card.cjs" node          # the Team card in headless Chromium (SKIP without playwright)
+  run ui/tabs/paas-brain "test_external_brain.cjs" node     # an external brain in the Brain tab (SKIP without playwright)
+  for f in ui/tabs/*/index.js ui/tabs/*/server.js; do node --check "$f" >/dev/null 2>&1 || { echo "FAIL  node --check $f"; F=$((F+1)); }; done
+else echo "SKIP  node tests (no node)"; S=$((S+1)); fi
+run ui/tabs "sync-shared.py --check" "$PY"                  # every tab carries the current shared block
+for f in install.sh server/install-gate.sh server/paas-user server/paas-git-credential ui/install-ui.sh scripts/*.sh tests/*.sh addons/*/install.sh; do
+  sh -n "$f" || { echo "FAIL  sh -n $f"; F=$((F+1)); }
+done
+"$PY" -c "import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]" server/paas-brain server/managed_settings.py market/paas_market.py tools/claude-tools/paas-team \
+  && { echo "PASS  python syntax"; P=$((P+1)); } || { echo "FAIL  python syntax"; F=$((F+1)); }
+run . "install.sh --dry-run --brain example=brains/example --groups a,b" sh   # the install plans without root
+echo "RESULT pass=$P fail=$F skip=$S"
+[ $F = 0 ]
