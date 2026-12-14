@@ -474,7 +474,7 @@ p.onkeyup=function(k){if(k.key==='CapsLock'&&mod(k)===false)c.hidden=true};p.onb
 </script></body></html>`;
 
 const signedInPage = (token) => '<!doctype html><meta charset="utf-8"><title>Signing in - ' + esc(BRAND) + '</title><script>'
-  + `localStorage.setItem('auth-token', ${JSON.stringify(token).replace(/</g, '\\u003c')});var L=/^#paas-live=([A-Za-z0-9_-]{32})$/.exec(location.hash);location.replace(L?'/paas-gate/live/'+L[1]:'/'+(/^#[A-Za-z0-9_=.-]{1,200}$/.test(location.hash)?location.hash:''));</script>`
+  + `localStorage.setItem('auth-token', ${JSON.stringify(token).replace(/</g, '\\u003c')});var L=/^#paas-live=([A-Za-z0-9_-]{32})$/.exec(location.hash);location.replace('/'+(L?'paas-gate/live/'+L[1]:/^#[A-Za-z0-9_=.-]{1,200}$/.test(location.hash)?location.hash:''));</script>`
   + '<noscript><meta http-equiv="refresh" content="0;url=/"></noscript><p style="font:16px system-ui;padding:24px">Signing you in\u2026</p>';
 
 function send(res, status, type, body) {
