@@ -605,7 +605,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.
 // <<< paas shared
 
 // Status tab: Health (model profile, machine, checks, MCP servers) and Usage (tokens, estimated cost); data: server.js.
-const gb = (n) => `${(n / 1073741824).toFixed(1)} GB`;
+// sizes: one decimal under 100 GB, a non-breaking space before the unit
+const gb = (n) => { const g = n / 1073741824; return `${g >= 100 ? g.toFixed(0) : g.toFixed(1)}\u00a0GB`; };
 const LABEL = { ok: 'OK', warn: 'Warning', fail: 'Problem' };
 const HINT = { ok: 'Working', warn: 'Worth a look, not broken', fail: 'Needs fixing' };
 const RANK = { fail: 0, warn: 1, ok: 2 };
@@ -622,16 +623,8 @@ const CSS = `
 .paas .tile .v b{font-weight:inherit}
 .paas .hostline{margin-top:var(--s3);font-size:var(--fs-sm);color:hsl(var(--muted-foreground));overflow-wrap:anywhere}
 .paas .hostline b{color:hsl(var(--foreground));font-weight:500}
-.paas .probs{display:flex;flex-direction:column;gap:var(--s3)}
-.paas .probs .callout{margin-top:0}
-.paas .probs .callout>div{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:var(--s1)}
-.paas .p-title{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;font-weight:600;font-size:var(--fs-md)}
-.paas .p-det{color:hsl(var(--foreground)/.85);overflow-wrap:anywhere}
-.paas .p-det ul{margin:0;padding-left:var(--s5)}
 .paas .fix{margin-top:var(--s1);overflow-wrap:anywhere}
 .paas .fix>b{font-weight:600}
-.paas .cmd{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin-top:var(--s2)}
-.paas .cmd code{max-width:100%;overflow-wrap:anywhere}
 .paas .checks{margin-top:var(--s2)}
 .paas .passed{margin-top:var(--s4)}
 .paas .passed>summary{cursor:pointer;font-weight:600;font-size:var(--fs-sm);color:hsl(var(--muted-foreground));min-height:32px;display:flex;align-items:center;gap:var(--s2);list-style:none}
@@ -656,8 +649,42 @@ const CSS = `
 .paas .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:0 var(--s4)}
 .paas .meter{height:3px;border-radius:3px;background:var(--paas-gradient,hsl(var(--primary)));margin-top:6px}
 .paas .name{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:640px){.paas .probs .callout>.ico{display:none}.paas .name{max-width:150px}.paas .usage-t th,.paas .usage-t td{padding-left:var(--s2);padding-right:var(--s2)}}`;
+.paas .tile .v .u.t{margin-left:1px}
+.paas .tile .v .u.t+b{margin-left:6px}
+.paas .attn{padding:0;overflow:hidden}
+.paas .attn>.card-head{padding:var(--s4) var(--s5) var(--s3);margin:0}
+.paas .attn .a-row{display:grid;grid-template-columns:16px minmax(0,1fr);gap:var(--s1) var(--s3);padding:var(--s3) var(--s5) var(--s4);border-top:1px solid hsl(var(--border))}
+.paas .attn .a-g{font-size:12px;line-height:20px;text-align:center}
+.paas .attn .a-g.fail{color:var(--c-bad)}.paas .attn .a-g.warn{color:var(--c-warn)}
+.paas .attn .a-t{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;font-weight:600;font-size:var(--fs-md);line-height:20px}
+.paas .attn .a-b{grid-column:2;display:flex;flex-direction:column;gap:6px;font-size:var(--fs-sm);color:var(--tx2);overflow-wrap:anywhere;max-width:var(--measure)}
+.paas .attn .a-b ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px}
+.paas .attn .a-fix b{color:hsl(var(--foreground));font-weight:600}
+.paas .attn .a-cmd{display:flex;align-items:center;gap:var(--s1);max-width:100%;width:max-content;background:hsl(var(--accent));border-radius:var(--r-md);padding:2px 2px 2px var(--s3);font:12.5px/18px var(--mono);color:hsl(var(--foreground))}
+.paas .attn .a-cmd code{background:none;padding:0;overflow-wrap:anywhere;font:inherit}
+.paas .attn .a-cmd .icon-btn{width:28px;height:28px;flex:none}
+.paas .attn .passed{margin:0;padding:var(--s2) var(--s5) var(--s3);border-top:1px solid hsl(var(--border))}
+.paas .calm{display:flex;gap:var(--s3);align-items:center}
+.paas .calm .c-ic{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--t-ok);color:var(--c-ok);flex:none}
+.paas .calm .c-ic svg{width:18px;height:18px}
+.paas .calm h3{margin:0}
+.paas .model-fact b{font-weight:500}
+.paas .chart-wrap{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 var(--s2);margin-top:var(--s2)}
+.paas .yax{position:relative;height:200px;min-width:5.5ch;font-size:11px;line-height:1;color:hsl(var(--muted-foreground));text-align:right;font-variant-numeric:tabular-nums}
+.paas .yax span{position:absolute;right:0;transform:translateY(-50%);white-space:nowrap}
+.paas .yax span:nth-child(1){top:0}.paas .yax span:nth-child(2){top:50%}.paas .yax span:nth-child(3){top:100%}
+.paas .chart{background-image:linear-gradient(hsl(var(--border)/.7) 1px,transparent 1px);background-size:100% 50%;background-position:0 0}
+.paas .xax{grid-column:2;display:flex;justify-content:space-between;color:hsl(var(--muted-foreground));font-size:var(--fs-xs);margin-top:var(--s2);font-variant-numeric:tabular-nums}
+.paas .bar{transition:opacity .12s,background-color .12s}
+.paas .hit.zero .bar{height:2px!important;background:hsl(var(--border));opacity:1}
+.paas .tip{line-height:1.45;font-variant-numeric:tabular-nums;transform:translateY(-100%)}
+.paas .tip b{display:block;font-weight:600;color:hsl(var(--foreground))}
+.paas .tip span{color:var(--tx2)}
+.paas .u-note{margin-top:var(--s3);font-size:var(--fs-sm);color:hsl(var(--muted-foreground))}
+@media (max-width:640px){.paas .attn>.card-head,.paas .attn .a-row,.paas .attn .passed{padding-left:var(--s4);padding-right:var(--s4)}.paas .yax{display:none}.paas .chart-wrap{grid-template-columns:minmax(0,1fr)}.paas .xax{grid-column:1}.paas .name{max-width:150px}.paas .usage-t th,.paas .usage-t td{padding-left:var(--s2);padding-right:var(--s2)}}`;
 
+// loading: nothing for the first 200 ms, then a skeleton shaped like the content (fast answers never flash one)
+const lateSkeleton = (box, kind) => setTimeout(() => { if (!box.childElementCount) box.innerHTML = skeleton(kind); }, 200);
 const pill = (s) => `<span class="pill ${s}" title="${HINT[s]}">${LABEL[s]}</span>`;
 const fmtTok = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : `${n}`);
 const fmtUsd = (n) => (n >= 100 ? `$${n.toFixed(0)}` : `$${n.toFixed(2)}`);
@@ -665,8 +692,8 @@ const shortPath = (p) => esc(String(p || '').replace(/^\/home\/[^/]+|^\/Users\/[
 // uptime as a tile value: big numbers, small units
 const upHtml = (s) => {
   const d = Math.floor(s / 86400); const h = Math.floor((s % 86400) / 3600); const m = Math.floor((s % 3600) / 60);
-  const part = (n, u) => `<b>${n}</b><span class="u">${u}</span>`;
-  return d ? `${part(d, 'd')}${part(h, 'h')}` : h ? `${part(h, 'h')}${part(m, 'min')}` : part(m, 'min');
+  const part = (n, u) => `<b>${n}</b><span class="u t">${u}</span>`;
+  return d ? `${part(d, 'd')}${part(h, 'h')}` : h ? `${part(h, 'h')}${part(m, 'm')}` : part(m, 'm');
 };
 const mcpErr = (m) => (/ENOENT/.test(m) ? 'Claude is not installed for this user: ask your admin.'
   : /timed out|ETIMEDOUT|killed/i.test(m) ? 'Checking the servers took too long. Press Run again to try once more.'
@@ -692,19 +719,21 @@ const checkRows = (r) => {
     <div class="sub" style="margin-top:var(--s2);overflow-wrap:anywhere">${esc(r.label)} (${esc(r.profile)}) · ${esc(r.url)}${r.has_key ? '' : ' · no key set'} · checked ${new Date(r.at).toLocaleTimeString()}</div>`;
 };
 
-function mountModel(box, api) {
+function mountModel(box, api, fact = () => {}) {
   let info = null;
   async function load(said) {
     const r = await api.rpc('GET', 'model').catch((e) => ({ out: String(e.message || e) }));
-    if (!r.ok) { box.hidden = /not installed/.test(r.out || ''); box.innerHTML = `<h3>Model</h3><div class="sub">${esc(r.out || 'Could not read the model settings.')}</div>`; return; }
+    if (!r.ok) { fact(''); box.hidden = /not installed/.test(r.out || ''); box.innerHTML = `<h3>Model</h3><div class="sub">${esc(r.out || 'Could not read the model settings.')}</div>`; return; }
     info = r;
-    box.hidden = false;
     render(said);
   }
   function render(said, isErr) {
     const c = info.current || {};
     const cur = info.profiles.find((p) => p.name === c.profile);
-    if (!info.profiles.length) { box.innerHTML = '<h3>Model</h3><div class="sub">No model profiles on this VM: Claude Code uses the VM\'s own model settings.</div>'; return; }
+    // no profiles: one sentence, so it is a fact in the host line, not a card
+    if (!info.profiles.length) { box.hidden = true; box.innerHTML = ''; fact('Model: the VM\'s own settings'); return; }
+    fact('');
+    box.hidden = false;
     const opt = (p) => `<option value="${esc(p.name)}"${c.choice === p.name ? ' selected' : ''}>${esc(p.label)} · ${esc(p.model)}${p.default ? ' (VM default)' : ''}</option>`;
     box.innerHTML = `<div class="card-head"><div><h3>Model</h3><div class="sub">This sets the model for new chats (Engine · model in the Tools on menu of the message box is the same setting). The model chip next to Send changes it for one chat only.</div></div></div>
       <div class="row" style="margin-bottom:var(--s3)"><span class="sub">In use:</span><b>${cur ? esc(cur.label) : 'VM settings'}</b>
@@ -750,28 +779,30 @@ function mountModel(box, api) {
   load();
 }
 
-// problems first: checks with the same fix are merged into one note, worst first, each with how to fix and a command to copy
+// problems first: checks with the same fix are merged into one row, worst first, each with how to fix and a command to copy.
+// They sit as divided rows in one "Needs attention" card; the glyph (▲ problem, ■ warning) carries the level, no pills.
+const GLYPH = { fail: '▲', warn: '■' };
 function problemsHtml(bad) {
   const key = (c) => (c.fix ? `${c.fix}\n${c.cmd || ''}` : `\u0000${c.group}\u0000${c.name}`);
   const byKey = new Map();
   for (const c of bad) { const k = key(c); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(c); }
   const items = [...byKey.values()].map((cs) => ({ cs, status: cs.some((c) => c.status === 'fail') ? 'fail' : 'warn' }))
     .sort((a, b) => RANK[a.status] - RANK[b.status]);
-  return `<div class="probs">${items.map(({ cs, status }) => {
+  return items.map(({ cs, status }) => {
     const groups = [...new Set(cs.map((c) => c.group))];
-    const one = cs.length === 1;
-    const det = one ? esc(cs[0].detail) : `<ul>${cs.map((c) => `<li>${esc(c.name)}: ${esc(c.detail)}</li>`).join('')}</ul>`;
+    const det = cs.length === 1 ? `<div>${esc(cs[0].detail)}</div>` : `<ul>${cs.map((c) => `<li>${esc(c.name)}: ${esc(c.detail)}</li>`).join('')}</ul>`;
     const { fix, cmd } = cs[0];
-    return callout(status === 'fail' ? 'bad' : 'warn', `<div class="p-title">${pill(status)}<span>${esc(cs.map((c) => c.name).join(', '))}</span>${tags(groups, 2)}</div>
-      <div class="p-det">${det}</div>
-      ${fix ? `<div class="fix"><b>How to fix:</b> ${esc(fix)}</div>` : ''}
-      ${cmd ? `<div class="cmd"><code>${esc(cmd)}</code><button type="button" class="btn ghost sm" data-copy="${esc(cmd)}" aria-label="Copy command ${esc(cmd)}">${icon('copy')}Copy</button></div>` : ''}`);
-  }).join('')}</div>`;
+    return `<div class="a-row"><span class="a-g ${status}" role="img" aria-label="${LABEL[status]}" title="${HINT[status]}">${GLYPH[status]}</span>
+      <div class="a-t"><span>${esc(cs.map((c) => c.name).join(', '))}</span>${tags(groups, 2)}</div>
+      <div class="a-b">${det}
+      ${fix ? `<div class="a-fix"><b>How to fix:</b> ${esc(fix)}</div>` : ''}
+      ${cmd ? `<div class="a-cmd"><code>${esc(cmd)}</code><button type="button" class="icon-btn" data-copy="${esc(cmd)}" aria-label="Copy command ${esc(cmd)}" title="Copy">${icon('copy')}</button></div>` : ''}</div></div>`;
+  }).join('');
 }
 
 function mountHealth(container, api, actions) {
   container.innerHTML = `<div class="card model" hidden style="margin-top:0"></div>
-    <div class="top">${skeleton('cards')}</div>
+    <div class="top"></div>
     <div class="sec-label mcp-label">MCP servers</div><div class="mcp"></div>`;
   const btn = el(`<button type="button" class="btn ghost">${icon('refresh')}Run again</button>`);
   actions.append(btn);
@@ -779,8 +810,11 @@ function mountHealth(container, api, actions) {
   const top = container.querySelector('.top');
   const mcpEl = container.querySelector('.mcp');
   const mcpLabel = container.querySelector('.mcp-label');
+  lateSkeleton(top, 'cards');
   let passedOpen = null;   // the person opened or closed the passed checks: keep that across Run again
   let shown = false;   // a finished MCP list is on screen: keep it (dimmed) while re-testing
+  let modelFact = '';
+  const setFact = (t) => { modelFact = t; const f = top.querySelector('.model-fact'); if (f) f.textContent = t ? ` · ${t}` : ''; };
   container.addEventListener('click', (e) => { const b = e.target.closest('[data-copy]'); if (b) copy(b.dataset.copy, st); });
 
   async function loadStatus() {
@@ -798,23 +832,22 @@ function mountHealth(container, api, actions) {
     const good = d.checks.filter((c) => c.status === 'ok');
     const groups = [...new Set(good.map((c) => c.group))].map((g) => [g, good.filter((c) => c.group === g)]);
     const nFail = bad.filter((c) => c.status === 'fail').length;
-    const summary = bad.length ? `<span class="pill ${nFail ? 'fail' : 'warn'}">${bad.length} need${bad.length === 1 ? 's' : ''} attention</span>` : '<span class="pill ok">All good</span>';
     const nWarn = bad.length - nFail;
-    const counts = [`${good.length} passed`, nFail && `${nFail} problem${nFail === 1 ? '' : 's'}`, nWarn && `${nWarn} warning${nWarn === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
+    const counts = [nFail && `${nFail} problem${nFail === 1 ? '' : 's'}`, nWarn && `${nWarn} warning${nWarn === 1 ? '' : 's'}`, `${good.length} passed`].filter(Boolean).join(' · ');
+    const at = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const passed = good.length ? `<details class="passed"${passedOpen ? ' open' : ''}><summary>${bad.length ? `Show the ${good.length} ${good.length === 1 ? 'check that' : 'checks that'} passed` : `Show all ${good.length} ${good.length === 1 ? 'check' : 'checks'}`}</summary><table class="checks"><caption class="sr">Checks that passed</caption>${groups.map(([g, cs]) => `<tbody><tr><th colspan="2" scope="colgroup">${esc(g)}</th></tr>
+          ${cs.map((c) => `<tr><td>${esc(c.name)}<div class="sub">${esc(c.detail)}</div></td><td class="s">${pill(c.status)}</td></tr>`).join('')}</tbody>`).join('')}</table></details>` : '';
     top.innerHTML = `
       <div class="tiles strip">
-        ${tile('Memory', `<b>${(used * 100).toFixed(0)}</b><span class="u">%</span>`, `${gb(m.mem.total - m.mem.free)} of ${gb(m.mem.total)}${memLvl ? ` · ${memLvl === 'fail' ? 'critical' : 'high'}` : ''}`, memLvl, used)}
-        ${disk ? tile(`Disk ${esc(disk.path)}`, `<b>${(diskUsed * 100).toFixed(0)}</b><span class="u">%</span>`, `${gb(disk.free)} free of ${gb(disk.total)}`, diskLvl, diskUsed) : ''}
+        ${tile('Memory', `<b>${(used * 100).toFixed(0)}</b><span class="u t">%</span>`, `${gb(m.mem.total - m.mem.free)} of ${gb(m.mem.total)}${memLvl ? ` · ${memLvl === 'fail' ? 'critical' : 'high'}` : ''}`, memLvl, used)}
+        ${disk ? tile(`Disk ${esc(disk.path)}`, `<b>${(diskUsed * 100).toFixed(0)}</b><span class="u t">%</span>`, `${gb(disk.free)} free of ${gb(disk.total)}`, diskLvl, diskUsed) : ''}
         ${tile('Load (1 min)', `<b>${m.load[0].toFixed(2)}</b>`, `${m.cpus} CPUs · ${loadLvl ? 'busy' : 'normal'}`, loadLvl === 'fail' ? 'warn' : loadLvl, loadFrac)}
         ${tile('Up', upHtml(m.uptime), 'since last restart')}
       </div>
-      <div class="hostline">Host <b>${esc(m.host)}</b> · ${esc(m.os)} · updated ${new Date().toLocaleTimeString()}</div>
-      <div class="card">
-        <div class="card-head"><div><h3>Checks</h3><div class="sub">${counts}</div></div>${summary}</div>
-        ${bad.length ? problemsHtml(bad) : ''}
-        ${good.length ? `<details class="passed"${(passedOpen ?? !bad.length) ? ' open' : ''}><summary>${bad.length ? `Show the ${good.length} ${good.length === 1 ? 'check that' : 'checks that'} passed` : `${good.length} ${good.length === 1 ? 'check' : 'checks'} passed`}</summary><table class="checks"><caption class="sr">Checks that passed</caption>${groups.map(([g, cs]) => `<tbody><tr><th colspan="2" scope="colgroup">${esc(g)}</th></tr>
-          ${cs.map((c) => `<tr><td>${esc(c.name)}<div class="sub">${esc(c.detail)}</div></td><td class="s">${pill(c.status)}</td></tr>`).join('')}</tbody>`).join('')}</table></details>` : ''}
-      </div>`;
+      <div class="hostline">Host <b>${esc(m.host)}</b> · ${esc(m.os)}<span class="model-fact">${modelFact ? ` · ${esc(modelFact)}` : ''}</span> · updated ${at}</div>
+      ${bad.length ? `<section class="card attn" aria-labelledby="st-attn"><div class="card-head"><div><h3 id="st-attn">Needs attention</h3><div class="sub">${counts}</div></div></div>
+        ${problemsHtml(bad)}${passed}</section>`
+    : `<section class="card" aria-labelledby="st-calm"><div class="calm"><span class="c-ic">${icon('check')}</span><div><h3 id="st-calm">All good</h3><div class="sub">${good.length} ${good.length === 1 ? 'check' : 'checks'} passed · checked ${at}</div></div></div>${passed}</section>`}`;
     top.querySelector('.passed')?.addEventListener('toggle', (e) => { passedOpen = e.currentTarget.open; });
   }
 
@@ -848,16 +881,23 @@ function mountHealth(container, api, actions) {
   });
   loadStatus();
   loadMcp(false);
-  mountModel(container.querySelector('.model'), api);
+  mountModel(container.querySelector('.model'), api, setFact);
 }
+
+// a short day label for the chart axis and tooltip ("Dec 3"); the key is YYYY-MM-DD
+const dayLabel = (k, o = { month: 'short', day: 'numeric' }) => { const d = new Date(`${k}T00:00:00`); return Number.isNaN(d.getTime()) ? k : d.toLocaleDateString([], o); };
+// a round axis top above the peak (1, 2, 2.5, 5 × 10^n) so the gridlines read as plain numbers
+const axUsd = (n) => (Number.isInteger(n) ? `$${n}` : `$${n.toFixed(n < 1 ? 2 : 1)}`);
+const niceMax = (v) => { if (!(v > 0)) return 1; const p = 10 ** Math.floor(Math.log10(v)); return [1, 2, 2.5, 5, 10].map((m) => m * p).find((m) => m >= v); };
 
 function mountUsage(container, api, actions) {
   let days = 30;
   try { days = [7, 30, 90].includes(Number(localStorage.getItem('paas-status.days'))) ? Number(localStorage.getItem('paas-status.days')) : 30; } catch { /* storage blocked */ }
-  container.innerHTML = `<div class="body">${skeleton('cards')}</div>`;
+  container.innerHTML = '<div class="body"></div>';
   const seg = el(`<div class="seg" role="group" aria-label="Range">${[7, 30, 90].map((d) => `<button type="button" data-d="${d}" aria-pressed="${d === days}">${d} days</button>`).join('')}</div>`);
   actions.append(seg);
   const body = container.querySelector('.body');
+  lateSkeleton(body, 'cards');
   seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
     days = Number(b.dataset.d);
     try { localStorage.setItem('paas-status.days', String(days)); } catch { /* storage blocked */ }
@@ -882,40 +922,50 @@ function mountUsage(container, api, actions) {
     if (my !== seq) return;
     body.classList.remove('busy');
     const t = d.total;
-    const max = Math.max(...d.days.map((x) => x.cost), 1e-9);
-    const tiles = `<div class="tiles strip" style="margin-top:0">
-        ${tile('Estimated cost', fmtUsd(t.cost), 'At API list prices, not a bill')}
-        ${tile('Written by Claude', `${fmtTok(t.output)}<span class="u">tokens</span>`, 'Text Claude wrote')}
-        ${tile('Read by Claude', `${fmtTok(t.input + t.cacheRead + t.cacheWrite)}<span class="u">tokens</span>`, 'Incl. re-used (cached) context')}
-        ${tile('Chats', `${d.sessions}`, `${t.messages} ${t.messages === 1 ? 'reply' : 'replies'} from Claude`)}
-      </div>`;
+    // an empty range: the empty state alone (the range switch stays in the header), never a strip of zeros
     if (!d.sessions && !t.messages) {
-      body.innerHTML = tiles;
-      body.append(emptyBlock(`Nothing used Claude Code in the last ${days} days. Start a chat and its tokens show up here.`, days < 90 ? 'Show 90 days' : '', days < 90 ? () => seg.querySelector('[data-d="90"]').click() : null, { icon: 'clock', title: 'No sessions in this range' }));
+      body.replaceChildren(emptyBlock(`Nothing used Claude Code in the last ${days} days. Start a chat and its tokens and estimated cost show up here.`, days < 90 ? 'Show 90 days' : '', days < 90 ? () => seg.querySelector('[data-d="90"]').click() : null, { icon: 'clock', title: 'No sessions in this range' }));
       return;
     }
-    body.innerHTML = `${tiles}
-      <div class="sub" style="margin-top:var(--s3)">On a subscription you are not billed per token, so the cost shows relative use.</div>
-      <div class="card"><div class="card-head"><div><h3>Estimated cost per day</h3><div class="sub">Peak ${fmtUsd(max)} · hover or focus a bar for the day</div></div></div>
-        <div class="chart" role="group" aria-label="Estimated cost per day">${d.days.map((x) => {
-    const t2 = `${x.key}: ${fmtUsd(x.cost)} · ${fmtTok(x.tokens)} tokens · ${x.messages} replies`;
-    return `<div class="hit" tabindex="0" role="img" aria-label="${esc(t2)}" data-t="${esc(t2)}"><div class="bar" style="height:${x.cost ? Math.max((x.cost / max) * 100, 1.5) : 0}%"></div></div>`;
+    const read = t.input + t.cacheRead + t.cacheWrite;
+    // tiles that carry information only: a zero tile is noise
+    const tiles = [
+      t.cost > 0 && tile('Estimated cost', fmtUsd(t.cost), 'At API list prices, not a bill'),
+      t.output > 0 && tile('Written by Claude', `${fmtTok(t.output)}<span class="u">tokens</span>`, 'Text Claude wrote'),
+      read > 0 && tile('Read by Claude', `${fmtTok(read)}<span class="u">tokens</span>`, 'Incl. re-used (cached) context'),
+      tile('Chats', `${d.sessions}`, `${t.messages} ${t.messages === 1 ? 'reply' : 'replies'} from Claude`),
+    ].filter(Boolean).join('');
+    const peak = Math.max(...d.days.map((x) => x.cost), 0);
+    const top = niceMax(peak);
+    const active = d.days.filter((x) => x.cost > 0).length;
+    const mid = d.days[Math.floor((d.days.length - 1) / 2)];
+    const chart = peak > 0 ? `<div class="card"><div class="card-head"><div><h3>Estimated cost per day</h3><div class="sub">Peak ${fmtUsd(peak)} · ${active} of ${d.days.length} days with use</div></div></div>
+        <div class="chart-wrap"><div class="yax" aria-hidden="true"><span>${axUsd(top)}</span><span>${axUsd(top / 2)}</span><span>$0</span></div>
+        <div class="chart" role="group" aria-label="Estimated cost per day, ${esc(dayLabel(d.days[0].key))} to ${esc(dayLabel(d.days[d.days.length - 1].key))}">${d.days.map((x) => {
+    const t2 = `${dayLabel(x.key, { weekday: 'short', month: 'short', day: 'numeric' })}: ${fmtUsd(x.cost)} · ${fmtTok(x.tokens)} tokens · ${x.messages} ${x.messages === 1 ? 'reply' : 'replies'}`;
+    return `<div class="hit${x.cost ? '' : ' zero'}" tabindex="0" role="img" aria-label="${esc(t2)}" data-d="${esc(dayLabel(x.key, { weekday: 'short', month: 'short', day: 'numeric' }))}" data-v="${esc(`${fmtUsd(x.cost)} · ${fmtTok(x.tokens)} tokens · ${x.messages} ${x.messages === 1 ? 'reply' : 'replies'}`)}"><div class="bar" style="height:${x.cost ? Math.max((x.cost / top) * 100, 1.5) : 0}%"></div></div>`;
   }).join('')}<div class="tip" aria-hidden="true"></div></div>
-        <div class="axis"><span>${esc(d.days[0].key)}</span><span>${esc(d.days[d.days.length - 1].key)}</span></div></div>
+        <div class="xax" aria-hidden="true"><span>${esc(dayLabel(d.days[0].key))}</span>${d.days.length > 2 ? `<span>${esc(dayLabel(mid.key))}</span>` : ''}<span>${esc(dayLabel(d.days[d.days.length - 1].key))}</span></div></div></div>` : '';
+    body.innerHTML = `<div class="tiles strip" style="margin-top:0">${tiles}</div>
+      <div class="u-note">On a subscription you are not billed per token, so the cost shows relative use.</div>
+      ${chart}
       <div class="grid2">
         <div class="card"><h3>By project</h3>${table(d.projects, 'Project', (r) => shortPath(r.key))}</div>
         <div class="card"><h3>By model</h3>${table(d.models, 'Model', (r) => esc(String(r.key).replace(/^claude-/, '')))}</div>
       </div>
       <div class="card"><h3>Most expensive sessions</h3>${table(d.topSessions, 'Session', (r) => `${shortPath(r.project)} <span class="sub">${esc(r.session.slice(0, 8))}</span>`)}</div>`;
-    const chart = body.querySelector('.chart');
-    const tip = chart.querySelector('.tip');
+    const ch = body.querySelector('.chart');
+    if (!ch) return;
+    const tip = ch.querySelector('.tip');
     const hide = () => { tip.style.display = 'none'; };
-    chart.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
-    chart.querySelectorAll('.hit').forEach((h) => {
+    ch.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
+    ch.querySelectorAll('.hit').forEach((h) => {
       const show = () => {
-        tip.textContent = h.dataset.t; tip.style.display = 'block';
-        const left = h.offsetLeft + h.offsetWidth / 2 - tip.offsetWidth / 2 - chart.scrollLeft;
-        tip.style.left = `${Math.min(Math.max(left, 0), chart.clientWidth - tip.offsetWidth) + chart.scrollLeft}px`; tip.style.top = '-8px';
+        tip.innerHTML = `<b>${esc(h.dataset.d)}</b><span>${esc(h.dataset.v)}</span>`; tip.style.display = 'block';
+        const left = h.offsetLeft + h.offsetWidth / 2 - tip.offsetWidth / 2 - ch.scrollLeft;
+        tip.style.left = `${Math.min(Math.max(left, 0), ch.clientWidth - tip.offsetWidth) + ch.scrollLeft}px`;
+        const bar = h.firstElementChild;
+        tip.style.top = `${Math.max(h.offsetTop + h.offsetHeight - bar.offsetHeight - 8, tip.offsetHeight)}px`;
       };
       ['mouseenter', 'focus', 'click'].forEach((ev) => h.addEventListener(ev, show));
       ['mouseleave', 'blur'].forEach((ev) => h.addEventListener(ev, hide));
