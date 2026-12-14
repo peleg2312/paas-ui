@@ -187,8 +187,8 @@ def apply(c=None, quiet=False):
                 # MCP tool descriptions load only when a task needs them, no update / telemetry traffic that waits
                 # on timeouts
                 "ENABLE_TOOL_SEARCH": "true", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"}
-    # air-gapped: the web tools can never answer; denied tools leave every session's tool list (~2-3k tokens)
-    s["permissions"] = {"deny": ["WebFetch", "WebSearch"]}
+    # no deny rules: bypass sessions are not limited (WebFetch can reach in-site hosts; tool search keeps its schema out
+    # of the prompt until used)
     for p, mk in EXTRAS.items():                 # optional plugins: forced on only when root asked; else each user's choice
         if c["plugins"].get(p) is True and os.path.isdir(f"/opt/paas/plugins/{p}"):
             s["extraKnownMarketplaces"][mk] = {"source": {"source": "directory", "path": "/opt/paas/plugins"}}

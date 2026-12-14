@@ -86,12 +86,21 @@ brain guard hooks can block, code-graph's PostToolUse runs after edits, SessionS
 
 | Claude | omp |
 |---|---|
-| PreToolUse (exit 2, `decision: block`, `permissionDecision` deny/ask/allow, `updatedInput`, `additionalContext`) | before each tool call; ask = a confirm dialog, blocked in `-p` |
+| PreToolUse (exit 2, `decision: block`, `permissionDecision` deny/ask/allow, `updatedInput`, `additionalContext`) | before each tool call; ask = a confirm dialog (blocked in `-p`), allowed without one in yolo (below) |
 | PostToolUse / PostToolUseFailure (exit 2, `decision: block`, `additionalContext`) | after each tool call; the text goes to the model |
 | SessionStart (startup, resume, clear, compact) | its context is added to the system prompt |
 | UserPromptSubmit (block, context) | before each prompt |
 | Stop (`decision: block` continues), PreCompact, SessionEnd | `session_stop`, before compaction, at exit |
-| `permissions.deny` / `ask`: `Bash(git push:*)`, `Bash(rm *)`, `Read(//etc/paas/**)`, `Edit(~/x/**)`, `WebFetch(domain:x)`, `WebSearch`, `mcp__server` | checked on every call, before and after hook rewrites; `Bash` rules per sub-command (`&&`, `;`, pipes, `$( )`); paths resolved through symlinks; a denied directory denies what is under it |
+| `permissions.deny` / `ask`: `Bash(git push:*)`, `Bash(rm *)`, `Read(//etc/x/**)`, `Edit(~/x/**)`, `WebFetch(domain:x)`, `WebSearch`, `mcp__server` | checked on every call, before and after hook rewrites; `Bash` rules per sub-command (`&&`, `;`, pipes, `$( )`); paths resolved through symlinks; a denied directory denies what is under it |
+
+**Bypass.** omp's `yolo` approval mode is Claude's `bypassPermissions`: `--yolo` / `--auto-approve`, the approval mode
+of the session (omp's default, `tools.approvalMode: yolo` in the `config.yml` install.sh writes, or a web-UI chat in
+bypass: omp-host sets it per chat, and the extension reads the session's own settings, so chats in other modes in the
+same host keep asking). In yolo, hooks get `permission_mode: "bypassPermissions"` (`acceptEdits` for `write`, else
+`default`), and an "ask" (a hook's `permissionDecision: "ask"`, a `permissions.ask` rule) is allowed without a dialog,
+as Claude Code does with the managed PermissionRequest hook (docs/SETTINGS.md "Bypass"). A hook's deny, exit 2 and
+deny rules still block in every mode, as in Claude Code; the platform writes no deny rules of its own, so only the ones
+root adds in a drop-in or a person writes in their settings are left. `tests/test_bypass_e2e.sh` checks both engines.
 
 Tool names are given to hooks as Claude's (`bash`→`Bash {command}`, `read`→`Read {file_path}` or `WebFetch {url}`
 for a URL, `write`→`Write`, `edit`→`Edit {file_path, ...}` (the file read out of omp's edit input), `grep`, `glob`,
@@ -102,11 +111,66 @@ deny rules fail closed (an unreadable managed settings file blocks every tool). 
 run time (rtk: ~15-20 ms per shell command). `PAAS_CLAUDE_HOOKS=0 omp ...` turns it off for one run;
 `PAAS_CLAUDE_HOOKS_LOG=/tmp/h.jsonl` logs every hook run and decision.
 
-Not mapped: `prompt` / `agent` / `http` hook types; Notification, PermissionRequest, SubagentStart/SubagentStop,
+Not mapped: `prompt` / `agent` / `http` hook types; Notification, PermissionRequest (in yolo the extension allows the
+ask itself), SubagentStart/SubagentStop,
 PreCompact's manual/auto distinction; `permissions.allow` and `defaultMode` (omp has its own approval modes); project
 `.claude/settings*.json` hooks; omp-only tools (`eval`, `browser`, `ast_edit`, `lsp`, ...) reach hooks under their omp
 names, and deny rules only apply to them by bare name (e.g. `"eval"`); `transcript_path` is omp's session file, not a
 Claude transcript; hooks have at most ~25 s per tool call (omp's handler limit is 30 s).
+
+## Extensions
+
+paas ships its omp extensions as plain TypeScript files in `addons/omp/extensions/`, not inside the omp bundle.
+`install.sh` copies them to `/etc/paas/omp/extensions/`, and `paas-omp sync` gives each person a copy in
+`~/.omp/agent/extensions/`, where omp loads every `*.ts` at start. They are built in either way: the VM is offline and
+nothing is downloaded. Rebuilding the bundle would need internet (`bun add`), and a change would mean another 116 MB of
+binary parts. Each extension is dependency-free (`node:*` and Bun only), because pi-mono packages that import
+`@earendil-works/pi-*` do not load in omp.
+
+| Extension | Default | What it does | Switch |
+|---|---|---|---|
+| `paas-claude-hooks.ts` | on | The person's Claude Code hooks and deny rules ("Hooks" above) | `PAAS_CLAUDE_HOOKS=0` |
+| `paas-lint-on-edit.ts` | **on** | After omp writes or edits a `.sh`/`.bash`/`.ksh` (or a file with an sh/bash/python shebang), `.py`, `.json` or `.yaml`/`.yml` file, it checks that the file still parses: `shellcheck -S warning` if installed, else `bash -n`; Python `ast.parse`; JSON and YAML in process (Helm/Jinja files are skipped). When a check fails, it adds a note to the tool result. It never removes text and stays silent when the file is fine. The idea comes from pi-lens (MIT). | `lint-on-edit = off` |
+| `paas-context-prune.ts` | **off** | Once a session has piled up enough output (`batch-bytes`), it hides the middle of big tool outputs that are older than the last `keep-turns` user turns. The first and last 20 lines stay word for word, and the note left in place points to `context_tree_query {"id": ...}`, which returns the full output (with an optional `grep`). It never touches errors, MCP results (including MCP tools run as bash commands), outputs that mention an error, alert, warning, critical, degraded, offline, denied, timeout and similar words, images, or recent turns. The session file keeps everything. This is a port of pi-context-prune (MIT, Arnav Gupta) without its summarizer model. | `context-prune = on` |
+
+**Switches.** Each switch is one `name = on|off` line. The team's file is `/etc/paas/omp/extensions.conf`, which
+install.sh writes once and later only adds new switches to. A person's `~/.omp/agent/paas-extensions.conf` wins over
+it, and the environment wins over both (`PAAS_OMP_CONTEXT_PRUNE=on omp`, `PAAS_OMP_LINT_ON_EDIT=off omp`). The files
+are read when omp starts. Tunables use the same files: `context-prune.keep-turns = 4`, `.min-bytes = 8000`,
+`.batch-bytes = 60000`, `.head-lines = 20`, `.tail-lines = 20`, and `lint-on-edit.shellcheck = off`. `/paas-prune` and
+`/paas-lint` show the state. When context-prune is off, it registers nothing except that command: no tool and no
+change to the prompt.
+
+**Why context-prune is off.** With prune off, the model always sees alert text, MCP results and command errors whole,
+and the vLLM prefix cache keeps hitting. Prune changes what the model sees and how much of the prompt is cached again
+(each batch rewrites the conversation from the first output it hides). omp's own cache-aware trimming is already on
+(`compaction.supersedeReads`, `compaction.dropUseless`, and compaction at 80%). Turn prune on for a person whose long
+log or listing sessions hit compaction often, and check `/paas-prune`.
+
+**Checked at install.** After installing, `install.sh` runs `check-extensions.sh`, which starts one headless omp per
+extension (`omp --mode rpc --no-session --offline --trusted-extension <file>`). That is omp's own loader, with a
+throwaway HOME and no model call. It then starts one more omp with all the extensions together. If any extension did
+not load, the install fails and names it with omp's error, e.g.
+`NOT LOADED: x.ts: Failed to load extension: Missing 'default' export in module '.../legacy-pi-ai-shim.ts'`
+(a pi-mono import). Without this check omp would skip the file and only print a notice at start.
+`PAAS_OMP_SKIP_EXTCHECK=1` skips the check. Run it by hand on a person's copies:
+`sh /opt/paas/omp/check-extensions.sh ~/.omp/agent/extensions/paas-*.ts` (`--json` for machines).
+
+**Not ported, because omp already does it:**
+- pi-mcp-adapter (lazy MCP tools): omp's `tools.commands` (on by default) mounts every MCP tool as a bash command.
+  Only a one-line catalog entry per tool goes into the prompt, and the schema comes from `<command> --help` on demand.
+  We checked this with a test server: none of its 8 tools became a top-level tool schema. `mcp.shared` runs each
+  server once for all of a person's chats, and `mcp.idleStopMinutes` stops idle ones.
+- pi-lens (LSP and lint feedback): omp's LSP runs diagnostics after writes (`lsp.diagnosticsOnWrite`) for any
+  language server that is installed (ruff, pyright, bash-language-server, yaml-language-server, ...).
+  `paas-lint-on-edit` covers the VM, which has none.
+- pi-jev-skill-picker (skills on demand): its ranking is a cloud service (TypeSafe Jev). omp already lists skills by
+  name and short description and loads a skill's body only when it is used. `skills.manualSkills` hides rarely used
+  skills from the list, and they still work as `/skill:<name>`.
+
+**Not ported for other reasons:** pi-hypa (output compression) has the FSL-1.1 licence, which is not MIT or Apache
+until two years after each release, and it needs its own binary. rtk (through the hooks) and Headroom already
+compress output.
 
 ## Tuning
 
@@ -135,6 +199,9 @@ Why each setting:
   ~4 KB of schema plus prompt sections, and a Python kernel per chat. Left: bash, read, edit, write, grep, glob, todo,
   task, wait (and lsp when a language server is installed; started lazily). Fewer, familiar tools help a mid-size model
   pick the right one.
+- **Approvals: `tools.approvalMode: yolo`** (omp's own default, written out so it is visible): tools run without
+  approval prompts, as Claude Code in bypass; the web UI's Plan and Accept edits modes still give omp
+  `always-ask` / `write` per chat. Hooks' "ask" in yolo: see "Hooks" above.
 - **Edit format: `replace`** (`old_string`/`new_string`, as in Claude Code). omp's default `sloppy` is its own patch
   language and `hashline` addresses lines by hash; omp itself switches DeepSeek (and Kimi, MiniMax, ...) from hashline to
   replace, and open models are trained on str_replace-style edits.
