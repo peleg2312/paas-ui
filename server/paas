@@ -1,0 +1,872 @@
+#!/usr/bin/env python3
+"""paas: one command for the admin of the PaaS web UI, and one file for its settings (/etc/paas/paas.yaml).
+
+  paas install [--config FILE] [--dry-run]   first run: asks 3 questions (or takes FILE), writes paas.yaml, applies it.
+                                             Later runs: the same as `paas apply --full` (repair, or after an update)
+  paas apply [--full] [--dry-run]            make the VM match paas.yaml. The installer runs only when its part of the
+                                             file or the code changed (--full: always); then the model, the add-ons and
+                                             everyone who drifted (paas-settings fix)
+  paas config show | check | path            the file, validated
+  paas config import [--force]               write paas.yaml from what this VM has now (install.conf, model profiles,
+                                             paas-kit, the schedule timer); for a VM installed before paas.yaml
+  paas doctor [--model] [--json]             one health report: config, services, settings drift (--model: a real
+                                             tool-call test against the model)
+  paas secret set <name> | list | rm <name>  secrets named in paas.yaml, kept in /etc/paas/secrets/<name> (value from
+                                             stdin or asked; never printed)
+  paas backup [FILE] | restore FILE          settings, secrets, shared chats, Marketplace state and each person's
+                                             schedules and choices in one tar (homes are not included)
+  paas user|brain|team|model|market|addon|settings ...
+                                             the existing tools (paas-user, paas-brain, paas-team, paas-model,
+                                             paas-market, paas-kit, paas-settings) with the same verbs
+
+Anything left out of paas.yaml is left as it is on the VM. Needs python3-pyyaml (RHEL 9 BaseOS). docs/ADMIN.md
+"""
+import getpass
+import hashlib
+import json
+import os
+import pwd
+import re
+import shlex
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+ETC = os.environ.get("PAAS_ETC", "/etc/paas")
+P = os.environ.get("PAAS_DIR", "/opt/paas")
+BIN = os.environ.get("PAAS_BIN_DIR", os.path.join(P, "bin"))
+CONFIG = os.environ.get("PAAS_CONFIG", os.path.join(ETC, "paas.yaml"))
+SECRETS = os.path.join(ETC, "secrets")
+STATE = os.path.join(ETC, ".apply-state.json")
+INSTALL_CONF = os.path.join(ETC, "install.conf")
+KIT_CONF = os.environ.get("PAAS_KIT_CONF", "/etc/paas-kit/kit.json")
+SYSTEMCTL = os.environ.get("PAAS_SYSTEMCTL", "systemctl")
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+TOOLS = {"user": "paas-user", "brain": "paas-brain", "team": "paas-team", "model": "paas-model",
+         "market": "paas-market", "addon": "paas-kit", "settings": "paas-settings"}
+
+# what paas.yaml may hold: section -> {key: type}; "list" = list of strings, "secret" = a name in /etc/paas/secrets
+SCHEMA = {
+    "site": {"people_at_once": int},
+    "sign_in": {"groups": "list"},
+    "git": {"host": str, "token": "secret"},
+    "model": {"profile": str, "base_url": str, "name": str, "small_name": str, "context": int,
+              "effort": str, "key": str, "profiles": dict},
+    "brains": {"list": dict, "default": "strlist", "required": "strlist"},
+    "marketplace": {"git": str, "branch": str},
+    "library": {"path": str},
+    "addons": {"sandbox": bool, "schedule": bool, "kit": bool, "rtk": bool, "headroom": bool, "omp": bool,
+               "login_banner": bool, "docs_service": dict},
+    "limits": {"memory_high": str, "memory_max": str, "cpu_weight": int, "tasks_max": int},
+}
+BRAIN_KEYS = {"url": str, "groups": "list"}
+PROFILE_KEYS = {"base_url": str, "name": str, "small_name": str, "context": int, "effort": str, "key": str}
+
+
+def die(msg, code=1):
+    print(f"paas: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def say(msg):
+    print(f"== {msg}", flush=True)
+
+
+def note(msg):
+    print(f"   {msg}", flush=True)
+
+
+def need_root():
+    if os.geteuid() != 0 and not os.environ.get("PAAS_TEST"):
+        die("run as root")
+
+
+def yaml_mod():
+    try:
+        import yaml
+        return yaml
+    except ImportError:
+        die("needs PyYAML: dnf install -y python3-pyyaml")
+
+
+def tool(name):
+    """the path of one of the platform's tools (paas-kit lives apart from the rest)"""
+    for d in (BIN, "/usr/local/bin", "/opt/paas-kit/bin"):
+        p = os.path.join(d, name)
+        if os.access(p, os.X_OK):
+            return p
+    return None
+
+
+def run(cmd, dry=False, stdin=None, check=True, quiet=False):
+    shown = " ".join(shlex.quote(c) for c in cmd)
+    if dry:
+        note(f"would run: {shown}")
+        return 0
+    r = subprocess.run(cmd, input=stdin, text=True, capture_output=quiet)
+    if check and r.returncode:
+        if quiet:
+            sys.stderr.write((r.stdout or "") + (r.stderr or ""))
+        die(f"failed ({r.returncode}): {shown}")
+    return r.returncode
+
+
+# --------------------------------------------------------------------------------------------- the file
+
+
+def load(path=CONFIG):
+    if not os.path.exists(path):
+        die(f"no {path} yet: `paas install` (new VM) or `paas config import` (a VM installed before paas.yaml)")
+    try:
+        with open(path) as f:
+            c = yaml_mod().safe_load(f) or {}
+    except Exception as e:  # noqa: BLE001 - any YAML error is the admin's to fix
+        die(f"{path} is not valid YAML: {e}")
+    errs = validate(c)
+    if errs:
+        die(f"{path} has {len(errs)} problem(s), nothing changed:\n  " + "\n  ".join(errs))
+    return c
+
+
+def _type_ok(v, t):
+    if t == "list":
+        return isinstance(v, list) and all(isinstance(x, str) for x in v)
+    if t == "strlist":
+        return isinstance(v, str) or _type_ok(v, "list")
+    if t == "secret":
+        return isinstance(v, str) and bool(NAME.match(v))
+    if t is int:
+        return isinstance(v, int) and not isinstance(v, bool)
+    if t is bool:
+        return isinstance(v, bool)
+    return isinstance(v, t)
+
+
+def _tname(t):
+    return {"list": "a list of names", "strlist": "a name or a list of names", "secret": "a secret name"}.get(
+        t, getattr(t, "__name__", str(t)).replace("str", "text").replace("bool", "on or off").replace("int", "a number"))
+
+
+def _check_block(where, block, keys, errs):
+    if not isinstance(block, dict):
+        errs.append(f"{where}: should be a block of settings")
+        return
+    for k, v in block.items():
+        if k not in keys:
+            errs.append(f"{where}.{k}: unknown setting (known: {', '.join(keys)})")
+        elif v is not None and not _type_ok(v, keys[k]):
+            errs.append(f"{where}.{k}: should be {_tname(keys[k])}")
+
+
+def validate(c):
+    errs = []
+    if not isinstance(c, dict):
+        return ["the file should be a block of sections (site:, model:, brains: ...)"]
+    for sec, block in c.items():
+        if sec not in SCHEMA:
+            errs.append(f"{sec}: unknown section (known: {', '.join(SCHEMA)})")
+        elif block is not None:
+            _check_block(sec, block, SCHEMA[sec], errs)
+    def block(k):
+        v = c.get(k)
+        return v if isinstance(v, dict) else {}
+    m = block("model")
+    if m and not m.get("base_url") and (m.get("name") or m.get("profiles")):
+        errs.append("model.base_url: needed when model.name or model.profiles is set")
+    for n, p in (m.get("profiles") if isinstance(m.get("profiles"), dict) else {}).items():
+        if not NAME.match(str(n)):
+            errs.append(f"model.profiles.{n}: names are letters, digits, . _ -")
+        _check_block(f"model.profiles.{n}", p, PROFILE_KEYS, errs)
+    b = block("brains")
+    names = set()
+    for n, v in (b.get("list") if isinstance(b.get("list"), dict) else {}).items():
+        names.add(str(n))
+        if not NAME.match(str(n)):
+            errs.append(f"brains.list.{n}: names are letters, digits, . _ -")
+        _check_block(f"brains.list.{n}", v, BRAIN_KEYS, errs)
+        if isinstance(v, dict) and not v.get("url"):
+            errs.append(f"brains.list.{n}.url: missing (a git url or a folder)")
+    for k in ("default", "required"):
+        for n in (_names(b.get(k)) if _type_ok(b.get(k) or [], "strlist") else []):
+            if n not in names:
+                errs.append(f"brains.{k}: {n} is not in brains.list")
+    tok = block("git").get("token")
+    if isinstance(tok, str) and tok and not os.path.exists(os.path.join(SECRETS, tok)):
+        errs.append(f"git.token: no secret {tok} yet (paas secret set {tok})")
+    key = m.get("key")
+    if isinstance(key, str) and key and key != "sso-helper" and not os.path.exists(os.path.join(SECRETS, key)):
+        errs.append(f"model.key: no secret {key} yet (paas secret set {key}), or sso-helper")
+    ds = block("addons").get("docs_service")
+    if isinstance(ds, dict):
+        _check_block("addons.docs_service", ds, {"port": int, "plain_http": bool}, errs)
+    return errs
+
+
+def _names(v):
+    if not v:
+        return []
+    return [v] if isinstance(v, str) else list(v)
+
+
+def onoff(v):
+    return None if v is None else bool(v)
+
+
+# ---------------------------------------------------------------------------- paas.yaml -> install.conf
+
+
+def render_install_conf(c):
+    """the installer's remembered flags, from paas.yaml; a key left out keeps the VM's current value"""
+    cur = read_install_conf()
+    v = dict(cur)
+    site, sign, git = c.get("site") or {}, c.get("sign_in") or {}, c.get("git") or {}
+    b, mk, ad = c.get("brains") or {}, c.get("marketplace") or {}, c.get("addons") or {}
+    if "people_at_once" in site:
+        v["PEOPLE"] = str(site["people_at_once"] or "")
+    if "groups" in sign:
+        v["GROUPS_CSV"] = ",".join(g.lower() for g in sign["groups"] or [] if g.lower() != "paas-users")
+    if "host" in git:
+        v["GIT_HOST"] = (git["host"] or "").lower()
+    if "list" in b:
+        lst = b["list"] or {}
+        v["BRAINS"] = " ".join(f"{n}={d['url']}" for n, d in lst.items())
+        v["BRAIN_GROUPS"] = " ".join(f"{n}={','.join(d['groups'])}" for n, d in lst.items() if d.get("groups"))
+    if "default" in b:
+        v["DEFAULTS"] = " ".join(_names(b["default"]))
+    if "required" in b:
+        v["REQUIRED"] = " ".join(_names(b["required"]))
+    if "git" in mk:
+        v["MARKET_GIT"] = mk["git"] or ""
+    if "branch" in mk:
+        v["MARKET_BRANCH"] = mk["branch"] or ""
+    if "path" in (c.get("library") or {}):
+        v["LIBRARY"] = c["library"]["path"] or ""
+    if "kit" in ad:
+        v["NO_KIT"] = "" if ad["kit"] else "1"
+    if ad.get("headroom") or ad.get("rtk"):
+        v["NO_KIT"] = ""                       # Headroom and rtk come with the kit
+    if "sandbox" in ad:
+        v["SANDBOX"] = "on" if ad["sandbox"] else "off"
+    if "login_banner" in ad:
+        v["LOGIN_BANNER"] = "1" if ad["login_banner"] else "0"
+    ds = ad.get("docs_service")
+    if isinstance(ds, dict):
+        if "port" in ds:
+            v["DOCS_PORT"] = str(ds["port"] or "")
+        if "plain_http" in ds:
+            v["SCHEME"] = "http" if ds["plain_http"] else "https"
+    m = c.get("model") or {}
+    if m.get("base_url"):
+        v["KIT_UPSTREAM"] = m["base_url"].rstrip("/")   # Headroom forwards to the model the VM uses
+    return v
+
+
+CONF_KEYS = ("BRAINS DEFAULTS REQUIRED BRAIN_GROUPS GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT "
+             "SCHEME LOGIN_BANNER SANDBOX MARKET_GIT MARKET_BRANCH").split()
+
+
+def read_install_conf(path=INSTALL_CONF):
+    out = {}
+    try:
+        for line in open(path):
+            m = re.match(r"^([A-Z_]+)=(.*)$", line.rstrip("\n"))
+            if m:
+                val = m.group(2)
+                try:
+                    val = " ".join(shlex.split(val)) if val else ""
+                except ValueError:
+                    pass
+                out[m.group(1)] = val
+    except OSError:
+        pass
+    return out
+
+
+def install_conf_text(v):
+    lines = ["# written by paas apply from /etc/paas/paas.yaml (edit that file, not this one)"]
+    for k in CONF_KEYS:
+        lines.append(f"{k}={shlex.quote(v.get(k, '') or '')}" if v.get(k) else f"{k}=''")
+    return "\n".join(lines) + "\n"
+
+
+def write_limits(c, dry):
+    lim = c.get("limits") or {}
+    if not lim:
+        return
+    path = os.path.join(ETC, "limits.env")
+    keys = {"memory_high": "PAAS_MEMORY_HIGH", "memory_max": "PAAS_MEMORY_MAX",
+            "cpu_weight": "PAAS_CPU_WEIGHT", "tasks_max": "PAAS_TASKS_MAX"}
+    try:
+        lines = open(path).read().splitlines()
+    except OSError:
+        lines = []
+    for k, env in keys.items():
+        if k not in lim:
+            continue
+        lines = [ln for ln in lines if not ln.startswith(env + "=")]
+        if lim[k] is not None:
+            lines.append(f"{env}={lim[k]}")
+    if dry:
+        note(f"would write {path}")
+        return
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+# --------------------------------------------------------------------------------------------- apply
+
+
+def source_dir():
+    for d in (os.environ.get("PAAS_SOURCE"), os.path.join(P, "source"),
+              os.path.dirname(os.path.dirname(os.path.realpath(__file__)))):
+        if d and os.path.isfile(os.path.join(d, "install.sh")):
+            return os.path.realpath(d)
+    return None
+
+
+def source_rev(src):
+    r = subprocess.run(["git", "-C", src, "rev-parse", "HEAD"], capture_output=True, text=True)
+    if r.returncode == 0:
+        return r.stdout.strip()
+    h = hashlib.sha256()
+    for f in ("install.sh", "VERSION"):
+        try:
+            h.update(open(os.path.join(src, f), "rb").read())
+        except OSError:
+            pass
+    return h.hexdigest()
+
+
+def load_state():
+    try:
+        return json.load(open(STATE))
+    except (OSError, ValueError):
+        return {}
+
+
+def apply(c, full=False, dry=False):
+    need_root()
+    src = source_dir()
+    conf = render_install_conf(c)
+    text = install_conf_text(conf)
+    st = load_state()
+    rev = source_rev(src) if src else ""
+    h = hashlib.sha256(text.encode()).hexdigest()
+    say("paas.yaml checked")
+    write_limits(c, dry)
+
+    if full or st.get("install_conf") != h or st.get("source") != rev or (c.get("limits") and st.get("limits") != c["limits"]):
+        if not src:
+            die("cannot find the paas-ui files (install.sh); set PAAS_SOURCE or run from the repository")
+        say(f"installer ({src})")
+        if dry:
+            note(f"would write {INSTALL_CONF}:")
+            for ln in text.splitlines()[1:]:
+                note("  " + ln)
+        else:
+            with open(INSTALL_CONF, "w") as f:
+                f.write(text)
+            os.chmod(INSTALL_CONF, 0o644)
+        args = ["sh", os.path.join(src, "install.sh")]
+        tok = (c.get("git") or {}).get("token")
+        if tok and conf.get("GIT_HOST"):
+            args += ["--git-host", conf["GIT_HOST"], "--git-token-file", os.path.join(SECRETS, tok)]
+        if os.environ.get("PAAS_INSTALL_CMD"):            # tests: a stand-in for the installer
+            args = shlex.split(os.environ["PAAS_INSTALL_CMD"]) + args[2:]
+        run(args, dry)
+    else:
+        say("installer: nothing changed in its part of paas.yaml or in the code (paas apply --full runs it anyway)")
+
+    apply_model(c, dry)
+    apply_addons(c, dry)
+    say("people")
+    s = tool("paas-settings")
+    if s:
+        run([s, "fix", "--all", "--quiet"], dry, check=False)
+        note("everyone who drifted was re-applied; the others were left alone")
+    if not dry:
+        json.dump({"install_conf": h, "source": rev, "limits": c.get("limits"), "at": int(time.time())},
+                  open(STATE, "w"))
+    say("done" if not dry else "dry run: nothing changed")
+
+
+def _profile_args(p):
+    a = ["--base-url", p["base_url"], "--model", p["name"]]
+    for k, flag in (("small_name", "--small-model"), ("context", "--context"), ("effort", "--effort")):
+        if p.get(k) not in (None, ""):
+            a += [flag, str(p[k])]
+    return a
+
+
+def apply_model(c, dry):
+    m = c.get("model") or {}
+    if not m.get("base_url"):
+        return
+    pm = tool("paas-model")
+    if not pm:
+        note("model: paas-model is not installed, skipped")
+        return
+    say("model")
+    have = set()
+    r = subprocess.run([pm, "list", "--json"], capture_output=True, text=True) if not dry else None
+    if r and r.returncode == 0:
+        try:
+            have = {p.get("name") for p in json.loads(r.stdout).get("profiles", [])}
+        except ValueError:
+            pass
+    main = m.get("profile") or "site"
+    profiles = {main: {k: m.get(k) for k in PROFILE_KEYS if m.get(k) is not None}}
+    for n, p in (m.get("profiles") if isinstance(m.get("profiles"), dict) else {}).items():
+        q = {**profiles[main], **{k: v for k, v in (p or {}).items() if v is not None}}
+        if "key" not in (p or {}):
+            q["key"] = m.get("key")
+        profiles[n] = q
+    for n, p in profiles.items():
+        if not p.get("name"):
+            note(f"{n}: no model name, skipped")
+            continue
+        run([pm, "set" if n in have else "add", n, *_profile_args(p), "--no-apply"], dry)
+        key = p.get("key")
+        if key and key != "sso-helper":
+            if dry:
+                note(f"would set the key of {n} from secret {key}")
+            else:
+                run([pm, "key", n, "--no-apply"], stdin=open(os.path.join(SECRETS, key)).read(), quiet=True)
+        note(f"{n}: {p['name']} at {p['base_url']}")
+    if m.get("key") == "sso-helper" and not os.path.exists(os.path.join(ETC, "models", "site-helper")):
+        note("model.key is sso-helper but /etc/paas/models/site-helper is missing: put the SSO key command there")
+    run([pm, "default", main, "--no-apply"], dry)    # people get it through paas-settings fix (drifted only)
+
+
+def apply_addons(c, dry):
+    ad = c.get("addons") or {}
+    say("add-ons")
+    kit = tool("paas-kit")
+    for name, args in (("headroom", lambda on: ["headroom", "on" if on else "off"]),
+                       ("rtk", lambda on: ["plugin", "on" if on else "off", "rtk"])):
+        v = onoff(ad.get(name))
+        if v is None:
+            continue
+        if kit:
+            run([kit, *args(v)], dry, check=False)
+            note(f"{name}: {'on' if v else 'off'}")
+        elif v:
+            note(f"{name}: paas-kit is not installed (needs python3.12: dnf install -y python3.12, then paas apply --full)")
+    v = onoff(ad.get("schedule"))
+    if v is not None:
+        run([SYSTEMCTL, "enable" if v else "disable", "--now", "-q", "paas-schedule.timer"], dry, check=False)
+        note(f"schedule: {'on' if v else 'off'}")
+    if ad.get("omp") is not None:
+        note("omp: set by the omp add-on once it is merged; ignored for now")
+    for k in ("sandbox", "login_banner", "kit", "docs_service"):
+        if k in ad:
+            note(f"{k}: applied by the installer")
+
+
+# --------------------------------------------------------------------------------------------- import
+
+
+def import_conf():
+    v = read_install_conf()
+    c = {}
+    if v.get("PEOPLE"):
+        c["site"] = {"people_at_once": int(v["PEOPLE"])}
+    groups = ["paas-users"] + [g for g in (v.get("GROUPS_CSV") or "").split(",") if g]
+    try:
+        groups = ["paas-users"] + [g.strip() for g in open(os.path.join(ETC, "allowed-groups"))
+                                   if g.strip() and not g.startswith("#") and g.strip() != "paas-users"]
+    except OSError:
+        pass
+    c["sign_in"] = {"groups": groups}
+    if v.get("GIT_HOST"):
+        c["git"] = {"host": v["GIT_HOST"]}
+    m = import_model()
+    if m:
+        c["model"] = m
+    if v.get("BRAINS"):
+        lst = {}
+        bg = dict(x.split("=", 1) for x in (v.get("BRAIN_GROUPS") or "").split() if "=" in x)
+        for x in v["BRAINS"].split():
+            n, u = x.split("=", 1)
+            lst[n] = {"url": u}
+            if n in bg:
+                lst[n]["groups"] = bg[n].split(",")
+        c["brains"] = {"list": lst}
+        for k, key in (("DEFAULTS", "default"), ("REQUIRED", "required")):
+            if (v.get(k) or "").split():
+                c["brains"][key] = v[k].split()
+    if v.get("MARKET_GIT"):
+        c["marketplace"] = {"git": v["MARKET_GIT"], **({"branch": v["MARKET_BRANCH"]} if v.get("MARKET_BRANCH") else {})}
+    if v.get("LIBRARY"):
+        c["library"] = {"path": v["LIBRARY"]}
+    ad = {"kit": not v.get("NO_KIT"),
+          "schedule": subprocess.run([SYSTEMCTL, "is-enabled", "-q", "paas-schedule.timer"]).returncode == 0}
+    try:
+        k = json.load(open(KIT_CONF))
+        ad["headroom"] = bool(k.get("headroom"))
+        ad["rtk"] = bool((k.get("plugins") or {}).get("rtk", True))
+    except (OSError, ValueError):
+        pass
+    if v.get("SANDBOX") in ("on", "off"):              # unset stays unset (the installer's default)
+        ad["sandbox"] = v["SANDBOX"] == "on"
+    if v.get("LOGIN_BANNER") in ("0", "1"):
+        ad["login_banner"] = v["LOGIN_BANNER"] == "1"
+    ds = {}
+    if v.get("DOCS_PORT"):
+        ds["port"] = int(v["DOCS_PORT"])
+    if v.get("SCHEME"):
+        ds["plain_http"] = v["SCHEME"] == "http"
+    if ds:
+        ad["docs_service"] = ds
+    c["addons"] = ad
+    return c
+
+
+def _env_file(path):
+    out = {}
+    try:
+        for line in open(path):
+            if "=" in line and not line.startswith("#"):
+                k, val = line.rstrip("\n").split("=", 1)
+                out[k.strip()] = val.strip().strip("'\"")
+    except OSError:
+        pass
+    return out
+
+
+def import_model():
+    d = os.path.join(ETC, "models")
+    try:
+        main = open(os.path.join(d, "default")).readline().strip()
+    except OSError:
+        return {}
+    def prof(n):
+        e = _env_file(os.path.join(d, f"{n}.env"))
+        p = {"base_url": e.get("BASE_URL"), "name": e.get("MODEL"), "small_name": e.get("SMALL_MODEL"),
+             "context": int(e["CONTEXT"]) if (e.get("CONTEXT") or "").isdigit() else None, "effort": e.get("EFFORT")}
+        return {k: v for k, v in p.items() if v}
+    m = {"profile": main, **prof(main)}
+    if os.path.exists(os.path.join(d, "site-helper")):
+        m["key"] = "sso-helper"
+    others = {}
+    for f in sorted(os.listdir(d)):
+        if f.endswith(".env") and f[:-4] != main:
+            p = prof(f[:-4])
+            if p.get("name"):
+                others[f[:-4]] = {k: v for k, v in p.items() if m.get(k) != v}
+    if others:
+        m["profiles"] = others
+    return m if m.get("base_url") else {}
+
+
+HEADER = """# /etc/paas/paas.yaml: every setting of this PaaS web UI VM. Edit, then run: paas apply
+# Anything left out is left as it is on the VM. Secrets are names of files in /etc/paas/secrets (paas secret set <name>).
+# Sections: site, sign_in, git, model, brains, marketplace, library, addons, limits. docs/ADMIN.md explains each one.
+"""
+
+
+def dump(c):
+    return HEADER + yaml_mod().safe_dump(c, sort_keys=False, default_flow_style=False, allow_unicode=True)
+
+
+def write_config(c, path=CONFIG):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        f.write(dump(c))
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+# --------------------------------------------------------------------------------------------- install
+
+
+def ask(q, default=""):
+    a = input(f"   {q}{f' [{default}]' if default else ''}: ").strip()
+    return a or default
+
+
+def first_config():
+    """3 questions, the plan's defaults for everything else"""
+    print("   No /etc/paas/paas.yaml yet: three questions, everything else has a default (edit the file later).")
+    url = ask("1. Model address (LiteLLM, Anthropic-compatible), Enter for none yet")
+    c = {"site": {}, "sign_in": {"groups": ["paas-users"]}}
+    if url:
+        name = ask("   model name", "deepseek-v4.1-flash")
+        key = getpass.getpass("   API key (not shown; Enter = each person's SSO key helper): ").strip()
+        c["model"] = {"profile": "site", "base_url": url, "name": name}
+        if key:
+            set_secret("model-key", key)
+            c["model"]["key"] = "model-key"
+        else:
+            c["model"]["key"] = "sso-helper"
+    g = ask("2. Directory (AD) groups that may sign in, comma separated (paas-users always may)")
+    c["sign_in"]["groups"] += [x.strip().lower() for x in g.split(",") if x.strip()]
+    b = ask("3. A team brain: <name>=<git url>, Enter for none")
+    if "=" in b:
+        n, u = b.split("=", 1)
+        c["brains"] = {"list": {n.strip(): {"url": u.strip()}}, "default": n.strip()}
+    c["addons"] = {"sandbox": False, "schedule": True, "kit": True, "headroom": True, "rtk": False,
+                   "login_banner": False}
+    del c["site"]
+    return c
+
+
+def cmd_install(a):
+    need_root()
+    dry = "--dry-run" in a
+    cfg = a[a.index("--config") + 1] if "--config" in a else None
+    if cfg:
+        c = load(cfg)
+        if not dry:
+            write_config(c)
+    elif os.path.exists(CONFIG):
+        c = load()
+    elif os.path.exists(INSTALL_CONF):
+        say("this VM was installed before paas.yaml: writing it from what is set now")
+        c = import_conf()
+        if not dry:
+            write_config(c)
+    elif sys.stdin.isatty():
+        c = first_config()
+        errs = validate(c)
+        if errs:
+            die("\n  ".join(errs))
+        if not dry:
+            write_config(c)
+    else:
+        die(f"no {CONFIG}: run with a terminal (three questions), or give --config FILE (docs/ADMIN.md has an example)")
+    note(f"settings: {CONFIG}")
+    apply(c, full=True, dry=dry)
+
+
+# --------------------------------------------------------------------------------------------- secrets
+
+
+def set_secret(name, value):
+    if not NAME.match(name):
+        die("secret names are letters, digits, . _ -")
+    os.makedirs(SECRETS, exist_ok=True)
+    os.chmod(SECRETS, 0o750)
+    p = os.path.join(SECRETS, name)
+    fd = os.open(p + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(value.strip() + "\n")
+    os.replace(p + ".new", p)
+
+
+def cmd_secret(a):
+    need_root()
+    if not a or a[0] == "list":
+        for f in sorted(os.listdir(SECRETS)) if os.path.isdir(SECRETS) else []:
+            if not f.endswith(".new"):
+                print(f)
+        return
+    if a[0] == "set" and len(a) == 2:
+        v = getpass.getpass(f"value of {a[1]} (not shown): ") if sys.stdin.isatty() else sys.stdin.readline()
+        if not v.strip():
+            die("empty value, nothing stored")
+        set_secret(a[1], v)
+        print(f"stored {a[1]}")
+        return
+    if a[0] == "rm" and len(a) == 2:
+        try:
+            os.remove(os.path.join(SECRETS, a[1]))
+        except OSError:
+            die(f"no secret {a[1]}")
+        print(f"removed {a[1]}")
+        return
+    die("usage: paas secret set <name> | list | rm <name>")
+
+
+# --------------------------------------------------------------------------------------------- doctor
+
+
+def unit_state(u):
+    r = subprocess.run([SYSTEMCTL, "is-active", u], capture_output=True, text=True)
+    return r.stdout.strip() or "unknown"
+
+
+def cmd_doctor(a):
+    rep = {"config": [], "services": {}, "drift": None, "model": None}
+    bad = 0
+    c = {}
+    if not os.path.exists(CONFIG):
+        rep["config"].append(f"no {CONFIG} (paas config import)")
+        bad += 1
+    else:
+        try:
+            with open(CONFIG) as f:
+                c = yaml_mod().safe_load(f) or {}
+            errs = validate(c)
+        except Exception as e:  # noqa: BLE001
+            errs = [str(e)]
+        rep["config"] += errs
+        bad += len(errs)
+        if not errs:
+            want = install_conf_text(render_install_conf(c)).splitlines()[1:]
+            have = install_conf_text(read_install_conf()).splitlines()[1:]
+            if want != have:
+                rep["config"].append("install.conf differs from paas.yaml (someone ran install.sh with flags): paas apply")
+                bad += 1
+    ad = (c or {}).get("addons") or {}
+    units = ["paas-gate.service", "paas-settings.timer"]
+    if ad.get("schedule", True):
+        units.append("paas-schedule.timer")
+    if ad.get("headroom"):
+        units.append("paas-headroom.service")
+    if ((c or {}).get("marketplace") or {}).get("git"):
+        units.append("paas-market-git.timer")
+    for u in units:
+        s = unit_state(u)
+        rep["services"][u] = s
+        bad += s != "active"
+    s = tool("paas-settings")
+    if s:
+        r = subprocess.run([s, "check", "--all", "--json"], capture_output=True, text=True)
+        try:
+            j = json.loads(r.stdout)
+            rep["drift"] = {"vm": len(j.get("vm") or []),
+                            "people": {u: len(p.get("items") or []) for u, p in (j.get("people") or {}).items()
+                                       if p.get("items")}}
+            bad += bool(rep["drift"]["vm"] or rep["drift"]["people"])
+        except ValueError:
+            rep["drift"] = "could not check"
+    if "--model" in a:
+        m = (c or {}).get("model") or {}
+        pm = tool("paas-model")
+        if pm and m.get("base_url"):
+            r = subprocess.run([pm, "check", m.get("profile") or "site"], capture_output=True, text=True)
+            rep["model"] = "ok" if r.returncode == 0 else (r.stdout + r.stderr).strip().splitlines()[-1:] or "failed"
+            bad += r.returncode != 0
+    if "--json" in a:
+        print(json.dumps({**rep, "problems": bad}, indent=2))
+    else:
+        print("config:   " + ("ok" if not rep["config"] else "\n          ".join(rep["config"])))
+        for u, st in rep["services"].items():
+            print(f"service:  {u:28} {st}")
+        d = rep["drift"]
+        if isinstance(d, dict):
+            print("settings: " + ("everyone matches" if not d["vm"] and not d["people"] else
+                                  f"VM {d['vm']} item(s); " + ", ".join(f"{u} {n}" for u, n in d["people"].items())
+                                  + "  (paas apply, or paas settings check <user>)"))
+        if rep["model"] is not None:
+            print(f"model:    {rep['model']}")
+        print(f"\n{'all good' if not bad else f'{bad} problem(s)'}")
+    return 1 if bad else 0
+
+
+# --------------------------------------------------------------------------------------------- backup
+
+
+def people():
+    out = []
+    pu = tool("paas-user")
+    if pu:
+        r = subprocess.run([pu, "list", "--json"], capture_output=True, text=True)
+        try:
+            j = json.loads(r.stdout)
+            out = [x.get("name") if isinstance(x, dict) else x for x in (j if isinstance(j, list) else j.get("users", []))]
+        except ValueError:
+            pass
+    return [u for u in out if u]
+
+
+PERSONAL = (".claude/paas-schedule", ".claude/paas-model.json", ".claude/paas-brains.json",
+            ".claude/paas-connections.json")
+
+
+def cmd_backup(a):
+    need_root()
+    dest = a[0] if a else f"/root/paas-backup-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
+    paths = [ETC, os.path.dirname(KIT_CONF), "/etc/claude-code", os.path.join(P, "shared-chats"),
+             os.path.join(P, "marketplace", "feedback"), os.path.join(P, "marketplace", "contrib")]
+    for u in people():
+        try:
+            home = pwd.getpwnam(u).pw_dir
+        except KeyError:
+            continue
+        paths += [os.path.join(home, x) for x in PERSONAL]
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    n = 0
+    with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as t:
+        for p in paths:
+            if os.path.exists(p):
+                t.add(p, arcname=p.lstrip("/"))
+                n += 1
+    print(f"backup: {dest} ({n} item(s); people's homes are not included)")
+
+
+def cmd_restore(a):
+    need_root()
+    if not a:
+        die("usage: paas restore FILE")
+    with tarfile.open(a[0]) as t:
+        for m in t.getmembers():
+            if m.name.startswith("/") or ".." in m.name.split("/") or m.issym() or m.islnk() or m.isdev():
+                die(f"refusing {m.name} in {a[0]}")
+        t.extractall("/", numeric_owner=True)
+    print(f"restored from {a[0]}; applying")
+    apply(load(), full=True)
+
+
+# --------------------------------------------------------------------------------------------- main
+
+
+def cmd_config(a):
+    sub = a[0] if a else "show"
+    if sub == "path":
+        print(CONFIG)
+    elif sub == "show":
+        sys.stdout.write(open(CONFIG).read() if os.path.exists(CONFIG) else f"# no {CONFIG} yet\n")
+    elif sub == "check":
+        load()
+        print(f"{CONFIG}: ok")
+    elif sub == "import":
+        need_root()
+        if os.path.exists(CONFIG) and "--force" not in a:
+            die(f"{CONFIG} exists (--force to replace it)")
+        c = import_conf()
+        errs = validate(c)
+        if errs:
+            die("the imported settings do not validate:\n  " + "\n  ".join(errs))
+        write_config(c)
+        print(f"wrote {CONFIG}; check it, then: paas apply")
+    else:
+        die("usage: paas config show | check | path | import [--force]")
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    cmd, a = argv[0], argv[1:]
+    if cmd in TOOLS:
+        t = tool(TOOLS[cmd])
+        if not t:
+            die(f"{TOOLS[cmd]} is not installed")
+        os.execv(t, [t, *a])
+    if cmd == "install":
+        cmd_install(a)
+    elif cmd == "apply":
+        apply(load(), full="--full" in a, dry="--dry-run" in a)
+    elif cmd == "config":
+        cmd_config(a)
+    elif cmd == "doctor":
+        return cmd_doctor(a)
+    elif cmd == "secret":
+        cmd_secret(a)
+    elif cmd == "backup":
+        cmd_backup(a)
+    elif cmd == "restore":
+        cmd_restore(a)
+    else:
+        die(f"unknown command {cmd} (paas help)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]) or 0)

@@ -151,6 +151,18 @@ check "install.sh again"                    "$? $(grep -c 'brains: example=' /tm
 check "alice keeps her brains"              "$(python3 -c "import json;print(' '.join(sorted(json.load(open('$H/paas-brains.json'))['on'])))")" "example teamx"
 check "services after the second run"       "$(systemctl is-active paas-gate paas-ui@root | sort -u)" active
 
+# paas.yaml from this install, then paas apply: the same settings, no installer run when nothing changed
+if python3 -c 'import yaml' 2>/dev/null; then
+  cp /etc/paas/install.conf /tmp/install.conf.before
+  check "paas config import"                "$(paas config import >/dev/null 2>&1; echo $?) $(grep -c '^brains:' /etc/paas/paas.yaml)" "0 1"
+  paas apply > /tmp/paas-apply1.log 2>&1
+  check "paas apply keeps install.conf"     "$?:$(grep -v '^#' /etc/paas/install.conf | tr -d "'" | sed 's/= */=/; s/ *$//' | tr -s ' ' | sort)" \
+                                            "0:$(grep -v '^#' /tmp/install.conf.before | tr -d "'" | sed 's/= */=/; s/ *$//' | tr -s ' ' | sort)"
+  paas apply > /tmp/paas-apply2.log 2>&1
+  check "paas apply again skips installer"  "$? $(grep -c 'nothing changed' /tmp/paas-apply2.log)" "0 1"
+  check "paas doctor config ok"             "$(paas doctor --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["config"])')" "[]"
+else echo "skip paas checks (no python3-pyyaml in the image)"; fi
+
 # removing a brain
 paas-brain remove example >/dev/null; paas-user provision --all >/dev/null 2>&1
 check "removed brain off for everyone"      "$(has brain-example $H/settings.json) $(has brains/example $H/CLAUDE.md)" "no no"
