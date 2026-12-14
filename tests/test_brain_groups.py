@@ -14,7 +14,7 @@ import tempfile
 
 if os.geteuid() != 0:
     print("skipped: needs root (creates users and groups)")
-    sys.exit(0)
+    sys.exit(77)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 T = tempfile.mkdtemp(prefix="tbg-")

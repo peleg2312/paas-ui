@@ -125,8 +125,9 @@ done
 - `paas-user provision` copies each tab to every person.
 - Tabs are enabled by default and sorted by name.
 
-Optional, for a nightly clean-up of shares nobody removed: a root timer that deletes files under `/opt/paas/shared-chats`
-whose `expires` has passed.
+Shares nobody removed: `paas-cleanup.timer` (installed by `install.sh`, daily, root) deletes a share once its `expires`
+has passed, and any share older than `SHARED_CHAT_DAYS` (180 by default) in `/etc/paas/cleanup.env`
+(`server/paas-cleanup`; `paas-cleanup --dry-run` lists what it would delete).
 
 **A link opens the Chats tab only if the app is told to.** The app opens the tab it last showed (`localStorage
 activeTab`). A small boot line in the brand overlay makes a link land in this tab:

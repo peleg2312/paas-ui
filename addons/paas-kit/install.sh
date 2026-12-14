@@ -32,13 +32,6 @@ PY=$(command -v python3.12 || true)
 [ -n "$PY" ] || { echo "paas-kit needs python3.12:  dnf install -y python3.12   (RHEL 9 AppStream), then run this again"; exit 1; }
 D=/opt/paas-kit
 mkdir -p "$D/venv" /etc/paas-kit
-echo "== kit files -> $D/kit"
-rm -rf "$D/kit.new"; cp -R "$KIT" "$D/kit.new"
-rm -rf "$D/kit.old"; [ ! -d "$D/kit" ] || mv "$D/kit" "$D/kit.old"; mv "$D/kit.new" "$D/kit"; rm -rf "$D/kit.old"
-rm -rf "$D/bin"; cp -R "$D/kit/bin" "$D/bin"; cp "$D/kit/rtk/rtk" "$D/bin/rtk"; chmod 755 "$D/bin/"*
-rm -rf "$D/tiktoken"; cp -R "$D/kit/tiktoken" "$D/tiktoken"
-rm -rf "$D/hf"; [ ! -d "$D/kit/hf" ] || cp -R "$D/kit/hf" "$D/hf"   # Kompress model, only in a kit built with it
-
 venv() {   # venv <name> <wheels> <packages...>: a fresh venv; the old one comes back if the install fails
   n=$1; w=$2; shift 2       # (a venv records its own path, so it is built under its final name)
   rm -rf "$D/venv/$n.old"; [ ! -d "$D/venv/$n" ] || mv "$D/venv/$n" "$D/venv/$n.old"
@@ -46,9 +39,28 @@ venv() {   # venv <name> <wheels> <packages...>: a fresh venv; the old one comes
   if "$D/venv/$n/bin/pip" install -q --no-index --find-links "$D/kit/wheels/$w" "$@"; then rm -rf "$D/venv/$n.old"
   else rm -rf "$D/venv/$n"; [ ! -d "$D/venv/$n.old" ] || mv "$D/venv/$n.old" "$D/venv/$n"; echo "install of $n failed"; exit 1; fi
 }
+# the kit's checksum (Python, the code by content, the wheels, tiktoken and hf by name and size): when it matches the
+# stamp of the last good install, the copy and the Headroom venv are kept (a re-run then takes seconds)
+SUM=$(cd "$KIT" && { "$PY" -V; export LC_ALL=C
+  find . -type f \( -path './wheels/*' -o -path './tiktoken/*' -o -path './hf/*' \) -printf '%p %s\n' | sort
+  find . -type f ! -path './wheels/*' ! -path './tiktoken/*' ! -path './hf/*' ! -path '*/__pycache__/*' -print0 | sort -z | xargs -0 sha256sum
+} | sha256sum | cut -d' ' -f1)
+if [ "$SUM" = "$(cat "$D/.kit-sum" 2>/dev/null || true)" ] && [ -d "$D/kit" ] && "$D/venv/headroom/bin/python" -c '' 2>/dev/null; then
+  echo "== kit unchanged: $D/kit and the Headroom venv kept"
+else
+rm -f "$D/.kit-sum"
+echo "== kit files -> $D/kit"
+rm -rf "$D/kit.new"; cp -R "$KIT" "$D/kit.new"
+rm -rf "$D/kit.old"; [ ! -d "$D/kit" ] || mv "$D/kit" "$D/kit.old"; mv "$D/kit.new" "$D/kit"; rm -rf "$D/kit.old"
+rm -rf "$D/bin"; cp -R "$D/kit/bin" "$D/bin"; cp "$D/kit/rtk/rtk" "$D/bin/rtk"; chmod 755 "$D/bin/"*
+rm -rf "$D/tiktoken"; cp -R "$D/kit/tiktoken" "$D/tiktoken"
+rm -rf "$D/hf"; [ ! -d "$D/kit/hf" ] || cp -R "$D/kit/hf" "$D/hf"   # Kompress model, only in a kit built with it
+
 echo "== Headroom (venv, offline wheels)"
 venv headroom headroom "headroom-ai[proxy]"
 chmod -R a+rX "$D"
+echo "$SUM" > "$D/.kit-sum"
+fi
 
 ln -sf "$D/bin/paas-kit" /usr/local/bin/paas-kit
 ln -sf "$D/bin/rtk" /usr/local/bin/rtk

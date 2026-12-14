@@ -61,7 +61,7 @@ addons/paas-kit/      rtk + Headroom + ast-grep: fresh-main's paas-kit code (c02
 brains/example/       a minimal brain to copy
 scripts/              run_tests.sh (quick tests), update-pack.sh (update for a VM without git), make-paas-kit.sh,
                       make-plugin-kit.sh (from storage-mcp-servers/scripts, paths adapted)
-docs/                 BRAINS.md, ARCHITECTURE.md, BUILD.md, GATE-SPEC.md, MIGRATING.md, HANDOFF.md (this file)
+docs/                 BRAINS.md, ARCHITECTURE.md, BUILD.md, GATE-SPEC.md, LIVE-SHARE.md (live shared chats), MIGRATING.md, HANDOFF.md (this file)
 tests/                test-install.sh (53 checks, Rocky 9 container), test-gate.sh (16 gate checks + extras),
                       test_deck/report/git_credential/ui_patches/db_mcp.py (from storage-mcp-servers/brain)
 ```
@@ -143,7 +143,8 @@ Docker works (start `dockerd` if it is not running). EL9 package mirrors are blo
 `geerlingguy/docker-rockylinux9-ansible` (Rocky 9 + systemd, no git), Claude Code from npm
 (`npm install --prefix <dir> @anthropic-ai/claude-code`, pass `CLAUDE_PKG=<dir>`) and git from conda-forge via
 micromamba (pass `GIT_PREFIX=<env dir>`):
-`GIT_PREFIX=... PY312_PREFIX=/opt/py312 sh tests/test-install.sh` (CLAUDE_PKG optional now) and `sh tests/test-gate.sh`
+`GIT_PREFIX=... PY312_PREFIX=/opt/py312 sh tests/test-install.sh` (CLAUDE_PKG optional now), `sh tests/test-gate.sh`
+and `GIT_PREFIX=... OLD_REV=<older commit> sh tests/test-upgrade.sh` (install the older code, add a person and state, upgrade)
 (python 3.12 for paas-kit: `micromamba create -p /opt/py312 -c conda-forge python=3.12`, same path on host and container).
 Rebuilding the UI bundle: `WORK=<scratch> sh ui/build/build-bundle.sh` (docs/BUILD.md).
 Commit rule: no Co-Authored-By line (the user's earlier CLAUDE.md rule).
