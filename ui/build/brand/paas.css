@@ -1,32 +1,73 @@
 /* Peleg As A Service: the banner's violet -> mint gradient on top of CloudCLI's theme tokens (appended to src/index.css) */
 :root {
   --paas-gradient: linear-gradient(120deg, #a78bfa 0%, #818cf8 30%, #60a5fa 55%, #22d3ee 80%, #34d399 100%);
-  --primary: 258 70% 60%;
+  /* "Prism Console" (DESIGN-DIRECTION.md): ink-tinted neutrals (hue 230-240), no beige floor, no pure black/white text.
+     L0 floor + sidebar, L1 canvas (main pane), L2 card, L3 popover; text 1/2/3; control edges >= 3:1 */
+  --background: 240 15% 94%;        /* L0 #ECECF1 */
+  --paas-canvas: 240 14% 96%;       /* L1 #F3F3F6 */
+  --card: 0 0% 100%;                /* L2 */
+  --popover: 0 0% 100%;             /* L3 (+ e3 shadow) */
+  --paas-well: 0 0% 100%;
+  --foreground: 234 19% 10%;        /* text 1 #15161F */
+  --card-foreground: 234 19% 10%;
+  --popover-foreground: 234 19% 10%;
+  --paas-text-2: 231 13% 31%;       /* #454859 */
+  --muted-foreground: 232 10% 42%;  /* text 3 #5F6275 */
+  --secondary: 240 15% 91%;
+  --secondary-foreground: 234 19% 10%;
+  --muted: 240 15% 91%;
+  --accent: 240 17% 92%;            /* hover fill #E7E7EE */
+  --accent-foreground: 234 19% 10%;
+  --border: 240 13% 88%;            /* hairline #DCDCE4 */
+  --paas-border-strong: 235 14% 81%;
+  --input: 231 11% 55%;             /* control edge #80849A: 3.7:1 on white */
+  --primary: 251 65% 54%;           /* #5B3FD6 */
   --primary-foreground: 0 0% 100%;
-  --ring: 258 70% 60%;
-  --muted-foreground: 40 5% 38%;   /* 5:1 on the beige muted surfaces (the stock 44% measured 4.0) */
-  /* status colours as r g b, for rgb(var(--ok)) / rgb(var(--ok) / .14): each reads at 4.5:1 on its theme's surface */
-  --ok: 21 128 61; --warn: 180 83 9; --bad: 185 28 28; --info: 109 40 217; --off: 75 85 99;
+  --ring: 251 65% 54%;
+  --paas-accent-tint: 250 64% 95%;  /* #EBE8FA */
+  --paas-scrim: 21 22 31 / .32;
+  --nav-divider-color: 240 13% 88%;
+  --nav-input-bg: 0 0% 100%;
+  /* elevation: brand-ink tinted shadows in light; top-edge highlights in dark */
+  --e1: 0 1px 2px rgb(30 27 75 / .06);
+  --e2: 0 1px 2px rgb(30 27 75 / .06), 0 8px 24px -10px rgb(30 27 75 / .18);
+  --e3: 0 2px 4px rgb(30 27 75 / .06), 0 24px 56px -16px rgb(30 27 75 / .28);
+  --ease: cubic-bezier(.2, .7, .3, 1);
+  --paas-grain-a: .025;
+  /* status colours as r g b, for rgb(var(--ok)) / rgb(var(--ok) / .14): AA on their own 12% pill tint (ok/warn darkened) */
+  --ok: 19 116 54; --warn: 154 74 7; --bad: 185 28 28; --info: 109 40 217; --off: 75 85 99;
 }
 .dark {
   --ok: 74 222 128; --warn: 251 191 36; --bad: 248 113 113; --info: 196 181 253; --off: 156 163 175;
-  --background: 232 28% 7%;
-  --foreground: 225 30% 94%;
-  --card: 232 24% 10%;
-  --card-foreground: 225 30% 94%;
-  --popover: 232 24% 11%;
-  --popover-foreground: 225 30% 94%;
-  --primary: 255 92% 76%;
-  --primary-foreground: 232 28% 7%;
-  --secondary: 232 20% 15%;
-  --secondary-foreground: 225 30% 94%;
-  --muted: 232 20% 15%;
-  --muted-foreground: 226 14% 64%;
-  --accent: 240 22% 17%;
-  --accent-foreground: 225 30% 94%;
-  --border: 232 20% 18%;
-  --input: 232 20% 22%;
-  --ring: 255 92% 76%;
+  --background: 233 29% 6%;         /* L0 #0B0C14 */
+  --paas-canvas: 230 27% 9%;        /* L1 #10121C */
+  --card: 229 27% 12%;              /* L2 #161926 */
+  --popover: 228 26% 15%;           /* L3 #1C2030 */
+  --paas-well: 233 29% 6%;          /* inputs sit below the card */
+  --foreground: 230 38% 94%;        /* #E9EBF5 */
+  --card-foreground: 230 38% 94%;
+  --popover-foreground: 230 38% 94%;
+  --paas-text-2: 230 20% 72%;       /* #A9AEC6 */
+  --muted-foreground: 229 17% 62%;  /* #8C92AE */
+  --secondary: 229 25% 15%;
+  --secondary-foreground: 230 38% 94%;
+  --muted: 229 25% 15%;
+  --accent: 227 25% 18%;            /* #23283A */
+  --accent-foreground: 230 38% 94%;
+  --border: 229 22% 20%;            /* #272B3D */
+  --paas-border-strong: 229 20% 26%;
+  --input: 229 18% 47%;             /* #626A8C: 3.3:1 on L2 */
+  --primary: 250 100% 82%;          /* #B4A5FF */
+  --primary-foreground: 233 29% 6%;
+  --ring: 250 100% 82%;
+  --paas-accent-tint: 240 21% 18%;  /* #242437 */
+  --paas-scrim: 5 6 12 / .62;
+  --nav-divider-color: 229 22% 20%;
+  --nav-input-bg: 233 29% 6%;
+  --e1: inset 0 1px 0 rgb(255 255 255 / .04);
+  --e2: inset 0 1px 0 rgb(255 255 255 / .05), 0 10px 30px -12px rgb(0 0 0 / .6);
+  --e3: inset 0 1px 0 rgb(255 255 255 / .06), 0 0 0 1px rgb(0 0 0 / .4), 0 28px 64px -20px rgb(0 0 0 / .75);
+  --paas-grain-a: .035;
 }
 .paas-wordmark {
   background: var(--paas-gradient);
@@ -36,11 +77,13 @@
 }
 /* darker stops on the light theme: the pastel gradient measured about 2:1 on near-white */
 :root:not(.dark) .paas-wordmark { background-image: linear-gradient(120deg, #6d28d9 0%, #4f46e5 35%, #0369a1 65%, #047857 100%); }
-.paas-tagline { letter-spacing: .14em; text-transform: uppercase; }
-button.bg-primary, a.bg-primary { background-image: var(--paas-gradient); color: #0b0d1a; }
-button.bg-primary:hover:not(:disabled), a.bg-primary:hover { filter: brightness(1.08); }
+.paas-tagline { letter-spacing: .01em; }   /* sentence case: no all-caps eyebrows */
+button.bg-primary, a.bg-primary { background-image: var(--paas-gradient); color: #0b0d1a; box-shadow: inset 0 1px 0 rgb(255 255 255 / .35), 0 6px 16px -8px rgb(129 140 248 / .55); transition: filter .12s var(--ease), transform .08s var(--ease); }
+.dark button.bg-primary, .dark a.bg-primary { box-shadow: inset 0 1px 0 rgb(255 255 255 / .35); }
+button.bg-primary:hover:not(:disabled), a.bg-primary:hover { filter: brightness(1.06); }
+button.bg-primary:active:not(:disabled) { transform: scale(.98); }
 /* a disabled primary button looks disabled (not a faded gradient) */
-button.bg-primary:disabled { background-image: none; background-color: hsl(var(--muted)); color: hsl(var(--muted-foreground)); filter: none; }
+button.bg-primary:disabled { background-image: none; background-color: hsl(var(--accent)); color: hsl(var(--muted-foreground)); filter: none; box-shadow: none; }
 /* every control shows where the keyboard is; disabled ones look it; motion stops for people who ask */
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible, [role="button"]:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 button:disabled { opacity: .5; cursor: not-allowed; }
@@ -53,11 +96,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .p-btn { font: 600 13px/1.4 Inter, ui-sans-serif, system-ui, sans-serif; padding: 6px 16px; border: 0; border-radius: 10px; background-image: var(--paas-gradient); color: #0b0d1a; cursor: pointer; }
 .p-btn.ghost { background: none; border: 1px solid hsl(var(--border)); color: hsl(var(--foreground)); }
 .p-btn:focus-visible { outline: 3px solid hsl(var(--ring)); outline-offset: 2px; }
-.paas-login-glow {
-  background: radial-gradient(40rem 28rem at 50% -8rem, rgba(167, 139, 250, .22), transparent 70%),
-              radial-gradient(30rem 22rem at 100% 110%, rgba(34, 211, 238, .14), transparent 70%),
-              radial-gradient(26rem 20rem at 0% 100%, rgba(52, 211, 153, .10), transparent 70%);
-}
+/* sign-in: one quiet light from above, no corner glows */
+.paas-login-glow { background: radial-gradient(48rem 24rem at 50% -8rem, rgb(167 139 250 / .10), transparent 70%); }
+.dark .paas-login-glow { background: radial-gradient(48rem 24rem at 50% -8rem, rgb(167 139 250 / .09), transparent 70%); }
 /* Claude-desktop composer: one floating rounded box, soft shadow, gradient glow when typing */
 form[data-slot="prompt-input"] { border-radius: 22px; background: hsl(var(--card)); box-shadow: 0 0 0 1px hsl(var(--border)), 0 14px 40px -18px rgba(0, 0, 0, .55); }
 form[data-slot="prompt-input"]:focus-within { box-shadow: 0 0 0 1px rgba(167, 139, 250, .55), 0 14px 44px -14px rgba(167, 139, 250, .35); }
@@ -176,3 +217,118 @@ a[href^="https://discord.gg/"], a[href^="https://github.com/siteboon/claudecodeu
 .paas-switch[aria-checked="true"] .paas-switch-track { background: hsl(var(--primary)); }
 .paas-switch-knob { display: block; width: 16px; height: 16px; border-radius: 999px; background: hsl(var(--background)); transition: transform .15s; }
 .paas-switch[aria-checked="true"] .paas-switch-knob { transform: translateX(16px); }
+
+/* ===== Prism Console: app shell (sidebar, header + view tabs, quick settings, menus, tooltips, dialogs) =====
+   Structural hooks only; the chat stream and composer keep their own rules (they just inherit the tokens). */
+/* L0 sidebar and L1 canvas carry a faint grain as a second background layer (never a full-screen overlay) */
+:root { --paas-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .025 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+.dark { --paas-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .035 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+#root .md\:select-none { background: var(--paas-grain), hsl(var(--background)); -webkit-backdrop-filter: none; backdrop-filter: none; }
+#root > .fixed.inset-0 > .relative.h-full { border-right-color: hsl(var(--border)); }
+#root > .fixed.inset-0 > .min-w-0.flex-1 { background: var(--paas-grain), hsl(var(--paas-canvas)); }
+.dark #root > .fixed.inset-0 > .min-w-0.flex-1 { box-shadow: inset 1px 0 0 rgb(255 255 255 / .03); }   /* the seam: stacked, not drawn */
+#root .nav-divider { background: hsl(var(--border)); }
+/* scrims: flat tint, no blur over the whole page (cheap to paint, keeps text crisp) */
+.modal-backdrop, .fixed.inset-0.backdrop-blur-sm { background: rgb(var(--paas-scrim)) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+
+/* sidebar: quiet brand row, a sunken Chats/Projects switch, a well for search, rows that rise when active */
+#root .md\:select-none button[aria-label="Refresh projects and sessions (Ctrl+R)"], #root .md\:select-none button[aria-label="Add project"],
+#root .md\:select-none button[aria-label="New chat"], #root .md\:select-none button[aria-label="Hide sidebar"] { border-radius: 8px; color: hsl(var(--paas-text-2)); transition: background-color .12s var(--ease), color .12s var(--ease); }
+#root .md\:select-none button[aria-label="Refresh projects and sessions (Ctrl+R)"]:hover, #root .md\:select-none button[aria-label="Add project"]:hover,
+#root .md\:select-none button[aria-label="New chat"]:hover, #root .md\:select-none button[aria-label="Hide sidebar"]:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
+#root .md\:select-none .rounded-lg:has(> .relative.flex > button[aria-pressed]) { background: hsl(var(--accent)); border-radius: 10px; padding: 3px; box-shadow: inset 0 1px 2px rgb(30 27 75 / .06); }
+.dark #root .md\:select-none .rounded-lg:has(> .relative.flex > button[aria-pressed]) { background: hsl(var(--paas-canvas)); box-shadow: inset 0 1px 0 rgb(0 0 0 / .35), 0 0 0 1px hsl(var(--border)); }
+#root .md\:select-none button[aria-pressed].flex-1 { border-radius: 7px; color: hsl(var(--paas-text-2)); font-weight: 500; transition: background-color .12s var(--ease), color .12s var(--ease); }
+#root .md\:select-none button[aria-pressed="true"].flex-1 { background: hsl(var(--card)); color: hsl(var(--foreground)); font-weight: 600; box-shadow: var(--e1), 0 0 0 1px hsl(var(--border) / .7); }
+#root .md\:select-none button[aria-pressed="true"].flex-1 svg { color: hsl(var(--primary)); }
+#root .md\:select-none input[type="text"] { height: 36px; border: 1px solid hsl(var(--input)); border-radius: 10px; background: hsl(var(--paas-well)); box-shadow: none; transition: border-color .12s var(--ease); }
+#root .md\:select-none input[type="text"]:hover { border-color: hsl(var(--paas-text-2)); }
+#root .md\:select-none input[type="text"]::placeholder { color: hsl(var(--muted-foreground)); }
+#root .md\:select-none input[type="text"] ~ kbd { border-color: hsl(var(--border)); background: hsl(var(--accent)); color: hsl(var(--muted-foreground)); }
+[data-testid="recent-conversations-list"] > div:first-child { padding-top: 8px; }
+[data-testid="recent-conversations-list"] > div:first-child > span:first-child { font-size: 12px; line-height: 16px; font-weight: 600; color: hsl(var(--muted-foreground)); }
+[data-testid="recent-conversations-list"] > div:first-child > span:last-child { font-size: 12px; color: hsl(var(--muted-foreground)); }
+[data-testid="recent-conversation-row"] { padding-top: 6px; padding-bottom: 6px; }
+[data-testid="recent-conversation-row"], [data-testid="project-session-tree"] a[href^="/session/"] { border-radius: 8px; transition: background-color .12s var(--ease), box-shadow .12s var(--ease); }
+[data-testid="recent-conversation-row"]:hover { background: hsl(var(--accent)); }
+[data-testid="recent-conversation-row"] > span:first-child { border-radius: 8px; background: hsl(var(--card)); box-shadow: 0 0 0 1px hsl(var(--border)); color: hsl(var(--paas-text-2)); }
+[data-testid="recent-conversation-row"] > span:nth-child(2) > span:first-child { font-size: 13.5px; line-height: 18px; font-weight: 500; letter-spacing: -.003em; }
+[data-testid="recent-conversation-row"] > span:nth-child(2) > span:last-child { font-size: 12px; line-height: 16px; }
+/* active chat: the row rises to L2 with a hairline edge, title 600 and a violet dot (no coloured side bar) */
+[data-testid="recent-conversation-row"].bg-primary\/10, [data-testid="project-session-tree"] a[href^="/session/"][class*="bg-primary/"] { background: hsl(var(--card)); box-shadow: var(--e1), inset 0 0 0 1px hsl(var(--border)); }
+[data-testid="recent-conversation-row"].bg-primary\/10 > span:nth-child(2) > span:first-child { font-weight: 600; }
+[data-testid="recent-conversation-row"].bg-primary\/10 > span:nth-child(2) > span:first-child::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 999px; background: hsl(var(--primary)); vertical-align: middle; }
+[data-testid="recent-conversation-row"].bg-primary\/10 > span:first-child { background: hsl(var(--paas-accent-tint)); box-shadow: none; color: hsl(var(--primary)); }
+/* phone drawer: Add project / New chat are tonal (one gradient per view, and these are not it) */
+#root .md\:select-none button.bg-primary\/90 { background: hsl(var(--paas-accent-tint)); color: hsl(var(--primary)); box-shadow: inset 0 0 0 1px hsl(var(--primary) / .18); }
+#root .md\:select-none button.bg-muted\/50.h-8 { background: hsl(var(--card)); box-shadow: var(--e1), inset 0 0 0 1px hsl(var(--border)); }
+/* footer (Settings, Sign out): text 2 on a hairline, 16px icons */
+#root .md\:select-none > .flex-shrink-0:last-child :is(a, button).rounded-lg { color: hsl(var(--paas-text-2)); border-radius: 8px; }
+#root .md\:select-none > .flex-shrink-0:last-child :is(a, button).rounded-lg:hover { color: hsl(var(--foreground)); background: hsl(var(--accent)); }
+#root .md\:select-none > .flex-shrink-0:last-child :is(a, button).rounded-lg > svg { width: 16px; height: 16px; }
+#root .md\:select-none > .flex-shrink-0:last-child .text-center > span { font-size: 12px; font-variant-numeric: tabular-nums; }
+/* phone drawer rows: L2 tiles on the L0 floor instead of grey blobs */
+#root .md\:select-none > .flex-shrink-0:last-child :is(a, button).rounded-xl { background: hsl(var(--card)); box-shadow: var(--e1), inset 0 0 0 1px hsl(var(--border)); border-radius: 12px; }
+#root .md\:select-none > .flex-shrink-0:last-child :is(a, button).rounded-xl > div { background: hsl(var(--accent)); border-radius: 8px; }
+
+/* header: sits on the canvas, view title 20/600 with the project in 12px text 3 beneath */
+header.pwa-header-safe { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom: 1px solid hsl(var(--border)); }
+header.pwa-header-safe h2 { font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -.015em; }
+header.pwa-header-safe h2 + div { font-size: 12px; line-height: 16px; color: hsl(var(--muted-foreground)); }
+/* view tabs: a sunken L0 track; the active tab is a raised L2 chip with the spectrum hairline under it */
+[role="tablist"][aria-label="Workspace views"] { gap: 2px; padding: 3px; border: 0; border-radius: 12px; background: hsl(var(--background)); box-shadow: inset 0 1px 2px rgb(30 27 75 / .06), inset 0 0 0 1px hsl(var(--border) / .8); }
+.dark [role="tablist"][aria-label="Workspace views"] { box-shadow: inset 0 1px 0 rgb(0 0 0 / .35), inset 0 0 0 1px hsl(var(--border) / .7); }
+[role="tablist"][aria-label="Workspace views"] [role="tab"] { position: relative; height: 32px; padding: 0 10px; gap: 6px; border-radius: 9px; font-size: 13.5px; font-weight: 500; letter-spacing: -.003em; color: hsl(var(--paas-text-2)); box-shadow: none; transition: background-color .12s var(--ease), color .12s var(--ease); }
+[role="tablist"][aria-label="Workspace views"] [role="tab"]:hover { color: hsl(var(--foreground)); background: rgb(30 27 75 / .04); }
+.dark [role="tablist"][aria-label="Workspace views"] [role="tab"]:hover { background: rgb(255 255 255 / .04); }
+[role="tablist"][aria-label="Workspace views"] [role="tab"] svg { stroke-width: 1.75; }
+[role="tablist"][aria-label="Workspace views"] [role="tab"][aria-selected="true"] { background: hsl(var(--card)); color: hsl(var(--foreground)); font-weight: 600; box-shadow: 0 1px 2px rgb(30 27 75 / .06), 0 0 0 1px hsl(var(--border) / .9); }
+.dark [role="tablist"][aria-label="Workspace views"] [role="tab"][aria-selected="true"] { box-shadow: var(--e1), 0 0 0 1px hsl(var(--border)); }
+[role="tablist"][aria-label="Workspace views"] [role="tab"][aria-selected="true"] > svg, [role="tablist"][aria-label="Workspace views"] [role="tab"][aria-selected="true"] > span:first-child { color: hsl(var(--primary)); }
+[role="tablist"][aria-label="Workspace views"] [role="tab"][aria-selected="true"]::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px; border-radius: 1px; background: var(--paas-gradient); transform-origin: center; animation: paas-hair .2s var(--ease); }
+@keyframes paas-hair { from { transform: scaleX(.2); opacity: 0; } }
+[role="tablist"][aria-label="Workspace views"] [role="tab"]:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 0; box-shadow: none; }
+[role="tablist"][aria-label="Workspace views"] > span[aria-hidden="true"] { height: 16px; background: hsl(var(--border)); }
+/* phones: the strip scrolls sideways; soft 16px fades say there is more */
+@media (max-width: 639px) {
+  header.pwa-header-safe .scrollbar-hide:has(> [role="tablist"]) { -webkit-mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
+  [role="tablist"][aria-label="Workspace views"] [role="tab"] { min-width: 40px; height: 40px; justify-content: center; }
+}
+
+/* quick settings (right edge): an L2 sheet with sentence-case groups and quiet rows */
+.fixed.right-0.top-0.h-full.w-64 { background: hsl(var(--card)); border-left-color: hsl(var(--border)); box-shadow: var(--e3); }
+.fixed.right-0.top-0.h-full.w-64 > div > div:first-child { background: transparent; padding: 14px 16px; }
+.fixed.right-0.top-0.h-full.w-64 h3 { font-size: 16px; font-weight: 600; letter-spacing: -.008em; }
+.fixed.right-0.top-0.h-full.w-64 [role="tabpanel"] > div { background: transparent; }
+.fixed.right-0.top-0.h-full.w-64 [role="tab"] { color: hsl(var(--paas-text-2)); }
+.fixed.right-0.top-0.h-full.w-64 [role="tab"][aria-selected="true"] { color: hsl(var(--foreground)); font-weight: 600; border-image: var(--paas-gradient) 1; }
+.fixed.right-0.top-0.h-full.w-64 h4 { text-transform: none; letter-spacing: 0; font-size: 12px; line-height: 16px; font-weight: 600; color: hsl(var(--muted-foreground)); }
+.fixed.right-0.top-0.h-full.w-64 [role="tabpanel"] :is(div, label).rounded-lg.p-3 { background: transparent; border: 1px solid hsl(var(--border)); border-radius: 10px; padding: 8px 10px; min-height: 44px; transition: background-color .12s var(--ease), border-color .12s var(--ease); }
+.fixed.right-0.top-0.h-full.w-64 [role="tabpanel"] :is(div, label).rounded-lg.p-3:hover { background: hsl(var(--accent)); border-color: hsl(var(--paas-border-strong)); }
+.fixed.right-0.top-0.h-full.w-64 .paas-switch { border: 1px solid hsl(var(--border)); min-height: 44px; padding: 0 10px; }
+.fixed.right-0.top-0.h-full.w-64 select { min-width: 0; max-width: 104px; background: hsl(var(--paas-well)); border-color: hsl(var(--input)); border-radius: 8px; }
+.fixed.right-0.top-0.h-full.w-64 [role="switch"][aria-checked="true"] { background-color: hsl(var(--primary)); border-color: hsl(var(--primary)); }
+input[type="checkbox"], input[type="radio"] { accent-color: hsl(var(--primary)); }
+
+/* menus and popovers: L3, radius 10, e2; 32px items, radius 6; danger in the status red */
+[role="menu"]:not(.paas [role="menu"]), [role="listbox"].command-menu { background: hsl(var(--popover)); border: 1px solid hsl(var(--border)); border-radius: 10px; padding: 4px; box-shadow: var(--e2); }
+[role="menu"]:not(.paas [role="menu"]) [role="menuitem"] { min-height: 32px; border-radius: 6px; transition: background-color .12s var(--ease); }
+[role="menu"]:not(.paas [role="menu"]) [role="menuitem"]:hover, [role="menu"]:not(.paas [role="menu"]) [role="menuitem"]:focus-visible { background: hsl(var(--accent)); outline: none; }
+[role="menu"]:not(.paas [role="menu"]) [role="menuitem"] > svg { color: hsl(var(--paas-text-2)); stroke-width: 1.75; }
+[role="menu"]:not(.paas [role="menu"]) [role="menuitem"].text-red-600, [role="menu"]:not(.paas [role="menu"]) [role="menuitem"].text-red-600 > svg { color: rgb(var(--bad)); }
+[role="menu"]:not(.paas [role="menu"]) [role="menuitem"].text-red-600:hover { background: rgb(var(--bad) / .1); }
+[role="menu"]:not(.paas [role="menu"]) > .border-b { border-color: hsl(var(--border)); }
+/* tooltip: inverted chip */
+body > .bg-gray-900.pointer-events-none { background: #15161f; color: #f3f3f6; border-radius: 6px; font-size: 12px; font-weight: 500; box-shadow: var(--e2); }
+.dark body > .bg-gray-900.pointer-events-none { background: #e9ebf5; color: #15161f; }
+
+/* dialogs: L3, radius 14, e3 and the 2px spectrum hairline on the top edge (a background layer: no layout change) */
+[role="dialog"][aria-modal="true"]:not(.paas [role="dialog"]) { background: var(--paas-gradient) top / 100% 2px no-repeat, hsl(var(--popover)); border-color: hsl(var(--border)); box-shadow: var(--e3); }
+@media (min-width: 768px) { [role="dialog"][aria-modal="true"]:not(.paas [role="dialog"]) { border-radius: 14px; } }
+[role="dialog"][aria-modal="true"]:not(.paas [role="dialog"]) h2 { font-size: 16px; font-weight: 600; letter-spacing: -.008em; }
+
+/* host text fields (not the composer, not tab plugins): one focus signal, border + soft ring, no doubled outline */
+#root :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select):focus-visible:not(.paas *):not(form[data-slot="prompt-input"] *) { outline: none; border-color: hsl(var(--primary)); box-shadow: 0 0 0 3px hsl(var(--primary) / .22); }
+
+/* tab plugins: map their shadow tokens to the elevation scale */
+#root .paas { --shadow-sm: var(--e1); --shadow-md: var(--e2); }
