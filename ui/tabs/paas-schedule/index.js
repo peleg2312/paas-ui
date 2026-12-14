@@ -606,28 +606,46 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.
 
 // Schedule tab: jobs that run a prompt or skill at set times or on a webhook, their next run and run history (data: server.js).
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const WEEK = [1, 2, 3, 4, 5, 6, 0];   // the day picker starts on Monday
 const WHY = { scheduled: 'On schedule', 'run now': 'Run by you', webhook: 'Webhook' };
 // webhook triggers (docs/TRIGGERS.md): the kinds the gate tells apart, as the form offers them
 const EVENTS = [['push', 'Push'], ['merge_request', 'Merge request'], ['issue', 'Issue'], ['note', 'Comment'], ['pipeline', 'Pipeline'], ['alert', 'Monitoring alert (any JSON)']];
 const evName = (k) => (EVENTS.find((e) => e[0] === k) || [k, k])[1];
-const REPEATS = [['daily', 'Every day'], ['weekdays', 'Weekdays (Monday to Friday)'], ['weekly', 'Once a week']];
+const REPEATS = [['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Weekly']];
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const FOLDER_RE = /^(~|\/)[\w./ -]*$/;
 // the same words the server answers with (server.js clean()), so a message reads the same wherever it comes from
 const MSG = { name: 'Give the schedule a name.', prompt: 'Write what Claude should do: a question, or a skill such as /morning-check.',
   events: 'Pick at least one event that starts this job.', time: 'Pick a time, for example 07:00.', folder: 'Folder must start with ~ or /, for example ~/chats.' };
+// icons only this tab uses (Lucide shapes, same stroke as the shared set)
+const OWN_ICONS = {
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  sunrise: '<path d="M12 2v6M4.9 10.9l1.4 1.4M2 18h2M20 18h2M17.7 12.3l1.4-1.4M22 22H2M16 18a4 4 0 0 0-8 0M8 6l4-4 4 4"/>',
+  chart: '<path d="M3 3v18h18"/><path d="M8 17v-5M13 17V8M18 17v-9"/>',
+  pulse: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+  merge: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M6 9v12"/>',
+  alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/>',
+  flag: '<path d="M4 22V4a1 1 0 0 1 1-1h12l-2 5 2 5H5"/>',
+  chevdown: '<path d="m6 9 6 6 6-6"/>',
+};
+const ico = (name) => (OWN_ICONS[name] ? `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${OWN_ICONS[name]}</svg>` : icon(name));
+// first-use templates: each fills the form; nothing is saved until the person presses Create
 const EXAMPLES = [
-  { name: 'Morning summary', prompt: 'Summarize what changed overnight and what needs my attention today', repeat: 'weekdays', time: '07:00' },
-  { name: 'Weekly report', prompt: 'Make the weekly report as an Excel file', repeat: 'weekly', day: 1, time: '07:00' },
-  { name: 'Review new merge requests', prompt: 'Review this merge request: list risky changes and missing tests', trigger: 'webhook', hook: { events: ['merge_request'] } },
+  { name: 'Morning summary', icon: 'sunrise', prompt: 'Summarize what changed overnight and what needs my attention today.', repeat: 'weekdays', time: '07:00' },
+  { name: 'Weekly report', icon: 'chart', prompt: 'Make the weekly report as an Excel file.', repeat: 'weekly', day: 1, time: '07:00' },
+  { name: 'Daily health check', icon: 'pulse', prompt: 'Check disk space, failed services and recent errors on this machine. List only what needs action.', repeat: 'daily', time: '08:30' },
+  { name: 'Friday wrap-up', icon: 'flag', prompt: 'Write a short summary of this week’s work from my recent conversations, and list the open items for next week.', repeat: 'weekly', day: 5, time: '16:00' },
+  { name: 'Review new merge requests', icon: 'merge', prompt: 'Review this merge request: list risky changes and missing tests.', trigger: 'webhook', hook: { events: ['merge_request'] } },
+  { name: 'Explain failed pipelines', icon: 'alert', prompt: 'Look at this failed pipeline, find the failing job and explain the likely cause and a fix.', trigger: 'webhook', hook: { events: ['pipeline'], status: 'failed' } },
 ];
 function copyText(text, btn) {
-  const ok = () => { const h = btn.innerHTML; btn.textContent = 'Copied'; toast('Copied', 'ok', 1800); setTimeout(() => { btn.innerHTML = h; }, 1500); };
+  const ok = () => { if (btn) { const h = btn.innerHTML; btn.textContent = 'Copied'; setTimeout(() => { btn.innerHTML = h; }, 1500); } toast('Copied', 'ok', 1800); };
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(ok, () => fallback());
   else fallback();
   function fallback() {
-    const i = btn.parentElement.querySelector('input');
+    const i = btn?.parentElement?.querySelector('input');
     if (i) { i.focus(); i.select(); try { document.execCommand('copy'); ok(); } catch { /* the text stays selected */ } }
+    else toast('Could not copy: your browser blocked it', 'bad');
   }
 }
 const dur = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`);
@@ -642,92 +660,235 @@ const whenText = (j) => (j.trigger === 'webhook'
   ? `On ${(j.hook?.events || []).map((e) => evName(e).toLowerCase()).join(', ') || 'no events'}${j.hook?.project ? ` in ${j.hook.project}` : ''}${j.hook?.branch ? `, branch ${j.hook.branch}` : ''}${j.hook?.label ? `, when label ${j.hook.label} is added` : ''}${j.hook?.status ? `, status ${j.hook.status}` : ''}`
   : j.repeat === 'weekly' ? `Every ${DAYS[j.day]} at ${j.time}` : j.repeat === 'weekdays' ? `Weekdays at ${j.time}` : `Every day at ${j.time}`);
 
+// short relative time: "in 5h", "in 20 min", "Mon 07:00" (future); "just now", "2h ago", "Yesterday", "Dec 3" (past)
+function rel(iso, tz) {
+  if (!iso) return '';
+  const t = new Date(iso).getTime(); const s = Math.round((t - Date.now()) / 1000);
+  const o = tz ? { timeZone: tz } : {};
+  if (s > 0) {
+    if (s < 60) return 'in under a minute';
+    if (s < 3600) return `in ${Math.round(s / 60)} min`;
+    if (s < 86400) return `in ${Math.round(s / 3600)}h`;
+    if (s < 6 * 86400) return new Date(t).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...o });
+    return new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric', ...o });
+  }
+  const a = -s;
+  if (a < 60) return 'just now';
+  if (a < 3600) return `${Math.round(a / 60)} min ago`;
+  if (a < 86400) return `${Math.round(a / 3600)}h ago`;
+  if (a < 2 * 86400) return 'Yesterday';
+  if (a < 6 * 86400) return new Date(t).toLocaleDateString([], { weekday: 'long', ...o });
+  return new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric', ...o });
+}
+// the next n wall-clock runs of a time job in the schedule's time zone, worked out here so the form can show them live
+function nextRuns(repeat, day, time, tz, n = 3) {
+  let p;
+  try {
+    p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz || undefined, year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(new Date()).map((x) => [x.type, x.value]));
+  } catch { return []; }
+  const now = `${String(p.hour).padStart(2, '0').replace(/^24/, '00')}:${p.minute}`;
+  const out = [];
+  for (let d = 0; d < 29 && out.length < n; d++) {
+    const dt = new Date(Date.UTC(+p.year, +p.month - 1, +p.day + d));
+    const wd = dt.getUTCDay();
+    if (repeat === 'weekdays' && (wd === 0 || wd === 6)) continue;
+    if (repeat === 'weekly' && wd !== Number(day)) continue;
+    if (d === 0 && time <= now) continue;
+    const date = d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : dt.toLocaleDateString([], { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+    out.push({ date, time, full: `${dt.toLocaleDateString([], { timeZone: 'UTC', dateStyle: 'full' })} ${time}` });
+  }
+  return out;
+}
+const tzShort = (tz) => (tz ? tz.split('/').pop().replace(/_/g, ' ') : '');
+
 const TAB_CSS = `
 .ps [hidden]{display:none!important}
 .ps .live.err{color:var(--c-bad)}
-/* the host's destructive red is too dark on the dark theme: use the status red, which keeps 4.5:1 in both */
 .ps .btn.danger{color:var(--c-bad);border-color:var(--c-bad)}.ps .btn.danger.solid{background:var(--c-bad);color:hsl(var(--background))}
+.ps .ex-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:var(--s4);margin-top:var(--s2)}
+.ps .ex{display:flex;flex-direction:column;gap:var(--s2);border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:var(--r-lg);padding:var(--s4);box-shadow:var(--e1);transition:border-color .12s,box-shadow .12s;min-width:0}
+@media (hover:hover) and (pointer:fine){.ps .ex:hover{border-color:var(--border-strong);box-shadow:var(--e2)}}
+.ps .ex .top{display:flex;gap:var(--s3);align-items:center;min-width:0}
+.ps .tile32{flex:none;width:32px;height:32px;border-radius:var(--r-md);background:hsl(var(--accent));color:var(--tx2);display:grid;place-items:center}
+.ps .ex h3{font-size:15px;line-height:20px;text-wrap:balance}
+.ps .ex .when{display:flex;gap:6px;align-items:center;font-size:12px;line-height:16px;color:hsl(var(--muted-foreground))}
+.ps .ex .when .ico{width:14px;height:14px}
+.ps .ex p{margin:0;font-size:13px;line-height:19px;color:var(--tx2);text-wrap:pretty}
+.ps .ex .foot{margin-top:auto;padding-top:var(--s2);display:flex;justify-content:flex-end}
+.ps .first{display:flex;gap:var(--s4);align-items:flex-start;padding:var(--s2) 0 var(--s6)}
+.ps .first .ei{width:40px;height:40px;border-radius:12px;background:hsl(var(--card));border:1px solid hsl(var(--border));box-shadow:var(--e1);color:var(--tx2);display:grid;place-items:center;flex:none}
+.ps .first .ei svg{width:20px;height:20px}
+.ps .first .et{font-size:15px;line-height:20px;font-weight:600;margin:2px 0 4px}
+.ps .first p{margin:0;max-width:60ch;color:var(--tx2);font-size:13px;line-height:19px}
+/* schedule rows */
+.ps .jobs{border:1px solid hsl(var(--border));border-radius:var(--r-lg);background:hsl(var(--card));box-shadow:var(--e1)}
+.ps .jobs-head{display:grid;grid-template-columns:32px minmax(0,1fr) 128px 168px 36px 32px;gap:var(--s4);align-items:center;padding:0 var(--s4);height:32px;border-bottom:1px solid var(--border-strong);font:600 12px/16px var(--font);color:hsl(var(--muted-foreground))}
+.ps .job{border-bottom:1px solid hsl(var(--border))}.ps .job:last-child{border-bottom:0}
+.ps .job:first-of-type .jrow{border-top-left-radius:var(--r-lg);border-top-right-radius:var(--r-lg)}
+.ps .job:last-child .jrow:not([data-open=true]){border-bottom-left-radius:var(--r-lg);border-bottom-right-radius:var(--r-lg)}
+.ps .jrow{position:relative;display:grid;grid-template-columns:32px minmax(0,1fr) 128px 168px 36px 32px;grid-template-areas:"ic main next last sw more";gap:var(--s2) var(--s4);align-items:center;padding:var(--s3) var(--s4);min-height:64px;transition:background-color .12s}
+@media (hover:hover) and (pointer:fine){.ps .jrow:hover{background:color-mix(in srgb,hsl(var(--accent)) 55%,transparent)}}
+.ps .jrow[data-open=true]{background:color-mix(in srgb,hsl(var(--accent)) 40%,transparent)}
+.ps .jrow .tile32{grid-area:ic}
+.ps .jrow.off .tile32,.ps .jrow.off .jt,.ps .jrow.off .js{opacity:.62}
+.ps .jmain{grid-area:main;display:flex;flex-direction:column;gap:2px;min-width:0;text-align:left;background:none;border:0;padding:2px 0;margin:0;color:inherit;font:inherit;cursor:pointer;border-radius:var(--r-sm)}
+.ps .jmain:focus-visible{outline:2px solid hsl(var(--ring));outline-offset:4px}
+.ps .jt{display:flex;gap:var(--s2);align-items:center;font-size:14px;line-height:20px;font-weight:600;min-width:0}
+.ps .jt>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ps .jt .chev{flex:none;width:14px;height:14px;color:hsl(var(--muted-foreground));transition:transform .16s var(--ease)}
+.ps .jrow[data-open=true] .jt .chev{transform:rotate(180deg)}
+.ps .js{font-size:13px;line-height:18px;color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ps .jp{font-size:12px;line-height:16px;color:hsl(var(--muted-foreground));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ps .jnext{grid-area:next}.ps .jlast{grid-area:last}
+.ps .jnext,.ps .jlast{display:flex;flex-direction:column;gap:2px;font-size:13px;line-height:18px;min-width:0;font-variant-numeric:tabular-nums}
+.ps .jnext .k,.ps .jlast .k{display:none}
+.ps .jnext .v,.ps .jlast .v{display:flex;gap:6px;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps .quiet{color:hsl(var(--muted-foreground))}
+.ps .dot{flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
+.ps .st-ok{color:var(--c-ok)}.ps .st-bad{color:var(--c-bad)}.ps .st-info{color:var(--c-info)}.ps .st-off{color:hsl(var(--muted-foreground))}
+.ps .st-bad .dot{border-radius:0;clip-path:polygon(50% 0,100% 100%,0 100%);width:9px;height:8px}
+.ps .st-off .dot{background:none;border:1.5px solid currentColor}
+.ps .st-info .dot{animation:ps-pulse 1.2s ease-in-out infinite}
+@keyframes ps-pulse{50%{opacity:.35}}
+.ps .jlast .lbl{color:hsl(var(--foreground))}.ps .jlast .st-bad+.lbl,.ps .jlast .lbl.bad{color:var(--c-bad);font-weight:500}
+.ps .jrow .switch{grid-area:sw;justify-self:center}
+.ps .jrow .more{grid-area:more}
+.ps .icon-btn[aria-expanded=true]{background:hsl(var(--accent));color:hsl(var(--foreground))}
+.ps .icon-btn .ico{width:16px;height:16px}
+/* overflow menu */
+.ps .pmenu{position:absolute;right:var(--s4);top:calc(100% - 8px);z-index:20;min-width:208px;padding:4px;border:1px solid hsl(var(--border));border-radius:var(--r);background:hsl(var(--popover));box-shadow:var(--e2);transform-origin:top right;animation:ps-menu .16s cubic-bezier(.23,1,.32,1)}
+.ps .pmenu.up{top:auto;bottom:calc(100% - 8px);transform-origin:bottom right}
+.ps .pmenu button{display:flex;gap:10px;align-items:center;width:100%;min-height:32px;padding:0 10px;border:0;border-radius:var(--r-sm);background:none;color:hsl(var(--foreground));font:400 13.5px/1.3 var(--font);text-align:left;cursor:pointer}
+.ps .pmenu button .ico{width:16px;height:16px;color:var(--tx2)}
+.ps .pmenu button:hover:not(:disabled),.ps .pmenu button:focus-visible{background:hsl(var(--accent));outline:none}
+.ps .pmenu button:disabled{color:hsl(var(--muted-foreground));cursor:not-allowed}
+.ps .pmenu button.bad,.ps .pmenu button.bad .ico{color:var(--c-bad)}
+.ps .pmenu hr{border:0;height:1px;background:hsl(var(--border));margin:4px -4px}
+@keyframes ps-menu{from{opacity:0;transform:scale(.97) translateY(-4px)}to{opacity:1;transform:none}}
+/* details under a row */
+.ps .jdet{padding:var(--s2) var(--s4) var(--s5) calc(var(--s4) + 32px + var(--s4));display:flex;flex-direction:column;gap:var(--s4);animation:ps-in .16s cubic-bezier(.23,1,.32,1)}
+@keyframes ps-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.ps .jdet .callout{margin:0}
+.ps .prompt{margin:0;font-size:14px;line-height:21px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:var(--measure);color:hsl(var(--foreground))}
+.ps .facts{display:flex;gap:var(--s2) var(--s8);flex-wrap:wrap;font-size:13px;line-height:18px}
+.ps .facts>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ps .facts .k{font-size:12px;font-weight:600;color:hsl(var(--muted-foreground))}
+.ps .facts code{font-size:12.5px;background:hsl(var(--accent))}
+.ps .dlabel{font:600 12px/16px var(--font);color:hsl(var(--muted-foreground));margin:0 0 6px}
+.ps .hook{display:flex;flex-direction:column;gap:var(--s2)}
+.ps .hook .field{margin:0}
+.ps .hook .row input{flex:1 1 280px;width:auto;min-width:0;font:12.5px/1.5 var(--mono)}
+.ps .hook .callout{margin-top:0}
+.ps .runs .table-wrap{border:1px solid hsl(var(--border));border-radius:var(--r);max-height:340px}
+.ps .runs td,.ps .runs th{padding:8px 12px}
+.ps .runs td .row{gap:0;flex-wrap:nowrap;justify-content:flex-end}
+.ps .rep pre{white-space:pre-wrap;word-break:break-word;font:13px/1.6 var(--mono);margin:8px 0 0}
+/* the form */
 .ps form{max-width:760px}
+.ps .card.form{margin-top:0;padding:var(--s5) var(--s6)}
 .ps .card.form>.card-head:first-child{margin-bottom:var(--s4)}
 .ps .field .error,.ps fieldset .error{color:var(--c-bad)}.ps .field.invalid input,.ps .field.invalid textarea{border-color:var(--c-bad)}
-.ps .jobs{display:flex;flex-direction:column;gap:var(--s3);margin-top:var(--s4)}
-.ps .jobs>.card{margin-top:0}
-.ps .card-head h3{overflow-wrap:anywhere}
-.ps .prompt{font:var(--fs-sm)/1.55 var(--mono);color:hsl(var(--muted-foreground));white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
-.ps .prompt.clamp2{white-space:normal}
-.ps .meta{display:flex;gap:var(--s1) var(--s6);flex-wrap:wrap;margin-top:var(--s3);font-size:var(--fs-sm)}
-.ps .meta .muted{margin-right:var(--s1)}
-.ps .acts{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin-top:var(--s3)}
-.ps .acts .danger{margin-left:auto}
-.ps .hook{margin-top:var(--s3);display:flex;flex-direction:column;gap:var(--s2)}
-.ps .hook .field{margin:0}
-.ps .hook .row input{flex:1 1 280px;width:auto;min-width:0;font:var(--fs-sm)/1.5 var(--mono)}
-.ps .hook .callout{margin-top:0}
-.ps .runs{margin-top:var(--s3);border-top:1px solid hsl(var(--border));padding-top:var(--s2)}
-.ps .rep{margin-top:var(--s2)}
-.ps .rep pre{white-space:pre-wrap;word-break:break-word}
-.ps .ex .card{gap:var(--s2)}
-.ps .seg button[aria-checked=true]{background:hsl(var(--accent));color:hsl(var(--foreground))}
+.ps fieldset{border:0;padding:0;margin:0 0 var(--s4);min-width:0}
+.ps legend,.ps .flabel{font-weight:500;font-size:13px;padding:0;margin-bottom:6px;display:block}
 .ps .seg button{display:inline-flex;align-items:center;gap:var(--s2)}
-.ps .form{margin-top:var(--s4)}
-.ps fieldset{border:0;padding:0;margin:0 0 var(--s3);min-width:0}
-.ps legend{font-weight:600;font-size:var(--fs-sm);padding:0;margin-bottom:var(--s1)}
+.ps .seg button[aria-checked=true]{background:hsl(var(--card));color:hsl(var(--foreground));font-weight:600;box-shadow:var(--e1),inset 0 0 0 1px hsl(var(--border))}
+.ps .seg.days button{min-width:44px;padding:0 10px;justify-content:center}
+.ps .when-grid{display:flex;gap:var(--s4);flex-wrap:wrap;align-items:flex-end;margin-bottom:var(--s3)}
+.ps .when-grid .field{margin:0}
+.ps .when-grid input[type=time]{width:132px;font-variant-numeric:tabular-nums}
+.ps .preview{border:1px solid hsl(var(--border));background:hsl(var(--background));border-radius:var(--r);padding:var(--s3) var(--s4);margin:0 0 var(--s4);display:flex;flex-direction:column;gap:var(--s2)}
+.ps .preview .sentence{display:flex;gap:var(--s2);align-items:center;font-size:14px;font-weight:500}
+.ps .preview .sentence .ico{color:hsl(var(--primary))}
+.ps .preview ol{list-style:none;margin:0;padding:0;display:flex;gap:var(--s2);flex-wrap:wrap}
+.ps .preview li{display:inline-flex;gap:6px;align-items:center;min-height:26px;padding:0 10px;border-radius:var(--r-full);background:hsl(var(--card));border:1px solid hsl(var(--border));font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--tx2)}
+.ps .preview li b{font-weight:600;color:hsl(var(--foreground))}
+.ps .preview .k{font-size:12px;color:hsl(var(--muted-foreground))}
 .ps .checks{display:flex;gap:var(--s2);flex-wrap:wrap}
-.ps .checks label{display:inline-flex;gap:var(--s2);align-items:center;min-height:32px;padding:0 var(--s3);border:1px solid hsl(var(--border));border-radius:var(--r-full);font-size:var(--fs-sm);cursor:pointer}
-.ps .checks label:has(input:checked){border-color:hsl(var(--primary)/.6);background:hsl(var(--accent))}
+.ps .checks label{display:inline-flex;gap:var(--s2);align-items:center;min-height:32px;padding:0 var(--s3);border:1px solid hsl(var(--border));border-radius:var(--r-full);font-size:var(--fs-sm);cursor:pointer;transition:background-color .12s,border-color .12s}
+.ps .checks label:has(input:checked){border-color:transparent;background:var(--tonal);color:var(--tonal-fg);font-weight:500}
 .ps .checks input{margin:0;accent-color:hsl(var(--primary))}
-.ps fieldset.invalid .checks label{border-color:hsl(var(--destructive))}
+.ps fieldset.invalid .checks label{border-color:var(--c-bad)}
 .ps fieldset .error,.ps fieldset .hint{font-size:var(--fs-xs);margin-top:var(--s1)}
 .ps fieldset .hint{color:hsl(var(--muted-foreground))}
-.ps .field textarea{font:var(--fs-sm)/1.55 var(--mono);min-height:110px}
-.ps .summary{display:flex;gap:var(--s2);align-items:center;font-size:var(--fs-sm);margin:0 0 var(--s3)}
-.ps .summary .ico{color:hsl(var(--muted-foreground))}
-.ps .form .callout{margin:0 0 var(--s3)}
-@media (pointer:coarse){.ps .checks label{min-height:44px}}`;
+.ps .field textarea{font:14px/1.55 var(--font);min-height:104px}
+.ps .form .callout{margin:0 0 var(--s4)}
+.ps .opt-label{font:600 12px/16px var(--font);color:hsl(var(--muted-foreground));margin:var(--s2) 0 var(--s2)}
+/* loading */
+.ps .jsk{border:1px solid hsl(var(--border));border-radius:var(--r-lg);background:hsl(var(--card));gap:0;margin-top:0}
+.ps .jsk>div{display:flex;gap:var(--s4);align-items:center;padding:var(--s3) var(--s4);height:64px;border-bottom:1px solid hsl(var(--border))}.ps .jsk>div:last-child{border-bottom:0}
+.ps .jsk .a{width:32px;height:32px;flex:none}.ps .jsk .b{height:12px;width:32%}.ps .jsk .c{height:10px;width:52%;margin-top:8px}
+@media (max-width:760px){
+.ps .jobs-head{display:none}
+.ps .jrow{grid-template-columns:32px minmax(0,1fr) auto auto;grid-template-areas:"ic main sw more" ". meta meta meta";row-gap:6px}
+.ps .jnext,.ps .jlast{flex-direction:row;gap:6px;font-size:12px}
+.ps .jnext .k,.ps .jlast .k{display:inline;color:hsl(var(--muted-foreground))}
+.ps .jrow .jnext{grid-area:meta;justify-self:start}.ps .jrow .jlast{grid-area:meta;justify-self:end}
+.ps .jdet{padding:0 var(--s4) var(--s4)}
+.ps .card.form{padding:var(--s4)}
+.ps .seg.days button{min-width:38px;padding:0 6px}
+.ps .runs td .row{justify-content:flex-end}}
+@media (pointer:coarse){.ps .checks label{min-height:44px}.ps .icon-btn{width:44px;height:44px}.ps .pmenu button{min-height:44px}.ps .jrow{grid-template-columns:32px minmax(0,1fr) 128px 168px 36px 44px}}
+@media (pointer:coarse) and (max-width:760px){.ps .jrow{grid-template-columns:32px minmax(0,1fr) auto auto}}
+@media (prefers-reduced-motion:reduce){.ps .pmenu,.ps .jdet{animation:none}.ps .st-info .dot{animation:none}.ps .jt .chev{transition:none}}`;
 
 export function mount(container, api) {
   let jobs = [];
   let tz = '';
   let info = {};          // clock ('system' | 'ui'), model, budget
-  let open = null;        // job id whose run history is shown
+  let open = null;        // job id whose details (prompt, webhook, run history) are shown
   let user = '';
   let editing = false;    // the form is showing
+  let loaded = false;
+  let closeMenu = null;   // closes the open "…" menu
   const revealed = {};    // job id -> a webhook token just made: shown until the tab is left (only its hash is stored)
   const hookUrl = (j) => `${location.origin}/paas-gate/hook/${encodeURIComponent(user)}/${encodeURIComponent(j.id)}`;
   const fmt = (iso) => (iso ? new Date(iso).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...(tz ? { timeZone: tz } : {}) }) : '—');
   container.innerHTML = `<style>${PAAS_CSS}${TAB_CSS}</style><div class="paas ps">
     ${header('Schedule', 'Run a question or a skill at set times, or when GitLab or a monitoring alert calls a webhook. Results are saved in Reports.', '<span class="slot"></span>')}
-    <div data-st></div><div class="body">${skeleton('cards')}</div></div>`;
+    <div data-st></div><div class="body"></div></div>`;
   const root = container.querySelector('.paas');
   const body = root.querySelector('.body');
   const st = statusLine(root.querySelector('[data-st]'));
   const newBtn = el(`<button type="button" class="btn">${icon('plus')}New schedule</button>`);
   root.querySelector('.head .actions').replaceChildren(newBtn);
   newBtn.addEventListener('click', () => form({}));
+  // nothing for the first 200 ms, then rows shaped like the list
+  setTimeout(() => { if (!loaded && !editing) body.innerHTML = `<div class="skel jsk" role="status" aria-busy="true"><span class="sr">Loading schedules</span>${'<div><i class="a"></i><span class="grow"><i class="b"></i><i class="c"></i></span></div>'.repeat(3)}</div>`; }, 200);
 
   async function load() {
     try { const r = await api.rpc('GET', 'jobs'); jobs = r.jobs; tz = r.tz || ''; info = r; user = r.user || ''; } catch (e) {
+      loaded = true;
       if (editing) return;
       body.replaceChildren(errorBlock(e.message || e, load)); return;
     }
+    loaded = true;
     if (!editing) list();
   }
 
   function examples() {
-    const box = el(`<div class="ex"><div class="sec-label">Start from an example</div><div class="cards">${EXAMPLES.map((x, i) => `<div class="card">
-      <h3>${esc(x.name)}</h3><div class="sub">${esc(whenText({ repeat: 'daily', time: '07:00', ...x }))}</div>
-      <p class="prompt clamp2">${esc(x.prompt)}</p>
-      <div class="foot"><button type="button" class="btn ghost sm" data-ex="${i}">Use this example</button></div></div>`).join('')}</div></div>`);
+    const box = el(`<div><div class="sec-label" style="margin-top:0">Templates</div><div class="ex-grid">${EXAMPLES.map((x, i) => `<div class="ex">
+      <div class="top"><span class="tile32">${ico(x.icon)}</span><h3>${esc(x.name)}</h3></div>
+      <div class="when">${icon(x.trigger === 'webhook' ? 'link' : 'clock')}${esc(whenText({ repeat: 'daily', time: '07:00', ...x }))}</div>
+      <p class="clamp2">${esc(x.prompt)}</p>
+      <div class="foot"><button type="button" class="btn tonal sm" data-ex="${i}" aria-label="Use the ${esc(x.name)} template">Use template</button></div></div>`).join('')}</div></div>`);
     box.querySelectorAll('[data-ex]').forEach((b) => b.addEventListener('click', () => form(EXAMPLES[b.dataset.ex])));
     return box;
   }
 
-  function statusPill(j) {
+  // last run at a glance: a shaped dot (● ok, ▲ failed, ○ paused, pulsing ● running) and a short time
+  function lastCell(j) {
     const last = j.runs?.[0];
-    if (j.running) return '<span class="pill info">Running</span>';
-    if (!j.enabled) return '<span class="pill off">Paused</span>';
-    if (!last) return '<span class="tag">Not run yet</span>';
-    return last.ok ? '<span class="pill ok">Last run finished</span>' : '<span class="pill bad">Last run failed</span>';
+    if (j.running) return '<span class="v st-info"><span class="dot"></span><span class="lbl">Running…</span></span>';
+    if (!last) return '<span class="v quiet">Not run yet</span>';
+    return last.ok
+      ? `<span class="v" title="Finished ${esc(fmt(last.at))}, took ${esc(dur(last.seconds))}"><span class="st-ok"><span class="dot" style="display:block"></span></span><span class="lbl">${esc(rel(last.at, tz))}</span></span>`
+      : `<span class="v" title="Failed ${esc(fmt(last.at))}"><span class="st-bad"><span class="dot" style="display:block"></span></span><span class="lbl bad">Failed ${esc(rel(last.at, tz))}</span></span>`;
+  }
+  function nextCell(j) {
+    if (!j.enabled) return '<span class="v quiet">Paused</span>';
+    if (j.trigger === 'webhook') return '<span class="v quiet">On next event</span>';
+    return j.next ? `<span class="v"><time datetime="${esc(j.next)}" title="${esc(fmt(j.next))}">${esc(rel(j.next, tz))}</time></span>` : '<span class="v quiet">—</span>';
   }
 
   function hookBlock(j) {
@@ -740,151 +901,277 @@ export function mount(container, api) {
   }
 
   function runsBlock(j) {
-    const rows = (j.runs || []).map((r) => `<tr><td data-label="When">${esc(fmt(r.at))}</td>
+    const rows = (j.runs || []).map((r) => `<tr><td data-label="When"><time datetime="${esc(r.at)}" title="${esc(fmt(r.at))}">${esc(rel(r.at, tz))}</time></td>
       <td data-label="Result">${r.ok ? '<span class="pill ok">Finished</span>' : '<span class="pill bad">Failed</span>'}</td>
       <td data-label="Started by" class="sub">${esc(WHY[r.why] || r.why)}${r.event ? `: ${esc(r.event)}` : ''}</td>
       <td data-label="Took" class="n sub">${esc(dur(r.seconds))}</td>
       <td><div class="row"><button type="button" class="btn link sm" data-rep="${esc(r.report)}" data-at="${esc(r.at)}">View report</button>${r.session ? `<button type="button" class="btn link sm" data-chat="${esc(r.session)}" title="Open this run's conversation in Chat to ask follow-up questions">Continue in chat</button>` : ''}</div></td></tr>`).join('');
-    return `<div class="runs" id="runs-${esc(j.id)}">${rows ? `<div class="table-wrap"><table class="rwd"><thead><tr><th>When</th><th>Result</th><th>Started by</th><th class="n">Took</th><th><span class="sr">Report and chat</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
-      : '<p class="sub">No runs yet. Choose Run now to try it.</p>'}<div class="rep" aria-live="polite"></div></div>`;
+    return `<div class="runs" id="runs-${esc(j.id)}"><div class="dlabel">Recent runs${j.runs?.length ? ` <span class="count">${j.runs.length}</span>` : ''}</div>${rows ? `<div class="table-wrap"><table class="rwd"><thead><tr><th>When</th><th>Result</th><th>Started by</th><th class="n">Took</th><th><span class="sr">Report and chat</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : '<p class="sub" style="margin:0">No runs yet. Choose <b>Run now</b> in the … menu to try it.</p>'}<div class="rep" aria-live="polite"></div></div>`;
+  }
+
+  function details(j) {
+    const last = j.runs?.[0];
+    return `<div class="jdet" id="d-${esc(j.id)}" role="region" aria-label="${esc(j.name)} details">
+      ${last && !last.ok && !j.running ? callout('bad', `<b>The last run failed.</b> <button type="button" class="btn link sm" data-why style="padding:0;min-height:0">See what happened</button>`) : ''}
+      <div><div class="dlabel">What Claude does</div><p class="prompt">${esc(j.prompt)}</p></div>
+      <div class="facts"><div><span class="k">Runs</span><span>${esc(whenText(j))}${tz && j.trigger !== 'webhook' ? ` <span class="quiet">(${esc(tz)})</span>` : ''}</span></div>
+        <div><span class="k">Work folder</span><code>${esc(j.folder)}</code></div>
+        ${j.enabled && j.next ? `<div><span class="k">Next run</span><span>${esc(fmt(j.next))}</span></div>` : ''}</div>
+      ${j.trigger === 'webhook' ? hookBlock(j) : ''}
+      ${runsBlock(j)}</div>`;
+  }
+
+  function row(j) {
+    const id = esc(j.id);
+    const isOpen = open === j.id;
+    return `<div class="job" data-id="${id}"><div class="jrow${j.enabled ? '' : ' off'}" data-open="${isOpen}">
+      <span class="tile32">${icon(j.trigger === 'webhook' ? 'link' : 'clock')}</span>
+      <button type="button" class="jmain" aria-expanded="${isOpen}" aria-controls="d-${id}">
+        <span class="jt"><span>${esc(j.name)}</span>${ico('chevdown').replace('class="ico"', 'class="ico chev"')}</span>
+        <span class="js">${esc(whenText(j))}${tz && j.trigger !== 'webhook' ? ` · ${esc(tzShort(tz))}` : ''}</span>
+        <span class="jp" title="${esc(j.prompt.slice(0, 400))}">${esc(j.prompt.replace(/\s+/g, ' '))}</span></button>
+      <div class="jnext"><span class="k">Next</span>${nextCell(j)}</div>
+      <div class="jlast"><span class="k">Last</span>${lastCell(j)}</div>
+      ${switchEl(j.enabled, `${j.enabled ? 'Pause' : 'Resume'} ${j.name}`, 'data-sw')}
+      <button type="button" class="icon-btn more" aria-label="More actions for ${esc(j.name)}" aria-haspopup="menu" aria-expanded="false" data-more>${ico('more')}</button>
+    </div>${isOpen ? details(j) : ''}</div>`;
   }
 
   function list() {
     editing = false;
     newBtn.hidden = false;
+    closeMenu?.();
     if (!jobs.length) {
-      body.replaceChildren(emptyBlock('Choose New schedule, or start from an example below.', '', null, { icon: 'calendar', title: 'Nothing scheduled yet' }), examples());
+      body.replaceChildren(el(`<div class="first"><span class="ei">${icon('calendar')}</span><div><div class="et">No schedules yet</div>
+        <p>Claude can run a question or a skill for you every morning, every week, or when GitLab calls. Pick a template below to start, or choose New schedule.</p></div></div>`), examples());
       return;
     }
-    body.innerHTML = `<div class="jobs">${jobs.map((j) => {
-      const last = j.runs?.[0];
-      const paused = !j.enabled;
-      const long = j.prompt.length > 160 || j.prompt.includes('\n');
-      return `<div class="card" data-id="${esc(j.id)}">
-        <div class="card-head"><div><h3>${esc(j.name)}</h3><div class="sub">${esc(whenText(j))}${tz && j.trigger !== 'webhook' ? ` (${esc(tz)})` : ''}</div></div>${statusPill(j)}</div>
-        <p class="prompt${long ? ' clamp2' : ''}" id="p-${esc(j.id)}">${esc(j.prompt)}</p>
-        ${long ? `<div><button type="button" class="btn link sm" data-more aria-expanded="false" aria-controls="p-${esc(j.id)}" style="padding:0">Show the whole prompt</button></div>` : ''}
-        <div class="meta"><span><span class="muted">Next run</span>${paused ? 'Paused' : j.trigger === 'webhook' ? 'On the next matching event' : esc(fmt(j.next))}</span>
-          <span><span class="muted">Last run</span>${last ? esc(fmt(last.at)) : 'Never'}</span><span><span class="muted">Folder</span><span class="mono">${esc(j.folder)}</span></span></div>
-        ${j.trigger === 'webhook' ? hookBlock(j) : ''}
-        ${last && !last.ok && !j.running ? callout('bad', `The last run failed. <button type="button" class="btn link sm" data-why style="padding:0;min-height:0">See what happened</button>`) : ''}
-        <div class="acts"><button type="button" class="btn ghost sm" data-a="run"${j.running ? ' disabled' : ''}>${icon('play')}Run now</button>
-          <button type="button" class="btn ghost sm" data-a="toggle">${paused ? `${icon('play')}Resume` : `${icon('pause')}Pause`}</button>
-          <button type="button" class="btn ghost sm" data-a="edit">${icon('edit')}Edit</button>
-          <button type="button" class="btn link sm" data-a="hist" aria-expanded="${open === j.id}" aria-controls="runs-${esc(j.id)}">${open === j.id ? 'Hide runs' : 'Show runs'} <span class="count">${j.runs?.length || 0}</span></button>
-          <button type="button" class="btn danger sm" data-a="del">${icon('trash')}Delete</button></div>
-        ${open === j.id ? runsBlock(j) : ''}
-      </div>`;
-    }).join('')}</div>`;
-    body.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => {
-      const p = b.closest('.card').querySelector('.prompt');
-      const isOpen = p.classList.toggle('clamp2') === false;
-      b.setAttribute('aria-expanded', String(isOpen));
-      b.textContent = isOpen ? 'Show less' : 'Show the whole prompt';
+    const focused = document.activeElement && body.contains(document.activeElement)
+      ? { id: document.activeElement.closest('.job')?.dataset.id, sel: document.activeElement.matches('[data-sw]') ? '[data-sw]' : document.activeElement.matches('[data-more]') ? '[data-more]' : document.activeElement.matches('.jmain') ? '.jmain' : null } : null;
+    body.innerHTML = `<div class="jobs" role="list" aria-label="Schedules"><div class="jobs-head" aria-hidden="true"><span></span><span>Name</span><span>Next run</span><span>Last run</span><span>On</span><span></span></div>
+      ${jobs.map(row).join('').replace(/<div class="job"/g, '<div role="listitem" class="job"')}</div>`;
+    wire();
+    if (focused?.id && focused.sel) body.querySelector(`.job[data-id="${CSS.escape(focused.id)}"] ${focused.sel}`)?.focus();
+  }
+
+  function wire() {
+    body.querySelectorAll('.jmain').forEach((b) => b.addEventListener('click', () => {
+      const id = b.closest('.job').dataset.id;
+      open = open === id ? null : id; list();
+      body.querySelector(`.job[data-id="${CSS.escape(id)}"] .jmain`)?.focus();
     }));
-    body.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => act(b.closest('.card').dataset.id, b.dataset.a, b)));
+    body.querySelectorAll('[data-sw]').forEach((b) => b.addEventListener('click', () => toggle(b.closest('.job').dataset.id)));
+    body.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => openMenu(b)));
+    body.querySelectorAll('[data-a=token]').forEach((b) => b.addEventListener('click', () => token(b.closest('.job').dataset.id)));
     body.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => copyText(b.parentElement.querySelector('input').value, b)));
     body.querySelectorAll('[data-chat]').forEach((b) => b.addEventListener('click', () => openChat(b.dataset.chat)));
-    body.querySelectorAll('[data-rep]').forEach((b) => b.addEventListener('click', () => showReport(b.closest('.card'), b.dataset.rep, b.dataset.at, b)));
+    body.querySelectorAll('[data-rep]').forEach((b) => b.addEventListener('click', () => showReport(b.closest('.job'), b.dataset.rep, b.dataset.at, b)));
     body.querySelectorAll('[data-why]').forEach((b) => b.addEventListener('click', () => {
-      const id = b.closest('.card').dataset.id;
-      const r = jobs.find((x) => x.id === id)?.runs?.[0];
-      open = id; list();
-      const card = body.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
-      if (r && card) showReport(card, r.report, r.at, card.querySelector('[data-rep]'));
+      const job = b.closest('.job');
+      const r = jobs.find((x) => x.id === job.dataset.id)?.runs?.[0];
+      if (r) showReport(job, r.report, r.at, job.querySelector('[data-rep]'));
     }));
   }
 
-  async function showReport(card, file, at, from) {
-    const rep = card.querySelector('.rep');
+  // the "…" menu of a row: Run now first, Delete last and red; arrows move, Escape closes and returns focus
+  function openMenu(btn) {
+    const wasOpen = btn.getAttribute('aria-expanded') === 'true';
+    closeMenu?.();
+    if (wasOpen) return;
+    const id = btn.closest('.job').dataset.id;
+    const j = jobs.find((x) => x.id === id);
+    if (!j) return;
+    const items = [
+      { k: 'run', label: j.running ? 'Running…' : 'Run now', ic: 'play', disabled: j.running },
+      { k: 'edit', label: 'Edit', ic: 'edit' },
+      { k: 'details', label: open === id ? 'Hide details and runs' : 'Show details and runs', ic: 'clock' },
+      ...(j.trigger === 'webhook' ? [{ k: 'copy', label: 'Copy webhook URL', ic: 'copy' }, { k: 'token', label: j.hasToken ? 'Make a new token' : 'Make a token', ic: 'key' }] : []),
+      'sep',
+      { k: 'del', label: 'Delete', ic: 'trash', bad: true },
+    ];
+    const m = el(`<div class="pmenu" role="menu" aria-label="Actions for ${esc(j.name)}">${items.map((x) => (x === 'sep' ? '<hr>'
+      : `<button type="button" role="menuitem" tabindex="-1" data-k="${x.k}"${x.disabled ? ' disabled' : ''} class="${x.bad ? 'bad' : ''}">${ico(x.ic)}${esc(x.label)}</button>`)).join('')}</div>`);
+    const rowEl = btn.closest('.jrow');
+    rowEl.append(m);
+    const r = btn.getBoundingClientRect();
+    if (r.bottom + m.offsetHeight + 16 > innerHeight && r.top > m.offsetHeight + 16) m.classList.add('up');
+    btn.setAttribute('aria-expanded', 'true');
+    const btns = [...m.querySelectorAll('button:not(:disabled)')];
+    btns[0]?.focus();
+    const away = (e) => { if (!m.contains(e.target) && e.target !== btn && !btn.contains(e.target)) close(false); };
+    function close(focusBack = true) {
+      m.remove(); btn.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('pointerdown', away, true);
+      closeMenu = null;
+      if (focusBack && btn.isConnected) btn.focus();
+    }
+    closeMenu = () => close(false);
+    document.addEventListener('pointerdown', away, true);
+    m.addEventListener('keydown', (e) => {
+      const i = btns.indexOf(document.activeElement);
+      const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: btns.length - 1 }[e.key];
+      if (to != null) { e.preventDefault(); btns[(to + btns.length) % btns.length].focus(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === 'Tab') close(false);
+    });
+    m.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-k]');
+      if (!b || b.disabled) return;
+      close(b.dataset.k !== 'edit' && b.dataset.k !== 'details');
+      act(id, b.dataset.k, btn);
+    });
+  }
+
+  async function showReport(job, file, at, from) {
+    const rep = job.querySelector('.rep');
+    if (!rep) return;
     rep.innerHTML = skeleton('list');
     rep.scrollIntoView({ block: 'nearest' });
     const r = await api.rpc('GET', `report?file=${encodeURIComponent(file)}`).catch((x) => ({ out: String(x.message || x) }));
     if (!r.ok) { rep.innerHTML = callout('bad', `<b>Could not load this report.</b> ${esc(r.out === 'Report not found' ? 'It is no longer in Reports (scheduled folder).' : r.out)}`); return; }
-    rep.innerHTML = `<div class="spread"><b>Report from ${esc(fmt(at))}</b><button type="button" class="btn ghost sm" data-x>${icon('x')}Close report</button></div><pre tabindex="0">${esc(r.text)}</pre>`;
+    rep.innerHTML = `<div class="spread" style="margin-top:var(--s3)"><b>Report from ${esc(fmt(at))}</b><button type="button" class="btn ghost sm" data-x>${icon('x')}Close report</button></div><pre tabindex="0">${esc(r.text)}</pre>`;
     rep.querySelector('[data-x]').addEventListener('click', () => { rep.innerHTML = ''; from?.focus(); });
     rep.querySelector('pre').focus({ preventScroll: true });
   }
 
-  async function act(id, a, btn) {
+  const focusRow = (id, sel) => body.querySelector(`.job[data-id="${CSS.escape(id)}"] ${sel}`)?.focus();
+
+  // on/off: the switch moves at once; it moves back with a note if the server says no
+  async function toggle(id) {
+    const j = jobs.find((x) => x.id === id);
+    if (!j) return;
+    const was = j.enabled;
+    j.enabled = !was;
+    list(); focusRow(id, '[data-sw]');
+    let r;
+    try { r = await api.rpc('POST', 'job', { ...j, enabled: !was }); } catch (x) { r = { ok: false, out: String(x.message || x) }; }
+    if (!r.ok) {
+      const cur = jobs.find((x) => x.id === id);
+      if (cur) cur.enabled = was;
+      if (!editing) list();
+      toast(`Could not ${was ? 'pause' : 'resume'} "${j.name}": ${r.out}`, 'bad', 8000);
+      return;
+    }
+    toast(was ? `Paused "${j.name}"` : `Resumed "${j.name}"`, 'ok');
+    load();
+  }
+
+  async function token(id) {
+    const j = jobs.find((x) => x.id === id);
+    if (!j) return;
+    const ok = await new Promise((resolve) => {
+      let answered = false;
+      modal({ title: j.hasToken ? 'Make a new secret token?' : 'Make a secret token?',
+        body: `<p class="sub" style="margin:0;font-size:14px;line-height:21px">${j.hasToken ? 'The current token stops working at once: paste the new one into GitLab or the alert tool.' : 'You paste it into GitLab or the alert tool together with the URL.'}</p>`,
+        actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Make token', onClick: (close) => { answered = true; close(); resolve(true); } }],
+        onClose: () => { if (!answered) resolve(false); } });
+    });
+    if (!ok) return;
+    const r = await api.rpc('POST', 'job-token', { id }).catch((x) => ({ ok: false, out: String(x.message || x) }));
+    if (!r.ok) { st.error(r.out); return; }
+    revealed[id] = r.token;
+    open = id;
+    await load();
+    body.querySelector(`#t-${CSS.escape(id)}`)?.focus();
+    st.say('New token made. Copy it now: it is shown only this once.');
+  }
+
+  async function act(id, a, from) {
     const j = jobs.find((x) => x.id === id);
     if (!j) return;
     if (a === 'edit') return form(j);
-    if (a === 'hist') {
-      open = open === id ? null : id; list();
-      body.querySelector(`.card[data-id="${CSS.escape(id)}"] [data-a=hist]`)?.focus();
-      return;
-    }
-    if (a === 'token') {
-      const c = await confirmInline(btn, { title: j.hasToken ? 'Make a new secret token?' : 'Make a secret token?', text: j.hasToken ? 'The current token stops working at once: paste the new one into GitLab or the alert tool.' : 'You paste it into GitLab or the alert tool together with the URL.', confirmLabel: 'Make token' });
-      if (!c.ok) return;
-      const r = await api.rpc('POST', 'job-token', { id }).catch((x) => ({ ok: false, out: String(x.message || x) }));
-      if (!r.ok) { st.error(r.out); return; }
-      revealed[id] = r.token;
-      await load();
-      body.querySelector(`#t-${CSS.escape(id)}`)?.focus();
-      st.say('New token made. Copy it now: it is shown only this once.');
-      return;
-    }
+    if (a === 'details') { open = open === id ? null : id; list(); focusRow(id, '.jmain'); return; }
+    if (a === 'copy') { copyText(hookUrl(j), null); return; }
+    if (a === 'token') return token(id);
     if (a === 'del') {
-      const c = await confirmInline(btn, { title: `Delete "${j.name}"?`, text: 'It stops running. Reports from past runs stay in Reports.', confirmLabel: 'Delete schedule', danger: true });
-      if (!c.ok) return;
+      const ok = await new Promise((resolve) => {
+        let answered = false;
+        modal({ title: `Delete “${j.name}”?`,
+          body: `<p class="sub" style="margin:0;font-size:14px;line-height:21px">It stops running and cannot be brought back. Reports from past runs stay in Reports.</p>`,
+          actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Delete schedule', kind: 'danger solid', onClick: (close) => { answered = true; close(); resolve(true); } }],
+          onClose: () => { if (!answered) resolve(false); } });
+      });
+      if (!ok) return;
+      const keep = jobs;
+      jobs = jobs.filter((x) => x.id !== id);
+      if (open === id) open = null;
+      list(); newBtn.focus();
+      const r = await api.rpc('POST', 'job-delete', { id }).catch((x) => ({ ok: false, out: String(x.message || x) }));
+      if (!r.ok) { jobs = keep; list(); toast(`Could not delete "${j.name}": ${r.out}`, 'bad', 8000); return; }
+      toast(`Deleted "${j.name}"`, 'ok');
+      return;
     }
-    st.say('');
-    const restore = busy(btn, { run: 'Starting…', del: 'Deleting…', toggle: j.enabled ? 'Pausing…' : 'Resuming…' }[a]);
-    let r;
-    try {
-      r = await (a === 'run' ? api.rpc('POST', 'run', { id }) : a === 'del' ? api.rpc('POST', 'job-delete', { id }) : api.rpc('POST', 'job', { ...j, enabled: !j.enabled }));
-    } catch (x) { r = { ok: false, out: String(x.message || x) }; } finally { if (btn.isConnected) restore(); }
-    await load();
-    if (!r.ok) { st.error(`Could not ${{ run: 'start', del: 'delete', toggle: j.enabled ? 'pause' : 'resume' }[a]} "${j.name}": ${r.out}`); return; }
-    if (a === 'run') { st.say(`Started "${j.name}". It usually takes a minute or two; the result appears under Show runs.`); setTimeout(load, 1500); }
-    else if (a === 'del') toast(`Deleted "${j.name}"`, 'ok');
-    else toast(j.enabled ? `Paused "${j.name}"` : `Resumed "${j.name}"`, 'ok');
-    // keep focus near where it was
-    if (a !== 'del') body.querySelector(`.card[data-id="${CSS.escape(id)}"] [data-a="${a}"]`)?.focus();
-    else newBtn.focus();
+    if (a === 'run') {
+      st.say('');
+      j.running = true; list(); focusRow(id, '[data-more]');
+      const r = await api.rpc('POST', 'run', { id }).catch((x) => ({ ok: false, out: String(x.message || x) }));
+      if (!r.ok) { j.running = false; list(); toast(`Could not start "${j.name}": ${r.out}`, 'bad', 8000); return; }
+      toast(`Started "${j.name}". The result shows up here and in Reports in a minute or two.`, 'ok', 5000);
+      setTimeout(load, 1500);
+    }
+  }
+
+  // one choice from a small set: a .seg of role=radio buttons, roving focus, arrows move and pick
+  function radios(seg, onPick) {
+    const bs = () => [...seg.querySelectorAll('[role=radio]')];
+    const pick = (b, focus) => {
+      bs().forEach((x) => { const on = x === b; x.setAttribute('aria-checked', String(on)); x.tabIndex = on ? 0 : -1; });
+      if (focus) b.focus();
+      onPick(b.dataset.v);
+    };
+    bs().forEach((b) => { b.tabIndex = b.getAttribute('aria-checked') === 'true' ? 0 : -1; b.addEventListener('click', () => pick(b)); });
+    seg.addEventListener('keydown', (e) => {
+      const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (!d) return;
+      e.preventDefault();
+      const l = bs(); const i = l.indexOf(document.activeElement);
+      pick(l[(i + d + l.length) % l.length], true);
+    });
   }
 
   function form(j) {
     editing = true;
     newBtn.hidden = true;
+    closeMenu?.();
     st.say('');
     const isEdit = !!j.id;
     const trig = j.trigger === 'webhook' ? 'webhook' : 'time';
     const evs = j.hook?.events || ['merge_request'];
+    const rep0 = j.repeat || 'weekdays';
+    const day0 = Number(j.day ?? 1);
     const err = (k) => `<div class="error" id="e-${k}" hidden></div>`;
-    body.innerHTML = `<div class="card form"><div class="card-head"><div><h3 id="f-title">${isEdit ? `Edit "${esc(j.name)}"` : 'New schedule'}</h3><div class="sub">Fields marked <span class="req" aria-hidden="true" style="color:hsl(var(--destructive))">*</span> are required.</div></div></div>
+    body.innerHTML = `<div class="card form"><div class="card-head"><div><h3 id="f-title">${isEdit ? `Edit “${esc(j.name)}”` : j.name ? `New schedule from “${esc(j.name)}”` : 'New schedule'}</h3><div class="sub">Fields marked <span class="req" aria-hidden="true" style="color:var(--c-bad)">*</span> are required.</div></div></div>
       <form novalidate aria-labelledby="f-title">
         <div class="field" data-f="name"><label for="f-name">Name<span class="req" aria-hidden="true">*</span></label>
           <input id="f-name" name="name" required maxlength="80" autocomplete="off" aria-describedby="e-name" value="${esc(j.name || '')}" placeholder="Morning check">${err('name')}</div>
         <div class="field" data-f="prompt"><label for="f-prompt">What Claude should do<span class="req" aria-hidden="true">*</span></label>
           <textarea id="f-prompt" name="prompt" required maxlength="8000" aria-describedby="h-prompt e-prompt" placeholder="Summarize the open tickets and list the urgent ones">${esc(j.prompt || '')}</textarea>
           <div class="hint" id="h-prompt">A question or task in plain words, or a skill such as /morning-check.</div>${err('prompt')}</div>
-        <fieldset><legend>When it runs</legend>
-          <div class="seg" role="radiogroup" aria-label="When it runs"><button type="button" role="radio" data-t="time" aria-checked="${trig === 'time'}">${icon('clock')}At set times</button><button type="button" role="radio" data-t="webhook" aria-checked="${trig === 'webhook'}">${icon('link')}On a webhook call</button></div></fieldset>
+        <fieldset><legend>Starts</legend>
+          <div class="seg" role="radiogroup" aria-label="Starts" data-seg="trigger"><button type="button" role="radio" data-v="time" aria-checked="${trig === 'time'}">${icon('clock')}At set times</button><button type="button" role="radio" data-v="webhook" aria-checked="${trig === 'webhook'}">${icon('link')}On a webhook call</button></div></fieldset>
         <div class="w-time">
-          <div class="fields">
-            <div class="field"><label for="f-repeat">Repeat</label><select id="f-repeat">${REPEATS.map(([v, l]) => `<option value="${v}"${(j.repeat || 'weekdays') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
-            <div class="field f-day"><label for="f-day">Day</label><select id="f-day">${DAYS.map((d, i) => `<option value="${i}"${Number(j.day ?? 1) === i ? ' selected' : ''}>${d}</option>`).join('')}</select></div>
-            <div class="field" data-f="time"><label for="f-time">Time<span class="req" aria-hidden="true">*</span></label><input id="f-time" type="time" required aria-describedby="h-time e-time" value="${esc(j.time || '07:00')}">
-              <div class="hint" id="h-time">24-hour clock${tz ? `, ${esc(tz)} time` : ''}</div>${err('time')}</div>
+          <div class="when-grid">
+            <div><span class="flabel" id="l-repeat">Repeats</span><div class="seg" role="radiogroup" aria-labelledby="l-repeat" data-seg="repeat">${REPEATS.map(([v, l]) => `<button type="button" role="radio" data-v="${v}" aria-checked="${rep0 === v}">${l}</button>`).join('')}</div></div>
+            <div class="f-day"><span class="flabel" id="l-day">On</span><div class="seg days" role="radiogroup" aria-labelledby="l-day" data-seg="day">${WEEK.map((i) => `<button type="button" role="radio" data-v="${i}" aria-checked="${day0 === i}" aria-label="${DAYS[i]}">${DAYS[i].slice(0, 3)}</button>`).join('')}</div></div>
+            <div class="field" data-f="time"><label for="f-time">At<span class="req" aria-hidden="true">*</span></label><input id="f-time" type="time" required aria-describedby="h-time e-time" value="${esc(j.time || '07:00')}">${err('time')}</div>
           </div>
-          <div class="summary" role="status" aria-live="polite">${icon('calendar')}<span class="sum"></span></div>
+          <input type="hidden" id="f-repeat" value="${esc(rep0)}"><input type="hidden" id="f-day" value="${day0}">
+          <div class="preview" id="h-time" role="status" aria-live="polite"><div class="sentence">${icon('calendar')}<span class="sum"></span></div><div class="nx"></div></div>
         </div>
         <div class="w-hook">
-          <fieldset data-f="events" aria-describedby="e-events"><legend>Events that start it<span class="req" aria-hidden="true" style="color:hsl(var(--destructive));margin-left:2px">*</span></legend>
+          <fieldset data-f="events" aria-describedby="e-events"><legend>Events that start it<span class="req" aria-hidden="true" style="color:var(--c-bad);margin-left:2px">*</span></legend>
             <div class="checks">${EVENTS.map(([k, l]) => `<label><input type="checkbox" class="f-ev" value="${k}"${evs.includes(k) ? ' checked' : ''}>${esc(l)}</label>`).join('')}</div>${err('events')}</fieldset>
-          <div class="sec-label" style="margin-top:var(--s2)">Only when <span style="text-transform:none;letter-spacing:0;font-weight:400">(optional; empty matches everything)</span></div>
+          <div class="opt-label">Only when <span style="font-weight:400">(optional; empty matches everything)</span></div>
           <div class="fields">
             <div class="field"><label for="f-project">Project</label><input id="f-project" aria-describedby="h-project" value="${esc(j.hook?.project || '')}" placeholder="group/*"><div class="hint" id="h-project">GitLab project path</div></div>
             <div class="field"><label for="f-branch">Branch</label><input id="f-branch" aria-describedby="h-branch" value="${esc(j.hook?.branch || '')}" placeholder="main, release/*"><div class="hint" id="h-branch">Pushes, merge request targets, pipelines</div></div>
             <div class="field"><label for="f-label">Label added</label><input id="f-label" aria-describedby="h-label" value="${esc(j.hook?.label || '')}" placeholder="claude"><div class="hint" id="h-label">Issues and merge requests, when this label is just added</div></div>
             <div class="field"><label for="f-status">Status</label><input id="f-status" aria-describedby="h-status" value="${esc(j.hook?.status || '')}" placeholder="failed, firing"><div class="hint" id="h-status">Pipelines (failed) and alerts (firing, resolved)</div></div>
           </div>
-          <p class="sub" style="margin:0 0 var(--s3)">Use commas for several values; <code>*</code> and <code>**</code> work as wildcards. The event is added after your prompt and marked as untrusted data. ${isEdit && j.trigger === 'webhook' ? '' : 'After you save, you get the webhook URL and a secret token.'}</p>
+          <p class="sub" style="margin:0 0 var(--s4)">Use commas for several values; <code>*</code> and <code>**</code> work as wildcards. The event is added after your prompt and marked as untrusted data. ${isEdit && j.trigger === 'webhook' ? '' : 'After you save, you get the webhook URL and a secret token.'}</p>
         </div>
-        <div class="field" data-f="folder"><label for="f-folder">Work folder</label><input id="f-folder" aria-describedby="h-folder e-folder" autocomplete="off" value="${esc(j.folder || '~/chats')}">
+        <div class="field" data-f="folder"><label for="f-folder">Work folder</label><input id="f-folder" aria-describedby="h-folder e-folder" autocomplete="off" value="${esc(j.folder || '~/chats')}" style="font:13px/1.5 var(--mono)">
           <div class="hint" id="h-folder">Where Claude works: ~/chats for a plain chat, or a project folder such as ~/projects/shop</div>${err('folder')}</div>
         ${callout('info', `Runs happen without anyone watching, so anything that would ask for permission is skipped: keep scheduled prompts to checks and reports. Each run uses the ${esc(info.model || 'sonnet')} model and stops after 30 minutes or about $${esc(info.budget || '2')}; the last 20 runs are kept.
           ${info.clock === 'system' ? 'Jobs run on time even when you are signed out.' : 'Jobs run only while your workspace is open (signed in within the last hour); a missed run is caught up within an hour.'}`)}
@@ -900,10 +1187,15 @@ export function mount(container, api) {
       const hook = trigger === 'webhook';
       $('.w-hook').hidden = !hook;
       $('.w-time').hidden = hook;
-      $('.f-day').hidden = $('#f-repeat').value !== 'weekly';
+      const repeat = $('#f-repeat').value; const day = Number($('#f-day').value);
+      $('.f-day').hidden = repeat !== 'weekly';
       $('#f-prompt').placeholder = hook ? 'Review this merge request: list risky changes and missing tests' : 'Summarize the open tickets and list the urgent ones';
       const t = $('#f-time').value;
-      $('.sum').textContent = TIME_RE.test(t) ? `Runs ${whenText({ repeat: $('#f-repeat').value, day: Number($('#f-day').value), time: t }).replace(/^Every/, 'every').replace(/^Weekdays/, 'every weekday')}${tz ? ` (${tz})` : ''}.` : 'Pick a time to see when it runs.';
+      if (!TIME_RE.test(t)) { $('.sum').textContent = 'Pick a time to see when it runs.'; $('.nx').innerHTML = ''; return; }
+      $('.sum').textContent = `Runs ${whenText({ repeat, day, time: t }).replace(/^Every/, 'every').replace(/^Weekdays/, 'every weekday')}${tz ? `, ${tz} time` : ''}`;
+      const n = nextRuns(repeat, day, t, tz);
+      $('.nx').innerHTML = n.length ? `<span class="k">Next runs</span><ol>${n.map((x) => `<li title="${esc(x.full)}"><b>${esc(x.date)}</b>${esc(x.time)}</li>`).join('')}</ol>` : '';
+      if (n.length) $('.nx').style.cssText = 'display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap';
     };
     const setErr = (k, msg) => {
       const box = f.querySelector(`[data-f="${k}"]`);
@@ -925,19 +1217,9 @@ export function mount(container, api) {
       return Object.keys(errs).filter((k) => errs[k]);
     };
     const focusField = (k) => (k === 'events' ? f.querySelector('.f-ev') : f.querySelector(`[data-f="${k}"] input,[data-f="${k}"] textarea`))?.focus();
-    f.querySelectorAll('.seg [data-t]').forEach((b) => b.addEventListener('click', () => {
-      trigger = b.dataset.t; dirty = true;
-      f.querySelectorAll('.seg [data-t]').forEach((x) => { x.setAttribute('aria-checked', String(x === b)); x.tabIndex = x === b ? 0 : -1; });
-      sync();
-    }));
-    // radiogroup: arrow keys move between the two choices
-    $('.seg').addEventListener('keydown', (e) => {
-      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
-      e.preventDefault();
-      const other = [...f.querySelectorAll('.seg [data-t]')].find((x) => x.dataset.t !== trigger);
-      other.click(); other.focus();
-    });
-    f.querySelectorAll('.seg [data-t]').forEach((x) => { x.tabIndex = x.dataset.t === trigger ? 0 : -1; });
+    radios($('[data-seg=trigger]'), (v) => { trigger = v; dirty = true; sync(); });
+    radios($('[data-seg=repeat]'), (v) => { $('#f-repeat').value = v; dirty = true; sync(); });
+    radios($('[data-seg=day]'), (v) => { $('#f-day').value = v; dirty = true; sync(); });
     f.addEventListener('input', (e) => {
       dirty = true;
       const k = e.target.closest('[data-f]')?.dataset.f;
@@ -950,7 +1232,7 @@ export function mount(container, api) {
     f.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dirty && !e.defaultPrevented) { e.preventDefault(); cancel(); } });
     sync();
     body.scrollIntoView({ block: 'nearest' });
-    $('#f-name').focus();
+    (j.name && !isEdit ? $('#f-prompt') : $('#f-name')).focus();
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
       fst.say('');
@@ -969,22 +1251,24 @@ export function mount(container, api) {
         if (k && setErr(k, r.out)) { focusField(k); fst.error('Fix the field marked above.'); } else fst.error(`Could not save: ${r.out}`);
         return;
       }
-      if (r.token) revealed[r.id] = r.token;
+      if (r.token) { revealed[r.id] = r.token; open = r.id; }
       editing = false;
       await load();
-      const card = body.querySelector(`.card[data-id="${CSS.escape(r.id || j.id || '')}"]`);
-      card?.scrollIntoView({ block: 'nearest' });
+      const job = body.querySelector(`.job[data-id="${CSS.escape(r.id || j.id || '')}"]`);
+      job?.scrollIntoView({ block: 'nearest' });
       if (r.token) { body.querySelector(`#t-${CSS.escape(r.id)}`)?.focus(); st.say('Saved. Copy the webhook URL and the secret token now: the token is shown only this once.'); }
-      else { (card?.querySelector('[data-a=edit]') || newBtn).focus(); toast(isEdit ? `Saved "${v.name}"` : `Created "${v.name}"`, 'ok'); }
+      else { (job?.querySelector('.jmain') || newBtn).focus(); toast(isEdit ? `Saved "${v.name}"` : `Created "${v.name}"`, 'ok'); }
     });
   }
 
   load();
   // until running jobs finish; paused while the browser tab is hidden, checked again as soon as it is shown
-  const poll = setInterval(() => { if (!document.hidden && !editing && jobs.some((j) => j.running)) load(); }, 3000);
+  const poll = setInterval(() => { if (!document.hidden && !editing && !closeMenu && jobs.some((j) => j.running)) load(); }, 3000);
+  // relative times ("in 5h") stay true while the tab is open
+  const tick = setInterval(() => { if (!document.hidden && !editing && !closeMenu && loaded && jobs.length && !root.contains(document.activeElement)) list(); }, 60000);
   const onVis = () => { if (!document.hidden && !editing && jobs.some((j) => j.running)) load(); };
   document.addEventListener('visibilitychange', onVis);
-  container.addEventListener('paas-unmount', () => { clearInterval(poll); document.removeEventListener('visibilitychange', onVis); }, { once: true });
+  container.addEventListener('paas-unmount', () => { clearInterval(poll); clearInterval(tick); closeMenu?.(); document.removeEventListener('visibilitychange', onVis); }, { once: true });
 }
 
 export function unmount(container) {
