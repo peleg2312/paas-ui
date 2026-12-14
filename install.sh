@@ -3,7 +3,8 @@
 #
 #   sh install.sh [--brain <name>=<git url>]... [--default-brain <name>]... [--required-brain <name>]...
 #                 [--groups "grp1,grp2"] [--people N] [--api-key-file F] [--git-host H --git-token-file F]
-#                 [--library <folder with docs-library-*.part-*>] [--kit-upstream <model url>] [--no-kit] [--dry-run]
+#                 [--library <folder with docs-library-*.part-*>] [--kit-upstream <model url>] [--no-kit]
+#                 [--docs-port N] [--plain-http | --https] [--login-banner | --no-login-banner] [--claude] [--dry-run]
 #
 # What it sets up (nothing about any particular brain):
 #   /opt/paas/ui            the web UI (ui/bundle), run once per person by systemd (paas-ui@<user>, 127.0.0.1 only)
@@ -25,6 +26,12 @@
 # --people N           people working at the same time (sizes each person's memory and CPU budget).
 # --git-host H         with --git-token-file F: a token for every https repository on H (private brains).
 # --library DIR        install the documentation library from DIR (e.g. storage-mcp-servers/library: its .part-* files).
+# --docs-port N        the docs service for laptops and other VMs (default 8443): the library and each team's knowledge
+#                      over MCP (HTTPS, one token: /etc/paas/docs-token). --plain-http: it and the Marketplace for other
+#                      VMs answer plain http (token still required); --https goes back.
+# --claude             install the Claude Code in addons/claude-code even when one is installed (it is installed anyway
+#                      when claude is missing); the older version stays in /opt/paas/claude for going back.
+# --login-banner       the banner with a system card at every SSH / console login (--no-login-banner removes it).
 # paas-kit (addons/paas-kit: rtk shorter shell output, Headroom smaller model input, ast-grep) is installed too, for
 # everyone; it needs python3.12 (dnf install python3.12). --kit-upstream URL: the model address Headroom forwards to,
 # when it is not found by itself. --no-kit: leave it out (--kit brings it back).
@@ -35,7 +42,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 P=/opt/paas
 ETC=/etc/paas
 CONF=$ETC/install.conf
-DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""
+DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""; DOCS_PORT=""; SCHEME=""; LOGIN_BANNER=""
 [ -f "$CONF" ] && . "$CONF"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -50,6 +57,12 @@ while [ $# -gt 0 ]; do
     --git-host) GIT_HOST=$(printf '%s' "$2" | tr 'A-Z' 'a-z'); shift 2 ;;
     --git-token-file) GIT_TOKEN_FILE=$2; shift 2 ;;
     --no-kit) NO_KIT=1; shift ;;
+    --claude) CLAUDE_NEW=1; shift ;;
+    --docs-port) case "$2" in ''|*[!0-9]*) echo "install: --docs-port wants a port number"; exit 1 ;; esac; DOCS_PORT=$2; shift 2 ;;
+    --plain-http) SCHEME=http; shift ;;
+    --https) SCHEME=https; shift ;;
+    --login-banner) LOGIN_BANNER=1; shift ;;
+    --no-login-banner) LOGIN_BANNER=0; shift ;;
     --kit) NO_KIT=""; shift ;;
     --kit-upstream) KIT_UPSTREAM=$2; shift 2 ;;
     --library) LIBRARY=$(cd "$2" && pwd) || { echo "install: --library: no folder $2"; exit 1; }; shift 2 ;;
@@ -75,10 +88,15 @@ MISSING=""
 for c in git python3 openssl setfacl runuser systemctl; do command -v "$c" >/dev/null 2>&1 || MISSING="$MISSING $c"; done
 [ -z "$MISSING" ] || { echo "missing:$MISSING  ->  dnf install git python3 openssl acl util-linux systemd"; exit 1; }
 CLAUDE=$(command -v claude 2>/dev/null || true)
-[ -n "$CLAUDE" ] && note "claude: $CLAUDE" || { note "claude: not found"; todo "install Claude Code for everyone (e.g. npm install -g @anthropic-ai/claude-code), then run this again"; }
+if [ -z "$CLAUDE" ] || [ -n "${CLAUDE_NEW:-}" ]; then   # Claude Code itself, offline, from addons/claude-code
+  sh "$HERE/addons/claude-code/install.sh" | sed 's/^/   /' || todo "Claude Code did not install (see above)"
+  CLAUDE=$(command -v claude 2>/dev/null || true)
+fi
+if [ -n "$CLAUDE" ]; then note "claude: $CLAUDE ($("$CLAUDE" --version 2>/dev/null | head -1))"
+else todo "Claude Code is missing: sh addons/claude-code/install.sh"; fi
 mkdir -p "$ETC"; chmod 755 "$ETC"
 { echo "# written by install.sh; run it again without flags to reuse these"
-  for v in BRAINS DEFAULTS REQUIRED GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
+  for v in BRAINS DEFAULTS REQUIRED GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT SCHEME LOGIN_BANNER; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
 chmod 644 "$CONF"
 
 say "[2/11] accounts group, folders, tools"
@@ -252,12 +270,32 @@ sh "$HERE/server/install-gate.sh" | sed 's/^/   /'
 
 if [ -f "$ETC/tls/paas-ui.crt" ]; then
   cp "$ETC/tls/paas-ui.crt" "$P/paas-ui.crt"; chmod 644 "$P/paas-ui.crt"   # the public certificate, for hooks that verify TLS
-  cp "$ETC/tls/paas-ui.crt" "$ETC/tls/paas-ui.key" "$ETC/market/"; echo PAAS_MARKET_TLS=1 > "$ETC/market/market.env"
+  cp "$ETC/tls/paas-ui.crt" "$ETC/tls/paas-ui.key" "$ETC/market/"
+  [ "${SCHEME:-https}" = http ] && echo PAAS_MARKET_TLS=0 > "$ETC/market/market.env" || echo PAAS_MARKET_TLS=1 > "$ETC/market/market.env"
   chown root:paas-market "$ETC/market"/*; chmod 640 "$ETC/market"/*
   systemctl daemon-reload; systemctl enable -q paas-market-serve; systemctl restart paas-market-serve
   if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then firewall-cmd -q --permanent --add-port=3443/tcp && firewall-cmd -q --reload; fi
-  note "Marketplace for other VMs: https://$FQ:3443 (token: cat $ETC/market/token)"
+  note "Marketplace for other VMs: ${SCHEME:-https}://$FQ:3443 (token: cat $ETC/market/token)"
+  # the docs service for laptops and other VMs: the library and every team's knowledge over MCP, one token for everyone
+  [ -s "$ETC/docs-token" ] || { umask 077; head -c 24 /dev/urandom | base64 | tr -d '/+=' > "$ETC/docs-token"; umask 022; }
+  chown root:paas-market "$ETC/docs-token"; chmod 640 "$ETC/docs-token"
+  DPORT=${DOCS_PORT:-8443}
+  TLSARGS="--tls-cert $ETC/market/paas-ui.crt --tls-key $ETC/market/paas-ui.key"; [ "${SCHEME:-https}" = http ] && TLSARGS=""
+  printf 'PAAS_DOCS_PORT=%s\nPAAS_DOCS_REFRESH=10\nPAAS_DOCS_TLS_ARGS=%s\n' "$DPORT" "$TLSARGS" > "$ETC/docs.env"; chmod 644 "$ETC/docs.env"
+  mkdir -p "$P/libraries"; chmod 755 "$P/libraries"
+  setfacl -R -m u:paas-market:rX "$P/teams" "$P/library" "$P/libraries" 2>/dev/null || true
+  find "$P/teams" "$P/library" "$P/libraries" -type d -exec setfacl -m d:u:paas-market:rX {} + 2>/dev/null || true
+  for tf in "$ETC"/git/*.token; do [ -f "$tf" ] && setfacl -m u:paas-market:r "$tf" 2>/dev/null || true; done   # it pulls the team repositories
+  install -m 644 "$HERE/server/paas-docs.service" "$HERE/server/paas-brain-docs.service" "$HERE/server/paas-brain-docs.timer" /etc/systemd/system/
+  systemctl daemon-reload; systemctl enable -q paas-docs; systemctl restart paas-docs; systemctl enable -q --now paas-brain-docs.timer 2>/dev/null || true
+  if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then firewall-cmd -q --permanent --add-port="$DPORT/tcp" && firewall-cmd -q --reload; fi
+  DOCS_URL="${SCHEME:-https}://$FQ:$DPORT/mcp"
+  PAAS_MARKET="$P/marketplace" PAAS_TEAMS="$P/teams" "$P/bin/paas-market" setup-docs "$DOCS_URL" < "$ETC/docs-token" >/dev/null 2>&1 || true   # docs-http items
+  note "docs service for laptops and other VMs: $DOCS_URL (token: cat $ETC/docs-token)"
 fi
+# the login banner: a system card at every SSH / console login (--login-banner; --no-login-banner removes it)
+if [ "$LOGIN_BANNER" = 1 ]; then sh "$HERE/tools/look/login-banner.sh" >/dev/null 2>&1 && note "login banner: on"
+elif [ "$LOGIN_BANNER" = 0 ]; then sh "$HERE/tools/look/login-banner.sh" --remove >/dev/null 2>&1 || true; fi
 
 say "[10/11] paas-kit (rtk, Headroom, ast-grep)"
 if [ -n "$NO_KIT" ]; then note "left out (--no-kit)"
