@@ -212,6 +212,10 @@ function busy(button, label) {
 const KIND = { skill: 'Skill', agent: 'Agent', mcp: 'MCP server', plugin: 'Plugin' };
 const MODES = [['shared', 'One token for everyone'], ['personal', 'Each person their own'], ['none', 'No token']];
 const TYPES = [['skill', 'Skill', 'A playbook Claude follows'], ['agent', 'Agent', 'A helper Claude hands tasks to'], ['mcp', 'MCP server', 'A live data source']];
+const SORTS = [['used', 'Most used'], ['recent', 'Recently updated'], ['rated', 'Top rated'], ['name', 'Name']];
+const THUMB = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 10v11H4V10zM7 10l4-7c1.3 0 2.5 1 2.2 2.4L12.6 9H19a2 2 0 0 1 2 2.3l-1.4 7.8A2 2 0 0 1 17.6 21H7"/></svg>';
+const people = (n) => `${n} ${n === 1 ? 'person' : 'people'}`;
+const day = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString([], { dateStyle: 'medium' }); };
 const ACT_TEXT = { add: ['Adding...', 'Added'], remove: ['Removing...', 'Removed'], update: ['Updating...', 'Updated'], unshare: ['Working...', 'Unshared'], toggle: ['Working...', 'Done'] };
 
 // tab-specific rules only; the rest comes from PAAS_CSS
@@ -245,9 +249,26 @@ const CSS = `
 .mk .sec>.sh b{font-size:14px}.mk .sec>.sh .car{display:inline-flex;transition:transform .15s;color:hsl(var(--muted-foreground))}
 .mk .sec.open>.sh .car{transform:rotate(90deg)}.mk .sec>.body{margin-top:12px}.mk .sec:not(.open)>.body{display:none}
 .mk .viewer{width:100%;font:12.5px/1.55 ui-monospace,Menlo,monospace;min-height:260px;background:hsl(var(--background));color:inherit;border:1px solid hsl(var(--input));border-radius:10px;padding:8px 12px}
+.mk .bar .sortf{flex:0 0 auto}.mk .bar .sortf select{width:auto}
+.mk .foot{display:flex;gap:6px 10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.mk .meta{font-size:12px}
+.mk .votes{display:flex;gap:4px}
+.mk .vote{min-height:28px;padding:0 8px;gap:4px;font-variant-numeric:tabular-nums}
+.mk .vote[aria-pressed=true]{border-color:hsl(var(--primary));background:hsl(var(--accent));color:hsl(var(--foreground))}
+.mk .vote.dn svg{transform:rotate(180deg)}
+.mk .cx-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0 0 12px}
+.mk .cx td{vertical-align:top}.mk .cx .nm{font-weight:600}.mk .cx .addr{font:12px/1.5 ui-monospace,Menlo,monospace;color:hsl(var(--muted-foreground));word-break:break-all;max-width:340px}
+.mk .cx .acts{margin:0;padding:0}.mk .cx tr.tk td{border-top:0;padding-top:0}.mk .cx .tkbox{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}.mk .cx .tkbox .field{margin:0;flex:1 1 260px}
+.mk .pub td{vertical-align:top}.mk .pub .nm{font-weight:600}.mk .pub .acts{margin:0;padding:0}.mk .pub .d{-webkit-line-clamp:2}
+.mk .pv .files{max-height:260px;margin:4px 0 12px}.mk .pv .files td{padding:6px 10px;font-size:13px}.mk .pv .files .p{font:12.5px/1.5 ui-monospace,Menlo,monospace;word-break:break-all}
+.mk .pv .left td{color:hsl(var(--muted-foreground))}.mk .pv ul{margin:4px 0 0;padding-left:20px}.mk .pv .alert{display:block}
 @media (pointer:coarse){.mk .tm button{min-height:44px}.mk .acts{gap:10px}}
 @media (max-width:640px){.mk .grid,.mk .fields,.mk .types{grid-template-columns:1fr}}`;
 
+// My connections: the status of each MCP server, as paas-market connections reports it
+const CX_PILL = { ok: ['ok', 'Connected'], needs_token: ['warn', 'Needs token'], unreachable: ['fail', 'Unreachable'], sign_in: ['warn', 'Sign in with /mcp'] };
+const CX_NOTE = 'The MCP servers your Claude loads: from your team brain, Marketplace items you added, and your own. A token you add here is used by you only; the team and other people never see it.';
+const PUB_NOTE = 'Your own skills and agents. Publish one and everyone on this VM can add it from Browse; Update sends your changes, Unpublish takes it out (people who added it keep their copy). Anything that looks like a token, key or password blocks publishing.';
 const TEAM_NOTE = "A team plugin is a whole brain profile: rules, skills, agents, MCP servers and a shared team memory. Open \"What is inside\" on a card to see its contents; turning one on makes it your team (the Brain tab, Team, has the full picture).";
 let seq = 0;
 // label + control with a real for/id pair; extra is the hint text
@@ -263,13 +284,19 @@ export function mount(container, api) {
   let me = '';
   let kind = 'all';
   let mineOnly = false;                 // "Mine": what is added, comes with your team, or is yours; combines with the type
+  let sort = 'used';
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas mk">${header('Marketplace', 'Skills, agents, MCP servers and plugins on this VM. Add what you need: it goes into your own Claude only.', '<span class="slot"></span>')}
+    <div class="subtabs" role="tablist" aria-label="Marketplace sections"><button type="button" role="tab" id="mkt-b" aria-controls="mkp-b" aria-selected="true" data-p="b">Browse</button><button type="button" role="tab" id="mkt-p" aria-controls="mkp-p" aria-selected="false" tabindex="-1" data-p="p">Publish</button><button type="button" role="tab" id="mkt-c" aria-controls="mkp-c" aria-selected="false" tabindex="-1" data-p="c">My connections</button></div>
     <div class="stwrap"></div>
+    <div class="pane-c" id="mkp-c" role="tabpanel" aria-labelledby="mkt-c" hidden></div>
+    <div class="pane-p" id="mkp-p" role="tabpanel" aria-labelledby="mkt-p" hidden></div>
+    <div class="pane-b" id="mkp-b" role="tabpanel" aria-labelledby="mkt-b">
     <div class="newform"></div>
     <div class="row bar"><div class="field"><label for="mkq">Search the marketplace</label><input id="mkq" class="q" type="search" placeholder="Search: excel, review, design, slides..."></div>
     <div class="seg" role="group" aria-label="Type">${[['all', 'All types'], ['skill', 'Skills'], ['agent', 'Agents'], ['mcp', 'MCP servers'], ['plugin', 'Plugins']].map(([v, l]) => `<button type="button" data-k="${v}" aria-pressed="${v === kind}">${l}</button>`).join('')}</div>
-    <button type="button" class="btn ghost sm mine" aria-pressed="false" title="Only what is added, comes with your team, or is yours">Mine</button></div>
-    <div class="groups">${skeleton('cards')}</div></div>`;
+    <button type="button" class="btn ghost sm mine" aria-pressed="false" title="Only what is added, comes with your team, or is yours">Mine</button>
+    <div class="field sortf"><label for="mksort">Sort by</label><select id="mksort" class="sort">${SORTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></div></div>
+    <div class="groups">${skeleton('cards')}</div></div></div>`;
   container.querySelector('.actions').insertAdjacentHTML('beforeend', `<button type="button" class="btn ghost upd-all" style="display:none">Update all</button><button type="button" class="btn new">${icon('plus')} New</button>`);
   const st = statusLine(container.querySelector('.stwrap'));
   const grid = container.querySelector('.groups');
@@ -285,23 +312,42 @@ export function mount(container, api) {
     const n = items.filter((i) => i.update).length;
     const mineN = items.filter((i) => i.added || i.team || (i.author && i.author === me)).length;
     container.querySelector('.mine').textContent = `Mine (${mineN})`;
-    updAll.style.display = n ? '' : 'none';
+    updAll.style.display = n && !container.querySelector('.pane-b').hidden ? '' : 'none';
     updAll.textContent = `Update all (${n})`;
     render();
   }
 
+  // "Updated Dec 3, 2026 · by alice · 3 people"
+  const metaHtml = (i) => {
+    const who = i.author && i.author === me ? 'you' : i.by === 'platform' ? '' : i.by;
+    const bits = [i.updated && day(i.updated) ? `Updated ${day(i.updated)}` : '', who ? `by ${who}` : '', people(i.users || 0)].filter(Boolean);
+    return `<span class="sub meta">${esc(bits.join(' · '))}</span>`;
+  };
+  const votesHtml = (i) => {
+    const short = (i.title || i.name || '').split('@')[0];
+    const b = (v, n, cls, what) => `<button type="button" class="btn ghost sm vote ${cls}" data-a="rate" data-v="${v}" aria-pressed="${i.mine === v}" aria-label="${esc(`${what} ${short}: ${people(n)}${i.mine === v ? ', including you' : ''}`)}" title="${i.mine === v ? 'Take back your vote' : what}">${THUMB}<span aria-hidden="true">${n}</span></button>`;
+    return `<span class="votes" role="group" aria-label="Rate ${esc(short)}">${b('up', i.up || 0, 'up', 'Thumbs up')}${b('down', i.down || 0, 'dn', 'Thumbs down')}</span>`;
+  };
+
   function render() {
     const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
     const shown0 = items.filter((i) => (kind === 'all' || i.kind === kind) && (!mineOnly || i.added || i.team || (i.author && i.author === me))
-      && words.every((w) => `${i.name} ${i.description} ${KIND[i.kind]} ${i.source_title || ''}`.toLowerCase().includes(w)));
+      && words.every((w) => `${i.name} ${i.description} ${KIND[i.kind]} ${i.source_title || ''} ${i.summary || ''} ${(i.tags || []).join(' ')}`.toLowerCase().includes(w)));
+    const nm = (i) => (i.title || i.name || '').toLowerCase();
+    const by = { used: (x, y) => (y.users || 0) - (x.users || 0), recent: (x, y) => String(y.updated || '').localeCompare(String(x.updated || '')),
+      rated: (x, y) => ((y.up || 0) - (y.down || 0)) - ((x.up || 0) - (x.down || 0)) || (y.up || 0) - (x.up || 0) || (y.users || 0) - (x.users || 0),
+      name: (x, y) => nm(x).localeCompare(nm(y)) }[sort];
+    if (by) shown0.sort(by);      // stable: ties keep the marketplace's own order
     const card = (i) => { const mine = i.author && i.author === me; const teamItem = !!i.team && i.kind !== 'plugin'; const teamPlug = !!i.team && i.kind === 'plugin'; return `<div class="item${(teamPlug ? i.enabled : i.added || i.team || mine) ? ' have' : ''}" data-id="${esc(i.id)}">
-      ${tags([KIND[i.kind], mine ? 'yours' : i.author ? `by ${i.author}` : '', teamItem ? ['from your team', `Comes with the ${i.team} team plugin`] : teamPlug ? [`team ${i.team}`, 'Your team profile: switching it changes rules, skills, agents and MCP servers'] : i.added ? 'added' : '', !teamItem && !teamPlug && (i.teams || []).length ? [`in team ${i.teams.map((t) => t.toUpperCase()).join(', ')}`, 'Part of that team plugin: it comes with the team when the team is on'] : '', i.update && !teamItem ? ['update available', 'A newer version is available'] : '', i.added && i.kind === 'plugin' && !i.enabled ? ['off', 'Added but switched off'] : '', i.ready ? '' : i.kind === 'plugin' ? ['needs internet', 'This VM is offline, so plugins cannot be fetched'] : ['waiting for admin', 'An admin has to enter the server address first'], i.token_mode === 'personal' ? ['asks for your token', 'Each person uses their own token'] : '', i.risky ? ['can run commands', i.risky] : ''], 3)}
+      ${tags([KIND[i.kind], mine ? 'yours' : '', teamItem ? ['from your team', `Comes with the ${i.team} team plugin`] : teamPlug ? [`team ${i.team}`, 'Your team profile: switching it changes rules, skills, agents and MCP servers'] : i.added ? 'added' : '', !teamItem && !teamPlug && (i.teams || []).length ? [`in team ${i.teams.map((t) => t.toUpperCase()).join(', ')}`, 'Part of that team plugin: it comes with the team when the team is on'] : '', i.update && !teamItem ? ['update available', 'A newer version is available'] : '', i.added && i.kind === 'plugin' && !i.enabled ? ['off', 'Added but switched off'] : '', i.ready ? '' : i.kind === 'plugin' ? ['needs internet', 'This VM is offline, so plugins cannot be fetched'] : ['waiting for admin', 'An admin has to enter the server address first'], i.token_mode === 'personal' ? ['asks for your token', 'Each person uses their own token'] : '', i.risky ? ['can run commands', i.risky] : ''], 3)}
       <div class="t">${teamPlug ? esc(i.title || i.name) : `${i.kind === 'skill' ? '/' : ''}${esc(i.name.split('@')[0], 3)}`}</div><div class="d" title="${esc(i.description)}">${esc(i.description)}</div>
+      ${i.summary ? `<div class="sub"><b>For:</b> ${esc(i.summary)}</div>` : ''}${(i.tags || []).length ? `<div class="tags">${i.tags.map((t) => `<span class="tag">#${esc(t)}</span>`).join('')}</div>` : ''}
       ${teamPlug ? `<details class="pc"><summary class="sub">What is inside: ${(i.skills || []).length} skills, ${(i.agents || []).length} agents, ${(i.mcp || []).length} MCP servers · ${i.enabled ? 'your team now' : i.added ? 'added, off' : 'not added'}</summary>
         <div class="sub pcl"><b>Skills</b> ${(i.skills || []).map((s) => `<span class="tag">/${esc(s)}</span>`).join(' ') || 'none'}</div>
         <div class="sub pcl"><b>Agents</b> ${(i.agents || []).map((s) => `<span class="tag">${esc(s)}</span>`).join(' ') || 'none'}</div>
         <div class="sub pcl"><b>MCP servers</b> ${(i.mcp || []).map((s) => `<span class="tag">${esc(s)}</span>`).join(' ') || 'none'}</div>
         <div class="sub">Turning the plugin on makes this your team: its rules, these skills and agents, its MCP servers and the team's shared memory. One team at a time; the next chat uses it.</div></details>` : ''}
+      <div class="foot">${metaHtml(i)}${votesHtml(i)}</div>
       <div class="acts">${mine ? '<button type="button" class="btn ghost sm" data-a="edit">Edit</button><button type="button" class="btn ghost sm" data-a="unshare">Unshare</button>'
         : `${i.added && i.kind === 'plugin' ? `<button type="button" class="btn ghost sm" data-a="toggle" data-on="${i.enabled ? 0 : 1}">${i.enabled ? 'Turn off' : 'Turn on'}</button>` : ''}${i.added && !i.team ? `<button type="button" class="btn ghost danger sm" data-a="remove">Remove</button>${i.update ? '<button type="button" class="btn sm" data-a="add">Update</button>' : ''}`
         : i.added ? '' : i.ready ? '<button type="button" class="btn sm" data-a="add">Add</button>' : `<span class="sub">${i.kind === 'plugin' ? 'Needs internet (this VM is offline)' : root ? '' : 'Ask root to set it up'}</span>`}
@@ -391,6 +437,22 @@ export function mount(container, api) {
       return;
     }
     if (a === 'edit') { editForm(id); return; }
+    if (a === 'rate') {
+      const vote = it.mine === btn.dataset.v ? 'clear' : btn.dataset.v;
+      const done = busy(btn);
+      const r = await api.rpc('POST', 'rate', { ids: [id], vote }).catch(msgOf);
+      done();
+      if (!r.ok) { st.error(r.out); return; }
+      if (it.mine) it[it.mine] = Math.max(0, (it[it.mine] || 0) - 1);      // the vote moves here, no full reload
+      it.mine = vote === 'clear' ? '' : vote;
+      if (it.mine) it[it.mine] = (it[it.mine] || 0) + 1;
+      const box = card.querySelector('.votes');
+      box.outerHTML = votesHtml(it);
+      card.querySelectorAll('.votes [data-a]').forEach((x) => x.addEventListener('click', () => act(card, 'rate', x)));
+      card.querySelector(`.votes [data-v="${btn.dataset.v}"]`).focus();
+      st.say(vote === 'clear' ? `Took back your vote on ${short}.` : `Rated ${short} thumbs ${vote}.`);
+      return;
+    }
     if (a === 'view') {
       const done = busy(btn, 'Opening...');
       const v = await api.rpc('POST', 'view', { id }).catch(msgOf);
@@ -529,6 +591,7 @@ export function mount(container, api) {
     container.querySelectorAll('.seg button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     render();
   }));
+  container.querySelector('.sort').addEventListener('change', (e) => { sort = e.target.value; if (!grid.querySelector('.setup')) render(); });
   container.querySelector('.mine').addEventListener('click', (e) => {
     mineOnly = !mineOnly;
     e.currentTarget.setAttribute('aria-pressed', String(mineOnly));
@@ -542,6 +605,235 @@ export function mount(container, api) {
     st.say('Updated everything that had a newer version.');
     reload();
   });
+
+  // ---- My connections (paas-market connections / connect / disconnect; tokens go in the POST body only) ----
+  const paneB = container.querySelector('.pane-b');
+  const paneC = container.querySelector('.pane-c');
+  const paneP = container.querySelector('.pane-p');
+  const tabs = [...container.querySelectorAll('.subtabs [role=tab]')];
+  let cxRows = null;
+  paneC.innerHTML = `<div class="cx-bar"><div class="sub">${esc(CX_NOTE)}</div><button type="button" class="btn ghost sm cx-ref">${icon('refresh')}Refresh</button></div><div class="cx-body">${skeleton('table')}</div>`;
+  const cxBody = paneC.querySelector('.cx-body');
+  const cxRef = paneC.querySelector('.cx-ref');
+  function showPane(p, focus) {
+    tabs.forEach((t) => { const on = t.dataset.p === p; t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1; if (on && focus) t.focus(); });
+    paneB.hidden = p !== 'b'; paneC.hidden = p !== 'c'; paneP.hidden = p !== 'p';
+    container.querySelector('.new').style.display = p === 'b' ? '' : 'none';
+    if (p !== 'b') updAll.style.display = 'none'; else updAll.style.display = items.some((i) => i.update) ? '' : 'none';
+    if (p === 'c' && !cxRows) loadCx(false);
+    if (p === 'p' && !pubRows) loadPub();
+  }
+  tabs.forEach((t, n) => {
+    t.addEventListener('click', () => showPane(t.dataset.p));
+    t.addEventListener('keydown', (e) => {
+      const k = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (k) { e.preventDefault(); showPane(tabs[(n + k + tabs.length) % tabs.length].dataset.p, true); }
+    });
+  });
+
+  async function loadCx(fresh) {
+    if (!cxRows) cxBody.innerHTML = skeleton('table');
+    const done = busy(cxRef, 'Checking...');
+    const r = await api.rpc('POST', 'connections', { fresh }).catch(msgOf);
+    done();
+    if (!r.ok) { cxBody.replaceChildren(errorBlock(r.out, () => loadCx(true))); return; }
+    cxRows = r.rows || [];
+    renderCx();
+  }
+
+  function renderCx() {
+    if (!cxRows.length) { cxBody.replaceChildren(emptyBlock('No MCP servers yet. Add one in Browse (MCP servers), or turn on a team in the Brain tab.', '', null, { icon: 'globe', title: 'No connections' })); return; }
+    const order = { needs_token: 0, sign_in: 1, unreachable: 2, ok: 3 };
+    const rows = [...cxRows].sort((a, b) => (order[a.status] ?? 4) - (order[b.status] ?? 4) || a.name.localeCompare(b.name));
+    const acts = (c) => {
+      if (c.status === 'sign_in' && !c.token_set) return '<span class="sub">Sign in from a chat with <code>/mcp</code></span>';
+      const b = [];
+      if (c.can_connect && c.token_set) b.push('<button type="button" class="btn ghost sm" data-x="connect">Replace token</button>');
+      else if (c.can_connect && (c.needs_token || c.status === 'needs_token')) b.push('<button type="button" class="btn sm" data-x="connect">Connect</button>');
+      if (c.can_disconnect) b.push('<button type="button" class="btn ghost danger sm" data-x="disconnect">Disconnect</button>');
+      if (!b.length && c.status === 'needs_token') b.push(`<span class="sub">${c.scope === 'project' ? 'Added for one folder: change it there' : 'Ask the admin or the team brain owner'}</span>`);
+      return b.join('');
+    };
+    cxBody.innerHTML = `<div class="table-wrap"><table class="cx"><thead><tr><th scope="col">Name</th><th scope="col">From</th><th scope="col">Status</th><th scope="col">Address</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${rows.map((c) => {
+      const [cls, label] = CX_PILL[c.status] || ['warn', c.status];
+      const tok = c.token_set ? 'your token is set' : c.needs_token ? 'needs a token' : '';
+      return `<tr data-id="${esc(c.id)}"><td><div class="nm">${esc(c.name)}</div><div class="sub">${esc(c.transport)}${tok ? ` · ${esc(tok)}` : ''}</div></td>
+        <td>${esc(c.from)}</td><td><span class="pill ${cls}" title="${esc(c.detail || '')}">${esc(label)}</span><div class="sub">${esc(c.detail || '')}</div></td>
+        <td><div class="addr" title="${esc(c.address)}">${esc(c.address)}</div></td><td><div class="acts">${acts(c)}</div></td></tr>`;
+    }).join('')}</tbody></table></div>`;
+    cxBody.querySelectorAll('[data-x]').forEach((b) => b.addEventListener('click', () => cxAct(b.closest('tr'), b.dataset.x, b)));
+  }
+
+  async function cxAct(tr, x, btn) {
+    const c = cxRows.find((r) => r.id === tr.dataset.id) || {};
+    if (x === 'disconnect') {
+      if (!(await confirmInline(btn, { title: `Disconnect ${c.name}?`, text: 'Your token is removed (only yours). You can connect again with a token.', confirmLabel: 'Disconnect', danger: true })).ok) return;
+      const done = busy(btn, 'Removing...');
+      const r = await api.rpc('POST', 'disconnect', { id: c.id }).catch(msgOf);
+      done();
+      if (!r.ok) { st.error(r.out); return; }
+      st.say(`Disconnected ${c.name}. Start a new chat for it to take effect.`);
+      loadCx(true);
+      return;
+    }
+    if (tr.nextElementSibling?.classList.contains('tk')) { tr.nextElementSibling.querySelector('input').focus(); return; }
+    const row = el(`<table><tbody><tr class="tk"><td colspan="5"><div class="tkbox">${field(`Your token for ${esc(c.name)}`, '<input class="ctk" type="password" autocomplete="new-password" spellcheck="false">', '', esc(`Stored in ${c.stored || 'your own settings'}; used by you only.`))}
+      <div class="acts"><button type="button" class="btn sm cs">Save</button><button type="button" class="btn ghost sm cc">Cancel</button><span class="sub st" role="alert"></span></div></div></td></tr></tbody></table>`).querySelector('tr');
+    tr.after(row);
+    const inp = row.querySelector('.ctk');
+    const close = () => { row.remove(); btn.focus(); };
+    const save = async () => {
+      const sb = row.querySelector('.cs');
+      if (sb.disabled) return;
+      if (!inp.value.trim()) { row.querySelector('.st').textContent = 'Enter the token first.'; inp.focus(); return; }
+      const done = busy(sb, 'Saving...');
+      const r = await api.rpc('POST', 'connect', { id: c.id, token: inp.value }).catch(msgOf);
+      done();
+      inp.value = '';
+      if (!r.ok) { row.querySelector('.st').textContent = r.out; inp.focus(); return; }
+      st.say(`Connected ${c.name}. Start a new chat to use it.`);
+      loadCx(true);
+    };
+    row.querySelector('.cs').addEventListener('click', save);
+    row.querySelector('.cc').addEventListener('click', close);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') close(); });
+    inp.focus();
+  }
+
+  // ---- Publish: your own skills / agents into the Marketplace (paas-market mine / preview / share / unshare) ----
+  let pubRows = null;
+  paneP.innerHTML = `<div class="cx-bar"><div class="sub">${esc(PUB_NOTE)}</div><div class="row"><button type="button" class="btn ghost sm pub-new">${icon('plus')}New skill</button><button type="button" class="btn ghost sm pub-ref">${icon('refresh')}Refresh</button></div></div>
+    <div class="pub-slot"></div><div class="pub-body">${skeleton('table')}</div>`;
+  const pubBody = paneP.querySelector('.pub-body');
+  const pubSlot = paneP.querySelector('.pub-slot');
+  const pubRef = paneP.querySelector('.pub-ref');
+
+  async function loadPub() {
+    const done = busy(pubRef, 'Loading...');
+    const r = await api.rpc('GET', 'mine').catch(msgOf);
+    done();
+    if (!r.ok) { pubBody.replaceChildren(errorBlock(r.out, loadPub)); return; }
+    pubRows = r.rows || [];
+    renderPub();
+  }
+
+  const pubState = (m) => (m.taken_by ? ['fail', `Name taken by ${m.taken_by}`] : m.published && m.changed ? ['warn', 'Changed since published']
+    : m.published ? ['ok', 'Published'] : ['', 'Not published']);
+
+  function renderPub() {
+    if (!pubRows.length) {
+      pubBody.replaceChildren(emptyBlock('Skills live in ~/.claude/skills/<name>/SKILL.md and agents in ~/.claude/agents/<name>.md. Make one with New skill, or ask Claude to write one.', 'New skill', newSkill, { icon: 'box', title: 'No skills or agents of your own yet' }));
+      return;
+    }
+    const acts = (m) => {
+      if (m.taken_by) return '<span class="sub">Rename yours to publish it</span>';
+      if (!m.published) return '<button type="button" class="btn sm" data-p="publish">Publish</button>';
+      return `${m.changed ? '<button type="button" class="btn sm" data-p="publish">Update</button>' : '<button type="button" class="btn ghost sm" data-p="publish">Details</button>'}<button type="button" class="btn ghost danger sm" data-p="unpublish">Unpublish</button>`;
+    };
+    pubBody.innerHTML = `<div class="table-wrap"><table class="pub"><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col" class="n">Files</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${pubRows.map((m) => {
+      const [cls, label] = pubState(m);
+      return `<tr data-id="${esc(m.id)}"><td><div class="row"><span class="tag">${KIND[m.kind]}</span><span class="nm">${m.kind === 'skill' ? '/' : ''}${esc(m.name)}</span></div>
+        <div class="sub d" title="${esc(m.description)}">${esc(m.description || 'No description')}</div>${m.summary ? `<div class="sub"><b>For:</b> ${esc(m.summary)}</div>` : ''}</td>
+        <td><span class="pill ${cls}">${esc(label)}</span>${m.published && m.updated ? `<div class="sub">${esc(day(m.updated))}</div>` : ''}${m.secrets ? '<div class="sub">Contains what looks like a secret</div>' : ''}</td>
+        <td class="n">${m.files}<div class="sub">${fmtSize(m.total || 0)}</div></td><td><div class="acts">${acts(m)}</div></td></tr>`;
+    }).join('')}</tbody></table></div>`;
+    pubBody.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => pubAct(b.closest('tr').dataset.id, b.dataset.p, b)));
+  }
+
+  async function pubAct(id, a, btn) {
+    const m = pubRows.find((r) => r.id === id) || {};
+    if (a === 'unpublish') {
+      if (!(await confirmInline(btn, { title: `Unpublish ${m.name}?`, text: 'It leaves the Marketplace. Your own copy stays, and people who added it keep theirs.', confirmLabel: 'Unpublish', danger: true })).ok) return;
+      const done = busy(btn, 'Working...');
+      const r = await api.rpc('POST', 'unshare', { ids: [id] }).catch(msgOf);
+      done();
+      if (!r.ok) { st.error(r.out); return; }
+      st.say(`Unpublished ${m.name}.`);
+      pubSlot.innerHTML = '';
+      await loadPub(); load();
+      return;
+    }
+    const done = busy(btn, 'Checking...');
+    const r = await api.rpc('POST', 'preview', { id }).catch(msgOf);
+    done();
+    if (!r.ok) { st.error(r.out); return; }
+    previewForm(r.preview, btn);
+  }
+
+  // what publishing takes, before it happens: files in / left out, warnings, secrets (blocked), what it's for, tags
+  function previewForm(p, back, note = '') {
+    const verb = p.published ? (p.changed ? 'Update' : 'Save') : 'Publish';
+    const blocked = p.secrets.length || p.taken_by;
+    const inc = p.files.filter((f) => f.included);
+    pubSlot.innerHTML = `<div class="card nf pv"><div><h3>${verb} ${p.kind === 'skill' ? '/' : ''}${esc(p.name)} <span class="sub">${KIND[p.kind]}</span></h3>
+      ${note ? `<div class="sub">${esc(note)}</div>` : ''}<div class="sub">${esc(p.description || 'No description in its header.')}</div></div>
+      ${p.taken_by ? `<div class="alert" role="alert"><b>The name is taken.</b> ${esc(p.taken_by)} already has a ${esc(KIND[p.kind].toLowerCase())} called ${esc(p.name)} in the Marketplace. Rename yours (folder or file, and name: in its header) to publish it.</div>` : ''}
+      ${p.secrets.length ? `<div class="alert" role="alert"><b>Publishing is blocked: this looks like it contains a secret.</b> Everyone on the VM could read it. Take it out (use a placeholder such as &lt;your-token&gt;, or read it from an environment variable), then try again.
+        <ul>${p.secrets.slice(0, 20).map((x) => `<li>${esc(x.file)}, line ${x.line}: ${esc(x.what)}</li>`).join('')}</ul></div>` : ''}
+      <div class="fields">
+        ${field('What it is for (optional)', `<input class="ps" maxlength="200" autocomplete="off" placeholder="One line, e.g. Morning health check of the VMs" value="${esc(p.summary)}">`)}
+        ${field('Tags (optional)', `<input class="pt" autocomplete="off" placeholder="ops, vm, reports" value="${esc((p.tags || []).join(', '))}">`, '', 'Comma-separated, up to 8.')}
+      </div>
+      <div><div class="sub"><b>Files</b>: ${inc.length} included, ${fmtSize(p.total)} of ${fmtSize(p.limit)}</div>
+      <div class="table-wrap files"><table><thead><tr><th scope="col">File</th><th scope="col" class="n">Size</th><th scope="col">In it</th></tr></thead><tbody>${p.files.map((f) => `<tr class="${f.included ? '' : 'left'}"><td class="p">${esc(f.path)}</td><td class="n">${fmtSize(f.size)}</td><td>${f.included ? 'Included' : `Left out: ${esc(f.why)}`}</td></tr>`).join('')}</tbody></table></div></div>
+      ${p.warnings.length ? `<div class="sub"><b>Check before publishing</b><ul>${p.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+      <div class="acts"><button type="button" class="btn pp"${blocked ? ' disabled' : ''}>${verb}</button><button type="button" class="btn ghost pc">Cancel</button><span class="sub pst" role="alert"></span></div></div>`;
+    const close = () => { pubSlot.innerHTML = ''; pubSlot.onkeydown = null; if (back?.isConnected) back.focus(); };
+    pubSlot.querySelector('.pc').addEventListener('click', close);
+    pubSlot.onkeydown = (e) => { if (e.key === 'Escape') close(); };
+    const go = async () => {
+      const b = pubSlot.querySelector('.pp');
+      if (b.disabled) return;
+      const done = busy(b, `${verb === 'Publish' ? 'Publishing' : 'Saving'}...`);
+      const r = await api.rpc('POST', 'share', { id: p.id, summary: pubSlot.querySelector('.ps').value, tags: pubSlot.querySelector('.pt').value }).catch(msgOf);
+      done();
+      if (!r.ok) { pubSlot.querySelector('.pst').textContent = r.out.replace(/^paas-market: /, ''); return; }
+      pubSlot.innerHTML = ''; pubSlot.onkeydown = null;
+      st.say(verb === 'Publish' ? `Published ${p.name}: everyone can add it from Browse.` : `Updated ${p.name} in the Marketplace.`);
+      await loadPub(); load();
+    };
+    pubSlot.querySelector('.pp').addEventListener('click', go);
+    pubSlot.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } }));
+    goTo(pubSlot, 'start');
+    (blocked ? pubSlot.querySelector('.pc') : pubSlot.querySelector('.ps')).focus();
+  }
+
+  // New skill: created in your own Claude only, then the preview offers to publish it
+  function newSkill() {
+    pubSlot.innerHTML = `<div class="card nf"><div><h3>New skill</h3><div class="sub">Created in your own Claude (~/.claude/skills). Publishing it is the next step, and optional.</div></div>
+      <div class="fields">
+        ${field('Name', '<input class="sn" autocomplete="off" placeholder="e.g. vm-patching">', '', 'Lower-case letters, digits and dashes. You run it as /name.')}
+        ${field('Description', '<input class="sd" autocomplete="off" placeholder="What it does and when to use it">', '', 'Claude reads this to know when to use it.')}
+        ${field('Instructions (Markdown)', '<textarea class="sb mono" rows="8" placeholder="Steps, commands, checks, what to report"></textarea>', 'wide')}
+      </div>
+      <div class="acts"><button type="button" class="btn sc">Create</button><button type="button" class="btn ghost sx">Cancel</button><span class="sub sst" role="alert"></span></div></div>`;
+    const v = (c) => pubSlot.querySelector(c).value;
+    const close = () => { pubSlot.innerHTML = ''; pubSlot.onkeydown = null; paneP.querySelector('.pub-new').focus(); };
+    pubSlot.querySelector('.sx').addEventListener('click', close);
+    const create = async () => {
+      const b = pubSlot.querySelector('.sc');
+      if (b.disabled) return;
+      const name = v('.sn').trim();
+      const done = busy(b, 'Creating...');
+      const r = await api.rpc('POST', 'new', { kind: 'skill', local: true, name, description: v('.sd'), body: v('.sb') }).catch(msgOf);
+      done();
+      if (!r.ok) { pubSlot.querySelector('.sst').textContent = r.out.replace(/^paas-market: /, ''); return; }
+      await loadPub();
+      const p = await api.rpc('POST', 'preview', { id: `skill/${name}` }).catch(msgOf);
+      if (!p.ok) { close(); st.say(`Created /${name}. Start a new chat to use it.`); return; }
+      previewForm(p.preview, paneP.querySelector('.pub-new'), `Created /${name} in your own Claude. Publish it so others can add it, or Cancel to keep it to yourself.`);
+    };
+    pubSlot.querySelector('.sc').addEventListener('click', create);
+    pubSlot.onkeydown = (e) => {
+      if (e.key === 'Escape') close();
+      else if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); create(); }
+    };
+    goTo(pubSlot, 'start');
+    pubSlot.querySelector('.sn').focus();
+  }
+  paneP.querySelector('.pub-new').addEventListener('click', newSkill);
+  pubRef.addEventListener('click', loadPub);
+  cxRef.addEventListener('click', () => loadCx(true));
   load();
 }
 

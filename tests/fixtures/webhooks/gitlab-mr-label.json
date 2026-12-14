@@ -1,0 +1,10 @@
+{
+  "object_kind": "merge_request",
+  "event_type": "merge_request",
+  "user": { "name": "Peleg Cohen", "username": "peleg" },
+  "project": { "path_with_namespace": "platform/billing-api", "web_url": "https://gitlab.corp.local/platform/billing-api" },
+  "object_attributes": { "iid": 42, "title": "Add VAT rates for 2027", "description": "New rates table.\nPlease review the migration.", "state": "opened", "action": "update",
+    "source_branch": "feature/vat-2027", "target_branch": "main", "url": "https://gitlab.corp.local/platform/billing-api/-/merge_requests/42" },
+  "labels": [ { "title": "backend" }, { "title": "claude-review" } ],
+  "changes": { "labels": { "previous": [ { "title": "backend" } ], "current": [ { "title": "backend" }, { "title": "claude-review" } ] } }
+}

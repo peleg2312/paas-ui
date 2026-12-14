@@ -1,0 +1,1 @@
+{ "title": "Nightly backup failed", "state": "alerting", "message": "backup.sh exited 2 on bk-01 ~~~~ end", "severity": "high", "url": "http://zabbix.corp.local/tr_events.php?eventid=99" }

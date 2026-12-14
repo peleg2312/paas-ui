@@ -1,0 +1,871 @@
+#!/usr/bin/env python3
+"""Model profiles: which model server (LiteLLM, Anthropic-compatible /v1/messages) and model each person's engine uses.
+
+Everyone:
+  paas-model list [--json]                    the profiles on this VM and the VM default
+  paas-model current [--json]                 the profile in force for me, and why (mine / team brain / VM default)
+  paas-model use <name> | --clear             my own choice (~/.claude/paas-model.json); then run `paas-model apply`
+  paas-model apply [--quiet]                  write the current profile into ~/.claude/settings.json env (ENGINE=claude),
+                                              or take it out again; new chats use it
+  paas-model env [--engine claude|omp] [--json]   the resolved values for an engine (the omp adapter reads this)
+  paas-model api-key                          print the key of my applied profile (Claude Code's apiKeyHelper);
+                                              without a profile: the VM's key (/opt/paas/bin/paas-api-key)
+  paas-model check <name> [--json]            compatibility test: one forced tool call, plain and streamed
+Root:
+  paas-model add <name> --base-url URL --model M [--small-model M] [--context N] [--effort low|high|max]
+                 [--label TEXT] [--engine claude|omp] [--tool-search true|false] [--extra-env "K=V K2=V2"]
+  paas-model set <name> [same options; "" clears an optional one]
+  paas-model key <name>                       the API key, read on stdin (kept in <name>.key, never in the .env)
+  paas-model remove <name>
+  paas-model default <name> | --clear         the VM default profile
+  paas-model apply-all                        re-apply for every person (add/set/remove/default do it too; --no-apply skips)
+
+Profiles: /etc/paas/models/<name>.env (root:paas-users 640) KEY=VALUE lines: ENGINE, LABEL, BASE_URL, MODEL,
+SMALL_MODEL, CONTEXT, EFFORT, TOOL_SEARCH, EXTRA_ENV, KEY_FILE. The key: <name>.key (root:paas-users 640).
+/etc/paas/models/default names the VM default. Precedence: my choice, else the first switched-on brain whose
+paas-brain.json names a "model", else the VM default. Python 3.9 standard library.
+"""
+import grp
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+DIR = os.environ.get("PAAS_MODELS_DIR", "/etc/paas/models")
+BRAINS = os.environ.get("PAAS_BRAINS", "/opt/paas/brains")
+BRAINS_ETC = os.environ.get("PAAS_BRAINS_ETC", "/etc/paas/brains")
+MANAGED = os.environ.get("PAAS_MANAGED_SETTINGS", "/etc/claude-code/managed-settings.json")
+BIN = os.environ.get("PAAS_MODEL_BIN", "/opt/paas/bin/paas-model")
+OLD_HELPER = os.environ.get("PAAS_API_KEY_BIN", "/opt/paas/bin/paas-api-key")
+GROUP = "paas-users"
+HOME = os.path.expanduser("~")
+CLAUDE = os.environ.get("CLAUDE_HOME") or os.path.join(HOME, ".claude")
+MINE = os.path.join(CLAUDE, "paas-model.json")
+SETTINGS = os.path.join(CLAUDE, "settings.json")
+
+NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+ENVKEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+FIELDS = ("ENGINE", "LABEL", "BASE_URL", "MODEL", "SMALL_MODEL", "CONTEXT", "EFFORT", "TOOL_SEARCH", "EXTRA_ENV", "KEY_FILE")
+OPTS = {"--engine": "ENGINE", "--label": "LABEL", "--base-url": "BASE_URL", "--model": "MODEL", "--small-model": "SMALL_MODEL",
+        "--context": "CONTEXT", "--effort": "EFFORT", "--tool-search": "TOOL_SEARCH", "--extra-env": "EXTRA_ENV"}
+# what `apply` may write into settings.json env: these, plus the EXTRA_ENV keys of the profile
+MANAGED_KEYS = ("ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+                "CLAUDE_CODE_EFFORT_LEVEL", "ENABLE_TOOL_SEARCH")
+# EXTRA_ENV must not reach for what the platform controls
+EXTRA_DENY = re.compile(r"(ANTHROPIC_(API_KEY|AUTH_TOKEN)|PAAS_.*|PATH|HOME|LD_.*|PYTHON.*|NODE_OPTIONS)")
+TIMEOUT = 30
+
+
+def die(msg, code=1):
+    sys.stderr.write(f"paas-model: {msg}\n")
+    sys.exit(code)
+
+
+def need_root():
+    if os.geteuid() != 0:
+        die("only root manages model profiles")
+
+
+def check_name(n):
+    if not NAME.fullmatch(n or "") or n == "default":
+        die(f"'{n}' is not a profile name (a-z 0-9 _ -, up to 32, starts with a letter or digit; not 'default')")
+    return n
+
+
+def load_json(p, default):
+    try:
+        with open(p) as f:
+            v = json.load(f)
+        return v if isinstance(v, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(p, v, mode=None):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = f"{p}.paas-model.new"
+    with open(tmp, "w") as f:
+        json.dump(v, f, indent=2)
+        f.write("\n")
+    if mode is not None:
+        os.chmod(tmp, mode)
+    elif os.path.exists(p):
+        os.chmod(tmp, os.stat(p).st_mode & 0o777)
+    os.replace(tmp, p)
+
+
+# ---- profiles -------------------------------------------------------------------------------------------------------
+
+def env_path(n):
+    return os.path.join(DIR, f"{n}.env")
+
+
+def parse_env(text):
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
+        if m and not line.lstrip().startswith("#"):
+            v = m.group(2).strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+                v = v[1:-1]
+            out[m.group(1)] = v
+    return out
+
+
+def read_profile(n):
+    try:
+        with open(env_path(n)) as f:
+            p = parse_env(f.read())
+    except OSError:
+        return None
+    p.setdefault("ENGINE", "claude")
+    p["NAME"] = n
+    return p
+
+
+def key_path(p):
+    return p.get("KEY_FILE") or os.path.join(DIR, f"{p['NAME']}.key")
+
+
+def read_key(p):
+    try:
+        with open(key_path(p)) as f:
+            return f.readline().strip()
+    except OSError:
+        return ""
+
+
+def names():
+    try:
+        return sorted(f[:-4] for f in os.listdir(DIR) if f.endswith(".env") and NAME.fullmatch(f[:-4]) and f != "default.env")
+    except OSError:
+        return []
+
+
+def vm_default():
+    p = os.path.join(DIR, "default")
+    try:
+        if os.path.islink(p):
+            n = os.path.basename(os.readlink(p))
+            n = n[:-4] if n.endswith(".env") else n
+        else:
+            with open(p) as f:
+                n = f.readline().strip()
+    except OSError:
+        return None
+    return n if NAME.fullmatch(n or "") and os.path.exists(env_path(n)) else None
+
+
+def tool_search(p):
+    return str(p.get("TOOL_SEARCH", "")).lower() not in ("false", "0", "no", "off")
+
+
+def extra_env(p):
+    out = {}
+    for tok in (p.get("EXTRA_ENV") or "").split():
+        k, sep, v = tok.partition("=")
+        if sep and ENVKEY.fullmatch(k) and not EXTRA_DENY.fullmatch(k):
+            out[k] = v
+    return out
+
+
+def public(p, default=None):
+    """A profile as the UI and other tools see it (never the key)."""
+    ctx = p.get("CONTEXT", "")
+    return {"name": p["NAME"], "label": p.get("LABEL") or p["NAME"], "engine": p.get("ENGINE", "claude"),
+            "base_url": p.get("BASE_URL", ""), "model": p.get("MODEL", ""), "small_model": p.get("SMALL_MODEL", ""),
+            "context": int(ctx) if ctx.isdigit() else None, "effort": p.get("EFFORT", ""), "tool_search": tool_search(p),
+            "extra_env": p.get("EXTRA_ENV", ""), "has_key": bool(read_key(p)), "key_file": key_path(p),
+            "default": p["NAME"] == default}
+
+
+# ---- validation and writing (root) ----------------------------------------------------------------------------------
+
+SAFE = re.compile(r"[^\"$`\\\r\n]*")
+
+
+def validate(p):
+    if p.get("ENGINE", "claude") not in ("claude", "omp"):
+        die("ENGINE is claude or omp")
+    if not re.fullmatch(r"https?://[^\s\"'$`\\]+", p.get("BASE_URL", "")):
+        die("BASE_URL must be an http:// or https:// URL (the LiteLLM address, e.g. http://litellm.example:4000)")
+    if not re.fullmatch(r"[A-Za-z0-9._:/@\[\]+-]{1,200}", p.get("MODEL", "")):
+        die("MODEL is required: the model name LiteLLM serves (letters, digits, . _ : / @ [ ] + -)")
+    if p.get("SMALL_MODEL") and not re.fullmatch(r"[A-Za-z0-9._:/@\[\]+-]{1,200}", p["SMALL_MODEL"]):
+        die("SMALL_MODEL: letters, digits, . _ : / @ [ ] + -")
+    if p.get("CONTEXT") and not (p["CONTEXT"].isdigit() and 8000 <= int(p["CONTEXT"]) <= 10000000):
+        die("CONTEXT is a number of tokens, 8000 to 10000000")
+    if p.get("EFFORT") and p["EFFORT"] not in ("low", "high", "max"):
+        die("EFFORT is low, high or max")
+    if p.get("TOOL_SEARCH") and p["TOOL_SEARCH"] not in ("true", "false"):
+        die("TOOL_SEARCH is true or false")
+    for tok in (p.get("EXTRA_ENV") or "").split():
+        k, sep, _ = tok.partition("=")
+        if not sep or not ENVKEY.fullmatch(k):
+            die(f"EXTRA_ENV: '{tok}' is not KEY=VALUE")
+        if EXTRA_DENY.fullmatch(k):
+            die(f"EXTRA_ENV: {k} is set by the platform, not by a profile")
+    for k in FIELDS:
+        if not SAFE.fullmatch(p.get(k, "")):
+            die(f"{k}: no quotes, $, backticks, backslashes or line breaks")
+
+
+def chown_group(path, mode):
+    os.chmod(path, mode)
+    try:
+        os.chown(path, 0, grp.getgrnam(GROUP).gr_gid)
+    except (KeyError, PermissionError, OSError):
+        pass
+
+
+def ensure_dir():
+    os.makedirs(DIR, exist_ok=True)
+    chown_group(DIR, 0o750)
+
+
+def write_profile(p):
+    ensure_dir()
+    p = dict(p)
+    p["KEY_FILE"] = os.path.join(DIR, f"{p['NAME']}.key")
+    lines = ["# model profile (paas-model); the key is in KEY_FILE, never here"]
+    for k in FIELDS:
+        v = p.get(k, "")
+        if v != "":
+            lines.append(f'{k}="{v}"' if re.search(r"\s", v) else f"{k}={v}")
+    tmp = env_path(p["NAME"]) + ".new"
+    with open(tmp, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    chown_group(tmp, 0o640)
+    os.replace(tmp, env_path(p["NAME"]))
+
+
+def parse_opts(a):
+    vals = {}
+    while a:
+        k = a.pop(0)
+        if k not in OPTS or not a:
+            die(f"unknown option or missing value: {k}")
+        vals[OPTS[k]] = a.pop(0).strip()
+    return vals
+
+
+def sync_managed():
+    """ENABLE_TOOL_SEARCH: managed settings beat a person's own env, so it stays VM-wide only while no profile turns it
+    off; then each person's settings get it from `apply` (true unless their profile says TOOL_SEARCH=false)."""
+    if not os.path.exists(MANAGED):
+        return
+    s = load_json(MANAGED, {})
+    env = s.setdefault("env", {})
+    off = any(not tool_search(read_profile(n) or {}) for n in names())
+    before = env.get("ENABLE_TOOL_SEARCH")
+    if off:
+        env.pop("ENABLE_TOOL_SEARCH", None)
+    else:
+        env["ENABLE_TOOL_SEARCH"] = "true"
+    if env.get("ENABLE_TOOL_SEARCH") != before:
+        write_json(MANAGED, s, 0o644)
+
+
+def people():
+    """Everyone the platform serves: the paas-users group and /etc/paas/users/<user>.env, with a ~/.claude."""
+    found = set()
+    try:
+        found.update(grp.getgrnam(GROUP).gr_mem)
+        gid = grp.getgrnam(GROUP).gr_gid
+        found.update(u.pw_name for u in pwd.getpwall() if u.pw_gid == gid)
+    except KeyError:
+        pass
+    try:
+        found.update(f[:-4] for f in os.listdir(os.environ.get("PAAS_USERS_ETC", "/etc/paas/users")) if f.endswith(".env"))
+    except OSError:
+        pass
+    out = []
+    for u in sorted(found):
+        try:
+            pw = pwd.getpwnam(u)
+        except KeyError:
+            continue
+        if pw.pw_uid != 0 and os.path.isdir(os.path.join(pw.pw_dir, ".claude")):
+            out.append(u)
+    return out
+
+
+def apply_all(quiet=False):
+    """Run `apply` as each person (their own files stay theirs), a few at a time; root's own too."""
+    me = os.path.abspath(sys.argv[0])
+    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_HOME",)}
+    procs, done, failed = [], [], []
+    todo = people()
+    while todo or procs:
+        while todo and len(procs) < 8:
+            u = todo.pop(0)
+            pw = pwd.getpwnam(u)
+            procs.append((u, subprocess.Popen(["runuser", "-u", u, "--", sys.executable, me, "apply", "--quiet"],
+                                              env=dict(env, HOME=pw.pw_dir, USER=u, LOGNAME=u),
+                                              cwd="/", stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)))
+        u, p = procs.pop(0)
+        try:
+            _, err = p.communicate(timeout=60)
+            (done if p.returncode == 0 else failed).append(u if p.returncode == 0 else f"{u}: {err.decode(errors='replace').strip()[:200]}")
+        except subprocess.TimeoutExpired:
+            p.kill()
+            failed.append(f"{u}: timed out")
+    if os.path.isdir(CLAUDE):
+        apply_mine(quiet=True)
+    if not quiet:
+        print(f"applied for {len(done)} people" + (f"; failed: {'; '.join(failed)}" if failed else ""))
+    return failed
+
+
+def cmd_add(a, adding):
+    need_root()
+    n = check_name(a.pop(0) if a else "")
+    no_apply = "--no-apply" in a
+    a = [x for x in a if x != "--no-apply"]
+    cur = read_profile(n)
+    if adding and cur:
+        die(f"profile {n} exists; use set")
+    if not adding and not cur:
+        die(f"no profile {n}")
+    p = cur or {"NAME": n, "ENGINE": "claude"}
+    for k, v in parse_opts(a).items():
+        if v == "" and k in ("BASE_URL", "MODEL", "ENGINE"):
+            die(f"{k} cannot be empty")
+        if v == "":
+            p.pop(k, None)
+        else:
+            p[k] = v
+    validate(p)
+    write_profile(p)
+    sync_managed()
+    print(f"profile {n} {'added' if adding else 'saved'}" + ("" if read_key(p) else f" (no key yet: paas-model key {n} < keyfile)"))
+    if not no_apply:
+        apply_all(quiet=True)
+
+
+def cmd_key(a):
+    need_root()
+    n = check_name(a[0] if a else "")
+    p = read_profile(n) or die(f"no profile {n}")
+    k = sys.stdin.readline().strip()
+    if not k or re.search(r"\s", k) or len(k) > 4096:
+        die("give the key on stdin: one line, no spaces")
+    ensure_dir()
+    path = os.path.join(DIR, f"{n}.key")
+    tmp = path + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(k + "\n")
+    chown_group(tmp, 0o640)
+    os.replace(tmp, path)
+    if p.get("KEY_FILE") != path:
+        p["KEY_FILE"] = path
+        write_profile(p)
+    print(f"key saved for {n}")
+
+
+def cmd_remove(a):
+    need_root()
+    n = check_name(a[0] if a else "")
+    if not read_profile(n):
+        die(f"no profile {n}")
+    for f in (env_path(n), os.path.join(DIR, f"{n}.key")):
+        if os.path.exists(f):
+            os.remove(f)
+    if not os.path.exists(env_path(n)) and vm_default() is None and os.path.lexists(os.path.join(DIR, "default")):
+        os.remove(os.path.join(DIR, "default"))
+    sync_managed()
+    print(f"profile {n} removed (people using it fall back to the next choice)")
+    if "--no-apply" not in a:
+        apply_all(quiet=True)
+
+
+def cmd_default(a):
+    need_root()
+    if not a:
+        print(vm_default() or "none")
+        return
+    p = os.path.join(DIR, "default")
+    if a[0] == "--clear":
+        if os.path.lexists(p):
+            os.remove(p)
+        print("no VM default profile: people without a choice use the VM's own settings")
+    else:
+        n = check_name(a[0])
+        if not read_profile(n):
+            die(f"no profile {n}")
+        ensure_dir()
+        if os.path.lexists(p):
+            os.remove(p)
+        with open(p + ".new", "w") as f:
+            f.write(n + "\n")
+        chown_group(p + ".new", 0o644)
+        os.replace(p + ".new", p)
+        print(f"VM default profile: {n}")
+    if "--no-apply" not in a:
+        apply_all(quiet=True)
+
+
+# ---- the person's side ----------------------------------------------------------------------------------------------
+
+def brain_model():
+    """The first switched-on brain (in the order they were switched on) whose paas-brain.json names a profile."""
+    st = load_json(os.path.join(CLAUDE, "paas-brains.json"), {})
+    for b in (st.get("on") or {}):
+        if not NAME.fullmatch(b):
+            continue
+        m = load_json(os.path.join(BRAINS, b, "paas-brain.json"), {})
+        m.update(load_json(os.path.join(BRAINS_ETC, f"{b}.json"), {}))   # root's override wins
+        n = m.get("model")
+        if isinstance(n, str) and NAME.fullmatch(n) and read_profile(n):
+            return b, n
+    return None, None
+
+
+def resolve():
+    mine = load_json(MINE, {})
+    n = mine.get("profile")
+    if isinstance(n, str) and read_profile(n):
+        return n, "mine", None
+    b, n = brain_model()
+    if n:
+        return n, "brain", b
+    n = vm_default()
+    if n:
+        return n, "default", None
+    return None, "none", None
+
+
+def cmd_current(a):
+    n, why, brain = resolve()
+    mine = load_json(MINE, {})
+    applied = mine.get("applied")
+    p = read_profile(n) if n else None
+    out = {"profile": n, "source": why, "brain": brain, "choice": mine.get("profile"), "applied": applied,
+           "stale": (applied or None) != n, **({"label": p.get("LABEL") or n, "engine": p.get("ENGINE", "claude"),
+                                                 "model": p.get("MODEL", "")} if p else {})}
+    if "--json" in a:
+        print(json.dumps(out))
+    else:
+        why_s = {"mine": "your choice", "brain": f"from brain {brain}", "default": "the VM default", "none": "no profile"}[why]
+        print(f"{n or 'none'} ({why_s})" + (f"; applied: {applied or 'none'}, run paas-model apply" if out["stale"] else ""))
+
+
+def cmd_use(a):
+    if not a:
+        die("paas-model use <name> | --clear")
+    st = load_json(MINE, {})
+    if a[0] == "--clear":
+        st.pop("profile", None)
+        n = "none"
+    else:
+        n = check_name(a[0])
+        if not read_profile(n):
+            die(f"no profile {n}; see paas-model list")
+        st["profile"] = n
+    write_json(MINE, st, 0o600)
+    print(f"your model profile: {n}; run paas-model apply (the Status tab does it) and start a new chat")
+
+
+def claude_env(p):
+    m = p.get("MODEL", "")
+    small = p.get("SMALL_MODEL") or m
+    env = {"ANTHROPIC_BASE_URL": p.get("BASE_URL", "").rstrip("/"), "ANTHROPIC_MODEL": m,
+           "ANTHROPIC_DEFAULT_OPUS_MODEL": m, "ANTHROPIC_DEFAULT_SONNET_MODEL": m, "ANTHROPIC_DEFAULT_HAIKU_MODEL": small,
+           "CLAUDE_CODE_SUBAGENT_MODEL": m, "ENABLE_TOOL_SEARCH": "true" if tool_search(p) else "false"}
+    if p.get("CONTEXT"):
+        env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = p["CONTEXT"]
+    if p.get("EFFORT"):
+        env["CLAUDE_CODE_EFFORT_LEVEL"] = p["EFFORT"]
+    env.update(extra_env(p))
+    return env
+
+
+def managed_helper():
+    return load_json(MANAGED, {}).get("apiKeyHelper")
+
+
+def apply_mine(quiet=False):
+    """Take out what the last apply wrote (back to the person's own values), then write the current profile's block."""
+    st = load_json(MINE, {})
+    s = load_json(SETTINGS, {}) if os.path.exists(SETTINGS) else {}
+    if os.path.exists(SETTINGS) and not s:
+        try:
+            with open(SETTINGS) as f:
+                json.load(f)
+        except ValueError:
+            die(f"{SETTINGS} is not valid JSON; repair it first")
+        except OSError:
+            pass
+    env = s.setdefault("env", {})
+    for k in st.get("keys", []):
+        if env.get(k) == st.get("wrote", {}).get(k):   # only if still ours: a value the person changed since stays
+            env.pop(k, None)
+    for k, v in (st.get("prev") or {}).items():
+        env.setdefault(k, v)
+    if "helper_prev" in st:
+        if s.get("apiKeyHelper") == f"{BIN} api-key":
+            if st["helper_prev"] is None:
+                s.pop("apiKeyHelper", None)
+            else:
+                s["apiKeyHelper"] = st["helper_prev"]
+    for k in ("keys", "wrote", "prev", "helper_prev", "applied", "engine"):
+        st.pop(k, None)
+    n, why, _ = resolve()
+    p = read_profile(n) if n else None
+    if p:
+        st["applied"], st["engine"] = n, p.get("ENGINE", "claude")
+    if p and p.get("ENGINE", "claude") == "claude":
+        block = claude_env(p)
+        st["prev"] = {k: env[k] for k in block if k in env}
+        env.update(block)
+        st["keys"], st["wrote"] = sorted(block), block
+        if not managed_helper():   # no VM-wide helper (a laptop): the person's own settings name it
+            st["helper_prev"] = s.get("apiKeyHelper")
+            s["apiKeyHelper"] = f"{BIN} api-key"
+    if not env:
+        s.pop("env", None)
+    os.makedirs(CLAUDE, exist_ok=True)
+    write_json(SETTINGS, s)
+    write_json(MINE, st, 0o600)
+    if not quiet:
+        print(f"applied {n} ({why}, engine {p.get('ENGINE', 'claude')}); new chats use it" if p
+              else "no profile: Claude Code uses the VM's own settings")
+
+
+def cmd_env(a):
+    eng = None
+    if "--engine" in a:
+        i = a.index("--engine")
+        eng = a[i + 1] if i + 1 < len(a) else ""
+        if eng not in ("claude", "omp"):
+            die("--engine claude|omp")
+    n, why, brain = resolve()
+    p = read_profile(n) if n else None
+    if not p:
+        out = {"profile": None, "source": "none"}
+    else:
+        e = eng or p.get("ENGINE", "claude")
+        ctx = p.get("CONTEXT", "")
+        out = {"profile": n, "source": why, "brain": brain, "label": p.get("LABEL") or n, "engine": p.get("ENGINE", "claude"),
+               "for_engine": e, "base_url": p.get("BASE_URL", "").rstrip("/"), "model": p.get("MODEL", ""),
+               "small_model": p.get("SMALL_MODEL") or p.get("MODEL", ""), "context": int(ctx) if ctx.isdigit() else None,
+               "effort": p.get("EFFORT") or None, "tool_search": tool_search(p), "api_key_helper": f"{BIN} api-key",
+               "key_file": key_path(p), "extra_env": extra_env(p), "env": claude_env(p) if e == "claude" else extra_env(p)}
+    if "--json" in a:
+        print(json.dumps(out))
+    else:
+        for k, v in out.items():
+            print(f"{k}={json.dumps(v) if isinstance(v, (dict, list)) else ('' if v is None else v)}")
+
+
+def cmd_api_key(_a):
+    st = load_json(MINE, {})
+    n = st.get("applied")
+    p = read_profile(n) if isinstance(n, str) and NAME.fullmatch(n) else None
+    if p and p.get("ENGINE", "claude") == "claude":
+        k = read_key(p)
+        if k:
+            print(k)
+            return 0
+    site = os.path.join(DIR, "site-helper")            # the site's own helper (SSO per-person key), kept by managed_settings.py
+    try:
+        cmd = open(site).readline().strip()
+    except OSError:
+        cmd = ""
+    if cmd and cmd != f"{BIN} api-key":
+        sys.stdout.flush()
+        os.execv("/bin/sh", ["/bin/sh", "-c", cmd])
+    if os.access(OLD_HELPER, os.X_OK):
+        sys.stdout.flush()
+        os.execv(OLD_HELPER, [OLD_HELPER])
+    try:
+        with open(os.environ.get("PAAS_API_KEY_FILE", "/etc/paas/api-key")) as f:
+            print(f.readline().strip())
+    except OSError:
+        die("no key: no profile with a key, and no /etc/paas/api-key")
+    return 0
+
+
+def cmd_list(a):
+    d = vm_default()
+    rows = [public(read_profile(n), d) for n in names()]
+    if "--json" in a:
+        print(json.dumps({"default": d, "profiles": rows}))
+        return
+    if not rows:
+        print(f"no model profiles in {DIR}")
+    for r in rows:
+        print(f"{'*' if r['default'] else ' '} {r['name']:<20} {r['engine']:<6} {r['model']:<32} {r['base_url']}"
+              + ("" if r["has_key"] else "  (no key)"))
+
+
+# ---- compatibility check --------------------------------------------------------------------------------------------
+
+TOOL = {"name": "get_weather", "description": "Get the current weather for a city.",
+        "input_schema": {"type": "object", "properties": {"city": {"type": "string", "description": "City name"}}, "required": ["city"]}}
+
+
+def engine_version(engine):
+    cands = {"claude": [os.environ.get("CLAUDE_CLI_PATH"), os.path.join(HOME, ".local/bin/claude"), "/usr/local/bin/claude",
+                        shutil.which("claude")],
+             "omp": [os.environ.get("PAAS_OMP_BIN"), "/opt/paas/bin/omp", shutil.which("omp")]}.get(engine, [])
+    exe = next((c for c in cands if c and os.access(c, os.X_OK)), None)
+    if not exe:
+        return f"{engine}: not installed"
+    try:
+        r = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=15)
+        return (r.stdout or r.stderr).strip().splitlines()[0] if (r.stdout or r.stderr).strip() else f"{engine}: no version"
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"{engine}: {e}"
+
+
+def messages_url(base):
+    base = base.rstrip("/")
+    return base + ("/messages" if base.endswith("/v1") else "/v1/messages")
+
+
+def post(url, key, body, stream):
+    import urllib.error
+    import urllib.request
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({} if os.environ.get("PAAS_MODEL_PROXY") != "1" else None))
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
+        "content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": key,
+        "authorization": f"Bearer {key}", "accept": "text/event-stream" if stream else "application/json"})
+    try:
+        return opener.open(req, timeout=TIMEOUT), None
+    except urllib.error.HTTPError as e:
+        try:
+            detail = e.read(600).decode(errors="replace")
+        except OSError:
+            detail = ""
+        return None, f"HTTP {e.code}: {detail.strip()[:400]}"
+    except Exception as e:  # noqa: BLE001 - URLError, timeouts, refused: all reported as text
+        return None, str(getattr(e, "reason", e))
+
+
+def parse_sse(lines):
+    """Anthropic SSE: events in order, the tool_use blocks rebuilt from input_json_delta. Returns (events, tools, error)."""
+    events, blocks, err, data = [], {}, None, []
+    for raw in lines:
+        line = raw.decode("utf-8", "replace").rstrip("\r\n") if isinstance(raw, bytes) else raw.rstrip("\r\n")
+        if line.startswith("data:"):
+            data.append(line[5:].strip())
+            continue
+        if line or not data:
+            continue
+        payload, data = "\n".join(data), []
+        if payload == "[DONE]":
+            continue
+        try:
+            ev = json.loads(payload)
+        except ValueError:
+            err = f"bad event data: {payload[:120]}"
+            continue
+        t = ev.get("type")
+        events.append(t)
+        if t == "content_block_start":
+            cb = ev.get("content_block") or {}
+            blocks[ev.get("index", 0)] = {"type": cb.get("type"), "name": cb.get("name"), "json": ""}
+        elif t == "content_block_delta":
+            d = ev.get("delta") or {}
+            if d.get("type") == "input_json_delta" and ev.get("index", 0) in blocks:
+                blocks[ev.get("index", 0)]["json"] += d.get("partial_json", "")
+        elif t == "error":
+            err = json.dumps(ev.get("error"))[:300]
+        if t == "message_stop":
+            break
+    tools = []
+    for b in blocks.values():
+        if b["type"] == "tool_use":
+            try:
+                tools.append({"name": b["name"], "input": json.loads(b["json"] or "{}")})
+            except ValueError:
+                tools.append({"name": b["name"], "input": None, "bad_json": b["json"][:200]})
+    return events, tools, err
+
+
+def check(n):
+    p = read_profile(n)
+    if not p:
+        return {"ok": False, "profile": n, "error": f"no profile {n}"}
+    key = read_key(p)
+    url = messages_url(p.get("BASE_URL", ""))
+    body = {"model": p.get("MODEL", ""), "max_tokens": 512, "tools": [TOOL],
+            "tool_choice": {"type": "tool", "name": TOOL["name"]},
+            "messages": [{"role": "user", "content": "What is the weather in Paris? Use the tool."}]}
+    out = {"profile": n, "label": p.get("LABEL") or n, "engine": p.get("ENGINE", "claude"), "model": p.get("MODEL", ""),
+           "url": url, "has_key": bool(key), "engine_version": engine_version(p.get("ENGINE", "claude")), "at": int(time.time() * 1000)}
+    # 1. plain
+    t0 = time.monotonic()
+    r, err = post(url, key, body, False)
+    plain = {"ok": False}
+    if r:
+        try:
+            with r:
+                d = json.loads(r.read(1 << 20).decode("utf-8", "replace"))
+            tu = [c for c in d.get("content") or [] if isinstance(c, dict) and c.get("type") == "tool_use"]
+            plain = {"ok": bool(tu) and isinstance(tu[0].get("input"), dict), "tool_use": bool(tu),
+                     "input": tu[0].get("input") if tu else None, "stop_reason": d.get("stop_reason"),
+                     "model": d.get("model"), "usage": d.get("usage")}
+            if not tu:
+                plain["error"] = "no tool_use block came back (tool calls broken or tool_choice ignored)"
+        except Exception as e:  # noqa: BLE001
+            plain = {"ok": False, "error": f"not an Anthropic messages answer: {e}"}
+    else:
+        plain["error"] = err
+    plain["ms"] = int((time.monotonic() - t0) * 1000)
+    # 2. streamed
+    t0 = time.monotonic()
+    r, err = post(url, key, dict(body, stream=True), True)
+    stream = {"ok": False}
+    if r:
+        first = None
+        try:
+            with r:
+                def lines():
+                    nonlocal first
+                    for line in r:
+                        if first is None:
+                            first = int((time.monotonic() - t0) * 1000)
+                        yield line
+                events, tools, serr = parse_sse(lines())
+            need = ["message_start", "content_block_start", "message_stop"]
+            missing = [e for e in need if e not in events]
+            ok_tool = any(t["name"] == TOOL["name"] and isinstance(t.get("input"), dict) for t in tools)
+            stream = {"ok": not missing and ok_tool and not serr, "events": len(events), "tool_use": ok_tool,
+                      "first_byte_ms": first, "input": tools[0].get("input") if tools else None}
+            if serr:
+                stream["error"] = serr
+            elif missing:
+                stream["error"] = "stream incomplete: no " + ", ".join(missing)
+            elif not ok_tool:
+                stream["error"] = "no tool_use block with valid JSON input in the stream"
+        except Exception as e:  # noqa: BLE001
+            stream = {"ok": False, "error": f"stream broke: {e}"}
+    else:
+        stream["error"] = err
+    stream["ms"] = int((time.monotonic() - t0) * 1000)
+    out.update(plain=plain, stream=stream, ok=plain["ok"] and stream["ok"])
+    return out
+
+
+def cmd_check(a):
+    n = check_name(a[0] if a else "")
+    r = check(n)
+    if "--json" in a:
+        print(json.dumps(r))
+    else:
+        if "error" in r:
+            die(r["error"])
+        print(f"{n}  {r['engine_version']}  {r['url']}")
+        for k in ("plain", "stream"):
+            x = r[k]
+            print(f"  {k:<7} {'ok ' if x['ok'] else 'FAIL'} {x['ms']} ms  tool_use={x.get('tool_use')}  {x.get('error', '')}")
+    return 0 if r.get("ok") else 2
+
+
+# ---- self-test ------------------------------------------------------------------------------------------------------
+
+def self_test():
+    import tempfile
+    global DIR, CLAUDE, MINE, SETTINGS, BRAINS, BRAINS_ETC, MANAGED
+    t = tempfile.mkdtemp()
+    DIR, CLAUDE, BRAINS, BRAINS_ETC = (os.path.join(t, x) for x in ("models", "claude", "brains", "brains-etc"))
+    MINE, SETTINGS, MANAGED = os.path.join(CLAUDE, "paas-model.json"), os.path.join(CLAUDE, "settings.json"), \
+        os.path.join(t, "managed.json")
+    assert parse_env('A=1\n# B=2\nexport C="x y"\nD=\'z\'\n') == {"A": "1", "C": "x y", "D": "z"}
+    assert messages_url("http://h:4000/") == "http://h:4000/v1/messages" and messages_url("http://h/v1") == "http://h/v1/messages"
+    os.makedirs(DIR)
+    write_profile({"NAME": "ds", "ENGINE": "claude", "LABEL": "Deep Seek", "BASE_URL": "http://l:4000", "MODEL": "deepseek-flash[1m]",
+                   "SMALL_MODEL": "deepseek-flash", "CONTEXT": "786432", "EFFORT": "max", "TOOL_SEARCH": "false",
+                   "EXTRA_ENV": "API_TIMEOUT_MS=600000 ANTHROPIC_API_KEY=x"})
+    write_profile({"NAME": "an", "BASE_URL": "http://gw", "MODEL": "claude-opus-5-5", "ENGINE": "claude"})
+    write_profile({"NAME": "om", "BASE_URL": "http://l:4000", "MODEL": "deepseek-flash", "ENGINE": "omp"})
+    p = read_profile("ds")
+    assert p["LABEL"] == "Deep Seek" and extra_env(p) == {"API_TIMEOUT_MS": "600000"} and not tool_search(p), p
+    assert names() == ["an", "ds", "om"] and vm_default() is None
+    with open(os.path.join(DIR, "default"), "w") as f:
+        f.write("an\n")
+    assert resolve() == ("an", "default", None)
+    os.makedirs(os.path.join(BRAINS, "b1"))
+    os.makedirs(os.path.join(BRAINS, "b2"))
+    write_json(os.path.join(BRAINS, "b2", "paas-brain.json"), {"model": "om"})
+    write_json(os.path.join(CLAUDE, "paas-brains.json"), {"on": {"b1": {}, "b2": {}}})
+    assert resolve() == ("om", "brain", "b2")
+    write_json(SETTINGS, {"env": {"ANTHROPIC_MODEL": "mine", "KEEP": "1"}, "apiKeyHelper": "/x"})
+    write_json(MINE, {"profile": "ds"})
+    assert resolve() == ("ds", "mine", None)
+    apply_mine(quiet=True)
+    s, st = load_json(SETTINGS, {}), load_json(MINE, {})
+    assert s["env"]["ANTHROPIC_MODEL"] == "deepseek-flash[1m]" and s["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "deepseek-flash"
+    assert s["env"]["ENABLE_TOOL_SEARCH"] == "false" and s["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "786432"
+    assert s["env"]["API_TIMEOUT_MS"] == "600000" and "ANTHROPIC_API_KEY" not in s["env"] and s["env"]["KEEP"] == "1"
+    assert s["apiKeyHelper"] == f"{BIN} api-key" and st["applied"] == "ds" and st["prev"] == {"ANTHROPIC_MODEL": "mine"}
+    apply_mine(quiet=True)   # idempotent
+    assert load_json(SETTINGS, {}) == s
+    write_json(MINE, dict(load_json(MINE, {}), profile="om"))
+    apply_mine(quiet=True)   # an omp profile: nothing for Claude Code, the person's own values back
+    s = load_json(SETTINGS, {})
+    assert s == {"env": {"ANTHROPIC_MODEL": "mine", "KEEP": "1"}, "apiKeyHelper": "/x"}, s
+    write_json(MANAGED, {"apiKeyHelper": "/h", "env": {"ENABLE_TOOL_SEARCH": "true"}})
+    sync_managed()
+    assert "ENABLE_TOOL_SEARCH" not in load_json(MANAGED, {})["env"]
+    os.remove(env_path("ds"))
+    sync_managed()
+    assert load_json(MANAGED, {})["env"]["ENABLE_TOOL_SEARCH"] == "true"
+    events, tools, err = parse_sse([b'event: message_start\n', b'data: {"type":"message_start","message":{}}\n', b'\n',
+                                    b'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","name":"get_weather","input":{}}}\n', b'\n',
+                                    b'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"city\\": "}}\n', b'\n',
+                                    b'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\\"Paris\\"}"}}\n', b'\n',
+                                    b'data: {"type":"message_stop"}\n', b'\n'])
+    assert tools == [{"name": "get_weather", "input": {"city": "Paris"}}] and err is None and events[-1] == "message_stop", (events, tools)
+    shutil.rmtree(t)
+    print("paas-model self-test ok")
+    return 0
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    cmd, a = argv[0], argv[1:]
+    if cmd == "--self-test":
+        return self_test()
+    if cmd == "api-key":
+        return cmd_api_key(a)
+    if cmd == "list":
+        cmd_list(a)
+    elif cmd == "current":
+        cmd_current(a)
+    elif cmd == "use":
+        cmd_use(a)
+    elif cmd == "apply":
+        apply_mine(quiet="--quiet" in a)
+    elif cmd == "env":
+        cmd_env(a)
+    elif cmd == "check":
+        return cmd_check(a)
+    elif cmd in ("add", "set"):
+        cmd_add(a, cmd == "add")
+    elif cmd == "key":
+        cmd_key(a)
+    elif cmd == "remove":
+        cmd_remove(a)
+    elif cmd == "default":
+        cmd_default(a)
+    elif cmd == "apply-all":
+        need_root()
+        return 1 if apply_all() else 0
+    else:
+        die(f"unknown command {cmd}; paas-model --help")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,10 @@
+{
+  "object_kind": "issue",
+  "event_type": "issue",
+  "user": { "name": "Noa Bar", "username": "noa" },
+  "project": { "path_with_namespace": "ops/runbooks", "web_url": "https://gitlab.corp.local/ops/runbooks" },
+  "object_attributes": { "iid": 7, "title": "Disk alerts on db-02 every night", "description": "Started after the backup change.", "state": "opened", "action": "update",
+    "url": "https://gitlab.corp.local/ops/runbooks/-/issues/7" },
+  "labels": [ { "title": "Claude" } ],
+  "changes": { "labels": { "previous": [], "current": [ { "title": "Claude" } ] } }
+}

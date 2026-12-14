@@ -44,7 +44,11 @@ EOP
 # a compaction summary is drawn as the compaction row's summary, not as a message the user sent (build/brand/compact_summary.py)
 CS="$DST/app/dist-server/server/modules/providers/list/claude/claude-sessions.provider.js"
 [ ! -f "$CS" ] || python3 "$HERE/build/brand/compact_summary.py" "$CS" >/dev/null || echo "ui: compaction summary fix not applied (see above)"
+[ ! -d "$DST/app/dist-server/server/modules/plugins" ] || python3 "$HERE/build/brand/lazy_plugins.py" "$DST/app/dist-server/server/modules/plugins" >/dev/null || echo "ui: lazy tab servers not applied (see above)"
 SA="$DST/app/dist-server/server/modules/auth/system-auth.js"
 [ ! -f "$SA" ] || sed -i 's#/^\[a-z_\]\[a-z0-9_.-\]\*\$/#/^[a-z0-9_][a-z0-9_.-]*$/#' "$SA"
+# the built JS / CSS / SVG files, also as .br and .gz beside them: the gate sends those (5 MB on a first visit becomes
+# about 1.2 MB); made once per file, so a re-run with the same bundle does nothing
+[ ! -d "$DST/app/dist/assets" ] || "$DST/node/bin/node" "$HERE/precompress.js" "$DST/app/dist/assets" || echo "ui: precompressing skipped (see above)"
 chmod -R a+rX "$DST"
 echo "ui: $(cat "$DST/VERSION" 2>/dev/null || echo files) in $DST"

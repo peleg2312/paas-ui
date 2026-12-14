@@ -207,7 +207,7 @@ function busy(button, label) {
 }
 // <<< paas shared
 
-// Status tab: Health (machine, brain checks, MCP servers) and Usage (tokens, estimated cost); data: server.js.
+// Status tab: Health (model profile, machine, brain checks, Bash sandbox, MCP servers) and Usage (tokens, estimated cost); data: server.js.
 const gb = (n) => `${(n / 1073741824).toFixed(1)} GB`;
 const dur = (s) => (s >= 86400 ? `${Math.floor(s / 86400)} d ${Math.floor((s % 86400) / 3600)} h` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`);
 const LABEL = { ok: 'OK', warn: 'Check', fail: 'Problem' };
@@ -242,8 +242,72 @@ const copy = async (text, st) => {
   try { await navigator.clipboard.writeText(text); st.say('Copied.'); } catch { st.error('Could not copy. Select the command and copy it by hand.'); }
 };
 
+// ---- Model: which model profile my chats use (paas-model), switch it, and check the model server still does tool calls
+const WHY = { mine: 'your choice', brain: 'from team brain', default: 'the VM default', none: '' };
+const ms = (n) => (n == null ? '' : n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${n} ms`);
+// one compatibility result (paas-model check --json) as table rows; the Users tab has the same renderer
+const checkRows = (r) => {
+  if (!r.plain) return `<div class="alert">${esc(r.error || r.out || 'Check failed')}</div>`;
+  const row = (name, x, detail) => `<tr><td>${name}<div class="sub">${esc(x.ok ? detail : x.error || 'failed')}</div></td><td class="n">${ms(x.ms)}</td><td class="s">${pill(x.ok ? 'ok' : 'fail')}</td></tr>`;
+  return `<div class="table-wrap"><table>
+    ${row('Tool call', r.plain, `tool_use came back${r.plain.input ? `: ${JSON.stringify(r.plain.input)}` : ''}${r.plain.model ? ` · model ${r.plain.model}` : ''}`)}
+    ${row('Streaming', r.stream, `SSE parsed, ${r.stream.events} events, tool input rebuilt${r.stream.first_byte_ms != null ? ` · first byte ${ms(r.stream.first_byte_ms)}` : ''}`)}
+    <tr><td>Engine<div class="sub">${esc(r.engine_version)}</div></td><td class="n"></td><td class="s"></td></tr></table></div>
+    <div class="sub" style="margin-top:6px">${esc(r.label)} (${esc(r.profile)}) · ${esc(r.url)}${r.has_key ? '' : ' · no key set'} · checked ${new Date(r.at).toLocaleTimeString()}</div>`;
+};
+
+function mountModel(box, api) {
+  let info = null;
+  async function load(said) {
+    const r = await api.rpc('GET', 'model').catch((e) => ({ out: String(e.message || e) }));
+    if (!r.ok) { box.hidden = /not installed/.test(r.out || ''); box.innerHTML = `<h3>Model</h3><div class="sub">${esc(r.out || '')}</div>`; return; }
+    info = r;
+    box.hidden = false;
+    render(said);
+  }
+  function render(said) {
+    const c = info.current || {};
+    const cur = info.profiles.find((p) => p.name === c.profile);
+    if (!info.profiles.length) { box.innerHTML = '<h3>Model</h3><div class="sub">No model profiles on this VM: Claude Code uses the VM\'s own model settings.</div>'; return; }
+    const opt = (p) => `<option value="${esc(p.name)}"${c.choice === p.name ? ' selected' : ''}>${esc(p.label)} · ${esc(p.model)}${p.default ? ' (VM default)' : ''}</option>`;
+    box.innerHTML = `<h3>Model</h3>
+      <div class="row" style="margin:4px 0 10px;flex-wrap:wrap"><b>${cur ? esc(cur.label) : 'VM settings'}</b>
+        ${cur ? `<span class="sub">${esc(cur.model)} · ${esc(cur.engine === 'omp' ? 'omp engine' : 'Claude Code')} · ${esc(c.source === 'brain' ? `${WHY.brain} ${c.brain}` : WHY[c.source])}</span>` : '<span class="sub">no profile in force</span>'}
+        ${c.stale ? `<span class="pill warn" title="Your settings still hold ${esc(c.applied || 'no profile')}">Not applied yet</span><button type="button" class="btn sm m-apply">Apply</button>` : ''}</div>
+      <div class="row" style="align-items:flex-end;flex-wrap:wrap"><div class="field" style="margin:0;min-width:260px"><label for="m-pick">Use for my chats</label>
+        <select id="m-pick" class="m-pick"><option value=""${c.choice ? '' : ' selected'}>Automatic (team brain, else VM default)</option>${info.profiles.map(opt).join('')}</select></div>
+        <button type="button" class="btn m-use">Switch</button><button type="button" class="btn ghost m-check">${icon('check')}Check</button></div>
+      <div class="sub m-said" role="status" style="margin-top:8px">${esc(said || 'New chats use the model you switch to; open chats keep theirs.')}</div>
+      <div class="m-res" style="margin-top:8px"></div>`;
+    const q = (s) => box.querySelector(s);
+    q('.m-apply')?.addEventListener('click', async (e) => {
+      const restore = busy(e.currentTarget, 'Applying…');
+      const r = await api.rpc('POST', 'model-apply', {}).catch((x) => ({ out: String(x.message || x) }));
+      restore();
+      if (r.ok) { info = r; render('Applied: new chats use it.'); } else q('.m-said').textContent = r.out;
+    });
+    q('.m-use').addEventListener('click', async (e) => {
+      const restore = busy(e.currentTarget, 'Switching…');
+      const r = await api.rpc('POST', 'model-use', { name: q('.m-pick').value || null }).catch((x) => ({ out: String(x.message || x) }));
+      restore();
+      if (r.ok) { info = r; render(`Switched to ${r.current?.label || r.current?.profile || 'the VM settings'}: new chats use it.`); } else q('.m-said').textContent = r.out;
+    });
+    q('.m-check').addEventListener('click', async (e) => {
+      const name = q('.m-pick').value || c.profile;
+      if (!name) { q('.m-res').innerHTML = '<div class="sub">Pick a profile to check.</div>'; return; }
+      const restore = busy(e.currentTarget, 'Checking (up to a minute)…');
+      q('.m-res').innerHTML = '';
+      const r = await api.rpc('POST', 'model-check', { name }).catch((x) => ({ out: String(x.message || x) }));
+      restore();
+      q('.m-res').innerHTML = checkRows(r);
+    });
+  }
+  load();
+}
+
 function mountHealth(container, api) {
-  container.innerHTML = `${header('Health', 'This machine, Claude Code and your brains, live', '<span class="slot"></span>')}
+  container.innerHTML = `${header('Health', 'This machine, Claude Code, its sandbox and your brains, live', '<span class="slot"></span>')}
+    <div class="card model" hidden></div>
     <div class="top">${skeleton('cards')}</div>
     <div class="sec-label">MCP servers</div><div class="card" style="margin-top:0"><div class="mcp sub">Starting each server to test it (up to a minute)…</div></div>`;
   const head = container.querySelector('.actions');
@@ -304,6 +368,7 @@ function mountHealth(container, api) {
   });
   loadStatus();
   loadMcp(false);
+  mountModel(container.querySelector('.model'), api);
 }
 
 function mountUsage(container, api) {
