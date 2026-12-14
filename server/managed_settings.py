@@ -51,6 +51,17 @@ for line in (
     "Source control: the offline git server configured as the git remote(s) on this VM, and all repos on it"):
     if line not in amenv:
         amenv.append(line)
+# the audit log (paas-audit): every tool call Claude makes, one short line in the journal under the person's own uid
+# (Users tab -> Activity). PAAS_AUDIT_TOOLS=0 when running this script leaves tool calls out (sign-ins etc. stay)
+AUDIT = f"{paas}/bin/paas-audit hook"
+post = s.setdefault("hooks", {}).setdefault("PostToolUse", [])
+post[:] = [g for g in post if not any(h.get("command") == AUDIT for h in g.get("hooks", []))]
+if os.environ.get("PAAS_AUDIT_TOOLS", "1") != "0":
+    post.append({"matcher": "*", "hooks": [{"type": "command", "command": AUDIT, "timeout": 5}]})
+if not post:
+    del s["hooks"]["PostToolUse"]
+if not s["hooks"]:
+    del s["hooks"]
 deny = s.setdefault("permissions", {}).setdefault("deny", [])
 # "//" is an absolute path in permission rules: the shared API key, users' secrets and brain settings live there
 for rule in ("Read(//etc/paas/**)", "WebFetch", "WebSearch", "NotebookEdit"):

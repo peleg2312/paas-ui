@@ -13,6 +13,7 @@ const http = require('http');
 const https = require('https');
 const net = require('net');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { execFile } = require('child_process');
 
 const ETC = '/etc/paas';
@@ -32,6 +33,31 @@ function parseGroups(text) {
   return list.length ? list : ['paas-users'];
 }
 
+/** The encoding to send for an Accept-Encoding header: br, then gzip, else null (q=0 refuses one). */
+function pickEncoding(accept) {
+  const offered = new Map();
+  for (const part of String(accept || '').toLowerCase().split(',')) {
+    const [name, ...params] = part.trim().split(';');
+    if (!name) continue;
+    const q = params.map((x) => /^\s*q=([\d.]+)/.exec(x)).find(Boolean);
+    offered.set(name.trim(), q ? Number(q[1]) : 1);
+  }
+  const ok = (n) => (offered.has(n) ? offered.get(n) > 0 : (offered.get('*') || 0) > 0);
+  return ok('br') ? 'br' : ok('gzip') ? 'gzip' : null;
+}
+
+/** Worth compressing on the way through: text, JS, JSON, SVG; never a stream of events (it must flow as written). */
+const compressible = (type) => /^(text\/(?!event-stream)|application\/(javascript|json|xml|manifest\+json|x-ndjson)|image\/svg\+xml)/i.test(String(type || ''));
+
+/** The UI's own built files, served by the gate from disk already compressed (install-ui.sh makes the .br and .gz). */
+const STATIC_TYPES = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.html': 'text/html; charset=utf-8' };
+function staticFile(urlPath) {
+  const m = /^\/assets\/([A-Za-z0-9._-]+)$/.exec(urlPath);
+  if (!m || m[1].startsWith('.')) return null;
+  const ext = /\.[a-z]+$/.exec(m[1]);
+  return ext && STATIC_TYPES[ext[0]] ? { file: `/assets/${m[1]}`, type: STATIC_TYPES[ext[0]] } : null;
+}
+
 if (process.argv.includes('--self-test')) {
   const assert = require('assert');
   const M = 60000;
@@ -45,6 +71,17 @@ if (process.argv.includes('--self-test')) {
   assert.deepStrictEqual(parseGroups(undefined), ['paas-users']);
   assert.deepStrictEqual(parseGroups('# nothing\n\n  \n'), ['paas-users']);
   assert.deepStrictEqual(parseGroups('paas-users\n# AD\nDomain-Admins  # all\n  eng@corp \n'), ['paas-users', 'domain-admins', 'eng@corp']);
+  assert.strictEqual(pickEncoding('gzip, deflate, br, zstd'), 'br');
+  assert.strictEqual(pickEncoding('gzip;q=1.0, br;q=0'), 'gzip');
+  assert.strictEqual(pickEncoding('identity'), null);
+  assert.strictEqual(pickEncoding(undefined), null);
+  assert.strictEqual(pickEncoding('*'), 'br');
+  assert.ok(compressible('application/json; charset=utf-8') && compressible('text/javascript') && compressible('image/svg+xml'));
+  assert.ok(!compressible('text/event-stream') && !compressible('image/png') && !compressible('application/octet-stream') && !compressible(undefined));
+  assert.deepStrictEqual(staticFile('/assets/index-DNCqWvmw.js'), { file: '/assets/index-DNCqWvmw.js', type: 'text/javascript; charset=utf-8' });
+  assert.strictEqual(staticFile('/assets/../gate.key'), null);
+  assert.strictEqual(staticFile('/assets/a.woff2'), null);
+  assert.strictEqual(staticFile('/api/assets/x.js'), null);
   console.log('gate self-test ok');
   process.exit(0);
 }
@@ -68,6 +105,10 @@ const minutesLeft = (list) => Math.max(1, Math.ceil(((list[0] || Date.now()) + W
 const LOGO = (() => { try { return fs.readFileSync(`${APP}/dist/logo.svg`, 'utf8'); } catch { return ''; } })();
 
 const log = (msg) => console.log(`${new Date().toISOString()} ${msg}`);
+/** One entry in the audit log (journal tag paas-audit, read with paas-audit show); the gate is root, so its "user" counts. */
+function audit(event, fields) {
+  execFile('logger', ['-t', 'paas-audit', '-p', 'authpriv.info', '--', JSON.stringify({ event, ...fields })], { timeout: 5000 }, () => { /* best effort */ });
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = (cmd, args, timeout = 10000) => new Promise((resolve) =>
   execFile(cmd, args, { timeout }, (err, stdout) => resolve(err ? null : String(stdout))));
@@ -237,6 +278,7 @@ function ensureInstance(user) {
       const port = instancePort(user);
       if (await healthy(port)) return port;
       log(`starting paas-ui@${user}`);
+      audit('workspace-start', { user });
       await run('systemctl', ['start', `paas-ui@${user}`], 30000);
       for (const end = Date.now() + 60000; Date.now() < end; await sleep(500)) {
         if (await healthy(port)) return port;
@@ -309,6 +351,7 @@ async function idleSweep() {
     for (const u of idleUsers(Date.now(), lastSeen, sockets, busyClaude, IDLE_MS)) {
       if (!idleUsers(Date.now(), lastSeen, sockets, busyClaude, IDLE_MS).includes(u)) continue; // used while we were checking
       log(`stopping idle paas-ui@${u}`);
+      audit('workspace-stop', { user: u, why: 'idle' });
       lastSeen.delete(u);
       await run('systemctl', ['stop', `paas-ui@${u}`], 30000);
     }
@@ -441,6 +484,7 @@ async function login(req, res, asJson) {
   const valid = USER_RE.test(username);
   const fail = async (status, msg, why, retryMin) => {
     log(`sign-in failed user=${valid ? username : '(invalid)'} ip=${ip}${why ? ` (${why})` : ''}`);
+    audit('sign-in-failed', { user: valid ? username : '(invalid)', ip, why: status === 429 ? 'too many attempts' : status === 503 ? 'timeout' : status === 401 ? 'refused' : 'workspace did not start' });
     if (status === 401) await sleep(Math.max(0, FAIL_MS - (Date.now() - started)));
     if (retryMin) res.setHeader('retry-after', String(retryMin * 60));
     if (asJson) sendJson(res, status, { error: msg }); else sendPage(res, status, msg, valid ? username : '');
@@ -484,6 +528,7 @@ async function login(req, res, asJson) {
   recent(key).pop(); // the right password does not count against the limit
   recent(ip).pop();
   log(`sign-in ok user=${username} ip=${ip}`);
+  audit('sign-in', { user: username, ip });
   res.setHeader('set-cookie', newCookie(username));
   if (asJson) sendJson(res, 200, r.body); else send(res, 200, 'text/html; charset=utf-8', signedInPage(r.token));
 }
@@ -502,6 +547,28 @@ function forwardHeaders(req) {
   return h;
 }
 
+/** GET /assets/<hashed file> straight from the UI's files on disk, as .br or .gz when the browser takes it. */
+async function serveStatic(req, res, user) {
+  const f = (req.method === 'GET' || req.method === 'HEAD') && staticFile(req.url.split('?')[0]);
+  if (!f) return false;
+  const enc = pickEncoding(req.headers['accept-encoding']);
+  for (const [suffix, encoding] of [...(enc === 'br' ? [['.br', 'br']] : []), ...(enc ? [['.gz', 'gzip']] : []), ['', null]]) {
+    const file = `${APP}/dist${f.file}${suffix}`;
+    let st;
+    try { st = await fs.promises.stat(file); } catch { continue; }
+    if (!st.isFile()) continue;
+    touch(user);
+    const h = { 'content-type': f.type, 'content-length': st.size, 'cache-control': 'public, max-age=31536000, immutable',
+      vary: 'Accept-Encoding', 'x-content-type-options': 'nosniff' };
+    if (encoding) h['content-encoding'] = encoding;
+    res.writeHead(200, h);
+    if (req.method === 'HEAD') { res.end(); return true; }
+    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    return true;
+  }
+  return false; // not on disk (an older bundle, another path): the instance answers
+}
+
 async function proxy(req, res, user) {
   touch(user);
   res.on('close', () => touch(user)); // a long download or chat stream counts until it ends
@@ -513,8 +580,23 @@ async function proxy(req, res, user) {
     delete h['keep-alive'];
     const mine = res.getHeader('set-cookie');   // the gate's own (sign-out clears its cookie): kept beside the instance's
     if (mine) h['set-cookie'] = [].concat(mine, h['set-cookie'] || []);
+    const enc = req.method !== 'HEAD' && ur.statusCode >= 200 && ur.statusCode < 300 && ur.statusCode !== 204 && !h['content-encoding']
+      && !h['content-range'] && compressible(h['content-type']) && !(Number(h['content-length']) < 1024) ? pickEncoding(req.headers['accept-encoding']) : null;
+    if (!enc) {
+      res.writeHead(ur.statusCode, h);
+      ur.pipe(res); // streamed: chat, downloads
+      return;
+    }
+    // compressed on the way through, flushed per chunk so anything written bit by bit still arrives bit by bit
+    delete h['content-length'];
+    h['content-encoding'] = enc;
+    h.vary = h.vary ? `${h.vary}, Accept-Encoding` : 'Accept-Encoding';
+    const z = enc === 'br'
+      ? zlib.createBrotliCompress({ flush: zlib.constants.BROTLI_OPERATION_FLUSH, params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4, [zlib.constants.BROTLI_PARAM_LGWIN]: 18 } }) // small window: the gate has 256 MB
+      : zlib.createGzip({ level: 6, flush: zlib.constants.Z_SYNC_FLUSH });
+    z.on('error', () => res.destroy());
     res.writeHead(ur.statusCode, h);
-    ur.pipe(res); // streamed: chat, downloads
+    ur.pipe(z).pipe(res);
   });
   up.on('error', () => {
     if (!res.headersSent) sendJson(res, 502, { error: 'Your workspace stopped answering' }); else res.destroy();
@@ -556,7 +638,7 @@ async function handle(req, res) {
   const user = sessionUser(req);
   if ((post && path === '/api/auth/logout') || (req.method === 'GET' && path === '/paas-gate/logout')) {
     res.setHeader('set-cookie', CLEAR);
-    if (user) log(`sign-out user=${user} ip=${clientIp(req)}`);
+    if (user) { log(`sign-out user=${user} ip=${clientIp(req)}`); audit('sign-out', { user, ip: clientIp(req) }); }
     if (user && post) return proxy(req, res, user); // the instance's own sign-out answer; the UI then shows sign-in
     return sendPage(res, 200);
   }
@@ -564,6 +646,7 @@ async function handle(req, res) {
     if (req.method === 'GET' && (path === '/' || /text\/html/.test(req.headers.accept || ''))) return sendPage(res, 200);
     return sendJson(res, 401, { error: 'Sign in' });
   }
+  if (await serveStatic(req, res, user)) return;
   return proxy(req, res, user);
 }
 

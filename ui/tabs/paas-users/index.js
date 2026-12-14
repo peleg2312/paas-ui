@@ -215,18 +215,46 @@ const CSS = `
 .paas .us-acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .paas .us-acts .danger{margin-left:8px}
 .paas .us-legend{padding:10px 0 4px}
-.paas .us-show{display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:8px}`;
+.paas .us-show{display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:8px}
+.paas .ac-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0 12px;align-items:end}
+.paas .ac-filters .field{margin:0 0 8px}
+.paas .ac-when{white-space:nowrap;font-variant-numeric:tabular-nums;color:hsl(var(--muted-foreground));font-size:13px}
+.paas .ac-what{white-space:nowrap}
+.paas .ac-detail{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;max-width:60ch}
+.paas .ac-more{padding:10px 0 0}`;
+
+// the audit log's events, in words (paas-audit; the gate, the tabs and the Claude Code hook write them)
+const EVENTS = {
+  'sign-in': 'Signed in', 'sign-in-failed': 'Sign-in refused', 'sign-out': 'Signed out',
+  'workspace-start': 'Workspace started', 'workspace-stop': 'Workspace stopped',
+  tool: 'Tool call', 'schedule-run': 'Scheduled run', 'market-add': 'Marketplace add', 'market-remove': 'Marketplace remove',
+  'market-rate': 'Marketplace rating', 'brain-on': 'Brain on', 'brain-off': 'Brain off',
+  'user-add': 'Person added', 'user-remove': 'Person removed', 'user-lock': 'Person locked', 'user-unlock': 'Person unlocked', 'user-password': 'Password reset',
+};
+const DETAIL_SKIP = new Set(['time', 'user', 'event', 'session']);
+const detailOf = (r) => (r.event === 'tool'
+  ? [r.tool, r.command || r.file_path || r.path || r.pattern || r.url || r.query || r.skill || r.subagent_type || r.description || '', r.error ? '(failed)' : ''].filter(Boolean).join('  ')
+  : Object.entries(r).filter(([k]) => !DETAIL_SKIP.has(k)).map(([k, v]) => `${k}=${v}`).join('  '));
+const when = (ms) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 const NAME_RULE = 'Lower-case letters, digits, . _ - ; up to 32 (a local account cannot start with a digit; an AD one may)';
 const STATE = { Locked: ['fail', 'Cannot sign in'], Active: ['ok', 'Their chat is running now'], Idle: ['warn', 'Idle; starts at their next sign-in'] };
 
 export function mount(container, api) {
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Users', 'Each person signs in with their own VM account and gets their own chats, files and brains. You (root) can see everything.', '<span class="slot"></span>')}
-    <div class="form-slot"></div><div class="card"><div class="list">${skeleton('table')}</div></div>
+    <div class="subtabs" role="tablist"><button role="tab" aria-selected="true" data-pane="people">People</button><button role="tab" aria-selected="false" data-pane="activity">Activity</button></div>
+    <div class="pane-activity" hidden><form class="card ac-form" novalidate><div class="ac-filters">
+      <div class="field"><label for="a-since">Since</label><select id="a-since" class="a-since"><option value="1h">Last hour</option><option value="24h" selected>Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option></select></div>
+      <div class="field"><label for="a-user">Person</label><input id="a-user" class="a-user" placeholder="Everyone" autocomplete="off"></div>
+      <div class="field"><label for="a-event">What</label><select id="a-event" class="a-event"><option value="">Everything</option>${Object.entries(EVENTS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></div>
+      <div class="field"><label for="a-grep">Contains</label><input id="a-grep" class="a-grep" placeholder="e.g. rm -rf, a file name" autocomplete="off"></div>
+      </div><div class="row"><button type="submit" class="btn a-go">${icon('search')} Show</button><span class="sub">Kept in the system journal (tag paas-audit); people cannot change it. On the VM: <code>paas-audit show</code>.</span></div></form>
+      <div class="card"><div class="ac-list">${skeleton('table')}</div></div></div>
+    <div class="pane-people"><div class="form-slot"></div><div class="card"><div class="list">${skeleton('table')}</div></div>
     <form class="card ctx" novalidate><h3>Chat context window</h3>
       <p class="sub" style="margin:4px 0 12px">How many tokens a chat on the regular model (Opus) holds before Claude summarises it (auto-compact runs at about 80-85% of this). For everyone, web UI and terminal, from their next session. Opus (1M context) in the model picker keeps its 1M window. Set it no higher than the model behind your gateway really accepts.</p>
       <div class="row" style="align-items:flex-end"><div class="field" style="margin:0;max-width:220px"><label for="f-ctx">Window (tokens)</label><input id="f-ctx" class="f-ctx" inputmode="numeric" placeholder="200000"></div>
-      <button type="submit" class="btn f-cs">Save</button><button type="button" class="btn ghost f-cd">Use default (200000)</button><span class="sub f-cst" role="status"></span></div></form></div>`;
+      <button type="submit" class="btn f-cs">Save</button><button type="button" class="btn ghost f-cd">Use default (200000)</button><span class="sub f-cst" role="status"></span></div></form></div></div>`;
   const head = container.querySelector('.actions');
   const addBtn = el('<button class="btn add">' + icon('plus') + ' Add person</button>');
   head.appendChild(addBtn);
@@ -323,6 +351,38 @@ export function mount(container, api) {
   api.rpc('GET', 'context').then((r) => (r.ok ? showCtx(r) : ctxErr(r.out || 'Could not read the setting'))).catch(() => {});
 
   addBtn.addEventListener('click', () => passwordForm('Add a person', ''));
+
+  // ---- Activity: the audit log ----
+  const acForm = container.querySelector('.ac-form');
+  const acList = container.querySelector('.ac-list');
+  let acLoaded = false;
+  async function loadActivity() {
+    acLoaded = true;
+    const f = (c) => acForm.querySelector(c).value.trim();
+    const q = new URLSearchParams({ since: f('.a-since'), user: f('.a-user'), event: f('.a-event'), grep: f('.a-grep') });
+    for (const [k, v] of [...q]) if (!v) q.delete(k);
+    acList.innerHTML = skeleton('table');
+    const restore = busy(acForm.querySelector('.a-go'), 'Loading…');
+    const r = await api.rpc('GET', `activity?${q}`).catch((e) => ({ out: String(e.message || e) }));
+    restore();
+    if (!r.ok) { acList.replaceChildren(errorBlock(r.out, loadActivity)); return; }
+    if (!r.rows.length) { acList.replaceChildren(emptyBlock('Nothing recorded for these filters. Try a longer time or clear the filters.', null, null, { icon: 'search', title: 'No activity' })); return; }
+    const shown = r.rows.slice(0, 500);
+    acList.innerHTML = `<div class="table-wrap"><table><thead><tr><th>When</th><th>Person</th><th>What</th><th>Details</th></tr></thead><tbody>${shown.map((x) => `<tr>
+      <td class="ac-when">${esc(when(x.time))}</td><td><button type="button" class="btn link sm" data-u="${esc(x.user)}" title="Only ${esc(x.user)}">${esc(x.user)}</button></td>
+      <td class="ac-what">${x.event === 'sign-in-failed' ? `<span class="pill fail">${esc(EVENTS[x.event])}</span>` : esc(EVENTS[x.event] || x.event)}</td>
+      <td class="ac-detail">${esc(detailOf(x))}</td></tr>`).join('')}</tbody></table></div>
+      <div class="sub ac-more">${r.rows.length > shown.length ? `Newest ${shown.length} of ${r.rows.length}. Narrow the filters to see older ones.` : `${shown.length} entr${shown.length === 1 ? 'y' : 'ies'}, newest first.`}</div>`;
+    acList.querySelectorAll('[data-u]').forEach((b) => b.addEventListener('click', () => { acForm.querySelector('.a-user').value = b.dataset.u; loadActivity(); }));
+  }
+  acForm.addEventListener('submit', (ev) => { ev.preventDefault(); loadActivity(); });
+  acForm.querySelectorAll('select').forEach((s) => s.addEventListener('change', loadActivity));
+  container.querySelectorAll('.subtabs [data-pane]').forEach((t) => t.addEventListener('click', () => {
+    container.querySelectorAll('.subtabs [data-pane]').forEach((o) => o.setAttribute('aria-selected', String(o === t)));
+    container.querySelector('.pane-people').hidden = t.dataset.pane !== 'people';
+    container.querySelector('.pane-activity').hidden = t.dataset.pane !== 'activity';
+    if (t.dataset.pane === 'activity' && !acLoaded) loadActivity();
+  }));
   load();
 }
 

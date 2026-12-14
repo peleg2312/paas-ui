@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""The platform's audit log: who did what on this VM, kept in the system journal under the tag paas-audit.
+
+  paas-audit log <event> [key=value ...]     record one event as the person running it (anyone may)
+  paas-audit hook                            Claude Code PostToolUse hook: records the tool call read from stdin
+  paas-audit show [--since 7d] [--user u] [--event e] [--grep words] [-n 500] [--json]   (root) read it back
+
+Every entry is one JSON object in the journal's MESSAGE. The person is the journal's own _UID field, which journald
+sets from the sending process and nobody can fake; a "user" inside the JSON counts only when root (the sign-in gate)
+sent it. Keep or ship the log the way the site keeps its journal (journald.conf SystemMaxUse, rsyslog forwarding).
+"""
+import json
+import os
+import pwd
+import re
+import subprocess
+import sys
+
+TAG = "paas-audit"
+MAX = 300  # characters kept of any one value: enough to see what ran, not a copy of a file
+
+
+def clip(v):
+    s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s if len(s) <= MAX else s[:MAX] + "…"
+
+
+def send(entry):
+    """One line to the journal (syslog socket); never raises: an audit hiccup must not stop the person's work."""
+    try:
+        import syslog
+        syslog.openlog(TAG, 0, syslog.LOG_AUTHPRIV if entry.get("event", "").startswith("sign") else syslog.LOG_USER)
+        syslog.syslog(syslog.LOG_INFO, json.dumps(entry, ensure_ascii=False, separators=(",", ":")))
+        syslog.closelog()
+    except Exception:  # noqa: BLE001 - best effort by design
+        pass
+
+
+# what a tool call shows in the log: the part that says what it did, not its whole input
+TOOL_FIELDS = ("command", "file_path", "path", "pattern", "url", "query", "skill", "subagent_type", "description")
+
+
+def summarize_tool(data):
+    tool = str(data.get("tool_name") or "")
+    inp = data.get("tool_input") or {}
+    entry = {"event": "tool", "tool": tool}
+    if isinstance(inp, dict):
+        for k in TOOL_FIELDS:
+            if inp.get(k) not in (None, ""):
+                entry[k] = clip(inp[k])
+                break
+    if data.get("cwd"):
+        entry["cwd"] = clip(data["cwd"])
+    if data.get("session_id"):
+        entry["session"] = str(data["session_id"])[:64]
+    resp = data.get("tool_response")
+    if isinstance(resp, dict) and (resp.get("is_error") or resp.get("error")):
+        entry["error"] = True
+    return entry
+
+
+def parse_since(s):
+    m = re.fullmatch(r"(\d+)([mhd])", s or "")
+    if not m:
+        return s or "-7d"
+    return f"-{m.group(1)}{ {'m': 'min', 'h': 'h', 'd': 'd'}[m.group(2)] }"
+
+
+def user_of(uid, entry):
+    if uid == "0" and isinstance(entry.get("user"), str):
+        return entry["user"]
+    try:
+        return pwd.getpwuid(int(uid)).pw_name
+    except (KeyError, ValueError, TypeError):
+        return f"uid {uid}"
+
+
+def read_journal(since, limit):
+    cmd = ["journalctl", "-q", "--no-pager", "-o", "json", "-t", TAG, "--since", parse_since(since), "-n", str(limit), "-r"]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        sys.exit(f"paas-audit: cannot read the journal ({e})")
+    rows = []
+    for line in out.splitlines():
+        try:
+            j = json.loads(line)
+            msg = j.get("MESSAGE")
+            if isinstance(msg, list):  # journald gives bytes as a list when not UTF-8
+                msg = bytes(msg).decode("utf-8", "replace")
+            entry = json.loads(msg)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(entry, dict):
+            continue
+        uid = j.get("_UID")
+        entry["user"] = user_of(uid, entry)
+        entry["time"] = int(j.get("__REALTIME_TIMESTAMP", "0")) // 1000  # ms
+        rows.append(entry)
+    return rows
+
+
+def show(args):
+    if os.geteuid() != 0:
+        sys.exit("paas-audit show: only root reads the audit log")
+    opts = {"--since": "7d", "--user": None, "--event": None, "--grep": None, "-n": "500"}
+    as_json = "--json" in args
+    rest = [a for a in args if a != "--json"]
+    while rest:
+        k = rest.pop(0)
+        if k not in opts or not rest:
+            sys.exit(__doc__)
+        opts[k] = rest.pop(0)
+    limit = max(1, min(int(opts["-n"]) if opts["-n"].isdigit() else 500, 20000))
+    rows = read_journal(opts["--since"], limit * 4 if (opts["--user"] or opts["--event"] or opts["--grep"]) else limit)
+    if opts["--user"]:
+        rows = [r for r in rows if r["user"] == opts["--user"]]
+    if opts["--event"]:
+        rows = [r for r in rows if r.get("event") == opts["--event"]]
+    if opts["--grep"]:
+        g = opts["--grep"].lower()
+        rows = [r for r in rows if g in json.dumps(r, ensure_ascii=False).lower()]
+    rows = rows[:limit]
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False))
+        return
+    import time
+    for r in rows:
+        t = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["time"] / 1000))
+        detail = " ".join(f"{k}={v}" for k, v in r.items() if k not in ("time", "user", "event"))
+        print(f"{t}  {r['user']:<16} {r.get('event', ''):<14} {detail}")
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    cmd, args = argv[0], argv[1:]
+    if cmd == "log":
+        if not args or not re.fullmatch(r"[a-z][a-z0-9.-]{0,40}", args[0]):
+            sys.exit("paas-audit log <event> [key=value ...]")
+        entry = {"event": args[0]}
+        for a in args[1:]:
+            k, sep, v = a.partition("=")
+            if sep and re.fullmatch(r"[a-z][a-z0-9_]{0,30}", k) and k not in ("user", "time"):
+                entry[k] = clip(v)
+        send(entry)
+        return 0
+    if cmd == "hook":
+        try:
+            data = json.loads(sys.stdin.read() or "{}")
+            if isinstance(data, dict) and data.get("tool_name"):
+                send(summarize_tool(data))
+        except Exception:  # noqa: BLE001 - a hook must never block a tool call
+            pass
+        return 0
+    if cmd == "show":
+        show(args)
+        return 0
+    if cmd == "--self-test":
+        e = summarize_tool({"tool_name": "Bash", "tool_input": {"command": "ls  -la\n/tmp", "description": "x"}, "cwd": "/home/a", "session_id": "s1"})
+        assert e == {"event": "tool", "tool": "Bash", "command": "ls -la /tmp", "cwd": "/home/a", "session": "s1"}, e
+        e = summarize_tool({"tool_name": "Edit", "tool_input": {"file_path": "/x/y.py", "old_string": "a" * 5000}})
+        assert e == {"event": "tool", "tool": "Edit", "file_path": "/x/y.py"}, e
+        assert len(clip("a" * 1000)) == MAX + 1
+        assert parse_since("24h") == "-24h" and parse_since("30m") == "-30min" and parse_since("2026-12-01") == "2026-12-01"
+        assert user_of("0", {"user": "dana"}) == "dana" and user_of("0", {}) == "root"
+        print("paas-audit self-test ok")
+        return 0
+    sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
