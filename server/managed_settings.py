@@ -43,7 +43,7 @@ s["spinnerTipsOverride"] = {"label": "Tip", "tips": [
     "Paste an error or a log line and ask \"explain this\"",
     "Schedule: let a prompt run by itself every morning",
     "Teach it a fact once: it is kept in your notes for every session"]}
-# from fresh-main's merge_settings.py, the platform part (the storage hooks and lines belong to the storage brain):
+# from fresh-main's merge_settings.py, the platform part (the team-specific hooks and lines belong to the team brain):
 # an air-gapped VM: tool schemas loaded on demand, no auto-update or other outside traffic, no tools that need internet
 env = s.setdefault("env", {})
 env.setdefault("ENABLE_CODE_SECURITY_REVIEW", "0")
