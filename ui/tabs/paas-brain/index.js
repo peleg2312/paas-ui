@@ -219,8 +219,9 @@ const CSS = `
 .paas .sw{position:relative;width:40px;height:22px;flex:none;cursor:pointer}.paas .sw input{opacity:0;width:0;height:0;position:absolute}
 .paas .sw:after{content:'';position:absolute;inset:-11px -4px}
 .paas .sw span{position:absolute;inset:0;border-radius:999px;background:hsl(var(--muted));border:1px solid hsl(var(--border));transition:.15s}
-.paas .sw span:before{content:'';position:absolute;width:16px;height:16px;left:2px;top:2px;border-radius:50%;background:hsl(var(--background));box-shadow:0 1px 2px hsl(var(--foreground)/.25);transition:.15s}
-.paas .sw input:checked+span{background:var(--paas-gradient,hsl(var(--primary)));border-color:transparent}.paas .sw input:checked+span:before{transform:translateX(18px)}
+.paas .sw span:before{content:'';position:absolute;width:16px;height:16px;left:2px;top:2px;border-radius:50%;background:hsl(var(--muted-foreground));box-shadow:0 1px 2px hsl(var(--foreground)/.25);transition:.15s}
+.paas .sw input:checked+span{background:var(--paas-gradient,hsl(var(--primary)));border-color:transparent}.paas .sw input:checked+span:before{transform:translateX(18px);background:#fff}
+.paas .sw span{border-color:hsl(var(--muted-foreground)/.6)}.paas .sw input:disabled+span{opacity:.55;cursor:not-allowed}
 .paas .sw input:focus-visible+span{outline:2px solid hsl(var(--ring));outline-offset:2px}
 .paas .res{padding:12px 0;border-bottom:1px solid hsl(var(--border))}.paas .res:last-child{border:0}
 .paas .res a{color:hsl(var(--primary));font-weight:600;text-decoration:none}.paas .res a:hover{text-decoration:underline}

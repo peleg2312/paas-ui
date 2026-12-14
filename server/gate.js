@@ -397,7 +397,13 @@ t=setTimeout(function(){w.hidden=false},4000)});
 addEventListener('pageshow',function(v){if(v.persisted){clearTimeout(t);b.disabled=false;b.textContent='Sign In';b.removeAttribute('aria-busy');w.hidden=true}});
 e.onclick=function(){var s=p.type==='password';p.type=s?'text':'password';e.textContent=s?'Hide':'Show';e.setAttribute('aria-pressed',s);
 e.setAttribute('aria-label',(s?'Hide':'Show')+' password')};
-/* Caps Lock from the letters typed: getModifierState is wrong through RDP / VDI clients and for letters without case */var cl=null;p.onkeydown=function(k){var ch=k.key||'';if(ch.length===1&&ch.toLowerCase()!==ch.toUpperCase()){cl=(ch!==ch.toLowerCase())!==k.shiftKey;c.hidden=!cl}};p.onkeyup=function(k){if(k.key==='CapsLock'&&cl!==null){cl=!cl;c.hidden=!cl}};p.onblur=function(){c.hidden=true};
+/* Caps Lock warning only when two signals agree: the browser's Caps Lock state and the case of the letter typed
+   against Shift. Either one alone was wrong: getModifierState through some RDP / VDI clients, and the letter's case
+   when the client does not pass Shift (a capital typed with Shift read as Caps Lock). Hidden until a key proves it. */
+var mod=function(k){return k.getModifierState?k.getModifierState('CapsLock'):null};
+p.onkeydown=function(k){var ch=k.key||'';if(ch.length!==1||ch.toLowerCase()===ch.toUpperCase())return;
+var byCase=(ch!==ch.toLowerCase())!==k.shiftKey,m=mod(k);c.hidden=!(byCase&&m!==false)};
+p.onkeyup=function(k){if(k.key==='CapsLock'&&mod(k)===false)c.hidden=true};p.onblur=function(){c.hidden=true};
 </script></body></html>`;
 
 const signedInPage = (token) => '<!doctype html><meta charset="utf-8"><title>Signing in - ' + esc(BRAND) + '</title><script>'
