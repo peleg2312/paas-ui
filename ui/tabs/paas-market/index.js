@@ -606,96 +606,209 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.
 
 // Marketplace tab: search the VM's skills, agents and MCP servers; add / remove / update them for yourself (data: server.js).
 // Other marketplaces root added (paas-market source add) are their own sections, closed until clicked.
+// Browse follows the Raycast store / VS Code gallery: a type tile, the human name (the /command in mono under it), one
+// action per card (Add -> Added, the rest in a "..." menu), the details in a side sheet (a bottom sheet on phones).
 const KIND = { skill: 'Skill', agent: 'Agent', mcp: 'MCP server', plugin: 'Plugin' };
 const KIND_ICON = { skill: 'file', agent: 'users', mcp: 'globe', plugin: 'box' };
+// type glyphs (Lucide shapes): skill = zap, agent = bot, MCP = plug, plugin = package, team plugin = users
+const KIND_SVG = {
+  skill: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+  agent: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13v2M15 13v2M2 14h2M20 14h2"/>',
+  mcp: '<path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5"/>',
+  plugin: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
+  team: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0 1 14 0M16 4.5a3.5 3.5 0 0 1 0 7M22 20a7 7 0 0 0-4-6.3"/>',
+};
+const svg = (paths) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${paths}</svg>`;
+const MORE = svg('<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>');
+const THUMB = svg('<path d="M7 10v11H4V10zM7 10l4-7c1.3 0 2.5 1 2.2 2.4L12.6 9H19a2 2 0 0 1 2 2.3l-1.4 7.8A2 2 0 0 1 17.6 21H7"/>');
+const kindOf = (i) => (i.team && i.kind === 'plugin' ? 'team' : i.kind);
+const tile = (i, cls = '') => `<span class="ki k-${kindOf(i)} ${cls}">${svg(KIND_SVG[kindOf(i)] || KIND_SVG.plugin)}</span>`;
 const MODES = [['shared', 'One token for everyone'], ['personal', 'Each person their own'], ['none', 'No token']];
 const TYPES = [['skill', 'Skill', 'A playbook Claude follows'], ['agent', 'Agent', 'A helper Claude hands tasks to'], ['mcp', 'MCP server', 'A live data source']];
 const SORTS = [['used', 'Most used'], ['recent', 'Recently updated'], ['rated', 'Top rated'], ['name', 'Name']];
 const FILTERS = [['all', 'All'], ['skill', 'Skills'], ['agent', 'Agents'], ['mcp', 'MCP servers'], ['plugin', 'Plugins']];
 const NAME_RE = /^[a-z0-9][a-z0-9-]{1,40}$/;
-const THUMB = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 10v11H4V10zM7 10l4-7c1.3 0 2.5 1 2.2 2.4L12.6 9H19a2 2 0 0 1 2 2.3l-1.4 7.8A2 2 0 0 1 17.6 21H7"/></svg>';
 const people = (n) => `${n} ${n === 1 ? 'person' : 'people'}`;
 const day = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString([], { dateStyle: 'medium' }); };
 const ACT_TEXT = { add: ['Adding...', 'Added'], remove: ['Removing...', 'Removed'], update: ['Updating...', 'Updated'], unshare: ['Unpublishing...', 'Unpublished'], toggle: ['Working...', 'Done'] };
 const clean = (s) => String(s || '').replace(/^paas-market: /, '');
+// "ui-ux-pro-max" -> "UI UX pro max", "mcp-builder" -> "MCP builder"; a real title or a CamelCase name stays as it is
+const ACRO = { ui: 'UI', ux: 'UX', mcp: 'MCP', pr: 'PR', lsp: 'LSP', api: 'API', vm: 'VM', vms: 'VMs', ai: 'AI', sql: 'SQL', json: 'JSON', fastapi: 'FastAPI', devtools: 'DevTools', ssh: 'SSH', css: 'CSS', html: 'HTML', pdf: 'PDF' };
+const base = (i) => String(i.name || '').split('@')[0];
+const human = (i) => {
+  const b = base(i);
+  if (i.title && i.title !== b) return i.title;
+  if (/[A-Z]/.test(b)) return b;
+  const s = b.split(/[-_]+/).filter(Boolean).map((w) => ACRO[w] || w).join(' ');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+const slug = (i) => `${i.kind === 'skill' ? '/' : ''}${base(i)}`;
 
 // tab-specific rules only (tokens from PAAS_CSS); the rest comes from the shared classes
+const M = ':is(.paas.mk,.paas .mk)';
 const CSS = `
-:is(.paas.mk,.paas .mk) [hidden]{display:none!important}
-:is(.paas.mk,.paas .mk) .bar .search{flex:1 1 240px}
-:is(.paas.mk,.paas .mk) .filters{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
-:is(.paas.mk,.paas .mk) .chip .count{margin-left:2px;height:18px;min-width:18px}
-:is(.paas.mk,.paas .mk) .chip[aria-pressed=true] .count{background:hsl(var(--background))}
-:is(.paas.mk,.paas .mk) .sortf{display:flex;gap:var(--s2);align-items:center;font-size:var(--fs-sm);color:hsl(var(--muted-foreground))}
-:is(.paas.mk,.paas .mk) .sortf select{min-height:36px;padding:0 var(--s3);border:1px solid hsl(var(--input));border-radius:var(--r);background:hsl(var(--background));color:hsl(var(--foreground));font:inherit;font-size:var(--fs-sm)}
-:is(.paas.mk,.paas .mk) .sortf select:focus-visible{outline:none;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.22)}
-:is(.paas.mk,.paas .mk) .cards{align-items:stretch}
-:is(.paas.mk,.paas .mk) .cards>.card{padding:var(--s4);gap:var(--s2)}
-:is(.paas.mk,.paas .mk) .ihead{display:flex;gap:var(--s1) var(--s2);flex-wrap:wrap;align-items:center}
-:is(.paas.mk,.paas .mk) .ihead .tag .ico{width:13px;height:13px}
-:is(.paas.mk,.paas .mk) .ihead .pill{line-height:18px;padding:0 var(--s2);font-size:var(--fs-xs)}
-:is(.paas.mk,.paas .mk) .card .t{font-size:var(--fs-lg);font-weight:600;line-height:1.35;overflow-wrap:anywhere}
-:is(.paas.mk,.paas .mk) .card .d{color:hsl(var(--muted-foreground));font-size:var(--fs-sm);line-height:1.5;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-:is(.paas.mk,.paas .mk) .card .for{font-size:var(--fs-sm)}
-:is(.paas.mk,.paas .mk) .card .meta{font-size:var(--fs-xs);color:hsl(var(--muted-foreground))}
-:is(.paas.mk,.paas .mk) .cards>.card .foot{border-top:1px solid hsl(var(--border));padding-top:var(--s3);margin-top:auto}
-:is(.paas.mk,.paas .mk) .cards>.card .meta+.foot{margin-top:0}
-:is(.paas.mk,.paas .mk) .cards>.card .meta{margin-top:auto}
-:is(.paas.mk,.paas .mk) .foot .votes{margin-left:auto}
-:is(.paas.mk,.paas .mk) .foot>.confirm,:is(.paas.mk,.paas .mk) .foot>.live{flex:1 1 100%}
-:is(.paas.mk,.paas .mk) .votes{display:flex;gap:var(--s1)}
-:is(.paas.mk,.paas .mk) .vote{min-height:30px;padding:0 var(--s2);gap:var(--s1);font-variant-numeric:tabular-nums;color:hsl(var(--muted-foreground))}
-:is(.paas.mk,.paas .mk) .vote[aria-pressed=true]{border-color:hsl(var(--primary));background:hsl(var(--accent));color:hsl(var(--foreground))}
-:is(.paas.mk,.paas .mk) .vote.dn svg{transform:rotate(180deg)}
-:is(.paas.mk,.paas .mk) td .confirm{text-align:left}
-:is(.paas.mk,.paas .mk) .btn.danger.solid{color:hsl(var(--destructive-foreground,0 0% 100%))}
-:is(.paas.mk,.paas .mk) details.pc summary{cursor:pointer;font-size:var(--fs-sm);color:hsl(var(--muted-foreground))}
-:is(.paas.mk,.paas .mk) details.pc .pcl{margin:var(--s2) 0 0;display:flex;flex-wrap:wrap;gap:var(--s1);align-items:center;font-size:var(--fs-sm)}
-:is(.paas.mk,.paas .mk) details.pc .pcl b{margin-right:var(--s1)}
-:is(.paas.mk,.paas .mk) .setup{display:grid;gap:var(--s2);padding-top:var(--s3);border-top:1px solid hsl(var(--border))}
-:is(.paas.mk,.paas .mk) .setup .field{margin:0}
-:is(.paas.mk,.paas .mk) .types{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s2);margin-bottom:var(--s4)}
-:is(.paas.mk,.paas .mk) .types button{text-align:left;border:1px solid hsl(var(--border));border-radius:var(--r);background:hsl(var(--background));color:inherit;padding:var(--s2) var(--s3);cursor:pointer;font:inherit;min-height:44px}
-:is(.paas.mk,.paas .mk) .types button b{display:block;font-size:var(--fs-sm)}:is(.paas.mk,.paas .mk) .types button span{color:hsl(var(--muted-foreground));font-size:var(--fs-xs)}
-:is(.paas.mk,.paas .mk) .types button[aria-pressed=true]{border-color:hsl(var(--primary));background:hsl(var(--accent));box-shadow:0 0 0 1px hsl(var(--primary))}
-:is(.paas.mk,.paas .mk) .types button[aria-pressed=true] b::before{content:'\\2713  '}
-:is(.paas.mk,.paas .mk) .fields .wide{grid-column:1/-1}
-:is(.paas.mk,.paas .mk) .grp{margin:0 0 var(--s3)}
-:is(.paas.mk,.paas .mk) .grp>.gl{font-weight:600;font-size:var(--fs-sm);margin-bottom:var(--s1)}
-:is(.paas.mk,.paas .mk) textarea.mono{font:12.5px/1.55 var(--mono);min-height:150px}
-:is(.paas.mk,.paas .mk) .tm{display:flex;gap:var(--s2);flex-wrap:wrap}
-:is(.paas.mk,.paas .mk) .tm button{border:1px solid hsl(var(--border));background:hsl(var(--background));color:inherit;border-radius:var(--r-md);padding:0 var(--s3);font:500 var(--fs-sm)/1.4 var(--font);cursor:pointer;min-height:36px}
-:is(.paas.mk,.paas .mk) .tm button[aria-checked=true]{border-color:hsl(var(--primary));background:hsl(var(--accent))}
-:is(.paas.mk,.paas .mk) .tm button[aria-checked=true]::before{content:'\\2713  '}
-:is(.paas.mk,.paas .mk) .sec{margin-bottom:var(--s3)}
-:is(.paas.mk,.paas .mk) .sec>.sh{display:flex;align-items:center;gap:var(--s2) var(--s3);flex-wrap:wrap;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid hsl(var(--border));color:inherit;font:inherit;padding:var(--s2) var(--s1);cursor:pointer;min-height:44px}
-:is(.paas.mk,.paas .mk) .sec>.sh b{font-size:var(--fs-md)}:is(.paas.mk,.paas .mk) .sec>.sh .car{display:inline-flex;transition:transform .15s;color:hsl(var(--muted-foreground))}
-:is(.paas.mk,.paas .mk) .sec.open>.sh .car{transform:rotate(90deg)}:is(.paas.mk,.paas .mk) .sec:not(.open)>.body{display:none}
-:is(.paas.mk,.paas .mk) .sec .sec-label{margin-top:var(--s4)}
-:is(.paas.mk,.paas .mk) .sec .none{padding:var(--s3) 0}
-:is(.paas.mk,.paas .mk) .viewer{width:100%;font:12.5px/1.55 var(--mono);min-height:320px;background:hsl(var(--background));color:inherit;border:1px solid hsl(var(--input));border-radius:var(--r);padding:var(--s2) var(--s3);resize:vertical}
-:is(.paas.mk,.paas .mk) .vmeta{margin-bottom:var(--s3)}
-:is(.paas.mk,.paas .mk) .intro{display:flex;gap:var(--s2) var(--s4);align-items:flex-start;justify-content:space-between;flex-wrap:wrap;margin:0 0 var(--s4)}
-:is(.paas.mk,.paas .mk) .intro .sub{flex:1 1 360px;max-width:var(--measure)}
-:is(.paas.mk,.paas .mk) .intro .row{flex:none}
-:is(.paas.mk,.paas .mk) .cx .nm,:is(.paas.mk,.paas .mk) .pub .nm{font-weight:600;overflow-wrap:anywhere}
-:is(.paas.mk,.paas .mk) .cx td,:is(.paas.mk,.paas .mk) .pub td{vertical-align:top}
-:is(.paas.mk,.paas .mk) .cx .addr{font:var(--fs-xs)/1.5 var(--mono);color:hsl(var(--muted-foreground));word-break:break-all;max-width:340px}
-:is(.paas.mk,.paas .mk) .acts{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;justify-content:flex-end}
-:is(.paas.mk,.paas .mk) tr.tk td{padding-top:0}:is(.paas.mk,.paas .mk) .tkbox{display:flex;gap:var(--s2) var(--s3);align-items:flex-end;flex-wrap:wrap}:is(.paas.mk,.paas .mk) .tkbox .field{margin:0;flex:1 1 260px}
-:is(.paas.mk,.paas .mk) .tkbox .acts{justify-content:flex-start}
-:is(.paas.mk,.paas .mk) .gitc{margin:0 0 var(--s4)}:is(.paas.mk,.paas .mk) .gitc code{user-select:all;word-break:break-all}:is(.paas.mk,.paas .mk) .gitc .cmds{display:grid;gap:var(--s2);margin-top:var(--s2)}
-:is(.paas.mk,.paas .mk) .gitc details{margin-top:var(--s3)}:is(.paas.mk,.paas .mk) .gitc summary{cursor:pointer;font-weight:600;font-size:var(--fs-sm)}
-:is(.paas.mk,.paas .mk) .gitc .fields{margin-top:var(--s3)}
-:is(.paas.mk,.paas .mk) .pub .d{-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
-:is(.paas.mk,.paas .mk) .pv{margin-top:0;margin-bottom:var(--s4)}
-:is(.paas.mk,.paas .mk) .pv .files{max-height:260px;margin:var(--s1) 0 var(--s3)}:is(.paas.mk,.paas .mk) .pv .files td{padding:6px 10px;font-size:var(--fs-sm)}:is(.paas.mk,.paas .mk) .pv .files .p{font:12.5px/1.5 var(--mono);word-break:break-all}
-:is(.paas.mk,.paas .mk) .pv .left td{color:hsl(var(--muted-foreground))}:is(.paas.mk,.paas .mk) .pv ul{margin:var(--s1) 0 0;padding-left:var(--s5)}
-:is(.paas.mk,.paas .mk) .pv .form-actions,:is(.paas.mk,.paas .mk) .nfc .form-actions{margin-top:var(--s4)}
-:is(.paas.mk,.paas .mk) .nfc{margin-top:0;margin-bottom:var(--s4)}
-@media (max-width:640px){:is(.paas.mk,.paas .mk) .types{grid-template-columns:1fr}:is(.paas.mk,.paas .mk) .bar .filters,:is(.paas.mk,.paas .mk) .bar .sortf{flex:1 1 100%}:is(.paas.mk,.paas .mk) .sortf select{flex:1}
-:is(.paas.mk,.paas .mk) .acts{justify-content:flex-start}:is(.paas.mk,.paas .mk) .cx .addr{max-width:none}:is(.paas.mk,.paas .mk) table.rwd td .acts{justify-content:flex-end}}
-@media (pointer:coarse){:is(.paas.mk,.paas .mk) .tm button,:is(.paas.mk,.paas .mk) .vote,:is(.paas.mk,.paas .mk) .sortf select{min-height:44px}}`;
+${M} [hidden]{display:none!important}
+.mk,.mk-drawer{--k-skill:hsl(var(--primary));--k-agent:var(--c-ok);--k-mcp:#0369A1;--k-plugin:var(--c-warn);--k-team:var(--c-info)}
+.dark .mk,.dark .mk-drawer{--k-mcp:#7DD3FC}
+.mk .k-skill,.mk-drawer .k-skill{--k:var(--k-skill)}.mk .k-agent,.mk-drawer .k-agent{--k:var(--k-agent)}.mk .k-mcp,.mk-drawer .k-mcp{--k:var(--k-mcp)}
+.mk .k-plugin,.mk-drawer .k-plugin{--k:var(--k-plugin)}.mk .k-team,.mk-drawer .k-team{--k:var(--k-team)}
+:is(.mk,.mk-drawer) .ki{flex:none;width:36px;height:36px;border-radius:10px;display:grid;place-items:center;color:var(--k);background:color-mix(in srgb,var(--k) 12%,hsl(var(--card)));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--k) 24%,transparent)}
+:is(.mk,.mk-drawer) .ki .ico{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+:is(.mk,.mk-drawer) .ki.lg{width:44px;height:44px;border-radius:12px}:is(.mk,.mk-drawer) .ki.lg .ico{width:22px;height:22px}
+${M} .bar{margin-bottom:var(--s3)}
+${M} .bar .search{flex:1 1 240px}
+${M} .filters{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin:0 0 var(--s2)}
+${M} .chip .count{margin-left:2px;height:18px;min-width:18px}
+${M} .chip[aria-pressed=true] .count{background:hsl(var(--background))}
+${M} .sortf{display:flex;gap:var(--s2);align-items:center;font-size:var(--fs-sm);color:hsl(var(--muted-foreground))}
+${M} .sortf select{min-height:36px;padding:0 var(--s3);border:1px solid hsl(var(--input));border-radius:var(--r);background:hsl(var(--background));color:hsl(var(--foreground));font:inherit;font-size:var(--fs-sm);cursor:pointer}
+${M} .sortf select:focus-visible{outline:none;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.22)}
+${M} .cards{align-items:stretch;gap:var(--s4)}
+${M} .cards>.card.item{padding:var(--s4);gap:10px;cursor:pointer;position:relative}
+${M} .item .ch{display:flex;gap:var(--s3);align-items:flex-start;min-width:0}
+${M} .item .cht{min-width:0;flex:1;padding-top:1px}
+${M} .item .t{margin:0;font:600 15px/20px var(--font);letter-spacing:-.008em;overflow-wrap:anywhere;text-wrap:balance}
+${M} .item .open{all:unset;cursor:pointer;color:inherit;border-radius:4px}
+${M} .item .open:focus-visible{outline:2px solid hsl(var(--ring));outline-offset:2px}
+${M} .meta{display:flex;gap:0 6px;flex-wrap:wrap;align-items:center;font-size:12px;line-height:18px;color:hsl(var(--muted-foreground));margin-top:2px;font-variant-numeric:tabular-nums}
+${M} .meta>*+*::before{content:'\\00B7';margin-right:6px;color:hsl(var(--muted-foreground))}
+${M} .slug,.mk-drawer .slug{font:500 12px/18px var(--mono);color:var(--tx2);background:none;padding:0;border:0}
+${M} .item .d{margin:0;color:var(--tx2);font-size:13px;line-height:19px;text-wrap:pretty;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+${M} .item .for{font-size:var(--fs-sm);color:var(--tx2)}
+${M} .ihead{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+${M} .ihead .pill{line-height:20px;min-height:20px;padding:0 8px;font-size:var(--fs-xs)}
+${M} .cards>.card .foot{border-top:0;margin-top:auto;padding-top:2px;flex-wrap:nowrap;justify-content:space-between;min-height:30px}
+${M} .foot .tags{min-width:0;flex-wrap:nowrap;overflow:hidden}
+${M} .foot .fa{margin-left:auto;display:flex;gap:4px;align-items:center;flex:none}
+${M} .foot:has(>.confirm,>.live,>.setup){flex-wrap:wrap}
+${M} .foot>.confirm,${M} .foot>.live,${M} .fa>.confirm{flex:1 1 100%}
+${M} .fa:has(>.confirm){flex:1 1 100%;flex-wrap:wrap;justify-content:flex-end}
+${M} .foot:has(.confirm){flex-wrap:wrap}
+.mk-drawer .m-foot .btn.dg{color:var(--c-bad)}.mk-drawer .m-foot .added{margin-right:auto}
+${M} .added,.mk-drawer .added{display:inline-flex;align-items:center;gap:4px;min-height:30px;padding:0 8px;font:600 12.5px/1 var(--font);color:var(--c-ok);white-space:nowrap}
+${M} .added .ico,.mk-drawer .added .ico{width:14px;height:14px}
+${M} .wait{font-size:12px;color:hsl(var(--muted-foreground));white-space:nowrap}
+${M} .btn.more{width:30px;padding:0;border-color:transparent;color:hsl(var(--muted-foreground))}
+${M} .btn.more:hover:not(:disabled),${M} .btn.more[aria-expanded=true]{color:hsl(var(--foreground));background:hsl(var(--accent))}
+@media (hover:hover) and (pointer:fine){${M} .item .more{opacity:0;transition:opacity .12s}${M} .item:hover .more,${M} .item:focus-within .more,${M} .more[aria-expanded=true]{opacity:1}}
+${M} .feat .cards{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
+@media (min-width:1000px){${M} .feat .cards{grid-template-columns:repeat(3,minmax(0,1fr))}}
+${M} .cards>.card.item.big{padding:20px;gap:12px;background:linear-gradient(180deg,color-mix(in srgb,var(--k,hsl(var(--primary))) 6%,hsl(var(--card))),hsl(var(--card)) 70%)}
+${M} .item.big .t{font-size:16px;line-height:22px}${M} .item.big .d{-webkit-line-clamp:3}
+${M} .feat .sec-label,${M} .groups>.sec:first-child .sec-label{margin-top:var(--s2)}
+${M} .td .ico{width:13px;height:13px}
+${M} td .confirm{text-align:left}
+${M} .btn.danger.solid{color:hsl(var(--destructive-foreground,0 0% 100%))}
+${M} details.pc summary{cursor:pointer;font-size:var(--fs-sm);color:hsl(var(--muted-foreground))}
+${M} details.pc .pcl,.mk-drawer .pcl{margin:var(--s2) 0 0;display:flex;flex-wrap:wrap;gap:var(--s1);align-items:center;font-size:var(--fs-sm)}
+${M} details.pc .pcl b,.mk-drawer .pcl b{margin-right:var(--s1);min-width:84px}
+${M} .setup{display:grid;gap:var(--s2);padding-top:var(--s3);border-top:1px solid hsl(var(--border));flex:1 1 100%;cursor:auto}
+${M} .setup .field{margin:0}
+${M} .types{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s2);margin-bottom:var(--s4)}
+${M} .types button{display:flex;gap:10px;align-items:flex-start;text-align:left;border:1px solid hsl(var(--border));border-radius:var(--r);background:hsl(var(--card));color:inherit;padding:var(--s3);cursor:pointer;font:inherit;min-height:44px;transition:border-color .12s,background-color .12s}
+${M} .types button:hover{border-color:var(--border-strong)}
+${M} .types .ki{width:30px;height:30px;border-radius:8px}${M} .types .ki .ico{width:16px;height:16px}
+${M} .types button b{display:block;font-size:var(--fs-sm)}${M} .types .tx>span{display:block;color:hsl(var(--muted-foreground));font-size:var(--fs-xs);line-height:16px}
+${M} .types button[aria-pressed=true]{border-color:hsl(var(--primary));background:var(--tonal);box-shadow:0 0 0 1px hsl(var(--primary))}
+${M} .fields .wide{grid-column:1/-1}
+${M} .grp{margin:0 0 var(--s3)}
+${M} .grp>.gl{font-weight:600;font-size:var(--fs-sm);margin-bottom:var(--s1)}
+${M} textarea.mono{font:12.5px/1.55 var(--mono);min-height:150px}
+${M} .tm{display:flex;gap:var(--s2);flex-wrap:wrap}
+${M} .tm button{border:1px solid hsl(var(--border));background:hsl(var(--card));color:inherit;border-radius:var(--r-md);padding:0 var(--s3);font:500 var(--fs-sm)/1.4 var(--font);cursor:pointer;min-height:36px}
+${M} .tm button[aria-checked=true]{border-color:hsl(var(--primary));background:var(--tonal);color:var(--tonal-fg)}
+${M} .tm button[aria-checked=true]::before{content:'\\2713  '}
+${M} .sec{margin-bottom:var(--s4)}
+${M} .sec>.sh{display:flex;align-items:center;gap:var(--s2) var(--s3);flex-wrap:wrap;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid hsl(var(--border));color:inherit;font:inherit;padding:var(--s2) var(--s1);cursor:pointer;min-height:44px;border-radius:0}
+${M} .sec>.sh:hover b{color:hsl(var(--foreground))}
+${M} .sec>.sh b{font:600 14px/20px var(--font);color:var(--tx2)}${M} .sec>.sh .sub{font-size:12px}
+${M} .sec>.sh .car{display:inline-flex;transition:transform .15s var(--ease);color:hsl(var(--muted-foreground))}
+${M} .sec.open>.sh .car{transform:rotate(90deg)}${M} .sec:not(.open)>.body{display:none}
+${M} .sec .sec-label{margin-top:var(--s4)}
+${M} .sec .none{padding:var(--s3) 0}
+${M} .vmeta{margin-bottom:var(--s3)}
+${M} .intro{display:flex;gap:var(--s2) var(--s4);align-items:flex-start;justify-content:space-between;flex-wrap:wrap;margin:0 0 var(--s4)}
+${M} .intro .sub{flex:1 1 360px;max-width:var(--measure);color:var(--tx2)}
+${M} .intro .row{flex:none;display:flex;gap:var(--s2)}
+${M} .cx .nm,${M} .pub .nm{font-weight:600;overflow-wrap:anywhere}
+${M} .cx td,${M} .pub td{vertical-align:middle}
+${M} .nmc{display:flex;gap:var(--s3);align-items:center;min-width:0}${M} .nmc .ki{width:32px;height:32px;border-radius:9px}${M} .nmc .ki .ico{width:16px;height:16px}
+${M} .nmc>div{min-width:0}
+${M} .cx .addr{font:var(--fs-xs)/1.5 var(--mono);color:hsl(var(--muted-foreground));word-break:break-all;max-width:340px}
+${M} .acts{display:flex;gap:var(--s1);flex-wrap:wrap;align-items:center;justify-content:flex-end}
+${M} tr.tk td{padding-top:0}${M} .tkbox{display:flex;gap:var(--s2) var(--s3);align-items:flex-end;flex-wrap:wrap}${M} .tkbox .field{margin:0;flex:1 1 260px}
+${M} .tkbox .acts{justify-content:flex-start}
+${M} .gitc{margin:0 0 var(--s4)}${M} .gitc code{user-select:all;word-break:break-all}${M} .gitc .cmds{display:grid;gap:var(--s2);margin-top:var(--s2)}
+${M} .gitc details{margin-top:var(--s3)}${M} .gitc summary{cursor:pointer;font-weight:600;font-size:var(--fs-sm)}
+${M} .gitc .fields{margin-top:var(--s3)}
+${M} .pub .d{-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;max-width:60ch}
+${M} .pv{margin-top:0;margin-bottom:var(--s4)}
+${M} .pv .files{max-height:260px;margin:var(--s1) 0 var(--s3)}${M} .pv .files td{padding:6px 10px;font-size:var(--fs-sm)}${M} .pv .files .p{font:12.5px/1.5 var(--mono);word-break:break-all}
+${M} .pv .left td{color:hsl(var(--muted-foreground))}${M} .pv ul{margin:var(--s1) 0 0;padding-left:var(--s5)}
+${M} .pv .form-actions,${M} .nfc .form-actions{margin-top:var(--s4)}
+${M} .nfc{margin-top:0;margin-bottom:var(--s4)}
+${M} .panel-empty{border:1px dashed var(--border-strong);border-radius:12px;padding:var(--s6);background:hsl(var(--card)/.5)}
+${M} .panel-empty .empty{padding:0;margin:0}
+${M} .mk-skel .cards{margin-top:0}
+${M} .mk-skel .sk-card{padding:16px;gap:12px;min-height:150px}
+${M} .mk-skel .sk-card .r{display:flex;gap:12px;align-items:flex-start}
+${M} .mk-skel .sk-card .r>div{flex:1;display:flex;flex-direction:column;gap:8px;padding-top:2px}
+.paas .mk-skel .sk-card i.sq{width:36px;height:36px;border-radius:10px;flex:none}
+.paas .mk-skel .sk-card i.l1{height:14px;width:52%}.paas .mk-skel .sk-card i.l2{height:10px;width:30%}
+.paas .mk-skel .sk-card i.l3{height:11px;width:92%}.paas .mk-skel .sk-card i.l4{height:11px;width:64%}
+.paas .mk-skel .sk-card i.l5{height:28px;width:64px;align-self:flex-end;margin-top:auto;border-radius:8px}
+/* "..." menu: fixed so table scrollers do not clip it */
+.mk-menu{position:fixed;z-index:1000;min-width:184px;max-width:280px;padding:4px;border:1px solid hsl(var(--border));border-radius:10px;background:hsl(var(--popover));color:hsl(var(--popover-foreground,var(--foreground)));box-shadow:var(--e3);display:flex;flex-direction:column;animation:mk-pop .12s var(--ease)}
+.mk-menu button{all:unset;box-sizing:border-box;display:flex;gap:10px;align-items:center;min-height:32px;padding:0 10px;border-radius:6px;font:500 13px/1.4 var(--font);color:hsl(var(--foreground));cursor:pointer;white-space:nowrap}
+.mk-menu button .ico{width:15px;height:15px;color:hsl(var(--muted-foreground))}
+.mk-menu button:hover,.mk-menu button:focus-visible{background:hsl(var(--accent))}
+.mk-menu button.dn,.mk-menu button.dn .ico{color:var(--c-bad)}
+.mk-menu hr{border:0;border-top:1px solid hsl(var(--border));margin:4px 2px;width:auto}
+@keyframes mk-pop{from{opacity:0;transform:translateY(-4px) scale(.98)}}
+/* details: a side sheet on desktop, a bottom sheet on phones */
+.paas-modal.mk-drawer{margin:0 0 0 auto;inset:0 0 0 auto;width:min(480px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;border-radius:14px 0 0 14px;border-width:0 0 0 1px}
+.paas-modal.mk-drawer[open]{display:flex;flex-direction:column;animation:mk-in-r .22s var(--ease)}
+.paas-modal.mk-drawer::backdrop{background:rgb(11 12 20/.4)}
+.mk-drawer .m-head{align-items:flex-start;gap:12px;padding:20px 20px 16px 24px}
+.mk-drawer .m-head .hd{display:flex;gap:12px;align-items:flex-start;min-width:0;flex:1}
+.mk-drawer .m-head h2{font-size:18px;line-height:24px;letter-spacing:-.012em;overflow-wrap:anywhere;text-wrap:balance}
+.mk-drawer .m-body{flex:1;min-height:0;max-height:none!important}
+.mk-drawer .m-foot{justify-content:flex-start;flex-direction:row-reverse}
+.mk-drawer .m-foot .btn:not(.ghost){flex:1 1 auto}
+.mk-drawer .dsec{margin-top:24px}.mk-drawer .dsec:first-child{margin-top:0}
+.mk-drawer .dl{font:600 12px/16px var(--font);color:hsl(var(--muted-foreground));letter-spacing:.01em;margin:0 0 8px}
+.mk-drawer .lead{font-size:14px;line-height:22px;color:var(--tx2);text-wrap:pretty;margin:0}
+.mk-drawer .kv{font-size:13px}
+.mk-drawer .rate{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.mk-drawer .vote{gap:6px;font-variant-numeric:tabular-nums}
+.mk-drawer .vote[aria-pressed=true]{border-color:hsl(var(--primary));background:var(--tonal);color:var(--tonal-fg)}
+.mk-drawer .vote.dn .ico{transform:rotate(180deg)}
+.mk-drawer .viewer{margin:0;max-height:420px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.6 var(--mono);background:var(--well);color:var(--tx2);border:1px solid hsl(var(--border));border-radius:10px;padding:12px 16px}
+.mk-drawer .viewer:focus-visible{outline:2px solid hsl(var(--ring));outline-offset:2px}
+.mk-drawer .vsk{display:flex;flex-direction:column;gap:8px;border:1px solid hsl(var(--border));border-radius:10px;padding:12px 16px}
+.mk-drawer .vsk i{display:block;height:10px;border-radius:6px;background:hsl(var(--muted))}
+.mk-drawer .vsk i:nth-child(2n){width:78%}.mk-drawer .vsk i:nth-child(3n){width:54%}
+.mk-drawer .ihead{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.mk-drawer .slug{font:500 12.5px/18px var(--mono);color:var(--tx2)}
+.mk-drawer .hmeta{font-size:12.5px;color:hsl(var(--muted-foreground));margin-top:2px;display:flex;gap:0 6px;flex-wrap:wrap}
+.mk-drawer .hmeta>*+*::before{content:'\\00B7';margin-right:6px}
+.mk-drawer .m-foot .confirm{flex:1 1 100%}
+@keyframes mk-in-r{from{opacity:0;transform:translateX(32px)}}
+@keyframes mk-in-u{from{opacity:.4;transform:translateY(40px)}}
+@media (max-width:640px){
+.paas-modal.mk-drawer{margin:auto 0 0;inset:auto 0 0 0;width:100vw;height:auto;max-height:90dvh;border-radius:16px 16px 0 0;border-width:1px 0 0}
+.paas-modal.mk-drawer[open]{animation-name:mk-in-u}
+.mk-drawer .m-head{padding:16px 16px 12px 20px}.mk-drawer .m-body{padding:16px 20px!important}.mk-drawer .m-foot{padding:12px 20px calc(12px + env(safe-area-inset-bottom))!important}
+${M} .types{grid-template-columns:1fr}
+${M} .filters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:2px 0}
+${M} .filters::-webkit-scrollbar{display:none}${M} .filters .chip{flex:none}
+${M} .bar{flex-wrap:nowrap}${M} .bar .search{flex:1 1 0;min-width:0}
+${M} .sortf .sl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}${M} .bar>.sortf{flex:none}${M} .sortf select{max-width:116px}
+${M} .head .new .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}${M} .head .new{width:40px;padding:0}
+${M} .acts{justify-content:flex-start}${M} .cx .addr{max-width:none}${M} table.rwd td .acts{justify-content:flex-end}
+${M} .panel-empty{padding:var(--s4)}}
+@media (prefers-reduced-motion:reduce){.mk-menu,.paas-modal.mk-drawer[open]{animation:none}${M} .sec>.sh .car{transition:none}}
+@media (pointer:coarse){${M} .tm button,${M} .sortf select,${M} .btn.more,.mk-menu button{min-height:44px}${M} .btn.more{width:44px}}`;
 
 // My connections: the status of each MCP server, as paas-market connections reports it
 const CX_PILL = { ok: ['ok', 'Connected'], needs_token: ['warn', 'Needs token'], unreachable: ['bad', 'Unreachable'], sign_in: ['warn', 'Sign in with /mcp'] };
@@ -729,6 +842,45 @@ const bad = (input, msg) => {
   input.addEventListener('input', () => { f.classList.remove('invalid'); input.removeAttribute('aria-invalid'); er.textContent = ''; }, { once: true });
   return false;
 };
+// content-shaped loading cards: a type tile, a name, two lines and an action
+const mkSkel = (n = 6) => `<div class="skel mk-skel" role="status" aria-busy="true"><span class="sr">Loading</span><div class="cards">${Array.from({ length: n }, () => '<div class="sk-card"><div class="r"><i class="sq"></i><div><i class="l1"></i><i class="l2"></i></div></div><i class="l3"></i><i class="l4"></i><i class="l5"></i></div>').join('')}</div></div>`;
+
+// "..." menu: items [{label, icon, danger, sep, run()}]; arrow keys move, Escape / Tab / a click outside close it, focus goes back
+function menu(btn, list, host) {
+  document.querySelector('.mk-menu')?.__close?.();
+  const m = el(`<div class="mk-menu" role="menu">${list.map((x, n) => `${x.sep ? '<hr>' : ''}<button type="button" role="menuitem" tabindex="-1" data-n="${n}"${x.danger ? ' class="dn"' : ''}>${x.icon ? icon(x.icon) : ''}<span>${esc(x.label)}</span></button>`).join('')}</div>`);
+  const its = [...m.querySelectorAll('[role=menuitem]')];
+  const close = (refocus) => {
+    if (!m.isConnected) return;
+    m.remove(); btn.setAttribute('aria-expanded', 'false');
+    removeEventListener('pointerdown', outside, true); removeEventListener('scroll', onScroll, true); removeEventListener('resize', onScroll);
+    if (refocus) btn.focus();
+  };
+  const outside = (e) => { if (!m.contains(e.target) && e.target !== btn && !btn.contains(e.target)) close(false); };
+  const onScroll = (e) => { if (!m.contains(e.target)) close(false); };
+  m.__close = () => close(false);
+  m.addEventListener('click', (e) => {
+    const b = e.target.closest('[role=menuitem]');
+    if (!b) return;
+    close(false);
+    list[+b.dataset.n].run();
+  });
+  m.addEventListener('keydown', (e) => {
+    const i = its.indexOf(document.activeElement);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: its.length - 1 }[e.key];
+    if (to !== undefined) { e.preventDefault(); its[(to + its.length) % its.length].focus(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); } else if (e.key === 'Tab') close(false);
+  });
+  host.append(m);
+  const r = btn.getBoundingClientRect();
+  const w = m.offsetWidth; const h = m.offsetHeight;
+  const below = r.bottom + 4 + h <= innerHeight - 8;
+  m.style.top = `${Math.max(8, below ? r.bottom + 4 : r.top - 4 - h)}px`;
+  m.style.left = `${Math.min(innerWidth - w - 8, Math.max(8, r.right - w))}px`;
+  btn.setAttribute('aria-expanded', 'true');
+  addEventListener('pointerdown', outside, true); addEventListener('scroll', onScroll, true); addEventListener('resize', onScroll);
+  its[0]?.focus();
+  return close;
+}
 
 export function mount(container, api) {
   let items = [];
@@ -737,6 +889,7 @@ export function mount(container, api) {
   let kind = 'all';
   let mineOnly = false;                 // "Mine": what is added, comes with your team, or is yours; combines with the type
   let sort = 'used';
+  let drawer = null;                    // the open details sheet: {id, refresh(), close(), error()}
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas mk">${header('Marketplace', 'Skills, agents, MCP servers and plugins on this VM. What you add goes into your own Claude only.', '<span class="slot"></span>')}
     <div class="subtabs" role="tablist" aria-label="Marketplace sections"><button type="button" role="tab" id="mkt-b" aria-controls="mkp-b" aria-selected="true" data-p="b">Browse</button><button type="button" role="tab" id="mkt-p" aria-controls="mkp-p" aria-selected="false" tabindex="-1" data-p="p">Publish</button><button type="button" role="tab" id="mkt-c" aria-controls="mkp-c" aria-selected="false" tabindex="-1" data-p="c">My connections</button></div>
     <div class="stwrap"></div>
@@ -744,11 +897,12 @@ export function mount(container, api) {
     <div class="pane-p" id="mkp-p" role="tabpanel" aria-labelledby="mkt-p" hidden></div>
     <div class="pane-b" id="mkp-b" role="tabpanel" aria-labelledby="mkt-b">
     <div class="toolbar bar">${searchBox('Search the marketplace')}
+    <label class="sortf"><span class="sl">Sort</span><select class="sort">${SORTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label></div>
     <div class="filters" role="group" aria-label="Filters">${FILTERS.map(([v, l]) => `<button type="button" class="chip" data-k="${v}" aria-pressed="${v === kind}">${l}<span class="count" data-n="${v}" hidden></span></button>`).join('')}
     <button type="button" class="chip mine" aria-pressed="false" title="Only what you added, what comes with your team, and your own">Mine<span class="count" hidden></span></button></div>
-    <label class="sortf">Sort<select class="sort">${SORTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label></div>
-    <div class="groups">${skeleton('cards')}</div></div></div>`;
-  container.querySelector('.actions').insertAdjacentHTML('beforeend', `<button type="button" class="btn ghost upd-all" hidden>${icon('refresh')}<span>Update all</span></button><button type="button" class="btn new">${icon('plus')}Create</button>`);
+    <div class="groups" aria-live="off"></div></div></div>`;
+  container.querySelector('.actions').insertAdjacentHTML('beforeend', `<button type="button" class="btn ghost upd-all" hidden>${icon('refresh')}<span>Update all</span></button><button type="button" class="btn new" aria-label="Create and share">${icon('plus')}<span class="lbl">Create</span></button>`);
+  const mkRoot = container.querySelector('.paas.mk');
   const st = statusLine(container.querySelector('.stwrap'));
   const grid = container.querySelector('.groups');
   const opened = new Set(['']);
@@ -763,13 +917,16 @@ export function mount(container, api) {
   // this session) is shown at once and replaced when paas-market answers (it takes about half a second)
   const swr = (globalThis.__paasSWR ||= new Map());
   let shown = false;
+  // the loading cards only appear when the answer takes longer than 200 ms (no flash on a fast answer)
+  const skelSoon = () => setTimeout(() => { if (!shown && !grid.children.length) grid.innerHTML = mkSkel(); }, 200);
   async function load() {
     const last = !shown && swr.get('paas-market:list');
     if (last) show(last);
     const r = await api.rpc('GET', 'list').catch(msgOf);
-    if (!r.ok) { if (last) st.error(r.out); else grid.replaceChildren(errorBlock(r.out, () => { grid.innerHTML = skeleton('cards'); load(); })); return; }
+    if (!r.ok) { if (shown) st.error(r.out); else grid.replaceChildren(errorBlock(r.out, () => { grid.innerHTML = ''; skelSoon(); load(); })); return; }
     swr.set('paas-market:list', r);
     if (!last || JSON.stringify(r) !== JSON.stringify(last)) show(r);   // unchanged: no second render
+    drawer?.refresh();
   }
   function show(r) {
     shown = true;
@@ -783,137 +940,283 @@ export function mount(container, api) {
     render();
   }
 
-  // "Updated Dec 3, 2026 · by alice · used by 3 people"
+  const byWho = (i) => (i.author && i.author === me ? 'you' : i.author || (i.by && i.by !== 'platform' && i.by !== i.source ? i.by : ''));
+  // "/algorithmic-art · by alice · 3 people · 5 up": the zeros and the date (the same on every card) stay out
   const metaHtml = (i) => {
-    const who = i.author && i.author === me ? 'you' : i.by === 'platform' ? '' : i.by;
-    const bits = [i.updated && day(i.updated) ? `Updated ${day(i.updated)}` : '', who ? `by ${who}` : '', i.users ? `used by ${people(i.users)}` : ''].filter(Boolean);
-    return bits.length ? `<div class="meta">${esc(bits.join(' · '))}</div>` : '';
+    const who = byWho(i);
+    const bits = [i.kind === 'skill' ? `<code class="slug">${esc(slug(i))}</code>` : `<span>${esc(i.team && i.kind === 'plugin' ? 'Team plugin' : KIND[i.kind])}</span>`,
+      who ? `<span>by ${esc(who)}</span>` : '', i.users ? `<span title="Added by ${people(i.users)}">${people(i.users)}</span>` : '',
+      i.up ? `<span title="${people(i.up)} found it useful">${i.up} up</span>` : ''].filter(Boolean);
+    return `<div class="meta">${bits.join('')}</div>`;
   };
-  const votesHtml = (i) => {
-    const short = (i.title || i.name || '').split('@')[0];
-    const b = (v, n, cls, what) => `<button type="button" class="btn ghost sm vote ${cls}" data-a="rate" data-v="${v}" aria-pressed="${i.mine === v}" aria-label="${esc(`${what} ${short}: ${people(n)}${i.mine === v ? ', including you' : ''}`)}" title="${i.mine === v ? 'Take back your vote' : what}">${THUMB}<span aria-hidden="true">${n}</span></button>`;
-    return `<span class="votes" role="group" aria-label="Rate ${esc(short)}">${b('up', i.up || 0, 'up', 'Thumbs up')}${b('down', i.down || 0, 'dn', 'Thumbs down')}</span>`;
-  };
-  // status first (coloured pills, each with its own shape), then quiet tags
-  const badges = (i, mine, teamItem, teamPlug) => {
+  // status pills only for exceptions (Added is the action button's job)
+  const badges = (i) => {
+    const mine = !!(i.author && i.author === me); const teamItem = !!i.team && i.kind !== 'plugin'; const teamPlug = !!i.team && i.kind === 'plugin';
     const p = (cls, t, tip = '') => `<span class="pill ${cls}"${tip ? ` title="${esc(tip)}"` : ''}>${esc(t)}</span>`;
     const t = (x, tip = '') => `<span class="tag"${tip ? ` title="${esc(tip)}"` : ''}>${esc(x)}</span>`;
-    const out = [`<span class="tag">${icon(KIND_ICON[i.kind])}${KIND[i.kind]}</span>`];
-    if (teamPlug) out.push(i.enabled ? p('ok', 'Your team') : i.added ? p('off', 'Added, off') : '');
+    const out = [];
+    if (teamPlug && i.enabled) out.push(p('ok', 'Your team'));
     else if (teamItem) out.push(p('ok', 'From your team', `Comes with the ${i.team} team plugin`));
-    else if (i.added) out.push(i.kind === 'plugin' && !i.enabled ? p('off', 'Added, off', 'Added but switched off') : p('ok', 'Added'));
     if (i.update && !teamItem) out.push(p('info', 'Update available', 'A newer version is available'));
     if (!i.ready) out.push(i.kind === 'plugin' ? p('off', 'Needs internet', 'This VM is offline, so plugins cannot be fetched') : p('off', 'Waiting for admin', 'An admin has to enter the server address first'));
     if (i.risky) out.push(p('warn', 'Can run commands', i.risky));
     if (mine) out.push(t('Yours'));
-    if (teamPlug) out.push(t(`Team ${i.team}`, 'Your team profile: switching it changes rules, skills, agents and MCP servers'));
     if (!teamItem && !teamPlug && (i.teams || []).length) out.push(t(`In team ${i.teams.map((x) => x.toUpperCase()).join(', ')}`, 'Part of that team plugin: it comes with the team when the team is on'));
     if (i.token_mode === 'personal') out.push(t('Asks for your token', 'Each person uses their own token'));
-    return `<div class="ihead">${out.join('')}</div>`;
+    return out;
   };
-  // the card's buttons: the one main action first (primary), then the quieter ones, rating on the right
-  const actsHtml = (i, mine) => {
-    if (mine) return '<button type="button" class="btn ghost sm" data-a="edit">Edit</button><button type="button" class="btn link sm" data-a="view">View</button><button type="button" class="btn ghost sm" data-a="unshare">Unpublish</button>';
-    const b = [];
-    if (i.added && i.kind === 'plugin') b.push(`<button type="button" class="btn ${i.enabled ? 'ghost ' : ''}sm" data-a="toggle" data-on="${i.enabled ? 0 : 1}">${i.enabled ? 'Turn off' : 'Turn on'}</button>`);
-    if (i.added && !i.team) { if (i.update) b.push('<button type="button" class="btn tonal sm" data-a="add" data-upd="1">Update</button>'); b.push('<button type="button" class="btn ghost sm" data-a="remove">Remove</button>'); }
-    else if (!i.added) b.push(i.ready ? '<button type="button" class="btn tonal sm" data-a="add">Add</button>' : i.kind === 'plugin' || !root ? `<span class="small muted">${i.kind === 'plugin' ? 'Needs internet' : 'Ask root to set it up'}</span>` : '');
-    if (root && i.kind === 'mcp' && !i.author && !i.local) b.push(`<button type="button" class="btn ${i.ready ? 'link' : ''} sm" data-a="setup">Set up</button>`);
-    if (i.kind !== 'plugin') b.push('<button type="button" class="btn link sm" data-a="view">View</button>');
-    return b.join('');
+  const CHECK = icon('check');
+  // the one visible action of a card (or a quiet state), as markup
+  const mainHtml = (i) => {
+    const mine = !!(i.author && i.author === me);
+    if (mine) return '<button type="button" class="btn ghost sm" data-a="edit">Edit</button>';
+    if (i.team && i.kind === 'plugin') return i.enabled ? `<span class="added">${CHECK}On</span>` : i.added ? '<button type="button" class="btn tonal sm" data-a="toggle" data-on="1">Turn on</button>' : i.ready ? '<button type="button" class="btn tonal sm" data-a="add">Add</button>' : '';
+    if (i.team) return `<span class="added">${CHECK}From your team</span>`;
+    if (i.added && i.update) return '<button type="button" class="btn tonal sm" data-a="add" data-upd="1">Update</button>';
+    if (i.added && i.kind === 'plugin' && !i.enabled) return '<button type="button" class="btn tonal sm" data-a="toggle" data-on="1">Turn on</button>';
+    if (i.added) return `<span class="added">${CHECK}Added</span>`;
+    if (i.ready) return '<button type="button" class="btn tonal sm" data-a="add">Add</button>';
+    if (root && i.kind === 'mcp' && !i.author && !i.local) return '<button type="button" class="btn tonal sm" data-a="setup">Set up</button>';
+    return `<span class="wait">${i.kind === 'plugin' ? 'Needs internet' : 'Ask root to set it up'}</span>`;
+  };
+  // everything else, in the "..." menu: [{a, label, icon, danger, on, upd}]
+  const moreList = (i) => {
+    const mine = !!(i.author && i.author === me);
+    const main = mainHtml(i);
+    const out = [{ a: 'view', label: 'Details', icon: 'info' }];
+    if (mine) { out.push({ a: 'unshare', label: 'Unpublish', icon: 'x', danger: true, sep: true }); return out; }
+    if (i.update && i.added && !i.team && !main.includes('data-upd')) out.push({ a: 'add', label: 'Update', icon: 'refresh', upd: '1' });
+    if (i.added && i.kind === 'plugin' && !main.includes('data-on')) out.push({ a: 'toggle', label: i.enabled ? 'Turn off' : 'Turn on', icon: i.enabled ? 'pause' : 'play', on: i.enabled ? '0' : '1' });
+    if (root && i.kind === 'mcp' && !i.author && !i.local && !main.includes('data-a="setup"')) out.push({ a: 'setup', label: i.ready ? 'Change address' : 'Set up', icon: 'settings' });
+    if (i.added && !i.team) out.push({ a: 'remove', label: 'Remove', icon: 'trash', danger: true, sep: true });
+    return out;
+  };
+  const card = (i, big = false) => {
+    const pills = badges(i);
+    const tg = (i.tags || []).length ? tags(i.tags.map((x) => `#${x}`), big ? 3 : 2) : '';
+    return `<article class="card item${big ? ' big' : ''} k-${kindOf(i)}${i.added || i.team ? ' have' : ''}" data-id="${esc(i.id)}">
+      <div class="ch">${tile(i, big ? 'lg' : '')}<div class="cht"><h3 class="t"><button type="button" class="open" data-a="view" aria-haspopup="dialog">${esc(human(i))}</button></h3>${metaHtml(i)}</div></div>
+      <p class="d">${esc(i.summary || i.description || 'No description yet.')}</p>
+      ${pills.length ? `<div class="ihead">${pills.join('')}</div>` : ''}
+      <div class="foot">${tg}<div class="fa"><button type="button" class="btn ghost sm more" aria-haspopup="menu" aria-expanded="false" aria-label="More for ${esc(human(i))}">${MORE}</button>${mainHtml(i)}</div></div>
+    </article>`;
+  };
+  // a curated first row: what people use most, else one of each kind with the richest description
+  const featured = () => {
+    const ok = items.filter((i) => i.ready && !(i.team && i.kind === 'plugin') && (i.description || '').length > 40);
+    const score = (i) => (i.users || 0) * 10 + (i.up || 0) * 3 - (i.down || 0) * 3 + (i.added ? -5 : 0);
+    const ranked = [...ok].sort((a, b) => score(b) - score(a) || (b.description || '').length - (a.description || '').length);
+    const pick = []; const kinds = new Set();
+    for (const i of ranked) { if (pick.length < 3 && !kinds.has(i.kind)) { pick.push(i); kinds.add(i.kind); } }
+    for (const i of ranked) { if (pick.length < 3 && !pick.includes(i)) pick.push(i); }
+    return { list: pick, popular: pick.length === 3 && pick.every((i) => i.users > 0) };
   };
 
   function render() {
+    document.querySelector('.mk-menu')?.__close?.();
     const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
     const shown0 = items.filter((i) => (kind === 'all' || i.kind === kind) && (!mineOnly || isMine(i))
-      && words.every((w) => `${i.name} ${i.title || ''} ${i.description} ${KIND[i.kind]} ${i.source_title || ''} ${i.summary || ''} ${(i.tags || []).join(' ')}`.toLowerCase().includes(w)));
-    const nm = (i) => (i.title || i.name || '').toLowerCase();
+      && words.every((w) => `${i.name} ${human(i)} ${i.title || ''} ${i.description} ${KIND[i.kind]} ${i.source_title || ''} ${i.summary || ''} ${(i.tags || []).join(' ')}`.toLowerCase().includes(w)));
+    const nm = (i) => human(i).toLowerCase();
     const by = { used: (x, y) => (y.users || 0) - (x.users || 0), recent: (x, y) => String(y.updated || '').localeCompare(String(x.updated || '')),
       rated: (x, y) => ((y.up || 0) - (y.down || 0)) - ((x.up || 0) - (x.down || 0)) || (y.up || 0) - (x.up || 0) || (y.users || 0) - (x.users || 0),
       name: (x, y) => nm(x).localeCompare(nm(y)) }[sort];
     if (by) shown0.sort(by);      // stable: ties keep the marketplace's own order
-    const card = (i) => {
-      const mine = !!(i.author && i.author === me); const teamItem = !!i.team && i.kind !== 'plugin'; const teamPlug = !!i.team && i.kind === 'plugin';
-      const name = teamPlug ? (i.title || i.name) : `${i.kind === 'skill' ? '/' : ''}${i.name.split('@')[0]}`;
-      return `<article class="card item${(teamPlug ? i.enabled : i.added || i.team) ? ' have' : ''}" data-id="${esc(i.id)}" aria-label="${esc(`${KIND[i.kind]} ${name}`)}">
-      ${badges(i, mine, teamItem, teamPlug)}
-      <h3 class="t">${esc(name)}</h3><div class="d" title="${esc(i.description)}">${esc(i.description || 'No description')}</div>
-      ${i.summary ? `<div class="for"><b>For:</b> ${esc(i.summary)}</div>` : ''}${(i.tags || []).length ? tags(i.tags.map((x) => `#${x}`), 4) : ''}
-      ${teamPlug ? `<details class="pc"><summary>What is inside: ${(i.skills || []).length} skills, ${(i.agents || []).length} agents, ${(i.mcp || []).length} MCP servers</summary>
-        <div class="pcl"><b>Skills</b> ${(i.skills || []).map((s) => `<span class="tag">/${esc(s)}</span>`).join(' ') || '<span class="muted">none</span>'}</div>
-        <div class="pcl"><b>Agents</b> ${(i.agents || []).map((s) => `<span class="tag">${esc(s)}</span>`).join(' ') || '<span class="muted">none</span>'}</div>
-        <div class="pcl"><b>MCP servers</b> ${(i.mcp || []).map((s) => `<span class="tag">${esc(s)}</span>`).join(' ') || '<span class="muted">none</span>'}</div>
-        <div class="pcl muted">Turning it on makes this your team: its rules, these skills and agents, its MCP servers and the team's shared memory. One team at a time; the next chat uses it.</div></details>` : ''}
-      ${metaHtml(i)}
-      <div class="foot">${actsHtml(i, mine)}${votesHtml(i)}</div>
-    </article>`;
-    };
     const secs = [...new Set(['', ...items.map((i) => i.source || '')])];
     const title = (s) => (s ? (items.find((i) => i.source === s) || {}).source_title || s : 'This VM');
     const filtered = words.length || kind !== 'all' || mineOnly;
-    grid.innerHTML = shown0.length || !filtered ? secs.map((s) => {
+    const f = !filtered && items.length > 6 ? featured() : { list: [] };
+    const feat = f.list.length === 3 ? `<section class="feat" aria-labelledby="mk-feat"><div class="sec-label" id="mk-feat">${f.popular ? 'Popular on this VM' : 'Featured'}</div><div class="cards">${f.list.map((i) => card(i, true)).join('')}</div></section>` : '';
+    grid.innerHTML = shown0.length || !filtered ? feat + secs.map((s) => {
       const shown = shown0.filter((i) => (i.source || '') === s);
       const total = items.filter((i) => (i.source || '') === s).length;
       if (!shown.length && filtered) return '';
-      const open = opened.has(s) || (words.length && shown.length);
+      const open = opened.has(s) || (filtered && shown.length);
       const added = shown.filter((i) => i.added).length;
       return `<section class="sec${open ? ' open' : ''}" data-s="${esc(s)}"><button type="button" class="sh" aria-expanded="${!!open}"><span class="car" aria-hidden="true">${icon('chevron')}</span><b>${esc(title(s))}</b>
-        <span class="sub">${shown.length === total ? total : `${shown.length} of ${total}`} items${added ? ` · ${added} added` : ''}${s ? ` · ${esc(s)}` : ''}</span></button>
+        <span class="sub">${shown.length === total ? total : `${shown.length} of ${total}`}${added ? ` · ${added} added` : ''}${s && s !== title(s) ? ` · ${esc(s)}` : ''}</span></button>
         <div class="body">${(() => {
           const plugs = shown.filter((i) => i.team && i.kind === 'plugin'); const rest = shown.filter((i) => !(i.team && i.kind === 'plugin'));
           if (!shown.length) return `<div class="sub none">${total ? 'Nothing here matches.' : 'Nothing in this marketplace yet.'}</div>`;
-          return `${plugs.length ? `<div class="sec-label">Team plugins</div><div class="sub">${esc(TEAM_NOTE)}</div><div class="cards">${plugs.map(card).join('')}</div>` : ''}
-            ${rest.length ? `${plugs.length ? '<div class="sec-label">Skills, agents and MCP servers</div>' : ''}<div class="cards">${rest.map(card).join('')}</div>` : ''}`;
+          return `${plugs.length ? `<div class="sec-label">Team plugins</div><div class="sub">${esc(TEAM_NOTE)}</div><div class="cards">${plugs.map((i) => card(i)).join('')}</div>` : ''}
+            ${rest.length ? `${plugs.length ? '<div class="sec-label">Skills, agents and MCP servers</div>' : ''}<div class="cards">${rest.map((i) => card(i)).join('')}</div>` : ''}`;
         })()}</div></section>`;
     }).join('') : '';
     if (!grid.children.length) {
-      grid.replaceChildren(emptyBlock(mineOnly && !words.length ? 'Nothing added yet. Add something from All, and it shows up here.' : 'Try fewer words, or show all types.', 'Clear filters', () => {
+      const what = words.length ? `No results for “${q.value.trim()}”` : mineOnly ? 'Nothing added yet' : 'Nothing here yet';
+      const help = mineOnly && !words.length ? 'Add something from All, and it shows up here.'
+        : `Try fewer or different words${kind !== 'all' || mineOnly ? ', or show all types' : ''}. Search looks at names, descriptions and tags.`;
+      grid.replaceChildren(emptyBlock(help, 'Clear search and filters', () => {
         q.value = ''; kind = 'all'; mineOnly = false;
-        container.querySelectorAll('.bar [data-k]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.k === 'all')));
+        container.querySelectorAll('.filters [data-k]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.k === 'all')));
         container.querySelector('.mine').setAttribute('aria-pressed', 'false');
         render(); q.focus();
-      }, { icon: 'search', title: 'Nothing matches' }));
+      }, { icon: 'search', title: what }));
     }
-    grid.querySelectorAll('.sec>.sh').forEach((h) => h.addEventListener('click', () => {
-      const sec = h.parentElement; const s = sec.dataset.s;
+  }
+  const cardOf = (id) => grid.querySelector(`.item[data-id="${window.CSS.escape(id)}"]`);
+  // one listener for the whole grid: buttons, the "..." menu, section headers, and a click anywhere else on a card
+  grid.addEventListener('click', (e) => {
+    const sh = e.target.closest('.sec>.sh');
+    if (sh) {
+      const sec = sh.parentElement; const s = sec.dataset.s;
       const o = sec.classList.toggle('open');
       if (o) opened.add(s); else opened.delete(s);
-      h.setAttribute('aria-expanded', String(o));
-    }));
-    grid.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => act(b.closest('.item'), b.dataset.a, b)));
-  }
+      sh.setAttribute('aria-expanded', String(o));
+      return;
+    }
+    const c = e.target.closest('.item');
+    if (!c) return;
+    const id = c.dataset.id;
+    const more = e.target.closest('.more');
+    if (more) {
+      if (more.getAttribute('aria-expanded') === 'true') { document.querySelector('.mk-menu')?.__close?.(); return; }
+      const it = items.find((x) => x.id === id) || {};
+      menu(more, moreList(it).map((x) => ({ ...x, run: () => act(id, x.a, more, x) })), mkRoot);
+      return;
+    }
+    const b = e.target.closest('[data-a]');
+    if (b) { act(id, b.dataset.a, b, b.dataset); return; }
+    if (e.target.closest('button,a,input,select,textarea,label,summary,details,.setup,.confirm,.live')) return;
+    if (getSelection()?.toString()) return;       // selecting text is not a click
+    details(id);
+  });
 
   // reload the list but keep the page where it was, and put focus back on the card that was acted on
   async function reload(focusId) {
     const y = window.scrollY; await load(); window.scrollTo(0, y);
-    if (focusId) grid.querySelector(`.item[data-id="${window.CSS.escape(focusId)}"] .foot button`)?.focus({ preventScroll: true });
+    if (focusId && !drawer) cardOf(focusId)?.querySelector('.fa button')?.focus({ preventScroll: true });
   }
   // an error that belongs to one card: shown in the card, read out at once
-  const cardErr = (card, text) => {
-    let e = card.querySelector('.foot>.live');
-    if (!e) { e = el('<div class="live err" role="alert"></div>'); card.querySelector('.foot').append(e); }
+  const cardErr = (c, text) => {
+    let e = c.querySelector('.foot>.live');
+    if (!e) { e = el('<div class="live err" role="alert"></div>'); c.querySelector('.foot').append(e); }
     e.textContent = clean(text);
   };
+  // after a change, the card shows the new state at once; the list reload confirms it
+  const repaint = (id) => {
+    const it = items.find((x) => x.id === id);
+    if (!it) return;
+    grid.querySelectorAll(`.item[data-id="${window.CSS.escape(id)}"]`).forEach((c) => c.replaceWith(el(card(it, c.classList.contains('big')))));
+  };
 
-  async function act(card, a, btn) {
-    const id = card.dataset.id;
+  // the details sheet: what it is, who shares it, ratings, what Claude reads; the same actions as the card
+  function details(id) {
+    const it0 = items.find((x) => x.id === id);
+    if (!it0) return;
+    document.querySelector('.mk-menu')?.__close?.();
+    let it = it0;
+    let text = null;                       // what Claude reads (null: loading, {ok, out})
+    const body = el('<div class="mk"><div class="live err dst" role="alert"></div><div class="dbody"></div></div>');
+    const mv = modal({ title: human(it), body, actions: [], onClose: () => { drawer = null; setTimeout(() => cardOf(id)?.querySelector('.open')?.focus({ preventScroll: true })); } });
+    const d = mv.el;
+    d.classList.add('mk-drawer');
+    d.setAttribute('aria-describedby', 'mkd-lead');
+    const h2 = d.querySelector('.m-head h2');
+    const hd = el(`<div class="hd">${tile(it, 'lg')}<div style="min-width:0"></div></div>`);
+    h2.replaceWith(hd); hd.lastChild.append(h2);
+    hd.lastChild.insertAdjacentHTML('beforeend', '<div class="hmeta"></div>');
+    let foot = d.querySelector('.m-foot');
+    if (!foot) { foot = el('<div class="m-foot paas" style="padding:14px 24px;max-width:none;margin:0"></div>'); d.append(foot); }
+    const dst = body.querySelector('.dst');
+    const paint = () => {
+      it = items.find((x) => x.id === id) || it;
+      h2.textContent = human(it);
+      const who = byWho(it);
+      d.querySelector('.hmeta').innerHTML = [it.kind === 'skill' ? `<code class="slug">${esc(slug(it))}</code>` : `<span>${esc(it.team && it.kind === 'plugin' ? 'Team plugin' : KIND[it.kind])}</span>`, who ? `<span>by ${esc(who)}</span>` : ''].filter(Boolean).join('');
+      const facts = [['Type', KIND[it.kind]], ['Command', it.kind === 'skill' ? slug(it) : ''], ['Name', it.kind !== 'skill' && human(it) !== base(it) ? base(it) : ''],
+        ['Shared by', it.author || (it.by && it.by !== 'platform' ? it.by : '')], ['From', it.source_title || it.source || 'This VM'],
+        ['Used by', it.users ? people(it.users) : ''], ['Updated', day(it.updated)], ['Address', it.kind === 'mcp' ? it.url || '' : '']].filter((f) => f[1]);
+      const pills = badges(it);
+      const teamPlug = !!it.team && it.kind === 'plugin';
+      const list = (l, pre = '') => (l || []).map((s) => `<span class="tag">${pre}${esc(s)}</span>`).join(' ') || '<span class="muted">none</span>';
+      body.querySelector('.dbody').innerHTML = `
+        ${pills.length ? `<div class="ihead">${pills.join('')}</div>` : ''}
+        <div class="dsec"><p class="lead" id="mkd-lead">${esc(it.description || 'No description yet.')}</p>${it.summary ? `<p class="lead" style="margin-top:8px"><b>For:</b> ${esc(it.summary)}</p>` : ''}
+        ${(it.tags || []).length ? `<div style="margin-top:12px">${tags(it.tags.map((x) => `#${x}`), 8)}</div>` : ''}</div>
+        ${it.risky ? callout('warn', `Runs commands or uses tools without asking (${esc(it.risky)}). Read it before you add it.`) : ''}
+        ${teamPlug || it.kind === 'plugin' && ((it.skills || []).length || (it.agents || []).length || (it.mcp || []).length) ? `<div class="dsec"><div class="dl">What is inside</div>
+          <div class="pcl"><b>Skills</b> ${list(it.skills, '/')}</div><div class="pcl"><b>Agents</b> ${list(it.agents)}</div><div class="pcl"><b>MCP servers</b> ${list(it.mcp)}</div>
+          ${teamPlug ? `<p class="sub" style="margin-top:8px">${esc(TEAM_NOTE)}</p>` : ''}</div>` : ''}
+        <div class="dsec"><div class="dl">About</div><dl class="kv">${facts.map(([k, x]) => `<dt>${esc(k)}</dt><dd>${k === 'Command' || k === 'Name' || k === 'Address' ? `<code>${esc(x)}</code>` : esc(x)}</dd>`).join('')}</dl></div>
+        <div class="dsec"><div class="dl" id="mkd-rl">Useful?</div><div class="rate" role="group" aria-labelledby="mkd-rl">${['up', 'down'].map((v) => `<button type="button" class="btn ghost sm vote${v === 'down' ? ' dn' : ''}" data-v="${v}" aria-pressed="${it.mine === v}" aria-label="${esc(`${v === 'up' ? 'Thumbs up' : 'Thumbs down'}: ${people(it[v] || 0)}${it.mine === v ? ', including you' : ''}`)}" title="${it.mine === v ? 'Take back your vote' : v === 'up' ? 'Thumbs up' : 'Thumbs down'}">${THUMB}${it[v] ? `<span aria-hidden="true">${it[v]}</span>` : ""}</button>`).join('')}
+          <span class="sub rst" role="status"></span></div></div>
+        ${it.kind !== 'plugin' ? `<div class="dsec"><div class="dl">What Claude reads</div>${text === null ? '<div class="vsk" aria-busy="true"><span class="sr">Loading</span><i></i><i></i><i></i><i></i><i></i><i></i></div>'
+          : text.ok ? '<pre class="viewer" tabindex="0" aria-label="What Claude reads"></pre>' : `<div class="alert" role="alert">${esc(clean(text.out) || 'Could not read it')}</div>`}</div>` : ''}`;
+      if (text?.ok) body.querySelector('.viewer').textContent = text.out;
+      body.querySelectorAll('.vote').forEach((b) => b.addEventListener('click', () => rate(b)));
+      // footer: the main action, then the rest as quiet buttons (Remove etc.)
+      const main = mainHtml(it);
+      const acts = [];
+      const mm = main.match(/data-a="(\w+)"(?: data-(upd|on)="(\d)")?[^>]*>([^<]+)</);
+      if (mm) acts.push({ a: mm[1], label: mm[4], primary: true, [mm[2] || 'x']: mm[3] });
+      moreList(it).filter((x) => x.a !== 'view').forEach((x) => acts.push(x));
+      foot.replaceChildren(...acts.map((x) => {
+        const b = el(`<button type="button" class="btn ${x.primary ? '' : x.danger ? 'ghost dg' : 'ghost'}">${x.primary ? '' : x.icon ? icon(x.icon) : ''}${esc(x.label)}</button>`);
+        b.addEventListener('click', () => act(id, x.a, b, x, drawer));
+        return b;
+      }));
+      if (!acts.length) foot.append(Object.assign(el('<button type="button" class="btn ghost">Close</button>'), { onclick: () => mv.close() }));
+      if (main.startsWith('<span')) foot.append(el(main));
+    };
+    const rate = async (btn) => {
+      const vote = it.mine === btn.dataset.v ? 'clear' : btn.dataset.v;
+      const restore = busy(btn);
+      const r = await api.rpc('POST', 'rate', { ids: [id], vote }).catch(msgOf);
+      restore();
+      if (!r.ok) { dst.textContent = clean(r.out); return; }
+      if (it.mine) it[it.mine] = Math.max(0, (it[it.mine] || 0) - 1);      // the vote moves here, no full reload
+      it.mine = vote === 'clear' ? '' : vote;
+      if (it.mine) it[it.mine] = (it[it.mine] || 0) + 1;
+      const y = d.querySelector('.m-body').scrollTop;
+      paint(); repaint(id);
+      d.querySelector('.m-body').scrollTop = y;
+      body.querySelector(`.vote[data-v="${btn.dataset.v}"]`)?.focus();
+      body.querySelector('.rst').textContent = vote === 'clear' ? 'Vote taken back.' : 'Thanks, noted.';
+    };
+    drawer = { id, refresh: () => { if (d.open) { const y = d.querySelector('.m-body').scrollTop; paint(); d.querySelector('.m-body').scrollTop = y; } }, close: () => mv.close(), error: (t) => { dst.textContent = t; } };
+    paint();
+    d.querySelector('.m-body').scrollTop = 0;
+    (foot.querySelector('.btn:not(.ghost)') || d.querySelector('.pm-x')).focus();
+    dst.textContent = '';
+    if (it.kind !== 'plugin') {
+      api.rpc('POST', 'view', { id }).catch(msgOf).then((v) => { text = v; if (d.open) drawer?.refresh(); });
+    }
+  }
+
+  async function act(id, a, btn, dd = {}, dr = null) {
     const it = items.find((x) => x.id === id) || {};
-    const short = id.split('/').pop();
-    card.querySelector('.foot>.live')?.remove();
+    const nm = human(it);
+    if (a === 'view') { details(id); return; }
+    // the forms that live in the card: leave the sheet and open them there
+    if (dr && (a === 'setup' || a === 'edit' || (a === 'add' && it.token_mode === 'personal' && !it.added))) {
+      dr.close();
+      const c = cardOf(id);
+      if (!c) return;
+      const sec = c.closest('.sec');
+      if (sec && !sec.classList.contains('open')) sec.querySelector('.sh').click();
+      goTo(c, 'center');
+      btn = c.querySelector('.fa .more');
+      dr = null;
+    }
+    const card = cardOf(id);
+    const fail = (t) => { if (dr) dr.error(clean(t)); else if (card) cardErr(card, t); else st.error(clean(t)); };
+    card?.querySelector('.foot>.live')?.remove();
     if (a === 'setup') {
+      if (!card) return;
       if (card.querySelector('.setup')) { card.querySelector('.setup input').focus(); return; }
       let mode = it.token_mode === 'none' || it.token_mode === 'personal' ? it.token_mode : 'shared';
-      card.insertAdjacentHTML('beforeend', `<div class="setup">${field('Address', `<input class="u" autocomplete="off" placeholder="http://host:8000/mcp" value="${esc(it.url || '')}">`)}
+      card.querySelector('.foot').insertAdjacentHTML('beforeend', `<div class="setup">${field('Address', `<input class="u" autocomplete="off" placeholder="http://host:8000/mcp" value="${esc(it.url || '')}">`)}
         ${tmHtml(`tm${seq}`, 'Token')}
         ${field('Token (shared by everyone)', '<input class="tk" type="password" autocomplete="new-password">', 'tkf')}
         <div class="form-actions"><button type="button" class="btn sm s">Save</button><button type="button" class="btn ghost sm cx">Cancel</button></div><div class="live err st" role="alert"></div></div>`);
       const box = card.querySelector('.setup');
       const tk = card.querySelector('.tk');
       const pick = (m) => { mode = m; setRadio(box, mode); box.querySelector('.tkf').hidden = mode !== 'shared'; };
-      box.querySelectorAll('.tm button').forEach((x) => x.addEventListener('click', () => pick(x.dataset.m)));
+      box.querySelectorAll('.tm button').forEach((x) => x.addEventListener('click', (e) => { e.stopPropagation(); pick(x.dataset.m); }));
       radioKeys(box.querySelector('.tm'), pick);
       pick(mode);
-      const close = () => { box.remove(); btn.focus(); };
+      const close = () => { box.remove(); (btn?.isConnected ? btn : card.querySelector('.fa button'))?.focus(); };
       const save = async () => {
         const sb = box.querySelector('.s');
         if (sb.disabled) return;
@@ -923,21 +1226,22 @@ export function mount(container, api) {
         const r = await api.rpc('POST', 'setup-mcp', { name: id.split('/')[1], url: u.value.trim(), mode, token: mode === 'shared' ? tk.value.trim() : '' }).catch(msgOf);
         restore();
         if (!r.ok) { box.querySelector('.st').textContent = clean(r.out); return; }
-        done(`Saved the address for ${short}.`);
+        done(`Saved the address for ${nm}.`);
         reload(id);
       };
-      box.querySelector('.s').addEventListener('click', save);
-      box.querySelector('.cx').addEventListener('click', close);
+      box.querySelector('.s').addEventListener('click', (e) => { e.stopPropagation(); save(); });
+      box.querySelector('.cx').addEventListener('click', (e) => { e.stopPropagation(); close(); });
       box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } else if (e.key === 'Enter' && e.target.matches('input')) save(); });
       box.querySelector('.u').focus();
       return;
     }
     if (a === 'add' && it.token_mode === 'personal' && !it.added) {
+      if (!card) return;
       if (card.querySelector('.setup')) { card.querySelector('.setup input').focus(); return; }
-      card.insertAdjacentHTML('beforeend', `<div class="setup">${field('Your token <span class="opt">optional</span>', '<input class="ptk" type="password" autocomplete="new-password">', '', 'Only you use it. You can add it later in My connections.')}
+      card.querySelector('.foot').insertAdjacentHTML('beforeend', `<div class="setup">${field('Your token <span class="opt">optional</span>', '<input class="ptk" type="password" autocomplete="new-password">', '', 'Only you use it. You can add it later in My connections.')}
         <div class="form-actions"><button type="button" class="btn sm pa">Add</button><button type="button" class="btn ghost sm cx">Cancel</button></div><div class="live err st" role="alert"></div></div>`);
       const box = card.querySelector('.setup');
-      const close = () => { box.remove(); btn.focus(); };
+      const close = () => { box.remove(); (btn?.isConnected ? btn : card.querySelector('.fa button'))?.focus(); };
       const add = async () => {
         const pb = box.querySelector('.pa');
         if (pb.disabled) return;
@@ -945,66 +1249,38 @@ export function mount(container, api) {
         const r = await api.rpc('POST', 'add', { ids: [id], token: box.querySelector('.ptk').value.trim() }).catch(msgOf);
         restore();
         if (!r.ok) { box.querySelector('.st').textContent = clean(r.out); return; }
-        done(`Added ${short}. Start a new chat to use it.`);
+        done(`Added ${nm}. Start a new chat to use it.`);
         reload(id);
       };
-      box.querySelector('.pa').addEventListener('click', add);
-      box.querySelector('.cx').addEventListener('click', close);
+      box.querySelector('.pa').addEventListener('click', (e) => { e.stopPropagation(); add(); });
+      box.querySelector('.cx').addEventListener('click', (e) => { e.stopPropagation(); close(); });
       box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } else if (e.key === 'Enter' && e.target.matches('input')) add(); });
       box.querySelector('.ptk').focus();
       return;
     }
     if (a === 'edit') { const restore = busy(btn, 'Opening...'); await editForm(id, card); restore(); return; }
-    if (a === 'rate') {
-      const vote = it.mine === btn.dataset.v ? 'clear' : btn.dataset.v;
-      const restore = busy(btn);
-      const r = await api.rpc('POST', 'rate', { ids: [id], vote }).catch(msgOf);
-      restore();
-      if (!r.ok) { cardErr(card, r.out); return; }
-      if (it.mine) it[it.mine] = Math.max(0, (it[it.mine] || 0) - 1);      // the vote moves here, no full reload
-      it.mine = vote === 'clear' ? '' : vote;
-      if (it.mine) it[it.mine] = (it[it.mine] || 0) + 1;
-      const box = card.querySelector('.votes');
-      box.outerHTML = votesHtml(it);
-      card.querySelectorAll('.votes [data-a]').forEach((x) => x.addEventListener('click', () => act(card, 'rate', x)));
-      card.querySelector(`.votes [data-v="${btn.dataset.v}"]`).focus();
-      st.say(vote === 'clear' ? `Took back your vote on ${short}.` : `Rated ${short} thumbs ${vote}.`);
-      return;
-    }
-    if (a === 'view') {
-      const restore = busy(btn, 'Opening...');
-      const v = await api.rpc('POST', 'view', { id }).catch(msgOf);
-      restore();
-      const name = `${it.kind === 'skill' ? '/' : ''}${short.split('@')[0]}`;
-      const facts = [['Type', KIND[it.kind]], ['Shared by', it.author || (it.by && it.by !== 'platform' ? it.by : '')], ['Updated', day(it.updated)], ['Used by', it.users ? people(it.users) : ''], ['From', it.source_title || it.source || '']].filter((f) => f[1]);
-      const body = el(`<div class="mk"><style>${CSS}</style>
-        ${it.risky ? callout('warn', `Runs commands or uses tools without asking (${esc(it.risky)}). Read it before you add it.`) : ''}
-        <div class="sub vmeta">${esc(it.description || '')}</div>
-        <dl class="kv vmeta">${facts.map(([k, x]) => `<dt>${esc(k)}</dt><dd>${esc(x)}</dd>`).join('')}</dl>
-        ${v.ok ? '<textarea class="viewer" rows="16" readonly spellcheck="false" aria-label="What Claude reads"></textarea>' : `<div class="alert" role="alert">${esc(clean(v.out) || 'Could not read it')}</div>`}</div>`);
-      if (v.ok) body.querySelector('.viewer').value = v.out;
-      const addB = card.querySelector('.foot [data-a=add]');
-      const mv = modal({ title: name, body, actions: [{ label: 'Close', kind: 'ghost' }, ...(addB && !addB.hidden ? [{ label: addB.textContent.trim(), onClick: (close) => { close(); addB.click(); } }] : [])] });
-      mv.el.querySelector('.m-body').scrollTop = 0;
-      if (v.ok) body.querySelector('.viewer').scrollTop = 0;
-      mv.el.querySelector('.m-foot .btn').focus();
-      return;
-    }
-    // confirmations (inline, no native dialogs)
+    // confirmations (inline, next to the button that asked; no native dialogs)
     let ask = null;
-    if (a === 'remove' && it.kind === 'mcp' && it.token_mode === 'personal') ask = { title: `Remove ${short}?`, text: 'Your copy and your token are deleted. You can add it again, but you will need to enter the token again.', confirmLabel: 'Remove', danger: true };
-    else if (a === 'remove') ask = { title: `Remove ${short}?`, text: 'It leaves your own Claude. You can add it again any time.', confirmLabel: 'Remove', danger: true };
-    else if (a === 'add' && it.author && it.author !== me && !btn.dataset.upd) ask = { title: `Add ${short}?`, text: `Shared by ${it.author}${it.risky ? `. It runs commands or uses tools without asking (${it.risky})` : ''}. It works with your permissions.`, confirmLabel: 'Add' };
-    else if (a === 'unshare') ask = { title: `Unpublish ${short}?`, text: 'It leaves the Marketplace. Your own copy stays, and people who added it keep theirs.', confirmLabel: 'Unpublish', danger: true };
+    if (a === 'remove' && it.kind === 'mcp' && it.token_mode === 'personal') ask = { title: `Remove ${nm}?`, text: 'Your copy and your token are deleted. You can add it again, but you will need to enter the token again.', confirmLabel: 'Remove', danger: true };
+    else if (a === 'remove') ask = { title: `Remove ${nm}?`, text: 'It leaves your own Claude. You can add it again any time.', confirmLabel: 'Remove', danger: true };
+    else if (a === 'add' && it.author && it.author !== me && !dd.upd) ask = { title: `Add ${nm}?`, text: `Shared by ${it.author}${it.risky ? `. It runs commands or uses tools without asking (${it.risky})` : ''}. It works with your permissions.`, confirmLabel: 'Add' };
+    else if (a === 'unshare') ask = { title: `Unpublish ${nm}?`, text: 'It leaves the Marketplace. Your own copy stays, and people who added it keep theirs.', confirmLabel: 'Unpublish', danger: true };
     if (ask && !(await confirmInline(btn, ask)).ok) return;
     const [doing, did] = ACT_TEXT[a] || ACT_TEXT.toggle;
-    const upd = a === 'add' && !!btn.dataset.upd;
+    const upd = a === 'add' && !!dd.upd;
+    const on = String(dd.on) === '1';
     const restore = busy(btn, upd ? 'Updating...' : doing);
-    const r = await api.rpc('POST', a, { ids: [id], on: btn.dataset.on === '1' }).catch(msgOf);
-    restore();
-    if (!r.ok) { cardErr(card, r.out); return; }
-    done(a === 'toggle' ? `Turned ${btn.dataset.on === '1' ? 'on' : 'off'} ${short}. The next chat uses it.` : `${upd ? 'Updated' : did} ${short}.${a === 'add' ? ' Start a new chat to use it.' : ''}`);
-    await reload(id);
+    const r = await api.rpc('POST', a, { ids: [id], on }).catch(msgOf);
+    if (btn.isConnected) restore();
+    if (!r.ok) { fail(r.out); return; }
+    // show the new state now (Add -> Added); the reload below confirms it
+    if (a === 'add') { if (!it.added && !upd) it.users = (it.users || 0) + 1; it.added = true; it.update = false; if (it.kind === 'plugin') it.enabled = true; }
+    else if (a === 'remove') { it.added = false; it.users = Math.max(0, (it.users || 0) - 1); if (it.kind === 'plugin') it.enabled = false; }
+    else if (a === 'toggle') it.enabled = on;
+    repaint(id); dr?.refresh();
+    done(a === 'toggle' ? `Turned ${on ? 'on' : 'off'} ${nm}. The next chat uses it.` : `${upd ? 'Updated' : did} ${nm}.${a === 'add' ? ' Start a new chat to use it.' : ''}`);
+    if (!dr) cardOf(id)?.querySelector('.fa .more')?.focus({ preventScroll: true });
+    await reload(dr ? null : id);
     if (a === 'unshare' && pubRows) loadPub();
   }
 
@@ -1012,7 +1288,7 @@ export function mount(container, api) {
   function newForm() {
     const body = el(`<div class="mk"><style>${CSS}</style>
       <div class="sub" style="margin-bottom:var(--s3)">Added to your own Claude and shared in the Marketplace, where everyone can add it.</div>
-      <div class="types" role="group" aria-label="What are you creating">${TYPES.map(([k, t, d]) => `<button type="button" data-t="${k}" aria-pressed="${k === 'skill'}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
+      <div class="types" role="group" aria-label="What are you creating">${TYPES.map(([k, t, d]) => `<button type="button" data-t="${k}" aria-pressed="${k === 'skill'}">${tile({ kind: k })}<span class="tx"><b>${t}</b><span>${d}</span></span></button>`).join('')}</div>
       <div class="fields">
         ${field('Name <span class="req" aria-hidden="true">*</span>', '<input class="nn" autocomplete="off" spellcheck="false" placeholder="e.g. vm-patching" aria-required="true">', '', 'Lower-case letters, digits and dashes.')}
         ${field('Description', '<input class="nd" autocomplete="off" placeholder="What it does and when to use it">')}
@@ -1166,9 +1442,11 @@ export function mount(container, api) {
 
   function renderCx() {
     if (!cxRows.length) {
-      cxBody.replaceChildren(emptyBlock('Add an MCP server in Browse, or turn on a team in the Brain tab. It shows up here with its status.', 'Browse MCP servers', () => {
-        showPane('b', true); container.querySelector('.bar [data-k=mcp]').click();
+      const box = el('<div class="panel-empty"></div>');
+      box.append(emptyBlock('Add an MCP server in Browse, or turn on a team in the Brain tab. It shows up here with its status, and you can add your own token.', 'Browse MCP servers', () => {
+        showPane('b', true); container.querySelector('.filters [data-k=mcp]').click();
       }, { icon: 'globe', title: 'No MCP servers yet' }));
+      cxBody.replaceChildren(box);
       return;
     }
     const order = { needs_token: 0, sign_in: 1, unreachable: 2, ok: 3 };
@@ -1176,20 +1454,27 @@ export function mount(container, api) {
     const acts = (c) => {
       if (c.status === 'sign_in' && !c.token_set) return '<span class="sub">Sign in from a chat with <code>/mcp</code></span>';
       const b = [];
-      if (c.can_connect && c.token_set) b.push('<button type="button" class="btn ghost sm" data-x="connect">Replace token</button>');
+      const more = [];
+      if (c.can_connect && c.token_set) more.push('connect');
       else if (c.can_connect && (c.needs_token || c.status === 'needs_token')) b.push('<button type="button" class="btn tonal sm" data-x="connect">Connect</button>');
-      if (c.can_disconnect) b.push('<button type="button" class="btn ghost sm" data-x="disconnect">Disconnect</button>');
+      if (c.can_disconnect) more.push('disconnect');
+      if (more.length) b.push(`<button type="button" class="btn ghost sm more" data-more="${more.join(' ')}" aria-haspopup="menu" aria-expanded="false" aria-label="More for ${esc(c.name)}">${MORE}</button>`);
       if (!b.length && c.status === 'needs_token') b.push(`<span class="sub">${c.scope === 'project' ? 'Added for one folder: change it there' : 'Ask the admin or the team brain owner'}</span>`);
       return b.join('');
     };
     cxBody.innerHTML = `<div class="table-wrap"><table class="cx rwd"><thead><tr><th scope="col">Name</th><th scope="col">From</th><th scope="col">Status</th><th scope="col">Address</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${rows.map((c) => {
       const [cls, label] = CX_PILL[c.status] || ['warn', c.status];
       const tok = c.token_set ? 'your token is set' : c.needs_token ? 'needs a token' : '';
-      return `<tr data-id="${esc(c.id)}"><td data-label="Name"><div><div class="nm">${esc(c.name)}</div><div class="sub">${esc(c.transport)}${tok ? ` · ${esc(tok)}` : ''}</div></div></td>
+      return `<tr data-id="${esc(c.id)}"><td data-label="Name"><div class="nmc">${tile({ kind: 'mcp' })}<div><div class="nm">${esc(c.name)}</div><div class="sub">${esc(c.transport)}${tok ? ` · ${esc(tok)}` : ''}</div></div></div></td>
         <td data-label="From">${esc(c.from)}</td><td data-label="Status"><div><span class="pill ${cls}">${esc(label)}</span>${c.detail ? `<div class="sub">${esc(c.detail)}</div>` : ''}</div></td>
         <td data-label="Address"><div class="addr" title="${esc(c.address)}">${esc(c.address)}</div></td><td><div class="acts">${acts(c)}</div></td></tr>`;
     }).join('')}</tbody></table></div>`;
     cxBody.querySelectorAll('[data-x]').forEach((b) => b.addEventListener('click', () => cxAct(b.closest('tr'), b.dataset.x, b)));
+    const CXM = { connect: { label: 'Replace token', icon: 'key' }, disconnect: { label: 'Disconnect', icon: 'x', danger: true } };
+    cxBody.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => {
+      if (b.getAttribute('aria-expanded') === 'true') { document.querySelector('.mk-menu')?.__close?.(); return; }
+      menu(b, b.dataset.more.split(' ').map((x) => ({ ...CXM[x], run: () => cxAct(b.closest('tr'), x, b) })), mkRoot);
+    }));
   }
 
   async function cxAct(tr, x, btn) {
@@ -1291,22 +1576,33 @@ export function mount(container, api) {
 
   function renderPub(focusId) {
     if (!pubRows.length) {
-      pubBody.replaceChildren(emptyBlock('Make one with New skill, or ask Claude in a chat to write one. Skills live in ~/.claude/skills and agents in ~/.claude/agents.', 'New skill', newSkill, { icon: 'box', title: 'No skills or agents of your own yet' }));
+      const box = el('<div class="panel-empty"></div>');
+      box.append(emptyBlock('Write one here, or ask Claude in a chat to write one for you. Skills live in ~/.claude/skills and agents in ~/.claude/agents; publish one and everyone on this VM can add it.', 'New skill', newSkill, { icon: 'box', title: 'Nothing of your own yet' }));
+      box.querySelector('.btn').className = 'btn';                 // the one primary action of this view
+      box.querySelector('.btn').prepend(el(icon('plus')));
+      pubBody.replaceChildren(box);
+      paneP.querySelector('.pub-new').hidden = true;
       return;
     }
+    paneP.querySelector('.pub-new').hidden = false;
+    const moreB = (m) => `<button type="button" class="btn ghost sm more" data-pm="1" aria-haspopup="menu" aria-expanded="false" aria-label="More for ${esc(m.name)}">${MORE}</button>`;
     const acts = (m) => {
       if (m.taken_by) return '<span class="sub">Rename yours to publish it</span>';
       if (!m.published) return '<button type="button" class="btn tonal sm" data-p="publish">Publish</button>';
-      return `${m.changed ? '<button type="button" class="btn tonal sm" data-p="publish">Update</button>' : '<button type="button" class="btn ghost sm" data-p="publish">Details</button>'}<button type="button" class="btn ghost sm" data-p="unpublish">Unpublish</button>`;
+      return `${m.changed ? '<button type="button" class="btn tonal sm" data-p="publish">Update</button>' : '<button type="button" class="btn ghost sm" data-p="publish">Details</button>'}${moreB(m)}`;
     };
     pubBody.innerHTML = `<div class="table-wrap"><table class="pub rwd"><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col" class="n">Files</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${pubRows.map((m) => {
       const [cls, label] = pubState(m);
-      return `<tr data-id="${esc(m.id)}"><td><div class="stack tight"><div class="row"><span class="tag">${icon(KIND_ICON[m.kind])}${KIND[m.kind]}</span><span class="nm">${m.kind === 'skill' ? '/' : ''}${esc(m.name)}</span></div>
-        <div class="sub d" title="${esc(m.description)}">${esc(m.description || 'No description')}</div>${m.summary ? `<div class="sub"><b>For:</b> ${esc(m.summary)}</div>` : ''}</div></td>
+      return `<tr data-id="${esc(m.id)}"><td><div class="nmc">${tile(m)}<div class="stack tight"><div class="row"><span class="nm">${esc(human(m))}</span><span class="slug">${esc(slug(m))}</span></div>
+        <div class="sub d" title="${esc(m.description)}">${esc(m.description || 'No description')}</div>${m.summary ? `<div class="sub"><b>For:</b> ${esc(m.summary)}</div>` : ''}</div></div></td>
         <td data-label="Status"><div class="stack tight" style="align-items:flex-start"><span class="pill ${cls}">${esc(label)}</span>${m.published && m.updated ? `<div class="sub">${esc(day(m.updated))}</div>` : ''}${m.secrets ? '<div class="sub">Contains what looks like a secret</div>' : ''}${m.git === 'in git' && !m.changed ? '<div class="sub">In git</div>' : m.git ? '<div class="sub" title="Sent to the git marketplace within a minute">Going to git...</div>' : ''}</div></td>
         <td class="n" data-label="Files">${m.files} · ${fmtSize(m.total || 0)}</td><td><div class="acts">${acts(m)}</div></td></tr>`;
     }).join('')}</tbody></table></div>`;
     pubBody.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => pubAct(b.closest('tr').dataset.id, b.dataset.p, b)));
+    pubBody.querySelectorAll('[data-pm]').forEach((b) => b.addEventListener('click', () => {
+      if (b.getAttribute('aria-expanded') === 'true') { document.querySelector('.mk-menu')?.__close?.(); return; }
+      menu(b, [{ label: 'Unpublish', icon: 'x', danger: true, run: () => pubAct(b.closest('tr').dataset.id, 'unpublish', b) }], mkRoot);
+    }));
     if (focusId) pubBody.querySelector(`tr[data-id="${window.CSS.escape(focusId)}"] .acts button`)?.focus({ preventScroll: true });
   }
 
@@ -1412,6 +1708,7 @@ export function mount(container, api) {
   paneP.querySelector('.pub-new').addEventListener('click', newSkill);
   pubRef.addEventListener('click', loadPub);
   cxRef.addEventListener('click', () => loadCx(true));
+  skelSoon();
   load();
 }
 
