@@ -103,12 +103,84 @@ limits:                         # optional; default = computed from RAM and peop
 | Task | Command |
 | --- | --- |
 | Is everything healthy? | `paas doctor` (`--model` also sends one real tool call to the model) |
-| Back up settings, secrets, shared chats, Marketplace state, people's schedules and choices | `paas backup [file]` |
-| Put a backup back (also: move to a new VM after `paas install`) | `paas restore file` |
+| Back up settings, secrets, shared chats, Marketplace state, people's schedules and choices | `paas backup [file]` (`--homes`: also everyone's chats, `~/reports` and the brains' clones) |
+| Put a backup back (also: move to a new VM after `paas install`; order: [MIGRATING.md](MIGRATING.md#restore-a-backup-on-a-new-vm)) | `paas restore file` |
 | Upgrade | `git pull && paas apply` |
 
 `paas doctor` also warns when `install.conf` no longer matches paas.yaml (someone ran `install.sh` with flags):
 run `paas apply`, or put the change into paas.yaml.
+
+## Day to day
+
+A person's UI is `paas-ui@<name>.service`; the sign-in gate is `paas-gate`.
+
+| Task | Command |
+| --- | --- |
+| Is their UI running? | `paas user status dana` (everyone: `paas user list`) |
+| Restart their UI (stuck page, after a change to them) | `paas user restart dana` |
+| Their UI's log | `paas user logs dana` (or `journalctl -u paas-ui@dana -n 200`) |
+| Other logs | `journalctl -u paas-gate` (sign-in), `-u paas-apply` (the 15 min timer), `-u paas-schedule`, `-u paas-backup`, `-u paas-cleanup`, `-u paas-headroom` |
+
+The journal is capped at 1 GB (`/etc/systemd/journald.conf.d/paas.conf`, `SystemMaxUse=1G`).
+
+### Lock or offboard someone
+
+```sh
+paas user lock dana                  # stops their UI and processes; the gate refuses them; unlock: paas user unlock dana
+paas backup --homes /root/dana-before-leaving.tar.gz     # optional: their chats and reports with everything else
+paas user remove dana                # account, UI service, what they shared in the Marketplace; their home stays
+paas user remove dana --delete-home  # the home too (cannot be undone)
+```
+
+A directory (AD) account: lock here, and take them out of the sign-in group in the directory. Chats they shared stay
+readable until they expire or `paas-cleanup` removes them.
+
+### Rotate keys and tokens
+
+- **Model gateway key.** In paas.yaml the key is a secret: `paas secret set model-key` (the name in `model.key`), then
+  `paas apply`. Without paas.yaml: `paas-model key <profile> < newkey`, or the VM key
+  `sh install.sh --api-key-file /root/newkey` (overwrites `/etc/paas/api-key`). New chats use the new key; running
+  ones within minutes (Claude Code asks its key helper again).
+- **Docs service token** (laptops and other VMs, port 8443): `rm /etc/paas/docs-token && paas apply --full`, then give
+  the new `cat /etc/paas/docs-token` to the people who use it.
+- **Marketplace token** (the old server on 3443): `rm /etc/paas/market/token && paas apply --full`; other VMs run
+  `paas-market connect https://<this vm>:3443 <new token>` again. A Marketplace in git uses the git token instead
+  (`paas secret set gitlab-token`, `paas apply`).
+
+### A certificate from your CA
+
+The gate (3001), the docs service and the Marketplace server use one pair:
+
+- `/etc/paas/tls/paas-ui.crt`: the server certificate followed by the intermediates (PEM), with the VM's names in
+  subjectAltName, 644.
+- `/etc/paas/tls/paas-ui.key`: its private key (PEM, no passphrase), root, 600.
+
+```sh
+install -m 644 vm-fullchain.pem /etc/paas/tls/paas-ui.crt
+install -m 600 vm.key /etc/paas/tls/paas-ui.key
+paas apply --full     # copies them to /etc/paas/market/ and /opt/paas/paas-ui.crt, restarts the gate and docs service
+```
+
+The installer makes a self-signed pair only when `paas-ui.crt` is missing, so yours is kept.
+
+### Backup
+
+`paas-backup.timer` runs `paas backup --homes` every night into `/var/backups/paas` (root only) and keeps the last 7.
+Copy that folder off the VM too. By hand: `systemctl start paas-backup`. A backup holds the secrets: keep it like them.
+Restore order on a new VM: [MIGRATING.md](MIGRATING.md#restore-a-backup-on-a-new-vm).
+
+### Disk clean-up
+
+`paas-cleanup.timer` runs `paas-cleanup` daily. It deletes, after the days in `/etc/paas/cleanup.env` (0 keeps them):
+
+| Setting | Default | What |
+| --- | --- | --- |
+| `REPORT_DAYS` | 90 | the Schedule tab's run reports (`~/reports/scheduled/*.md`, `*.event.json`); other reports are never touched |
+| `SHARED_CHAT_DAYS` | 180 | shared chats in `/opt/paas/shared-chats` (an expired share goes at once) |
+| `TMP_DAYS` | 7 | files `/tmp/paas-*` |
+
+`paas-cleanup --dry-run` lists what it would delete. Chats themselves (`~/.claude/projects`) are kept: the managed
+settings set `cleanupPeriodDays` to 3650 (Claude Code's own default deletes them after 30 days).
 
 ## Old command to new
 

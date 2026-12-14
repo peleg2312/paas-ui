@@ -17,13 +17,27 @@ case "$(uname -s)-$(uname -m)" in
   *) echo "devtools: wheels are for Linux x86_64, skipped on $(uname -s)-$(uname -m)"; exit 0 ;;
 esac
 PY=$(command -v python3.12 || command -v python3)
-[ -x "$VENV/bin/python" ] || "$PY" -m venv "$VENV" || { echo "devtools: $PY -m venv failed, skipped"; exit 0; }
-"$VENV/bin/python" -m pip install -q --no-index --find-links "$HERE/wheels" --upgrade ruff basedpyright
-"$VENV/bin/python" -m pip install -q --no-index --find-links "$HERE/wheels" --upgrade pypdf   # add-docs: PDFs
-"$VENV/bin/python" -m pip install -q --no-index --find-links "$HERE/wheels" --upgrade python-pptx \
-  || echo "devtools: python-pptx not installed for $("$VENV/bin/python" --version) (wheels: Python 3.9 / 3.12; the make-deck skill needs it)"
-"$VENV/bin/python" -m pip install -q --no-index --find-links "$HERE/wheels" --upgrade "psycopg[binary]" pymongo \
-  || echo "devtools: database drivers not installed for $("$VENV/bin/python" --version) (wheels: Python 3.9 / 3.12)"
+W=$HERE/wheels
+# the wheels (name and size), Python and this script: when they match the stamp of the last good install, the venv is
+# kept as it is. Otherwise a fresh venv is built under the same name (a venv records its own path) with the old one set
+# aside, and the old one comes back if ruff or basedpyright do not install
+SUM=$({ "$PY" -V; cat "$0"; cd "$W" && LC_ALL=C find . -type f -printf '%p %s\n' | LC_ALL=C sort; } 2>&1 | sha256sum | cut -d' ' -f1)
+if [ "$SUM" = "$(cat "$VENV/.devtools-sum" 2>/dev/null || true)" ] && "$VENV/bin/python" -c '' 2>/dev/null; then
+  echo "devtools: unchanged, $VENV kept"
+else
+  rm -rf "$VENV.old"; [ ! -d "$VENV" ] || mv "$VENV" "$VENV.old"
+  back() { rm -rf "$VENV"; [ ! -d "$VENV.old" ] || mv "$VENV.old" "$VENV"; echo "devtools: $1"; exit 0; }
+  "$PY" -m venv "$VENV" || back "$PY -m venv failed, skipped"
+  pipi() { "$VENV/bin/python" -m pip install -q --no-index --find-links "$W" "$@"; }
+  pipi ruff basedpyright || back "ruff / basedpyright did not install; the previous tools are kept"
+  pipi pypdf || echo "devtools: pypdf not installed (add-docs reads no PDFs)"
+  pipi python-pptx \
+    || echo "devtools: python-pptx not installed for $("$VENV/bin/python" --version) (wheels: Python 3.9 / 3.12; the make-deck skill needs it)"
+  pipi "psycopg[binary]" pymongo \
+    || echo "devtools: database drivers not installed for $("$VENV/bin/python" --version) (wheels: Python 3.9 / 3.12)"
+  rm -rf "$VENV.old"
+  echo "$SUM" > "$VENV/.devtools-sum"
+fi
 [ -n "${DEVTOOLS_VENV:-}" ] && { echo "devtools: installed in $VENV"; exit 0; }
 mkdir -p "$BIN"
 ln -sf "$VENV/bin/ruff" "$BIN/ruff"

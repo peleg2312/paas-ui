@@ -37,6 +37,10 @@ s["statusLine"] = {"type": "command", "command": f"python3 {paas}/banner/paas-st
 s["theme"] = "custom:paas"                                   # ~/.claude/themes/paas.json; /theme to change
 s["preferredNotifChannel"] = "terminal_bell"
 s.setdefault("promptSuggestionEnabled", False)
+# Claude Code deletes chat transcripts (~/.claude/projects) older than cleanupPeriodDays, 30 by default: keep ~10 years.
+# A value root set lower by hand is raised; a higher one is kept. Disk is trimmed by paas-cleanup instead (reports, shared chats)
+if not isinstance(s.get("cleanupPeriodDays"), int) or s["cleanupPeriodDays"] < 3650:
+    s["cleanupPeriodDays"] = 3650
 s["spinnerTipsOverride"] = {"label": "Tip", "tips": [
     "Brain tab: switch on the brains you want; a new chat picks them up",
     "Marketplace: add single skills, agents, MCP servers and plugins to your own Claude",
