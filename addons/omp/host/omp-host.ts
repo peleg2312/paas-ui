@@ -16,9 +16,13 @@
 //   {"type":"set_thinking_level","sid":S,"level":"high"}
 //   {"type":"close","sid":S}
 //   {"type":"extension_ui_response","sid":S,"id":..,...}   the answer to a dialog, as in `omp --mode rpc`
-// "open" may also carry "events" (event types to forward, null: all), "messageUpdates" ("delta"|"full") and
-// "askDialog" (bool); the defaults are what the web UI asks `omp --mode rpc` for (see DEFAULT_EVENTS).
-// stdout: {"type":"ready"} once, then per chat
+//   {"type":"prewarm","cwd":"/abs"}   make a spare session for that folder now (the person opened the chat view or
+//                                     picked omp), so the chat's first "open" only binds it: its id, model, approval,
+//                                     dialogs and extensions. One spare at a time; it goes after OMP_HOST_SPARE_MINUTES
+// "open" may also carry "fresh": true (a new chat: no transcript to look for), "events" (event types to forward,
+// null: all), "messageUpdates" ("delta"|"full") and "askDialog" (bool); the defaults are what the web UI asks
+// `omp --mode rpc` for (see DEFAULT_EVENTS).
+// stdout: {"type":"ready"} once, {"type":"warm","cwd":..,"ok":bool,"ms":..} per prewarm, then per chat
 //   {"type":"opened","sid":S,"sessionId":..,"sessionFile":..,"resumed":bool} or {"type":"open_error","sid":S,"error":..}
 //   {"sid":S, ...event}  omp's session events exactly as `omp --mode rpc` prints them after `set_event_filter`
 //                        (omp's own forwarder: message ids, delta projection of message_update), so thinking,
@@ -59,6 +63,10 @@ const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhi
 const DEFAULT_EVENTS = ["message_update", "message_end", "tool_execution_start", "tool_execution_update", "tool_execution_end", "auto_compaction_start", "auto_compaction_end", "auto_retry_start", "auto_retry_end"];
 /** The largest dialog frame (an `ask` tool HTML form) the host sends whole. */
 const MAX_DIALOG_FRAME_BYTES = 8 * 1024 * 1024;
+/** A spare session unused this long is dropped (it would carry rules and skills read that long ago). */
+const SPARE_MAX_AGE_MS = Math.max(0.1, Number(process.env.OMP_HOST_SPARE_MINUTES) || 10) * 60_000;
+/** How long a spare waits for slow MCP servers, so the first prompt carries every server's tools. */
+const SPARE_MCP_WAIT_MS = 5_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // stdout is the protocol channel: anything else omp or an extension prints goes to stderr
@@ -177,6 +185,83 @@ async function applyModel(session: any, spec: string | undefined) {
 	await session.setModel(model);
 }
 
+/** Each session's own MCP manager, as createAgentSession returned it (see the end of this file). */
+const mcpManagers = new WeakMap<object, any>();
+
+/**
+ * A session made before the chat that will use it (prewarm): omp's per-folder work (settings, rules, skills,
+ * context files, tools, extensions loaded, MCP servers connected, the model's key read) is done, and what is
+ * per chat (session id or resumed transcript, model, thinking, approval, UI, session_start) is left to `open`.
+ */
+interface Spare {
+	cwd: string;
+	created: Promise<any | undefined>;
+	timer?: ReturnType<typeof setTimeout>;
+	/** Resolved when a chat takes it: the chat does not wait for the MCP servers' extra time. */
+	taken: PromiseWithResolvers<void>;
+}
+let spare: Spare | undefined;
+
+function makeSpare(factory: Factory, cwd: string): Spare {
+	const taken = Promise.withResolvers<void>();
+	const made: Spare = {
+		cwd,
+		taken,
+		created: (async () => {
+			const created = await factory(cwd, { interactivePrompts: true });
+			const session = created.session ?? created;
+			// What the first prompt would wait for: MCP servers still connecting (omp's 250 ms startup window
+			// leaves slow ones to later turns) and the model's key (a command such as paas-model api-key)
+			const mcp = mcpManagers.get(session)?.waitForStartup?.(SPARE_MCP_WAIT_MS);
+			await Promise.race([Promise.resolve(mcp).catch(() => {}), taken.promise]);
+			if (session.model) await session.modelRegistry?.getApiKey?.(session.model, session.sessionId).catch(() => {});
+			return created;
+		})().catch((error) => {
+			process.stderr.write(`omp-host: prewarm ${cwd}: ${error instanceof Error ? error.message : error}\n`);
+			return undefined;
+		}),
+	};
+	made.timer = setTimeout(() => {
+		if (spare === made) dropSpare();
+	}, SPARE_MAX_AGE_MS);
+	made.timer.unref?.();
+	return made;
+}
+
+function dropSpare() {
+	const old = spare;
+	spare = undefined;
+	if (!old) return;
+	clearTimeout(old.timer);
+	void old.created.then((created) => (created?.session ?? created)?.dispose?.()).catch(() => {});
+}
+
+async function prewarm(factory: Factory, cmd: Json) {
+	const started = performance.now();
+	const cwd = path.resolve(typeof cmd.cwd === "string" && cmd.cwd ? cmd.cwd : process.cwd());
+	try {
+		if (!fs.statSync(cwd).isDirectory()) throw new Error("not a folder");
+	} catch {
+		return write({ type: "warm", cwd, ok: false });
+	}
+	if (spare?.cwd !== cwd) {
+		dropSpare();
+		spare = makeSpare(factory, cwd);
+	}
+	const created = await spare.created;
+	write({ type: "warm", cwd, ok: Boolean(created), ms: Math.round(performance.now() - started) });
+}
+
+/** The spare for this folder, taken (still being made, it is awaited: that is still sooner than a new one). */
+async function takeSpare(cwd: string): Promise<any | undefined> {
+	if (!spare || spare.cwd !== cwd) return undefined;
+	const taken = spare;
+	spare = undefined;
+	clearTimeout(taken.timer);
+	taken.taken.resolve();
+	return taken.created;
+}
+
 async function openChat(factory: Factory, cmd: Json): Promise<Chat | undefined> {
 	const { sid } = cmd;
 	const cwd = path.resolve(typeof cmd.cwd === "string" && cmd.cwd ? cmd.cwd : process.cwd());
@@ -184,14 +269,15 @@ async function openChat(factory: Factory, cmd: Json): Promise<Chat | undefined> 
 	try {
 		if (!fs.statSync(cwd).isDirectory()) throw new Error(`not a folder: ${cwd}`);
 		// interactivePrompts: the chat has a UI (below), so tools may ask, as with `omp --mode rpc`
-		const created = await factory(cwd, { interactivePrompts: true });
+		const created = (await takeSpare(cwd)) ?? (await factory(cwd, { interactivePrompts: true }));
 		session = created.session ?? created;
 		if (typeof cmd.approval === "string" && APPROVAL_MODES.has(cmd.approval)) {
 			cfgToolsApprovalMode.override(session.settings, cmd.approval);
 		}
 		// The chat's own transcript: resumed when omp has it, else started under the chat's id
 		let resumed = false;
-		const existing = await findSessionFile(session, sid);
+		// a chat the web UI has just made up an id for has no transcript yet: skip the search through every session
+		const existing = cmd.fresh === true ? undefined : await findSessionFile(session, sid);
 		if (existing) {
 			resumed = await session.switchSession(existing);
 			if (!resumed) throw new Error(`could not open session ${sid}`);
@@ -265,6 +351,7 @@ async function closeChat(sid: string) {
 }
 
 async function handle(factory: Factory, cmd: Json) {
+	if (cmd.type === "prewarm") return prewarm(factory, cmd);
 	const sid = typeof cmd.sid === "string" ? cmd.sid : "";
 	if (!sid) return write({ type: "error", error: "sid is required", command: cmd.type });
 	switch (cmd.type) {
@@ -346,6 +433,7 @@ async function serve(factory: Factory): Promise<void> {
 		}
 	}
 	// stdin closed: the web UI's server went away. Flush every chat, then leave.
+	dropSpare();
 	await Promise.allSettled([...chats.keys()].map(closeChat));
 	process.exit(0);
 }
@@ -357,5 +445,9 @@ await runRootCommand(parsed, rawArgs, {
 	runAcpMode: serve as any,
 	// omp's ACP factory leaves MCP servers to the ACP client (`enableMCP: false`); here there is no such client, so
 	// each chat loads the person's ~/.omp/agent/mcp.json servers as `omp --mode rpc` does
-	createAgentSession: ((options: any) => createAgentSession({ ...options, enableMCP: true })) as any,
+	createAgentSession: (async (options: any) => {
+		const result = await createAgentSession({ ...options, enableMCP: true });
+		if (result?.session && result.mcpManager) mcpManagers.set(result.session, result.mcpManager);
+		return result;
+	}) as any,
 });
