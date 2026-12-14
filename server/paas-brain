@@ -11,8 +11,8 @@ Root (the VM):
   paas-brain add <name> <git url | directory> [--default] [--required] [--groups g1,g2]
                                   clone it into /opt/paas/brains/<name>; --default: on for new people;
                                   --required: on for everyone and cannot be switched off (a guard, the house rules);
-                                  --groups: only for members of these Linux / AD groups (a team brain): --default and
-                                  --required then apply to them only, and nobody else sees it
+                                  --groups: only for members of these Linux / AD groups: --default picks it as their
+                                  one team brain at sign-in, --required makes it their team brain; nobody else sees it
   paas-brain set <name> [--default|--no-default] [--required|--no-required] [--groups g1,g2|--no-groups]
   paas-brain update [<name> ...]  pull every brain (or the named ones); people get it at their next sign-in / provision
   paas-brain remove <name>        off for everyone, then deleted from the VM
@@ -729,26 +729,41 @@ def cmd_sync(a):
         if not os.path.isdir(brain_dir(n)):
             apply_off(n, st)
             print(f"{n}: removed from the VM, switched off")
-    # a team brain (one with groups): on for its members when required, and once when default (the first sync after the
-    # person is in one of its groups, remembered in "seeded_groups" so switching it off sticks); off for people who
-    # are no longer members. Required-with-groups is not in the VM-wide managed settings: it is forced here and in off.
+    # One team brain at a time (the person's choice): a required brain with no groups is a VM-wide guard and stays on
+    # beside it; every other brain is a team brain. A team brain with groups is only for its members: off for people
+    # who left its groups. A required team brain is forced for its members (in place of any other team brain; it is
+    # not in the VM-wide managed settings). When the person has no team brain on yet, sync picks one: their team's
+    # default (once, remembered in "seeded_groups", so switching to another brain sticks), else on the first sync the
+    # VM's default brain.
+    guard = lambda n: reg.get(n, {}).get("required") and not reg.get(n, {}).get("groups")
     seeded = st.setdefault("seeded_groups", [])
-    for n in names():
+    for n in list(st["on"]):
         r = reg.get(n, {})
-        if r.get("groups"):
-            if not for_me(r):
-                if n in st["on"]:
-                    apply_off(n, st)
-                    audit("brain-off", name=n, why="group")
-                    print(f"{n}: you are no longer in its groups, switched off")
-                continue
-            fresh = n not in st["on"] and (r.get("required") or (r.get("default") and n not in seeded))
-            if r.get("default") and n not in seeded:
-                seeded.append(n)
-            if fresh:
-                audit("brain-on", name=n, why="group")
-        if n in st["on"] or r.get("required") or (first and r.get("default") and not r.get("groups")) or \
-                (r.get("groups") and fresh):
+        if r.get("groups") and not for_me(r):
+            apply_off(n, st)
+            audit("brain-off", name=n, why="group")
+            print(f"{n}: you are no longer in its groups, switched off")
+    mine = [n for n in names() if reg.get(n, {}).get("groups") and for_me(reg[n])]
+    forced = next((n for n in mine if reg[n].get("required")), None)
+    team = [n for n in st["on"] if not guard(n)]
+    pick, why = None, "group"
+    if forced and team != [forced]:
+        pick = forced
+    elif not team:
+        pick = next((n for n in mine if reg[n].get("default") and n not in seeded), None)
+        if not pick and first:
+            pick = next((n for n in names() if reg.get(n, {}).get("default") and not reg[n].get("groups")), None)
+            why = "default"
+    for n in mine:
+        if reg[n].get("default") and n not in seeded:
+            seeded.append(n)
+    if pick:
+        for n in [x for x in st["on"] if not guard(x) and x != pick]:
+            apply_off(n, st)
+            audit("brain-off", name=n, why="one team brain")
+        audit("brain-on", name=pick, why=why)
+    for n in names():
+        if n in st["on"] or n == pick or guard(n):
             for x in apply_on(n, st):
                 print(f"{n}: note: {x}")
     st["seeded"] = True

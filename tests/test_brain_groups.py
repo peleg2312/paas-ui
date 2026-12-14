@@ -40,7 +40,7 @@ ENV = {"PATH": BIN + ":/usr/bin:/bin:/usr/sbin:/sbin", "PAAS_BRAINS": os.path.jo
        "PAAS_AUDIT": os.path.join(BIN, "paas-audit")}
 os.makedirs(os.path.join(T, "cc"))
 
-USERS = {"tbg-alice": ["Storage-Team"], "tbg-bob": ["tbg-support"], "tbg-carol": ["Storage-Team"]}
+USERS = {"tbg-alice": ["Storage-Team"], "tbg-bob": ["tbg-support"], "tbg-carol": ["Storage-Team"], "tbg-dave": []}
 
 
 def sh(*cmd, check=True):
@@ -91,9 +91,11 @@ try:
 
     for u in USERS:
         run(u, "sync")
-    assert on("tbg-alice") == {"everyone", "stor"}, on("tbg-alice")
-    assert on("tbg-carol") == {"everyone", "stor"}
-    assert on("tbg-bob") == {"everyone", "guard"}, on("tbg-bob")
+    # one team brain each: the team's brain for members, the VM default for people with no team brain
+    assert on("tbg-alice") == {"stor"}, on("tbg-alice")
+    assert on("tbg-carol") == {"stor"}
+    assert on("tbg-bob") == {"guard"}, on("tbg-bob")
+    assert on("tbg-dave") == {"everyone"}, on("tbg-dave")
 
     # visibility: bob does not see storage's brains and cannot switch them on; alice sees "extra" as hers
     assert set(mine("tbg-bob")) == {"everyone", "guard"}, mine("tbg-bob")
@@ -109,24 +111,25 @@ try:
     # off sticks for a group default, refused for a group required (for its members)
     run("tbg-alice", "off", "stor")
     run("tbg-alice", "sync")
-    assert on("tbg-alice") == {"everyone"}, on("tbg-alice")
+    assert on("tbg-alice") == set(), on("tbg-alice")
     assert "required" in run("tbg-bob", "off", "guard", ok=False)
     run("tbg-alice", "on", "extra")
-    assert "extra" in on("tbg-alice")
+    run("tbg-alice", "sync")                                                    # a brain the person chose stays theirs
+    assert on("tbg-alice") == {"extra"}, on("tbg-alice")
 
     # group changes: bob joins storage -> stor once; carol leaves -> its brains go off
     sh("usermod", "-aG", "Storage-Team", "tbg-bob")
     sh("gpasswd", "-d", "tbg-carol", "Storage-Team")
     run("tbg-bob", "sync")
     run("tbg-carol", "sync")
-    assert on("tbg-bob") == {"everyone", "guard", "stor"}, on("tbg-bob")
-    assert on("tbg-carol") == {"everyone"}, on("tbg-carol")
+    assert on("tbg-bob") == {"guard"}, on("tbg-bob")                           # required for his team wins
+    assert on("tbg-carol") == set(), on("tbg-carol")
     run("tbg-carol", "off", "guard")                                            # not hers: no required guard
     # root drops the groups: stor becomes a plain default brain (carol already seeded, so not forced on again)
     run("root", "set", "stor", "--no-groups")
     assert "groups" not in json.load(open(os.path.join(T, "etc", "brains.json")))["stor"]
     run("tbg-carol", "sync")
-    assert on("tbg-carol") == {"everyone"}, on("tbg-carol")
+    assert on("tbg-carol") == set(), on("tbg-carol")
     assert "stor" in mine("tbg-carol")
 
     audit = open(os.path.join(LOG, "audit.log")).read()
