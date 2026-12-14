@@ -20,6 +20,17 @@ if os.path.exists(path):
         sys.exit(f"managed settings: {path} is not valid JSON; fix or remove it, then run the installer again")
 s["apiKeyHelper"] = f"{paas}/bin/paas-api-key"
 s.setdefault("model", "opus")
+# the look in the terminal (UI only, no tokens); paas-user copies these into each person's own settings once
+s["statusLine"] = {"type": "command", "command": f"python3 {paas}/banner/paas-statusline.py", "padding": 0}
+s["theme"] = "custom:paas"                                   # ~/.claude/themes/paas.json; /theme to change
+s["preferredNotifChannel"] = "terminal_bell"
+s.setdefault("promptSuggestionEnabled", False)
+s["spinnerTipsOverride"] = {"label": "Tip", "tips": [
+    "Brain tab: switch on the brains you want; a new chat picks them up",
+    "Marketplace: add single skills, agents, MCP servers and plugins to your own Claude",
+    "Paste an error or a log line and ask \"explain this\"",
+    "Schedule: let a prompt run by itself every morning",
+    "Teach it a fact once: it is kept in your notes for every session"]}
 deny = s.setdefault("permissions", {}).setdefault("deny", [])
 # "//" is an absolute path in permission rules: the shared API key, users' secrets and brain settings live there
 for rule in ("Read(//etc/paas/**)",):

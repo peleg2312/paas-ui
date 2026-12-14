@@ -53,7 +53,7 @@ check "managed: API key helper"             "$(has '"apiKeyHelper": "/opt/paas/b
 check "managed: required brain's plugins"   "$(has '"ops@teamx": true' $M) $(has '"guard@teamx": true' $M)" "yes yes"
 check "brains on the VM"                    "$(paas-brain list | awk '{print $1 $2}' | tr '\n' ' ')" "onexample onteamx "
 check "brain files readable by paas-users"  "$(stat -c %G /opt/paas/brains/teamx)" paas-users
-check "no storage words in the platform"    "$(grep -rilE 'powermax|powerflex|ontap|netapp|storage-reports|storage (array|brain|system|team)|docs library' /opt/paas/ui-tabs /opt/paas/bin | wc -l)" 0
+check "no storage words in the platform"    "$(grep -rilE 'powermax|powerflex|ontap|netapp|storage (array|brain|system|team)' /opt/paas/ui-tabs /opt/paas/bin | wc -l)" 0
 
 # a new person: the default and the required brain, installed into their own Claude Code
 PW=$(openssl rand -hex 12)
@@ -65,6 +65,12 @@ check "alice: plugins enabled"              "$(has '"brain-example@paas-example"
 check "alice: claude sees the plugins"      "$(runuser -u alice -- sh -c 'cd; claude plugin list' | grep -cE 'brain-example@paas-example|ops@teamx|guard@teamx')" 3
 check "alice: rules of both brains"         "$(has '@/opt/paas/brains/example/CLAUDE.md' $H/CLAUDE.md) $(has '@/opt/paas/brains/teamx/CLAUDE.md' $H/CLAUDE.md)" "yes yes"
 check "alice: the brain's tab"              "$(ls /home/alice/.claude-code-ui/plugins | grep -c brain-teamx-teamx-board)" 1
+check "alice: Marketplace tab"               "$(ls /home/alice/.claude-code-ui/plugins | grep -c '^paas-market$')" 1
+check "Marketplace: general items + plugins" "$(python3 -c "import json;print(len(json.load(open('/opt/paas/marketplace/index.json')))>=5)") $(ls -d /opt/paas/plugins/*/ | wc -l | awk '{print ($1>=15)}')" "True 1"
+check "Marketplace: brains are sections"   "$(runuser -u alice -- sh -c 'cd; paas-market list --json' | python3 -c "import json,sys;d=json.load(sys.stdin);d=d.get('items',d) if isinstance(d,dict) else d;print(sorted({i.get('source') for i in d if i.get('source')}))")" "['example', 'teamx']"
+check "alice: tools, library, look linked"  "$(readlink $H/tools) $(readlink $H/brain/library) $(readlink $H/banner)" "/opt/paas/tools /opt/paas/library /opt/paas/banner"
+check "docs library searchable"             "$(runuser -u alice -- python3 /opt/paas/library/search.py sources >/dev/null 2>&1; echo $?)" 0
+check "managed: status line and theme"      "$(has '"theme": "custom:paas"' $M) $(has 'paas-statusline.py' $M)" "yes yes"
 check "alice: the platform tabs, no Users"  "$(ls /home/alice/.claude-code-ui/plugins | grep -cE '^paas-(brain|help|reports|schedule|status|browser)$') $(ls /home/alice/.claude-code-ui/plugins | grep -c paas-users)" "6 0"
 check "alice: required brain stays on"      "$(runuser -u alice -- sh -c 'cd; paas-brain off teamx' 2>&1 | grep -c required)" 1
 runuser -u alice -- sh -c 'cd; paas-brain off example' >/dev/null
@@ -78,9 +84,9 @@ cd /opt/paas/ui-tabs/paas-brain
 runuser -u alice -- sh -c "cd /opt/paas/ui-tabs/paas-brain && HOME=/home/alice /opt/paas/ui/node/bin/node server.js" > /tmp/tab.out 2>&1 &
 for i in $(seq 20); do grep -q ready /tmp/tab.out && break; sleep 0.5; done
 TP=$(python3 -c "import json;print(json.loads(open('/tmp/tab.out').readline())['port'])")
-check "tab: list"                           "$(curl -s 127.0.0.1:$TP/list | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["root"], [b["name"]+":"+str(b["on"]) for b in d["brains"]])')" "False ['example:True', 'teamx:True']"
-check "tab: show"                           "$(curl -s '127.0.0.1:'$TP'/show?name=teamx' | python3 -c 'import json,sys;d=json.load(sys.stdin);print(len(d["plugins"]), d["plugins"][0]["skills"][0]["name"], d["tabs"])')" "2 triage ['teamx-board']"
-check "tab: alice cannot add brains"        "$(curl -s -d '{"name":"x","url":"/srv/teamx"}' 127.0.0.1:$TP/add | grep -c 'Only root')" 1
+check "tab: list"                           "$(curl -s 127.0.0.1:$TP/brains-list | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["root"], [b["name"]+":"+str(b["on"]) for b in d["brains"]])')" "False ['example:True', 'teamx:True']"
+check "tab: show"                           "$(curl -s '127.0.0.1:'$TP'/brains-show?name=teamx' | python3 -c 'import json,sys;d=json.load(sys.stdin);print(len(d["plugins"]), d["plugins"][0]["skills"][0]["name"], d["tabs"])')" "2 triage ['teamx-board']"
+check "tab: alice cannot add brains"        "$(curl -s -d '{"name":"x","url":"/srv/teamx"}' 127.0.0.1:$TP/brains-add | grep -c 'Only root')" 1
 kill %1 2>/dev/null; cd /
 
 # an update of the git brain: a third plugin; people get it at their next provision

@@ -1,0 +1,8 @@
+{
+  "name": "fastapi-api",
+  "version": "2.0.0",
+  "description": "Build Python REST APIs with FastAPI offline (carries its own wheels): template, fastapi-venv, rules, reviewer agent",
+  "author": {
+    "name": "storage brain"
+  }
+}

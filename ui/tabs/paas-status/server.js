@@ -46,6 +46,34 @@ function brain() {
     add('Brains', n, gone ? 'fail' : off.length ? 'warn' : 'ok', gone ? 'removed from this VM' : off.length ? `not enabled: ${off.join(', ')}` : `${ids.length} plugin(s) enabled`,
       'Switch it off and on again in the Brain tab.');
   }
+  // the docs library (Brain tab, docs-local): shown once it has documents
+  const lib = path.join(CL, 'brain', 'library');
+  const ver = read(path.join(lib, 'VERSION'))?.trim();
+  const docs = read(path.join(lib, 'MANIFEST.md'))?.match(/\*\*(\d+) unique documents, (\d+) sections\*\*/);
+  if (ver && ver !== 'empty') {
+    add('Docs library', 'Version', 'ok', ver);
+    add('Docs library', 'Content', docs ? 'ok' : 'warn', docs ? `${Number(docs[1]).toLocaleString()} documents, ${Number(docs[2]).toLocaleString()} sections` : 'MANIFEST.md unreadable', ADMIN);
+  } else if (ver === 'empty') add('Docs library', 'Content', 'ok', 'empty: add documents in the Brain tab (Docs library) or with add-docs');
+  // a read-only guard and the docs hooks, when a brain brings them: checked like before
+  const hooks = JSON.stringify(settings.hooks || {});
+  const guard = [path.join(CL, 'hooks', 'block-write-tools.py')].find((f) => fs.existsSync(f));
+  if (guard || hooks.includes('block-write-tools.py')) {
+    add('Read-only guard', 'Installed', hooks.includes('block-write-tools.py') || !guard ? 'ok' : 'warn', guard ? 'MCP tools and shell commands' : 'from a brain plugin');
+    if (guard) {
+      const r = spawnSync('python3', [guard], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'scli --add_volume' } }), timeout: 10000 });
+      add('Read-only guard', 'Blocks an infrastructure change', r.status === 2 ? 'ok' : 'fail', r.status === 2 ? 'test "scli --add_volume" was blocked' : `test command not blocked (exit ${r.status ?? 'timeout'})`, ADMIN);
+    }
+  }
+  const notes = read(path.join(CL, 'brain', 'notes.md'));
+  add('Memory', 'notes.md', notes ? 'ok' : 'warn', notes ? `${notes.split('\n').length} lines` : 'missing', 'Sign out and in again: it is created at sign-in.');
+  const nc = path.join(CL, 'hooks', 'notes-check.py');
+  if (fs.existsSync(nc)) {
+    const sc = spawnSync('python3', [nc, '--scan'], { encoding: 'utf8', timeout: 10000, cwd: HOME });
+    add('Memory', 'No secrets', sc.status === 0 ? 'ok' : 'fail', sc.status === 0 ? 'notes and captures are clean' : (sc.stdout || '').split('\n')[0] || `check failed (exit ${sc.status ?? 'timeout'})`,
+      'Open the file in the Brain tab, Memory, and replace the value with <REDACTED>.');
+  }
+  const mk = read(path.join(CL, 'paas-market.json'));
+  if (mk) { try { add('Marketplace', 'Added items', 'ok', `${Object.keys(JSON.parse(mk).installed || {}).length} items`); } catch { /* unreadable: not shown */ } }
   const ui = read('/opt/paas/ui/VERSION')?.trim();
   if (ui) add('Web UI', 'Version', 'ok', ui);
   return out;

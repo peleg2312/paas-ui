@@ -304,6 +304,27 @@ def acl(path):
             subprocess.run(["setfacl", "-R", "-m", f"g:{g}:rX", "-m", f"d:g:{g}:rX", path], capture_output=True)
 
 
+MARKET_BIN = "/opt/paas/bin/paas-market"
+SOURCES = os.environ.get("PAAS_SOURCES", "/opt/paas/plugin-sources")
+
+
+def market(*args, name=None):
+    """The brain as its own section of the Marketplace (its skills, agents and plugins one by one); never fatal."""
+    if not os.path.exists(MARKET_BIN):
+        return
+    try:
+        r = subprocess.run([MARKET_BIN, "source", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=600,
+                           env={**os.environ, "PAAS_MARKET": os.environ.get("PAAS_MARKET", "/opt/paas/marketplace")})
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"note: Marketplace not updated ({e})")
+        return
+    if r.returncode and args[0] != "remove":
+        print(f"note: Marketplace not updated: {(r.stderr or r.stdout).strip()[-200:]}")
+    if name and os.path.isdir(os.path.join(SOURCES, name)):
+        acl(os.path.join(SOURCES, name))                       # a brain's .mcp.json may hold tokens: its group only
+        subprocess.run(["chmod", "755", SOURCES], capture_output=True)
+
+
 def need_root():
     if not is_root():
         die("only root manages the VM's brains")
@@ -397,6 +418,8 @@ def cmd_add(a):
     normalize(n)
     acl(d)
     write_managed()
+    market("remove", n)
+    market("add", d, n, name=n)
     i = describe(n)
     print(f"brain {n} added: {len(i['plugins'])} plugin(s), "
           f"{sum(len(p.get('skills', [])) for p in i['plugins'])} skills, {sum(len(p.get('agents', [])) for p in i['plugins'])} agents"
@@ -433,6 +456,7 @@ def cmd_update(a):
                 normalize(n)
                 acl(d)
                 print(f"{n}: {'copied again from ' + src if version(d) != before else 'up to date'}")
+                market("sync", n, name=n)
             else:
                 print(f"{n}: not a git clone and its folder is gone, skipped")
             continue
@@ -445,6 +469,7 @@ def cmd_update(a):
             print(f"{n}: {'updated ' + before[:7] + ' -> ' + after[:7] if before != after else 'up to date'}")
         normalize(n)
         acl(d)
+        market("sync", n, name=n)
     write_managed()
 
 
@@ -455,6 +480,7 @@ def cmd_remove(a):
     reg.pop(n, None)
     save(REGISTRY, reg)
     write_managed()
+    market("remove", n)
     if os.path.isdir(brain_dir(n)):
         shutil.rmtree(brain_dir(n))
     for f in (env_path(n), os.path.join(ETC, f"{n}.json")):

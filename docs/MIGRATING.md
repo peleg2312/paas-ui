@@ -21,7 +21,7 @@ Changes in behaviour:
 - **Several brains at once.** `paas-team` gave a person one team at a time; the Brain tab switches each brain on or off.
 - **The read-only guard is a brain's job.** It used to be in the VM's managed settings. Make the brain that carries it
   required (`paas-brain set san --required`) to keep it on for everyone.
-- **Reports** are saved in `~/reports` (was `~/storage-reports`).
+- **Reports** are saved in `~/reports` (was `~/storage-reports`; a person who has that folder gets `~/reports` linked to it, so nothing moves).
 
 ## Steps (test on a copy of the VM first)
 

@@ -1,0 +1,8 @@
+{
+  "name": "code-graph",
+  "version": "2.0.0",
+  "description": "A graph of your git repository for large code bases (code-review-graph 2.4, offline, carries its own engine): impact of a change, callers of callers, review context",
+  "author": {
+    "name": "storage brain"
+  }
+}

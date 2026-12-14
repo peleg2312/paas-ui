@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "code-graph": {"command": "${CLAUDE_PLUGIN_ROOT}/bin/crg-mcp", "args": []}
+  }
+}

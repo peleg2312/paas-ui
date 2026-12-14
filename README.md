@@ -35,8 +35,21 @@ any time (`git pull && sh install.sh`): it remembers its flags.
 | Pull every brain's latest version | `paas-brain update`, then `paas-user provision --all` |
 | Settings a brain's plugins read (addresses, tokens) | `paas-brain env team-x API_URL=https://...` |
 | A private git server | `paas-user git-token git.example.com` (token on stdin) |
+| Install a documentation library (e.g. the storage one) | `sh install.sh --library /path/to/storage-mcp-servers/library` |
+| Offer another skill / plugin marketplace | `paas-market source add <git url or folder>` |
+| Let other VMs use this Marketplace | `paas-market connect https://<this vm>:3443 <token>` there (token: `/etc/paas/market/token`) |
 
-Each person: Brain tab → Switch on, then start a new chat. In a terminal: `paas-brain list`, `paas-brain on <name>`.
+Each person: Brain tab → Brains → Switch on, then start a new chat. In a terminal: `paas-brain list`, `paas-brain on <name>`.
+
+## The tabs
+
+| Tab | What it does |
+|---|---|
+| Chat | Claude with the brains you have on; the Brain chip switches a message to a plain chat |
+| Brain | Docs library (search, add documents), Team (a team profile with shared memory), **Brains** (switch any number on), Skills, Agents, MCP & hooks, Memory |
+| Marketplace | Add single skills, agents, MCP servers and plugins (Chrome DevTools, UI UX Pro Max, code-graph, presentations ...); each brain is a section; share your own |
+| Reports, Schedule, Browser, Status, Help | Files Claude made, prompts on a timer, your running apps and Chrome on your PC, health and usage, how-to |
+| Users (root) | People, passwords, locks, the context window |
 
 ## What is in this repository
 
@@ -44,7 +57,10 @@ Each person: Brain tab → Switch on, then start a new chat. In a terminal: `paa
 |---|---|
 | [`install.sh`](install.sh) | The one installer: UI, gate, services, tools, managed settings, brains, people |
 | [`server/`](server/) | What runs on the VM: `gate.js` (sign-in), `paas-user` (people), `paas-brain` (brains), systemd units |
-| [`ui/`](ui/) | The web UI: the offline `bundle/`, its `tabs/` (Brain, Reports, Schedule, Browser, Status, Help, Users), [`branding.json`](ui/branding.json), the `build/` that makes the bundle, the Windows app shortcut |
+| [`ui/`](ui/) | The web UI: the offline `bundle/`, its `tabs/` (Brain, Marketplace, Reports, Schedule, Browser, Status, Help, Users), [`branding.json`](ui/branding.json), the `build/` that makes the bundle, the Windows app shortcut |
+| [`market/`](market/) | `paas-market` and the general skills and agents it starts with; `mcp.json` is the MCP catalog (empty: root adds servers) |
+| [`plugins/`](plugins/) | Claude Code plugins offered in the Marketplace |
+| [`tools/`](tools/) | Shared tools in everyone's `~/.claude/tools` (decks, reports, databases server, add-docs, paas-team), the docs engine, the terminal look, the offline dev tools |
 | [`brains/example`](brains/example/) | A small brain to copy when you start your own |
 | [`docs/`](docs/) | [Brains](docs/BRAINS.md), [architecture](docs/ARCHITECTURE.md), [building the UI](docs/BUILD.md), [the gate's contract](docs/GATE-SPEC.md), [moving from storage-mcp-servers](docs/MIGRATING.md) |
 | [`tests/`](tests/) | `test-install.sh` (install, brains, people, sign-in; Rocky 9 container) and `test-gate.sh` (the gate's 16 checks) |

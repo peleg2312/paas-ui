@@ -1,0 +1,2168 @@
+#!/usr/bin/env python3
+"""Team profiles of the brain: which brain (rules, skills, agents, knowledge) this account works with, switched in
+seconds. A team is a git repository published by brain/teams/publish.py: the plugin paas-brain-<team>/ plus
+knowledge/ (notes/, runbooks/, captures/, incidents/, tool-map.md) and rules/ (main.md, persona.md, storage.md, coding.md: the team's own
+rules, edited there and linked into ~/.claude/brain, never written by this tool). Each team the person added is a clone under
+~/.claude/brain/teams/<team>; the active one is the Claude Code plugin paas-brain-<team> (enabled from that clone, the
+same plugin everyone installs) and its knowledge is linked into the brain's usual paths, so every skill, hook and the
+web UI keep reading ~/.claude/brain/notes.md, notes/, captures/, incidents/, tool-map.md, environment.md,
+persona.md and storage.md as before. Needs the claude command for the plugin steps; without it the rules and the
+knowledge are still switched and the plugin is registered at the next `paas-team use`.
+
+  paas-team                        status: active team, local teams, sync state
+  paas-team list [--json]          local teams and the ones a source offers
+  paas-team add <team> [<source>]  clone the team repository (git url or directory); default source: the VM's
+                                   /opt/paas/teams/<team> (its recorded remote when it has one)
+  paas-team use <team>             switch to it (added first when needed); then start a new Claude session
+  paas-team refresh                re-apply the active team's files (after its repository was updated)
+  paas-team sync                   pull / push the active team's knowledge, refresh if its plugin changed
+  paas-team remote <team> <url>    set (or change) the git remote of a local team
+  paas-team off                    no team: the team's plugin is disabled (its skills, agents and MCP servers with it), the
+                                   knowledge files become your own plain files; your own and marketplace skills stay (also: paas-team use none)
+  paas-team show <team> [--json]   the team's definition: persona, rules, skills, agents, MCP servers, what could be added
+  paas-team env <team> [KEY=VALUE ...] [KEY=]   settings an external brain's plugin reads (its server addresses,
+                                   tokens): kept in its clone's .git, put into ~/.claude/settings.json "env" while it is
+                                   active ({dir} = the clone); without pairs: the names set
+  paas-team docs <team> [--force]  root: an external brain's docs folder (brain.json "docs", or docs/upstream) into a team
+                                   library of the same name (paas-library, mirrored; skipped when unchanged), used by the
+                                   Docs tab and docs-local while that brain is active
+  paas-team learn <brain> [merge-request|push|off]   an external brain keeps what Claude learns in its own git:
+                                   merge requests for its team to review, or pushed at once (root on the VM: for every
+                                   member, beside its VM copy; anyone else: their own clone); without a mode: the state
+  paas-team docs --all [--no-pull] root, multi-user VM: every external brain in /opt/paas/teams pulled (fast-forward) and its
+                                   library built when its docs changed (install-shared.sh and the daily timer run it)
+  paas-team edit <team>            change it from JSON on stdin (title, description, persona, rules (storage.md), main
+                                   (the golden rules, main.md), coding, environment, skills,
+                                   agents, mcp_servers {name: {url, type, token}}, remove_mcp): written into the team's
+                                   plugin (filled-in servers into its .mcp.json, the others into team.json), committed, pushed,
+                                   re-applied; the Brain tab's team editor uses it
+External brains: `paas-team add <name> <git url>` also takes any other Claude Code brain kept as its owners publish it (a
+repository with a plugin marketplace, a plugin folder, or plain skills/ and agents/): it is cloned as it is, marked in its
+own .git (paas-external.json; a missing marketplace.json is written there as an untracked, git-excluded file), and `use`
+installs and enables its plugin instead of a paas-brain one. Its repository is never written: no knowledge links, no
+commits or pushes from the brain's hooks (it keeps its own workflow), `sync` only fast-forwards it. Its environment
+variables come from `paas-team env`; a variable its scripts read for "where is my repository" (TEAM_BRAIN_DIR=~/..) is set
+to the clone when it is added.
+Environment: PAAS_TEAMS (source directory: /opt/paas/teams on a multi-user VM, else ~/.claude/brain/team-sources,
+written by the installer), CLAUDE_HOME (default ~/.claude).
+Standard library, Python 3.9. The only credentials it handles are the team's MCP tokens, which `edit` writes into the
+team plugin's .mcp.json by the team's decision (see brain/teams/README.md); nothing else is ever written."""
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HOME = os.environ.get("CLAUDE_HOME") or os.path.expanduser("~/.claude")
+BRAIN = os.path.join(HOME, "brain")
+TEAMS = os.path.join(BRAIN, "teams")
+SOURCES = os.environ.get("PAAS_TEAMS") or ("/opt/paas/teams" if os.path.isdir("/opt/paas/teams")
+                                            else os.path.join(BRAIN, "team-sources"))   # multi-user VM, else the installer's copies
+STATE = os.path.join(TEAMS, ".installed.json")             # skills / agents the active team put into ~/.claude
+NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+LINKS = ("notes.md", "environment.md", "tool-map.md", "notes", "runbooks", "captures", "incidents")   # brain paths -> knowledge/
+# brain paths -> the team repository's rules/ (owned and edited by the team, never written by this tool); the plugin's brain/
+# file each one started from (publish.py creates rules/ from these once). A team repository published before rules/ existed
+# gets the plugin's copies as before.
+RULES = (("main.md", "CLAUDE.md"), ("persona.md", "persona.md"), ("storage.md", "storage.md"), ("coding.md", "coding.md"))
+IMPORT = "@~/.claude/brain/main.md"
+_IDENT = {}
+
+
+def identity(repo):
+    """Who commits: the person's own git identity when configured, else <login>@<host>, so the team repository's history
+    says who wrote what (the push may authenticate as the team's GitLab token)."""
+    if repo not in _IDENT:
+        try:
+            r = subprocess.run(["git", "-C", repo, "config", "--get-regexp", r"^user\.(name|email)$"], stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=5)
+            have = {l.split()[0] for l in r.stdout.splitlines() if l.strip()}
+        except Exception:
+            have = set()
+        import getpass                              # pwd / getuid do not exist on Windows
+        import socket
+        try:
+            name = getpass.getuser()
+        except Exception:
+            name = os.environ.get("USER") or os.environ.get("USERNAME") or "brain"
+        env = {}
+        if "user.name" not in have:
+            env.update(GIT_AUTHOR_NAME=name, GIT_COMMITTER_NAME=name)
+        if "user.email" not in have:
+            env.update(GIT_AUTHOR_EMAIL=f"{name}@{socket.gethostname()}", GIT_COMMITTER_EMAIL=f"{name}@{socket.gethostname()}")
+        _IDENT[repo] = env
+    return _IDENT[repo]
+
+
+def die(msg):
+    sys.exit("paas-team: " + msg)
+
+
+def read(path, default=""):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return default
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def jload(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default if default is not None else {}
+
+
+def git(repo, *args, timeout=60):
+    try:
+        r = subprocess.run(["git", "-C", repo] + list(args), capture_output=True, text=True, timeout=timeout,
+                           stdin=subprocess.DEVNULL, env=dict(os.environ, GIT_TERMINAL_PROMPT="0", **identity(repo)))
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except Exception as e:                                   # no git, timeout
+        return 124, str(e)
+
+
+def active():
+    t = read(os.path.join(BRAIN, "team")).strip()
+    return t if t and NAME.match(t) and os.path.isdir(os.path.join(TEAMS, t)) else ""
+
+
+def team_dir(team):
+    return os.path.join(TEAMS, team)
+
+
+def plugin_dir(tdir):
+    """the plugin folder of a team built by this brain (publish.py): paas-brain-<team>, named by the repository's
+    marketplace.json. Another brain's plugin, even with a team.json of its own (brain-sds/), is no such team: it is
+    switched as a brain kept as it is (external)."""
+    mk = jload(os.path.join(tdir, ".claude-plugin", "marketplace.json"))
+    for p in mk.get("plugins", []) if isinstance(mk.get("plugins"), list) else []:
+        d = os.path.join(tdir, str(p.get("source", "")).lstrip("./"))
+        if os.path.basename(os.path.normpath(d)).startswith("paas-brain-") and os.path.isfile(os.path.join(d, "team.json")):
+            return d
+    for d in glob.glob(os.path.join(tdir, "paas-brain-*")):
+        if os.path.isfile(os.path.join(d, "team.json")):
+            return d
+    return ""
+
+
+def paas_team_repo(d):
+    """a team built by this brain: team.json in its plugin (paas-brain-<team>/team.json) or, in an older repository, at
+    its top beside a paas-brain-<team> plugin; never an external brain"""
+    return bool(glob.glob(os.path.join(d, "paas-brain-*", "team.json"))) or (
+        os.path.isfile(os.path.join(d, "team.json")) and bool(glob.glob(os.path.join(d, "paas-brain-*"))))
+
+
+# ---- external brains (any other Claude Code brain, kept as it is) ---------------------------------------------------
+EXT_FILE = "paas-external.json"                            # in the clone's .git: never committed, never seen by its owners
+EXT_ENV = os.path.join(TEAMS, ".external-env.json")        # which settings.json env keys the active external brain set
+PLUGIN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def external(tdir):
+    """the record of an external brain clone ({plugin, marketplace, dir, env, ...}), or None for a paas team / nothing"""
+    p = os.path.join(tdir, ".git", EXT_FILE)
+    d = jload(p) if os.path.isfile(p) else None
+    return d if isinstance(d, dict) and d.get("plugin") and d.get("marketplace") else None
+
+
+def find_plugin(tdir, name):
+    """(marketplace, plugin, plugin folder, files to write) of a Claude Code brain that is not a paas team, or None:
+    1. its .claude-plugin/marketplace.json (the first plugin whose source is a folder in the repository);
+    2. a folder with .claude-plugin/plugin.json (the repository itself, or up to two levels down): a marketplace.json is
+       written for it; 3. plain skills/, agents/ or commands/ at the top: plugin.json and marketplace.json are written"""
+    if not os.path.isdir(tdir):
+        return None
+    root = os.path.realpath(tdir)
+    bp = str(brain_json(tdir).get("plugin") or "")              # brain.json names its plugin folder: taken as it says
+    if bp:
+        d = os.path.realpath(os.path.join(tdir, bp))
+        n = str(jload(os.path.join(d, ".claude-plugin", "plugin.json")).get("name", ""))
+        if (d == root or d.startswith(root + os.sep)) and PLUGIN_NAME.match(n):
+            mk = jload(os.path.join(tdir, ".claude-plugin", "marketplace.json"))
+            if any(isinstance(p, dict) and p.get("name") == n for p in mk.get("plugins", []) if isinstance(mk.get("plugins"), list)):
+                return str(mk.get("name") or n), n, d, {}
+            rel = os.path.relpath(d, tdir)
+            return n, n, d, {".claude-plugin/marketplace.json": {
+                "name": n, "owner": {"name": "external brain"},
+                "plugins": [{"name": n, "source": "./" if rel == "." else "./" + rel.replace(os.sep, "/")}]}}
+    mk = jload(os.path.join(tdir, ".claude-plugin", "marketplace.json"))
+    for p in mk.get("plugins", []) if isinstance(mk.get("plugins"), list) else []:
+        src = p.get("source") if isinstance(p, dict) else None
+        if isinstance(src, str) and PLUGIN_NAME.match(str(p.get("name", ""))) and PLUGIN_NAME.match(str(mk.get("name", ""))):
+            d = os.path.realpath(os.path.join(tdir, src))
+            if (d == root or d.startswith(root + os.sep)) and os.path.isdir(d):
+                return mk["name"], p["name"], d, {}
+    for pj in sorted(glob.glob(os.path.join(tdir, ".claude-plugin", "plugin.json")) +
+                     glob.glob(os.path.join(tdir, "*", ".claude-plugin", "plugin.json")) +
+                     glob.glob(os.path.join(tdir, "*", "*", ".claude-plugin", "plugin.json"))):
+        n = str(jload(pj).get("name", ""))
+        if PLUGIN_NAME.match(n) and not n.startswith("paas-brain-"):
+            d = os.path.dirname(os.path.dirname(pj))
+            rel = os.path.relpath(d, tdir)
+            return n, n, d, {".claude-plugin/marketplace.json": {
+                "name": n, "owner": {"name": "external brain"},
+                "plugins": [{"name": n, "source": "./" if rel == "." else "./" + rel.replace(os.sep, "/")}]}}
+    cl = os.path.join(tdir, ".claude")                          # a project-style brain: its .claude folder as the plugin
+    if os.path.isdir(cl) and not os.path.islink(cl) and any(os.path.isdir(os.path.join(cl, x)) for x in ("skills", "agents", "commands")):
+        files = {".claude/.claude-plugin/plugin.json": {"name": name, "version": "0.0.0",
+                                                          "description": f"{name} (the .claude folder of a brain)"},
+                 ".claude-plugin/marketplace.json": {"name": name, "owner": {"name": "external brain"},
+                                                     "plugins": [{"name": name, "source": "./.claude"}]}}
+        hooks = project_part(tdir, os.path.join(".claude", "settings.json"), "hooks")
+        if hooks:                                                # its project hooks, run as the plugin's
+            files[".claude/hooks/hooks.json"] = {"hooks": hooks}
+        mcp = project_part(tdir, ".mcp.json", "mcpServers")
+        if mcp:                                                  # its project MCP servers, as the plugin's
+            files[".claude/.mcp.json"] = {"mcpServers": mcp}
+        return name, name, cl, files
+    if any(os.path.isdir(os.path.join(tdir, x)) for x in ("skills", "agents", "commands")) or os.path.isfile(os.path.join(tdir, "CLAUDE.md")):
+        return name, name, tdir, {".claude-plugin/plugin.json": {"name": name, "version": "0.0.0",
+                                                                  "description": f"{name} (skills and agents of a brain)"},
+                                  ".claude-plugin/marketplace.json": {"name": name, "owner": {"name": "external brain"},
+                                                                      "plugins": [{"name": name, "source": "./"}]}}
+    return None
+
+
+PROJECT_DIR = re.compile(r"\$\{?CLAUDE_PROJECT_DIR\}?")
+
+
+def project_part(tdir, rel, key):
+    """a project setting of the brain (.claude/settings.json hooks, .mcp.json servers) for its plugin: the project
+    folder becomes the clone (${CLAUDE_PLUGIN_ROOT}/.. from its .claude folder)"""
+    d = jload(os.path.join(tdir, rel))
+    v = d.get(key) if isinstance(d, dict) else None
+    if not isinstance(v, dict) or not v:
+        return None
+    return json.loads(PROJECT_DIR.sub("${CLAUDE_PLUGIN_ROOT}/..", json.dumps(v)))
+
+
+def market_plugins(tdir):
+    """every plugin of the brain's marketplace.json that lives in its repository: {name: folder}"""
+    mk = jload(os.path.join(tdir, ".claude-plugin", "marketplace.json"))
+    root = os.path.realpath(tdir)
+    out = {}
+    for p in mk.get("plugins", []) if isinstance(mk.get("plugins"), list) else []:
+        src = p.get("source") if isinstance(p, dict) else None
+        if isinstance(src, str) and PLUGIN_NAME.match(str(p.get("name", ""))):
+            d = os.path.realpath(os.path.join(tdir, src))
+            if (d == root or d.startswith(root + os.sep)) and os.path.isdir(d):
+                out[p["name"]] = os.path.relpath(d, tdir)
+    return out
+
+
+DIR_VAR = re.compile(r"\$\{([A-Z][A-Z0-9_]*)(?::-|-)(?:\$HOME|\$\{HOME\}|~)/[^}]*\}"
+                     r"|environ\.get\(\s*[\'\"]([A-Z][A-Z0-9_]*)[\'\"]\s*,\s*os\.path\.expanduser\(\s*[\'\"]~/")
+
+
+def home_vars(plug):
+    """variables the plugin's scripts read for a folder under the home directory (TEAM_BRAIN_DIR=${..:-$HOME/team-brain}):
+    pointed at the clone, so its hooks find their repository where paas-team put it"""
+    out = set()
+    for root, dirs, files in os.walk(plug):
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules", "vendor", "__pycache__")]
+        for f in files:
+            if f.endswith((".sh", ".py", ".js", ".mjs", ".cjs", ".json", ".bash")):
+                try:
+                    text = open(os.path.join(root, f), encoding="utf-8", errors="replace").read(400000)
+                except OSError:
+                    continue
+                for m in DIR_VAR.finditer(text):
+                    v = m.group(1) or m.group(2)
+                    if v and not v.startswith(("CLAUDE", "XDG")) and v not in ("HOME", "PATH", "TMPDIR"):
+                        out.add(v)
+    return sorted(out)
+
+
+def brain_json(tdir):
+    """how the brain describes itself (title, plugin folder, settings, knowledge folders, how knowledge is saved, docs,
+    rules); everything optional, without it the layout is detected. Read from, each later one winning key by key:
+    1. brain.json at the repository's top (the brain's own);
+    2. <teams folder>/<name>.brain.json (root's, on the VM: describes a brain without touching its repository);
+    3. .git/paas-brain.json in the clone (this machine only, never pushed)."""
+    out = {}
+    for f in (os.path.join(tdir, "brain.json"), root_brain_json(tdir), os.path.join(tdir, ".git", "paas-brain.json")):
+        d = jload(f) if f and os.path.isfile(f) else None
+        if isinstance(d, dict):
+            out.update(d)
+    return out
+
+
+def root_brain_json(tdir):
+    """root's description of this brain in the VM's teams folder: <name>.brain.json beside its copy there, for the copy
+    itself or a member's clone of the same remote"""
+    if not os.path.isdir(SOURCES):
+        return ""
+    real = os.path.realpath(tdir)
+    if os.path.dirname(real) == os.path.realpath(SOURCES):
+        return os.path.join(SOURCES, os.path.basename(real) + ".brain.json")
+    mine = config_origin(tdir)
+    if not mine:
+        return ""
+    for f in sorted(os.listdir(SOURCES)):
+        if f.endswith(".brain.json") and same_remote(config_origin(os.path.join(SOURCES, f[:-len(".brain.json")])), mine):
+            return os.path.join(SOURCES, f)
+    return ""
+
+
+VAR_REF = re.compile(r"\$\{([A-Z][A-Z0-9_]*)(?::?-[^}]*)?\}")
+SECRETISH = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|CREDENTIAL")
+KNOWLEDGE_DIRS = ("knowledge", "runbooks", "incidents", "notes", "postmortems", "playbooks", "decisions")
+
+
+def inside(tdir, rel):
+    """rel as a folder inside the clone (no .., no absolute, no .git), or "" """
+    rel = str(rel or "").strip().strip("/")
+    if not rel or rel.startswith(".git") or os.path.isabs(rel) or ".." in rel.split("/"):
+        return ""
+    d = os.path.realpath(os.path.join(tdir, rel))
+    return rel if d.startswith(os.path.realpath(tdir) + os.sep) and os.path.isdir(d) else ""
+
+
+CONFIG_SKIP = {".git", "docs", "node_modules", "vendor", "third_party", "__pycache__", "inbox", "templates", "tests"} | set(KNOWLEDGE_DIRS)
+
+
+def config_vars(tdir):
+    """{name: default} of every ${NAME} / ${NAME:-default} in the brain's configuration files (JSON, TOML, YAML outside its
+    docs and knowledge): the addresses and tokens its servers read from the environment"""
+    out = {}
+    for root, dirs, files in os.walk(tdir):
+        dirs[:] = [d for d in dirs if d not in CONFIG_SKIP and not d.startswith(".") or d == ".claude-plugin"]
+        for f in files:
+            if not f.endswith((".json", ".toml", ".yaml", ".yml")):
+                continue
+            pth = os.path.join(root, f)
+            try:
+                if os.path.getsize(pth) > 400000:
+                    continue
+                text = open(pth, encoding="utf-8", errors="replace").read()
+            except OSError:
+                continue
+            for m in re.finditer(r"\$\{([A-Z][A-Z0-9_]*)(?::?-([^}]*))?\}", text):
+                n = m.group(1)
+                if not n.startswith(("CLAUDE", "HOME", "PATH", "USER", "PWD")):
+                    out.setdefault(n, m.group(2) or "")
+    return out
+
+
+def plugin_team_json(tdir, rec):
+    """a team-style brain's own description of itself: team.json in its plugin folder (brain-sds/team.json), or {}"""
+    d = os.path.realpath(os.path.join(tdir, rec.get("dir") or "."))
+    return jload(os.path.join(d, "team.json")) if d.startswith(os.path.realpath(tdir)) else {}
+
+
+def ext_layout(tdir, rec, name=None):
+    """what the record keeps about an external brain besides its plugin: the settings it reads (brain.json, then every
+    ${VAR} its .mcp.json uses, then what was set), its knowledge folders, inbox, templates, how knowledge is saved, its docs"""
+    bj = brain_json(tdir)
+    plug = os.path.join(tdir, rec["dir"])
+    want = {}
+    for n, v in (bj.get("settings") or {}).items() if isinstance(bj.get("settings"), dict) else []:
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$", str(n)):
+            want[n] = v if isinstance(v, dict) else {"about": str(v)}
+    for n in VAR_REF.findall(read(os.path.join(plug, ".mcp.json"))):
+        if not n.startswith(("CLAUDE", "HOME", "PATH", "USER")):
+            want.setdefault(n, {})
+    for n, dflt in config_vars(tdir).items():                     # its configuration files: optional, their default as a hint
+        want.setdefault(n, {"optional": True, "about": f"default: {dflt}" if dflt else ""})
+    for n in rec.get("env") or {}:
+        want.setdefault(n, {})
+    schema = [{"name": n, "about": "where this brain's repository is (set for you)" if (rec.get("env") or {}).get(n) == "{dir}" else str(v.get("about", "")),
+               "secret": bool(v.get("secret", bool(SECRETISH.search(n)))), "optional": bool(v.get("optional", False)),
+               "default": str(v.get("default", "")) if v.get("default") is not None else ""} for n, v in want.items()]
+    kn = bj.get("knowledge") if isinstance(bj.get("knowledge"), dict) else {}
+    folders = [r for r in (inside(tdir, f) for f in (kn.get("folders") or KNOWLEDGE_DIRS)) if r]
+    if not folders and not kn.get("folders"):
+        folders = md_folders(tdir, rec)
+    inbox = inside(tdir, kn.get("inbox") or "inbox")
+    templates = inside(tdir, kn.get("templates") or "templates")
+    index = str(kn.get("index") or ("INDEX.md" if os.path.isfile(os.path.join(tdir, "INDEX.md")) else ""))
+    tj = plugin_team_json(tdir, rec)                              # a team-style brain (its plugin has a team.json)
+    save = str(kn.get("save") or ("push" if tj else "merge-request"))   # a team shares its knowledge straight away
+    learn = learn_layout(tdir, bj, save if save in ("merge-request", "push") else "merge-request", str(kn.get("branch", "")), inbox)
+    for k in LEARN_KINDS if learn else ():                       # its learning folders are searched with its knowledge
+        top = learn[k].split("/")[0]
+        if os.path.isdir(os.path.join(tdir, top)) and top not in folders and not any(learn[k].startswith(f + "/") for f in folders):
+            folders.append(top)
+    tlib = str(tj.get("library") or "") if NAME.match(str(tj.get("library") or "")) else ""
+    index = next((r for r in ([bj.get("docs_index")] if bj.get("docs_index") else ["library/docs.db"]) if r and isinstance(r, str)
+                  and ".." not in r.split("/") and not r.startswith("/") and os.path.isfile(os.path.join(tdir, r))), "")
+    docs = inside(tdir, bj.get("docs") or "docs/upstream") or (inside(tdir, "docs") if not bj.get("docs") and (tlib or index) else "")
+    name = name or os.path.basename(tdir)
+    return {"title": str(bj.get("title") or tj.get("title") or ""), "description": str(bj.get("description") or tj.get("description") or ""),
+            "settings_schema": schema, "docs_index": index if docs else "",
+            "knowledge": {"folders": folders, "inbox": inbox, "templates": templates, "index": index,
+                          "save": save if save in ("merge-request", "push") else "merge-request",
+                          "branch": str(kn.get("branch", ""))},
+            "docs": docs, "library": str(bj.get("library") or tlib or (name if docs else "")),
+            "rules": rules_file(tdir, rec, bj), "rules_files": rules_list(tdir, rec, bj), "plugins": brain_plugins(tdir, rec, bj),
+            "learn": learn}
+
+
+LEARN_KINDS = ("notes", "runbooks", "incidents", "captures")
+
+
+def rel_path(tdir, rel):
+    """rel as a path inside the repository that may not exist yet (no .., not absolute, not .git), or "" """
+    rel = str(rel or "").strip().strip("/")
+    if not rel or os.path.isabs(rel) or ".." in rel.split("/") or rel.split("/")[0] == ".git":
+        return ""
+    p = os.path.normpath(os.path.join(os.path.realpath(tdir), rel))
+    return rel if p.startswith(os.path.realpath(tdir) + os.sep) else ""
+
+
+def learn_layout(tdir, bj, save, branch, inbox):
+    """an external brain that keeps what Claude learns in its own git ("learn" in a brain.json: true, "push",
+    "merge-request" or {"save", "branch", "notes", "runbooks", "incidents", "captures", "guide"}): its folders (the ones it
+    names, else the ones it has: knowledge/<kind> or <kind>, postmortems for incidents, its inbox for captures, else new
+    ones under knowledge/), how a saved page reaches its git, and its own guide for learning (LEARNING.md). None when off."""
+    raw = bj.get("learn")
+    if raw in (None, False, "", "off", "no"):
+        return None
+    d = raw if isinstance(raw, dict) else {}
+    want = d.get("save") if d else (raw if isinstance(raw, str) else None)
+    out = {"raw": raw, "save": want if want in ("push", "merge-request") else save,
+           "branch": str(d.get("branch") or branch or default_branch(tdir))}
+    base = "knowledge/" if os.path.isdir(os.path.join(tdir, "knowledge")) else ""
+    extra = {"incidents": ["postmortems"], "captures": [inbox] if inbox else []}
+    for k in LEARN_KINDS:
+        named = rel_path(tdir, d.get(k))
+        out[k] = named or next((c for c in [f"knowledge/{k}", k] + extra.get(k, []) if c and os.path.isdir(os.path.join(tdir, c))), base + k)
+    g = rel_path(tdir, d.get("guide")) if d.get("guide") else next(
+        (c for c in ("LEARNING.md", "docs/LEARNING.md", ".claude/LEARNING.md") if os.path.isfile(os.path.join(tdir, c))), "")
+    out["guide"] = g if g and os.path.isfile(os.path.join(tdir, g)) else ""
+    return out
+
+
+def default_branch(tdir):
+    rc, out = git(tdir, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD", timeout=5)
+    if rc == 0 and out.startswith("origin/"):
+        return out[len("origin/"):]
+    rc, out = git(tdir, "rev-parse", "--abbrev-ref", "HEAD", timeout=5)
+    return out if rc == 0 and out and out != "HEAD" else "main"
+
+
+def set_learn(team, mode):
+    """paas-team learn <brain> [merge-request|push|off]: root on the VM writes it beside the VM copy (every member, nothing
+    in the brain's repository changes), anyone else into their own clone's .git/paas-brain.json (this machine only)"""
+    tdir = team_dir(team)
+    if not external(tdir):
+        die(f"{team}: its notes already go to its own git (a team built by this brain)")
+    if mode:
+        if mode not in ("merge-request", "push", "off"):
+            die("learn: merge-request, push or off")
+        vm = vm_brain(team, tdir) if os.path.isdir(SOURCES) else ""
+        target = os.path.join(SOURCES, vm + ".brain.json") if vm and os.geteuid() == 0 else os.path.join(tdir, ".git", "paas-brain.json")
+        d = jload(target)
+        if mode == "off":
+            d["learn"] = False
+        else:
+            d["learn"] = dict(d["learn"], save=mode) if isinstance(d.get("learn"), dict) else mode
+        write(target, json.dumps(d, indent=2) + "\n")
+        os.chmod(target, 0o644 if target.startswith(SOURCES) else 0o600)
+        print(f"learn {mode}: written to {target}")
+    rec = refresh_layout(tdir)
+    lay = rec.get("learn")
+    if not lay:
+        print(f"{team}: learning OFF: what Claude learns stays in your own notes")
+        return
+    how = "pushed at once" if lay["save"] == "push" else f"merge requests to {lay['branch']} (from your branch learn/<you>)"
+    print(f"{team}: learning ON, {how}; notes {lay['notes']}, runbooks {lay['runbooks']}, incidents {lay['incidents']}, "
+          f"captures {lay['captures']}" + (f", its guide {lay['guide']}" if lay["guide"] else "") + "; starts with the next chat")
+
+
+def rules_list(tdir, rec, bj):
+    """the brain's own rule files, read in every session: brain.json "rules" (a file, a folder - every .md in it - or a list
+    of them; "" = none), else its rules/ folder when it has Markdown there, plus CLAUDE.md of a brain that is no packaged
+    plugin (its .claude folder, plain skills, or only CLAUDE.md): a plugin's repository CLAUDE.md is usually about
+    developing that repository, not instructions for its users"""
+    if "rules" in bj:
+        want = bj.get("rules") if isinstance(bj.get("rules"), list) else [bj.get("rules")]
+    else:
+        want = ["rules"] if os.path.isdir(os.path.join(tdir, "rules")) else []
+        if rec.get("dir") in (".", ".claude"):
+            want += [next((r for r in ("CLAUDE.md", ".claude/CLAUDE.md") if os.path.isfile(os.path.join(tdir, r))), "")]
+    real = os.path.realpath(tdir)
+    out = []
+    for w in want:
+        r = str(w or "").strip().strip("/")
+        p = os.path.realpath(os.path.join(tdir, r))
+        if not r or ".." in r.split("/") or r.split("/")[0] == ".git" or not p.startswith(real + os.sep):
+            continue
+        if os.path.isfile(p) and r.endswith(".md"):
+            out.append(r)
+        elif os.path.isdir(p) and not os.path.islink(p):
+            for dp, dirs, fs in os.walk(p):
+                dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not os.path.islink(os.path.join(dp, d)))
+                for f in sorted(fs):
+                    fp = os.path.join(dp, f)
+                    if f.endswith(".md") and not f.lower().startswith("readme") and not os.path.islink(fp) \
+                            and os.path.realpath(fp).startswith(real + os.sep):
+                        out.append(os.path.relpath(fp, tdir).replace(os.sep, "/"))
+    return list(dict.fromkeys(out))[:40]
+
+
+def rules_file(tdir, rec, bj):
+    """the first of the brain's rule files (kept for older readers of the record)"""
+    return (rules_list(tdir, rec, bj) or [""])[0]
+
+
+def brain_plugins(tdir, rec, bj):
+    """the plugins switched on with the brain: brain.json "plugins" (names), else every plugin of its marketplace that is
+    in the repository, else its one plugin"""
+    allp = market_plugins(tdir) if rec.get("marketplace") and os.path.isfile(os.path.join(tdir, ".claude-plugin", "marketplace.json")) else {}
+    want = bj.get("plugins") if isinstance(bj.get("plugins"), list) else None
+    names = [n for n in (want if want is not None else list(allp)) if n in allp]
+    plug = rec.get("plugin")
+    return ([plug] if plug else []) + [n for n in names if n != plug]
+
+
+MD_SKIP = {"skills", "agents", "commands", "hooks", "scripts", "plugins", "src", "lib", "bin", "test", "tests", "docs",
+           "templates", "inbox", "node_modules", "vendor", "third_party", "build", "dist", "examples", "assets", "images"}
+
+
+def md_folders(tdir, rec):
+    """top-level folders that are mostly Markdown pages (at least 3, 60% of their files): a brain's knowledge kept under
+    another name (wiki/, kb/, ...), when none of the usual folders exists"""
+    out = []
+    plug = os.path.normpath(rec.get("dir") or ".")
+    for d in sorted(os.listdir(tdir)) if os.path.isdir(tdir) else []:
+        p = os.path.join(tdir, d)
+        if d.startswith(".") or d.lower() in MD_SKIP or d == plug.split(os.sep)[0] or os.path.islink(p) or not os.path.isdir(p):
+            continue
+        md = total = 0
+        for dp, dirs, fs in os.walk(p):
+            dirs[:] = [x for x in dirs if not x.startswith(".")]
+            for f in fs:
+                total += 1
+                md += f.lower().endswith(".md")
+            if total > 5000:
+                break
+        if md >= 3 and md >= 0.6 * total:
+            out.append(d)
+    return out
+
+
+def save_rec(tdir, rec):
+    p = os.path.join(tdir, ".git", EXT_FILE)
+    write(p, json.dumps(rec, indent=2) + "\n")
+    os.chmod(p, 0o600)
+
+
+def refresh_layout(tdir):
+    rec = external(tdir)
+    if rec:
+        found = find_plugin(tdir, rec["plugin"]) if rec.get("generated") else None
+        for rel, data in (found[3] if found else {}).items():   # only files this tool wrote (untracked, excluded)
+            if rel in rec["generated"]:
+                write(os.path.join(tdir, rel), json.dumps(data, indent=2) + "\n")
+        rec.update(ext_layout(tdir, rec))
+        save_rec(tdir, rec)
+    return rec
+
+
+def mark_external(tdir, name):
+    """make a fresh clone of another brain usable as a team: write what its marketplace lacks (untracked, excluded from
+    git, so the clone stays clean for its own pulls) and the record in .git. False when it holds no plugin, skills or agents."""
+    found = find_plugin(tdir, name)
+    if not found:
+        return False
+    mk, plugin, plug, files = found
+    excl = os.path.join(tdir, ".git", "info", "exclude")
+    lines = read(excl).splitlines()
+    for rel, data in files.items():
+        dst = os.path.join(tdir, rel)
+        if not os.path.exists(dst):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            write(dst, json.dumps(data, indent=2) + "\n")
+            if "/" + rel not in lines:
+                lines.append("/" + rel)
+    os.makedirs(os.path.dirname(excl), exist_ok=True)
+    write(excl, "\n".join(lines) + "\n")
+    old = external(tdir) or {}
+    env = dict(old.get("env") or {})
+    for v in home_vars(plug):
+        env.setdefault(v, "{dir}")
+    bs = brain_json(tdir).get("settings")
+    for n, v in (bs.items() if isinstance(bs, dict) else []):    # brain.json defaults ("{dir}": the clone)
+        if isinstance(v, dict) and v.get("default") not in (None, "") and re.match(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$", str(n)):
+            env.setdefault(n, str(v["default"]))
+    rec = {"plugin": plugin, "marketplace": mk, "dir": os.path.relpath(plug, tdir), "env": env, "generated": sorted(files)}
+    rec.update(ext_layout(tdir, rec, name))
+    save_rec(tdir, rec)                                         # it may hold tokens (paas-team env): mode 600
+    return True
+
+
+def ext_info(tdir):
+    """an external brain's data in the shape of info(): title and description from its plugin.json and README"""
+    e = external(tdir)
+    plug = os.path.join(tdir, e["dir"])
+    pj = jload(os.path.join(plug, ".claude-plugin", "plugin.json"))
+    title = ""
+    for line in read(os.path.join(tdir, "README.md")).splitlines()[:20]:
+        if line.startswith("# "):
+            title = line[2:].strip()
+            break
+    mp = market_plugins(tdir)
+    plugs = [plug] + [os.path.join(tdir, mp[n]) for n in (e.get("plugins") or [])[1:] if n in mp]
+    skills = sorted({d for pd in plugs for d in (os.listdir(os.path.join(pd, "skills")) if os.path.isdir(os.path.join(pd, "skills")) else [])
+                     if os.path.isfile(os.path.join(pd, "skills", d, "SKILL.md"))})
+    agents = sorted({f[:-3] for pd in plugs for f in (os.listdir(os.path.join(pd, "agents")) if os.path.isdir(os.path.join(pd, "agents")) else [])
+                     if f.endswith(".md")})
+    mcp = sorted({n for pd in plugs for n in (jload(os.path.join(pd, ".mcp.json")).get("mcpServers") or {})})
+    env = e.get("env") or {}
+    settings = [dict(x, set=bool(env.get(x["name"]))) for x in (e.get("settings_schema") or [])]
+    return {"name": os.path.basename(tdir), "title": e.get("title") or title or pj.get("name") or os.path.basename(tdir),
+            "description": e.get("description") or str(pj.get("description", "")), "version": str(pj.get("version", "")), "skills": skills,
+            "agents": agents, "mcp": mcp, "plugin_dir": plug, "external": True, "plugin": e["plugin"],
+            "marketplace": e["marketplace"], "env": sorted(env), "settings": settings,
+            "knowledge": e.get("knowledge") or {}, "library": e.get("library", ""), "docs": e.get("docs", ""),
+            "rules": e.get("rules", ""), "rules_files": e.get("rules_files") or ([e["rules"]] if e.get("rules") else []),
+            "plugins": e.get("plugins") or [e["plugin"]], "learn": e.get("learn")}
+
+
+def plugin_id(team):
+    """the Claude Code plugin id of a local team: paas-brain-<team>@paas-brain-<team>, or the external brain's own"""
+    e = external(team_dir(team))
+    return f"{e['plugin']}@{e['marketplace']}" if e else f"paas-brain-{team}@paas-brain-{team}"
+
+
+def plugin_ids(team):
+    """every plugin a team switches on: its one, or each plugin of an external brain's marketplace"""
+    e = external(team_dir(team))
+    return [f"{p}@{e['marketplace']}" for p in (e.get("plugins") or [e["plugin"]])] if e else [plugin_id(team)]
+
+
+def settings_env(add=None, drop=()):
+    """~/.claude/settings.json "env" (Claude Code hands it to every session, its hooks and MCP servers, in the web UI as
+    in a terminal, where ~/.bashrc is never read): drop names, add pairs; the file is the person's own (mode 600)"""
+    p = os.path.join(HOME, "settings.json")
+    try:
+        s = json.load(open(p)) if os.path.exists(p) else {}
+    except Exception:
+        print(f"note: {p} is not valid JSON; the brain's environment variables were not written into it")
+        return
+    env = s.get("env") if isinstance(s.get("env"), dict) else {}
+    for k in drop:
+        env.pop(k, None)
+    env.update(add or {})
+    if env:
+        s["env"] = env
+    else:
+        s.pop("env", None)
+    write(p, json.dumps(s, indent=2) + "\n")
+    os.chmod(p, 0o600)
+
+
+def clear_ext_env():
+    """an external brain leaves: the settings it put into settings.json, and the docs-local registered for it"""
+    st = jload(EXT_ENV)
+    if st.get("keys"):
+        settings_env(drop=st["keys"])
+    if isinstance(st.get("env_prev"), dict) and st["env_prev"]:  # values the person had under the same names: given back
+        settings_env(add=st["env_prev"])
+    if st.get("docs_mcp"):
+        claude_mcp("remove", "-s", "user", "docs-local")
+        if isinstance(st.get("docs_prev"), dict):               # the docs-local the person had before: given back
+            claude_mcp("add-json", "-s", "user", "docs-local", json.dumps(st["docs_prev"]))
+    if os.path.exists(EXT_ENV):
+        os.remove(EXT_ENV)
+
+
+def apply_ext_env(team):
+    st = jload(EXT_ENV)                                         # its settings again (paas-team env); its docs-local stays
+    if st.get("keys"):
+        settings_env(drop=st["keys"])
+    if isinstance(st.get("env_prev"), dict) and st["env_prev"]:
+        settings_env(add=st["env_prev"])                       # the person's own values back before they are kept again
+    env = {k: str(v).replace("{dir}", team_dir(team)) for k, v in ((external(team_dir(team)) or {}).get("env") or {}).items() if v != ""}
+    cur = jload(os.path.join(HOME, "settings.json")).get("env")
+    cur = cur if isinstance(cur, dict) else {}
+    prev = {k: cur[k] for k in env if k in cur}                 # a name the person already uses: kept aside, given back on leaving
+    if env:
+        settings_env(add=env)
+    keep = {k: st[k] for k in ("docs_mcp", "docs_prev") if k in st} if st.get("team") == team and st.get("docs_mcp") else {}
+    write(EXT_ENV, json.dumps({"team": team, "keys": sorted(env), "env_prev": prev, **keep}) + "\n")
+    return sorted(env)
+
+
+# the VM's docs service and libraries (a multi-user VM): an external brain root put into /opt/paas/teams gets what a paas
+# team has there - its knowledge indexed by the docs service, its docs folder as a team library, a docs-local for each member
+EXT_PERSONA = "# Persona\nThis session works with the "   # how the persona an external brain gets starts
+DOCS_LIB = os.environ.get("PAAS_DOCS_LIB") or "/opt/paas/library"                 # mcp_stdio.py and the general docs.db
+DOCS_INDEX = os.environ.get("PAAS_DOCS_INDEX") or "/var/lib/paas-docs/index"       # <team>.db, kept by the docs service
+LIBRARIES = os.environ.get("PAAS_LIBRARIES") or "/opt/paas/libraries"
+
+
+def same_remote(a, b):
+    norm = lambda u: re.sub(r"(\.git)?/*$", "", re.sub(r"://[^/@]+@", "://", (u or "").strip())).lower()
+    return bool(a and b) and norm(a) == norm(b)
+
+
+def config_origin(repo):
+    """origin url from .git/config itself: root's copies in the VM's teams folder are another owner's, where git refuses"""
+    m = re.search(r'^\s*\[remote\s+"origin"\]\s*$(.*?)(?=^\s*\[|\Z)', read(os.path.join(repo, ".git", "config")), re.M | re.S)
+    u = re.search(r"^\s*url\s*=\s*(\S.*?)\s*$", m.group(1), re.M) if m else None
+    return u.group(1) if u else ""
+
+
+def vm_brain(team, tdir=None):
+    """the name of this external brain in the VM's teams folder: the same name with the same remote, else the copy whose
+    remote is this clone's; "" when root has not put it there"""
+    tdir = tdir or team_dir(team)
+    mine = config_origin(tdir)
+    if not os.path.isdir(SOURCES):
+        return ""
+    names = [team] + sorted(d for d in os.listdir(SOURCES) if d != team)
+    for n in names:
+        d = os.path.join(SOURCES, n)
+        if not NAME.match(n) or paas_team_repo(d) or not os.path.isdir(os.path.join(d, ".git")):
+            continue
+        if (n == team and os.path.realpath(d) == os.path.realpath(tdir)) or same_remote(config_origin(d), mine):
+            return n
+    return ""
+
+
+def vm_library(vm_name):
+    """the external brain's team library on the VM (brain.json "library", else its name), once root built it"""
+    lib = str(brain_json(os.path.join(SOURCES, vm_name)).get("library") or vm_name)
+    db = os.path.join(LIBRARIES, lib, "docs.db")
+    return (lib, db) if NAME.match(lib) and os.path.isfile(db) else ("", "")
+
+
+def ext_docs_mcp(team):
+    """on a multi-user VM: a docs-local for this person (user scope) that searches the brain's own library (or the general
+    one) with the knowledge index the docs service keeps for it, as a paas team's plugin has. Registered only where the
+    service and the brain's VM copy exist; removed again when the brain is left (clear_ext_env)."""
+    server = os.path.join(DOCS_LIB, "mcp_stdio.py")
+    if not os.path.isfile(server) or not shutil.which("claude"):
+        return ""
+    vm = vm_brain(team)
+    if not vm:
+        print(f"note: {team} is not in {SOURCES} on this VM: no docs index for it (root: install-multiuser.sh --team {team}=<git url>)")
+        return ""
+    lib, db = vm_library(vm)
+    args = [server, "--db", db or os.path.join(DOCS_LIB, "docs.db"), "--team-index", os.path.join(DOCS_INDEX, vm + ".db")]
+    prev = (jload(os.path.join(os.path.expanduser("~"), ".claude.json")).get("mcpServers") or {}).get("docs-local")
+    if isinstance(prev, dict) and "--team-index" not in (prev.get("args") or []):
+        st = jload(EXT_ENV)                                      # the person's own docs-local: kept, given back on leaving
+        st["docs_prev"] = prev
+        write(EXT_ENV, json.dumps(st) + "\n")
+    claude_mcp("remove", "-s", "user", "docs-local")           # one docs-local only: this brain's
+    rc, out = claude_mcp("add-json", "-s", "user", "docs-local", json.dumps({"type": "stdio", "command": "python3", "args": args}))
+    if rc:
+        print(f"note: docs-local not registered: {out[-200:]}")
+        return ""
+    st = jload(EXT_ENV)
+    st.update({"team": team, "docs_mcp": True})
+    write(EXT_ENV, json.dumps(st) + "\n")
+    return lib or "general library"
+
+
+def unlink_team(t):
+    """a paas team's knowledge links go; the person's own files from before the first team come back (else empty ones)"""
+    plug = plugin_dir(team_dir(t))
+    for name in LINKS:                 # the team's memory stays in its repository (a copy would travel into the next team's)
+        p = os.path.join(BRAIN, name)
+        k = os.path.join(team_dir(t), "knowledge", name)
+        if os.path.islink(p):
+            os.remove(p)
+        elif is_junction(p):
+            os.rmdir(p)                                      # Windows: the junction only, the team's folder stays
+        elif os.path.isfile(p) and os.path.isfile(k) and same(p, k):
+            os.remove(p)                                     # Windows: the hard link only, the team's file stays
+        if os.path.lexists(p):
+            continue
+        if os.path.lexists(p + ".pre-team"):                   # the person's own, from before the first team
+            os.replace(p + ".pre-team", p)
+        elif name.endswith(".md"):
+            tpl = os.path.join(plug, "brain", name) if plug else ""
+            write(p, read(tpl) if os.path.isfile(tpl) else "")
+        else:
+            os.makedirs(p, exist_ok=True)
+
+
+def apply_external(team, say=True):
+    """switch to an external brain: the previous team's links and plugin go, this brain's plugin is installed and enabled
+    from the clone (a local marketplace, read in place), its environment goes into settings.json, a short persona says
+    which brain this is; the clone itself is not touched"""
+    tdir = team_dir(team)
+    refresh_layout(tdir)                                        # the repository may have changed since it was added
+    t = ext_info(tdir)
+    prev = active()
+    if prev and prev != team:
+        unlink_team(prev)                                     # its knowledge links go (a team's or a brain's alike)
+    if shutil.which("claude"):
+        mk = t["marketplace"]
+        rc, out = claude("marketplace", "add", tdir)
+        if rc:
+            claude("marketplace", "update", mk)
+        rc, listed = claude("list")
+        for pl in t.get("plugins") or [t["plugin"]]:           # its one plugin, or every plugin of its marketplace
+            if f"{pl}@{mk}" in listed:
+                claude("enable", f"{pl}@{mk}")
+                continue
+            rc, out = claude("install", f"{pl}@{mk}", "--scope", "user")
+            if rc:
+                rc, out = claude("install", f"{pl}@{mk}")
+            if rc:
+                print(f"note: plugin not installed: {out[-200:]}\n      run: claude plugin marketplace add {tdir} && claude plugin install {pl}@{mk}")
+        for other in local_teams():
+            if other != team:
+                for pid in plugin_ids(other):
+                    claude("disable", pid)
+    else:
+        print("note: claude is not in PATH; the plugin is registered next time (paas-team use " + team + ")")
+    apply_mcp({"mcp": []}, installed(), tdir)                 # the previous team's servers and permission rules go
+    clear_ext_env()                                           # the previous brain's settings and docs-local
+    env = apply_ext_env(team)
+    linked = ext_rules(tdir)
+    shared = ext_links(tdir, t)
+    docs = "" if "docs-local" in (t.get("mcp") or []) else ext_docs_mcp(team)   # its plugin brings its own: never a second
+    pp = os.path.join(BRAIN, "persona.md")
+    if os.path.islink(pp):                                    # multi-user VM: a link to root's shared default, never written through
+        os.remove(pp)
+    elif os.path.isfile(pp) and not read(pp).startswith(EXT_PERSONA) and not os.path.lexists(pp + ".pre-team"):
+        shutil.copy2(pp, pp + ".pre-team")                    # the persona from before: given back at "no team"
+    write(pp,
+          f"{EXT_PERSONA}**{t['title']}** brain (Claude Code plugin `{t['plugin']}`, repository "
+          f"{tdir}): its skills, agents, hooks and MCP servers come from that plugin; follow its own instructions and keep "
+          f"its knowledge where it says (it has its own workflow, for example merge requests). The golden rules still apply.\n"
+          + (f"\n## {t['title']}: its own rules\n" + "".join(f"@{os.path.join(tdir, r)}\n" for r in t["rules_files"] if r not in linked)
+             if [r for r in t.get("rules_files") or [] if r not in linked] else "")
+          + ("\nWhat you learn is kept in this brain's own git (learning is on): the session start says in which folders and "
+             "how; those replace ~/.claude/brain for notes, captures, runbooks and incidents.\n" if t.get("learn") else ""))
+    write(STATE, json.dumps({"skills": [], "agents": [], "mcp": {}}) + "\n")
+    write(os.path.join(BRAIN, "team"), team + "\n")
+    write(os.path.join(TEAMS, ".applied"), json.dumps({"team": team, "external": True}) + "\n")
+    if say:
+        print(f"brain {team} ({t['title']}) active: plugin {t['plugin']}, {len(t['skills'])} skills, {len(t['agents'])} agents"
+              + (f", MCP {', '.join(t['mcp'])}" if t["mcp"] else "") + (f", version {t['version']}" if t["version"] else "")
+              + f"; from its own repository ({tdir})" + (f"; settings: {', '.join(env)}" if env else "")
+              + (f"; docs-local: its knowledge + {docs}" if docs else ""))
+        print(f"Its skills are /{t['plugin']}:<skill>. Start a new Claude session (or a new chat in the web UI) to work with it.")
+    return t
+
+
+VM_DEFAULTS = os.environ.get("PAAS_BRAIN_DEFAULTS") or "/opt/paas/brain"   # the VM's rules for no team (CLAUDE.md = main.md)
+
+
+def team_layout(tdir, t):
+    """a brain laid out as a team (knowledge/ with its notes, and it shares them straight to its git): every brain like
+    that is used the same way, whoever built it"""
+    return os.path.isdir(os.path.join(tdir, "knowledge")) and (t.get("knowledge") or {}).get("save") == "push"
+
+
+def ext_links(tdir, t):
+    """a brain laid out as a team: its knowledge files linked into ~/.claude/brain as a team's are (notes.md, notes/,
+    runbooks/ ...), so Claude, the Brain tab and the hooks find them where they always are. Unlike a team's first use,
+    the person's own files are never merged into it (nothing is written into its repository): they are kept beside as
+    <name>.pre-team and come back when the brain is left. Returns the names linked."""
+    if not team_layout(tdir, t):
+        return []
+    out = []
+    real = os.path.realpath(tdir)
+    for name in LINKS:
+        target = os.path.join(tdir, "knowledge", name)
+        if not os.path.exists(target) or os.path.islink(target) or not os.path.realpath(target).startswith(real + os.sep):
+            continue
+        p = os.path.join(BRAIN, name)
+        if os.path.islink(p):
+            if os.readlink(p) == target:
+                out.append(name)
+                continue
+            os.remove(p)                                      # another team's or brain's link
+        elif is_junction(p):
+            os.rmdir(p)
+        elif os.path.exists(p):
+            if same(p, target):
+                out.append(name)
+                continue
+            park(p)                                           # the person's own: kept aside, given back when leaving
+        make_link(target, p)
+        out.append(name)
+    return out
+
+
+def ext_rules(tdir):
+    """an external brain's rules/main.md, storage.md, coding.md (what a team built here has in its rules/) linked into
+    ~/.claude/brain in place of the previous team's, main.md through the import line in ~/.claude/CLAUDE.md, exactly as a
+    team's are; a rule it does not have goes back to the VM's default when it was another brain's. Nothing is written
+    into the brain's repository. Returns the rules/<name> it linked (the persona imports the rest of its rule files)."""
+    linked = []
+    real = os.path.realpath(tdir)
+    for name, tpl in RULES:
+        if name == "persona.md":                              # the persona is written here: it names the brain, imports its own
+            continue
+        own, p = os.path.join(tdir, "rules", name), os.path.join(BRAIN, name)
+        if os.path.isfile(own) and not os.path.islink(own) and os.path.realpath(own).startswith(real + os.sep):
+            link_rule(name, own)
+            linked.append("rules/" + name)
+            if name == "main.md":
+                ensure_import()
+        elif os.path.islink(p) and os.path.realpath(p).startswith(os.path.realpath(TEAMS) + os.sep):
+            d = os.path.join(VM_DEFAULTS, tpl)                # another team's or brain's rule: the VM's own again
+            if os.path.isfile(d):
+                os.remove(p)
+                shutil.copy(d, p)
+    return linked
+
+
+def load_docs(team, force=False):
+    """root: an external brain's docs folder (brain.json "docs", or docs/upstream) as the team library of the same name:
+    one product per sub-folder (<library>/docs/<team>/<product>, mirrored: a document deleted in git leaves the library
+    too), then one incremental build. Skipped when the docs folder is the same commit tree as last time (--force builds
+    anyway). The VM's teams folder copy is used first (what the docs service serves), else the person's clone."""
+    tdir = next((d for d in (os.path.join(SOURCES, team), team_dir(team))
+                 if os.path.isdir(d) and not paas_team_repo(d) and (external(d) or find_plugin(d, team))), "")
+    if not tdir:
+        die(f"no brain {team!r} with its own docs folder here")
+    rec = external(tdir) or {"dir": find_plugin(tdir, team)[2], "env": {}}      # a VM copy root cloned: detected the same way
+    lay = ext_layout(tdir, rec, team)
+    if not lay["docs"] or not lay["library"] or not NAME.match(lay["library"]):
+        print(f"{team}: no docs folder (brain.json \"docs\", or docs/upstream): no library to build")
+        return 0
+    lib = next((p for p in ("/opt/paas/bin/paas-library", os.path.join(HOME, "tools", "paas-library"),
+                            os.path.join(os.path.dirname(os.path.realpath(__file__)), "paas-library")) if os.path.isfile(p)), "")
+    if not lib:
+        die("paas-library is not installed here")
+    r = subprocess.run([sys.executable, lib, "path", lay["library"]], capture_output=True, text=True, timeout=60)
+    ldir = r.stdout.strip()
+    if r.returncode or not ldir:
+        die(f"paas-library path {lay['library']}: {(r.stdout + r.stderr).strip()[-200:]}")
+    owner = os.path.join(ldir, ".brain")                     # whose library this is: never another library's documents mixed in
+    who = read(owner).strip()
+    has_docs = os.path.isdir(os.path.join(ldir, "docs")) and any(os.scandir(os.path.join(ldir, "docs")))
+    if (who and who != team) or (not who and has_docs):
+        print(f"library {lay['library']}: already holds other documents ({who or 'not from a brain'}); "
+              f"{team}'s docs are not mixed in: name another library in its brain.json (\"library\")")
+        return 1
+    if not who:
+        os.makedirs(ldir, exist_ok=True)
+        write(owner, team + "\n")
+        os.chmod(owner, 0o644)
+    rc, tree = git(tdir, "rev-parse", "HEAD:" + lay["docs"], timeout=10)
+    if lay.get("docs_index"):                                 # and its index: both must be the same commit's
+        rc2, itree = git(tdir, "rev-parse", "HEAD:" + lay["docs_index"], timeout=10)
+        rc, tree = (rc or rc2), f"{tree}+{itree}"
+    mark = os.path.join(ldir, ".source-" + team)
+    if not force and rc == 0 and tree and os.path.isfile(os.path.join(ldir, "docs.db")) and read(mark).strip() == tree:
+        print(f"library {lay['library']}: {team}'s docs unchanged ({tree[:10]}), nothing to build")
+        return 0
+    src = os.path.join(tdir, lay["docs"])
+    if lay.get("docs_index"):                                 # built ahead by the brain: copied as it is, nothing re-indexed
+        dst = os.path.join(ldir, "docs")
+        shutil.rmtree(dst, ignore_errors=True)
+        shutil.copytree(src, dst, symlinks=False, ignore=shutil.ignore_patterns(".*"))
+        shutil.copy2(os.path.join(tdir, lay["docs_index"]), os.path.join(ldir, "docs.db.new"))
+        os.replace(os.path.join(ldir, "docs.db.new"), os.path.join(ldir, "docs.db"))
+        for dp, dirs, fs in os.walk(ldir):                    # read by every account and the docs service
+            os.chmod(dp, 0o755)
+            for f in fs:
+                os.chmod(os.path.join(dp, f), 0o644)
+        n = sum(len(fs) for _, _, fs in os.walk(dst))
+        print(f"library {lay['library']}: {n} documents and the index {team} built ({lay['docs_index']}), copied as they are")
+        if rc == 0 and tree:
+            write(mark, tree + "\n")
+            os.chmod(mark, 0o644)
+        return 0
+    subs = sorted(d for d in os.listdir(src) if os.path.isdir(os.path.join(src, d)) and not d.startswith(".") and not os.path.islink(os.path.join(src, d)))
+    dst = os.path.join(ldir, "docs", re.sub(r"[^a-z0-9_.-]+", "-", team.lower()))
+    shutil.rmtree(dst, ignore_errors=True)                    # mirrored: the docs in git are the library's
+    n = 0
+    for d in subs or ["."]:
+        prod = re.sub(r"[^a-z0-9_.-]+", "-", (d if d != "." else team).lower()).strip("-.") or "docs"
+        base = os.path.join(src, d)
+        for dp, dirs, fs in os.walk(base):
+            dirs[:] = [x for x in dirs if not x.startswith(".") and not os.path.islink(os.path.join(dp, x))]
+            for f in fs:
+                fp = os.path.join(dp, f)
+                if f.startswith(".") or os.path.islink(fp) or not os.path.isfile(fp):
+                    continue
+                to = os.path.join(dst, prod, os.path.relpath(fp, base))
+                os.makedirs(os.path.dirname(to), exist_ok=True)
+                shutil.copy2(fp, to)                           # mtimes kept: the build reads only what changed
+                n += 1
+    print(f"library {lay['library']}: {n} documents from {team}'s {lay['docs']} ({len(subs) or 1} products)")
+    if not n:
+        return 0
+    r = subprocess.run([sys.executable, lib, "build", lay["library"]], capture_output=True, text=True, timeout=7200)
+    print((r.stdout + r.stderr).strip()[-400:])
+    if r.returncode == 0 and rc == 0 and tree:
+        write(mark, tree + "\n")
+        os.chmod(mark, 0o644)
+    return r.returncode
+
+
+def brain_layout(tdir, name):
+    """{folders (knowledge + inbox), library, docs} of an external brain at tdir, or {} when it is none"""
+    if not NAME.match(name) or paas_team_repo(tdir):
+        return {}
+    found = find_plugin(tdir, name)
+    if not found:
+        return {}
+    lay = ext_layout(tdir, {"dir": os.path.relpath(found[2], tdir), "env": {}, "plugin": found[1], "marketplace": found[0]}, name)
+    k = lay["knowledge"]
+    return {"folders": list(dict.fromkeys(k["folders"] + ([k["inbox"]] if k["inbox"] else []))), "library": lay["library"], "docs": lay["docs"]}
+
+
+def vm_externals():
+    """the external brains in the VM's teams folder (root cloned them: install-multiuser.sh --team <name>=<url>)"""
+    if not os.path.isdir(SOURCES):
+        return []
+    return [n for n in sorted(os.listdir(SOURCES)) if NAME.match(n) and os.path.isdir(os.path.join(SOURCES, n, ".git"))
+            and not paas_team_repo(os.path.join(SOURCES, n)) and find_plugin(os.path.join(SOURCES, n), n)]
+
+
+def docs_all(pull=True):
+    """root, on the VM (install-shared.sh, and the daily paas-brain-docs timer): every external brain in the teams folder
+    brought up to its remote (fast-forward only: the VM copy is never changed by hand), then its docs library built when
+    the docs changed. The docs service indexes their knowledge itself (every 10 minutes)."""
+    bad = 0
+    for n in vm_externals():
+        d = os.path.join(SOURCES, n)
+        if pull and remote_of(d) and git(d, "status", "--porcelain", "--untracked-files=no", timeout=30)[1]:   # a file root added beside is fine
+            print(f"{n}: changed by hand on this VM: not pulled, left as it is (git -C {d} status)")
+        elif pull and remote_of(d):
+            helper = "/opt/paas/bin/paas-git-credential"
+            cfg = ["-c", "credential.helper=" + helper, "-c", "credential.useHttpPath=true"] if os.path.isfile(helper) else []
+            r = subprocess.run(["git", *cfg, "-C", d, "pull", "-q", "--ff-only"], capture_output=True, text=True, timeout=600,
+                               env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+            msg = re.sub(r"://[^/@]+@", "://", (r.stdout + r.stderr).strip())[-200:]
+            print(f"{n}: " + ("up to date with its remote" if r.returncode == 0 else f"pull failed, left as it is: {msg}"))
+        try:
+            rc = load_docs(n)
+        except SystemExit as e:
+            print(f"{n}: {e}")
+            rc = 1
+        bad += 1 if rc else 0
+    return 1 if bad else 0
+
+
+def set_env(team, pairs):
+    tdir = team_dir(team)
+    e = external(tdir)
+    if not e:
+        die(f"{team} takes no settings here (paas-team edit changes a team's MCP servers)")
+    env = dict(e.get("env") or {})
+    for p in pairs:
+        if "=" not in p or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", p.split("=", 1)[0]):
+            die(f"env: KEY=VALUE expected, not {p!r}")
+        k, v = p.split("=", 1)
+        if v == "":
+            env.pop(k, None)
+        else:
+            env[k] = v
+    e["env"] = env
+    e.update(ext_layout(tdir, e, team))                     # a setting added by hand is listed too
+    save_rec(tdir, e)
+    if active() == team:
+        apply_ext_env(team)
+    return sorted(env)
+
+
+def info(tdir):
+    """the team's data: repository team.json over the plugin's"""
+    if external(tdir):
+        return ext_info(tdir)
+    plug = plugin_dir(tdir)
+    t = jload(os.path.join(plug, "team.json")) if plug else {}
+    t.update({k: v for k, v in jload(os.path.join(tdir, "team.json")).items() if k != "skills" and k != "agents"})
+    t["plugin_dir"] = plug
+    return t
+
+
+def bump_version(plug):
+    """plugin.json and team.json get the library version plus a fingerprint of the plugin's content (the same rule as
+    publish.py): Claude Code hands out a new copy of a plugin from a git-hosted marketplace only when the version string
+    changes, so every edit of the plugin folder must change it. Returns the new version."""
+    h = hashlib.sha1()
+    for root, dirs, files in os.walk(plug):
+        dirs.sort()
+        for f in sorted(files):
+            if f in ("plugin.json", "team.json") or "__pycache__" in root:
+                continue
+            h.update(os.path.relpath(os.path.join(root, f), plug).encode())
+            with open(os.path.join(root, f), "rb") as fh:
+                h.update(fh.read())
+    ver = ""
+    for name in ("team.json", os.path.join(".claude-plugin", "plugin.json")):
+        pj = os.path.join(plug, name)
+        d = jload(pj)
+        d["version"] = str(d.get("version", "0")).split("-")[0] + "-" + h.hexdigest()[:8]
+        write(pj, json.dumps(d, indent=2, sort_keys=True) + "\n")
+        ver = d["version"]
+    return ver
+
+
+def digest(folder):
+    """cheap fingerprint of a plugin folder: paths, sizes, mtimes (no hashing of content)"""
+    parts = []
+    for root, dirs, files in os.walk(folder):
+        dirs.sort()
+        for f in sorted(files):
+            p = os.path.join(root, f)
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            parts.append("%s:%d:%d" % (os.path.relpath(p, folder), st.st_size, int(st.st_mtime)))
+    return hashlib.sha1("\n".join(parts).encode()).hexdigest()[:16]
+
+
+def remote_of(tdir):
+    rc, out = git(tdir, "remote", "get-url", "origin", timeout=5)
+    return out if rc == 0 else ""
+
+
+def local_teams():
+    out = {}
+    if os.path.isdir(TEAMS):
+        for d in sorted(os.listdir(TEAMS)):
+            if NAME.match(d) and (plugin_dir(os.path.join(TEAMS, d)) or external(os.path.join(TEAMS, d))):
+                out[d] = os.path.join(TEAMS, d)
+    return out
+
+
+def source_teams():
+    out = {}
+    if os.path.isdir(SOURCES):
+        for d in sorted(os.listdir(SOURCES)):
+            if NAME.match(d) and (plugin_dir(os.path.join(SOURCES, d)) or find_plugin(os.path.join(SOURCES, d), d)):
+                out[d] = os.path.join(SOURCES, d)
+    return out
+
+
+def listing():
+    act = active()
+    teams = []
+    seen = set()
+    for name, tdir in local_teams().items():
+        t = info(tdir)
+        teams.append({"name": name, "title": t.get("title", name), "description": t.get("description", ""),
+                      "version": t.get("version", ""), "local": True, "active": name == act,
+                      "source": None, "remote": remote_of(tdir) or t.get("remote") or None,
+                      "skills": len(t.get("skills", [])), "agents": len(t.get("agents", [])),
+                      "skill_names": list(t.get("skills", [])), "agent_names": list(t.get("agents", [])),
+                      "mcp": t.get("mcp", []), "external": bool(t.get("external")), "plugin": t.get("plugin"),
+                      "env": t.get("env", []), "settings": t.get("settings", []), "knowledge": t.get("knowledge"),
+                      "library": t.get("library") or None, "docs": t.get("docs") or None,
+                      "mcp_added": sorted(jload(os.path.join(t.get("plugin_dir") or plugin_dir(tdir), ".mcp.json")).get("mcpServers", {}))})
+        seen.add(name)
+    for name, sdir in source_teams().items():
+        if name in seen:
+            continue
+        if not plugin_dir(sdir):                              # another brain root cloned here for everyone
+            f = find_plugin(sdir, name)
+            pd = f[2] if f else ""
+            pj = jload(os.path.join(pd, ".claude-plugin", "plugin.json")) if f else {}
+            tj, bj = (jload(os.path.join(pd, "team.json")) if f else {}), brain_json(sdir)   # how it describes itself
+            sk = os.path.join(pd, "skills")
+            ag = os.path.join(pd, "agents")
+            skills = sorted(d for d in (os.listdir(sk) if os.path.isdir(sk) else []) if os.path.isfile(os.path.join(sk, d, "SKILL.md")))
+            agents = sorted(a[:-3] for a in (os.listdir(ag) if os.path.isdir(ag) else []) if a.endswith(".md"))
+            mcp = sorted((jload(os.path.join(pd, ".mcp.json")).get("mcpServers") or {})) if f else []
+            teams.append({"name": name, "title": str(bj.get("title") or tj.get("title") or pj.get("name") or name),
+                          "description": str(bj.get("description") or tj.get("description") or pj.get("description", "")),
+                          "version": str(pj.get("version", "")), "local": False, "active": False, "source": sdir,
+                          "remote": config_origin(sdir) or None,   # read from its config: git refuses root's copy
+                          "skills": len(skills), "agents": len(agents), "skill_names": skills, "agent_names": agents,
+                          "mcp": mcp, "mcp_added": mcp, "external": True, "plugin": f[1] if f else None, "env": []})
+            continue
+        t = info(sdir)
+        teams.append({"name": name, "title": t.get("title", name), "description": t.get("description", ""),
+                      "version": t.get("version", ""), "local": False, "active": False,
+                      "source": sdir, "remote": t.get("remote") or None,
+                      "skills": len(t.get("skills", [])), "agents": len(t.get("agents", [])),
+                      "mcp": t.get("mcp", []), "mcp_added": []})
+    return {"active": act or None, "brain": BRAIN, "teams": teams}
+
+
+# ---- add -----------------------------------------------------------------------------------------------------
+
+def clone_local(source, dest):
+    """git clone of a folder on this machine, also when it belongs to another account (root's copies in the VM's teams
+    folder: git refuses "dubious ownership"). The exception for that one folder is given the way git honours it, in a
+    global config for this command only that includes the person's own (their credential helper, identity)."""
+    import tempfile
+    fd, cfg = tempfile.mkstemp(prefix="paas-team-git-", suffix=".cfg")
+    try:
+        with os.fdopen(fd, "w") as f:
+            for inc in (os.environ.get("GIT_CONFIG_GLOBAL") or os.path.expanduser("~/.gitconfig"),
+                        os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "git", "config")):
+                if os.path.isfile(inc):
+                    f.write(f"[include]\n\tpath = {inc}\n")
+            f.write(f"[safe]\n\tdirectory = {source}\n\tdirectory = {os.path.join(source, '.git')}\n")
+        r = subprocess.run(["git", "clone", "-q", "--", source, dest], capture_output=True, text=True, timeout=120,
+                           stdin=subprocess.DEVNULL, env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL=cfg))
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except Exception as e:
+        return 124, str(e)
+    finally:
+        os.remove(cfg)
+
+
+def add(team, source=None, quiet=False):
+    if not NAME.match(team or ""):
+        die("team name: lower-case letters, digits, - and _")
+    dest = team_dir(team)
+    if plugin_dir(dest) or external(dest):
+        return dest
+    if os.path.isdir(os.path.join(dest, ".git")) and mark_external(dest, team):   # another brain cloned there by hand
+        return dest
+    if os.path.exists(dest):
+        if os.path.isdir(os.path.join(dest, "knowledge")) or (os.path.isdir(os.path.join(dest, ".git")) and
+                                                               git(dest, "rev-parse", "--verify", "-q", "HEAD", timeout=5)[0] == 0):
+            die(f"{dest} exists but holds no team plugin; remove it first")
+        shutil.rmtree(dest, ignore_errors=True)                    # an interrupted clone: start again
+    os.makedirs(TEAMS, exist_ok=True)
+    tmp = dest + ".tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    src_dir = os.path.join(SOURCES, team)
+    if not source:
+        if plugin_dir(src_dir):
+            source = info(src_dir).get("remote") or config_origin(src_dir) or src_dir     # GitLab first: members push there
+        elif os.path.isdir(os.path.join(src_dir, ".git")) and find_plugin(src_dir, team):   # an external brain root put here
+            source = config_origin(src_dir) or src_dir                 # root's copy: git refuses another owner's repository
+        else:
+            die(f"no team {team!r}: give its git url or directory (paas-team add {team} <source>)")
+    bare = os.path.isdir(source) and os.path.isfile(os.path.join(source, "HEAD")) and os.path.isdir(os.path.join(source, "objects"))
+    url = source if "://" in source or (":" in source and not os.path.exists(source)) or bare else ""   # a bare repository: cloned like a url
+    if url:
+        if not quiet:
+            print(f"cloning team {team} from {url} ...")
+        rc, out = git(TEAMS, "clone", "-q", "--", url, tmp, timeout=300)
+        if rc == 0 and not plugin_dir(tmp):                  # not a paas team: another Claude Code brain, kept as it is
+            if not mark_external(tmp, team):
+                shutil.rmtree(tmp, ignore_errors=True)
+                die(f"{url} holds no brain: no paas-brain-<team> plugin, no Claude Code plugin, no skills/ or agents/")
+        if rc and (plugin_dir(src_dir) or find_plugin(src_dir, team)):   # the remote is not reachable: the VM's copy, remote kept
+            print(f"note: clone from {url} failed ({out.splitlines()[-1][:120] if out else 'no answer'}); using {src_dir}, "
+                  "the remote is set for later syncs")
+            shutil.rmtree(tmp, ignore_errors=True)
+            source, url_later = src_dir, url
+        elif rc:
+            shutil.rmtree(tmp, ignore_errors=True)
+            die(f"clone failed: {out[-300:]}")
+        else:
+            os.rename(tmp, dest)
+            return dest
+    else:
+        url_later = info(source).get("remote") or "" if os.path.isdir(source) and plugin_dir(source) else ""   # a copy of the team repository: GitLab stays origin
+        if os.path.isdir(source) and not plugin_dir(source):
+            url_later = config_origin(source)
+    source = os.path.abspath(source)
+    if not plugin_dir(source) and not find_plugin(source, team):
+        die(f"{source} is not a team repository (no paas-brain-<team>/team.json) and holds no other Claude Code brain")
+    if os.path.isdir(os.path.join(source, ".git")):
+        rc, out = clone_local(source, tmp)
+        if rc:
+            shutil.rmtree(tmp, ignore_errors=True)
+            die(f"clone of {source} failed: {out[-300:]}")
+        if url_later:
+            git(tmp, "remote", "set-url", "origin", url_later, timeout=5)
+    else:
+        shutil.copytree(source, tmp, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "._*"))
+        git(tmp, "init", "-q", "-b", "main", timeout=10)
+        git(tmp, "add", "-A", timeout=30)
+        git(tmp, "commit", "-q", "-m", f"team {team}: added", timeout=30)
+        if url_later:
+            git(tmp, "remote", "add", "origin", url_later, timeout=5)
+    if not plugin_dir(tmp) and not mark_external(tmp, team):
+        shutil.rmtree(tmp, ignore_errors=True)
+        die(f"{source} holds no brain")
+    os.rename(tmp, dest)
+    return dest
+
+
+# ---- use / refresh ---------------------------------------------------------------------------------------------
+
+def park(p):
+    """the person's own file or folder, kept beside the link as <name>.pre-team (never overwritten: a later one is numbered)"""
+    dst, n = p + ".pre-team", 1
+    while os.path.lexists(dst):
+        n += 1
+        dst = f"{p}.pre-team{n}"
+    os.replace(p, dst)
+    return dst
+
+
+def merge_dir(src, dst):
+    """the person's folder into the team's, recursively: files the team lacks move over, identical ones are dropped;
+    what stays behind in src differs from the team's copy and is the caller's to keep. Nothing is deleted."""
+    for name in sorted(os.listdir(src)):
+        a, b = os.path.join(src, name), os.path.join(dst, name)
+        if os.path.islink(a):
+            continue
+        if not os.path.lexists(b):
+            shutil.move(a, b)
+        elif os.path.isdir(a) and os.path.isdir(b):
+            merge_dir(a, b)
+            if not os.listdir(a):
+                os.rmdir(a)
+        elif os.path.isfile(a) and os.path.isfile(b) and read(a) == read(b):
+            os.remove(a)
+
+
+def link(brain_name, target, template=None):
+    """~/.claude/brain/<name> -> target. A real file or directory there is moved into the team's knowledge the first
+    time a team is used (the person's own notes travel with them): a directory merges (files the team lacks move over,
+    recursively), a file replaces a team file that is still the untouched template, else its '- ' lines the team file
+    lacks are appended. Whatever differs from the team's copy is kept as <name>.pre-team; nothing is deleted."""
+    p = os.path.join(BRAIN, brain_name)
+    if os.path.exists(p) and os.path.exists(target) and not os.path.islink(p) and same(p, target):
+        return                                               # already a junction / hard link to it (Windows)
+    if os.path.islink(p):
+        if os.readlink(p) == target:
+            return
+        os.remove(p)                                         # another team's link: its knowledge stays in its own clone
+    elif is_junction(p):
+        os.rmdir(p)                                          # another team's junction (Windows): removes the link only
+    elif os.path.exists(p):
+        if not os.path.exists(target):
+            shutil.move(p, target)
+        elif os.path.isdir(p) and os.path.isdir(target):
+            merge_dir(p, target)
+            if os.listdir(p):
+                park(p)
+            else:
+                os.rmdir(p)
+        elif os.path.isfile(p) and os.path.isfile(target):
+            mine, theirs = read(p), read(target)
+            if template and theirs.strip() == read(template).strip():
+                write(target, mine)                            # the team file was never filled: the person's wins
+            else:
+                missing = [l for l in mine.splitlines() if l.startswith("- ") and l not in theirs.splitlines()]
+                if missing:
+                    write(target, theirs.rstrip("\n") + "\n" + "\n".join(missing) + "\n")
+            park(p)
+        else:
+            park(p)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    make_link(target, p)
+
+
+def no_symlinks():
+    """Windows without the symlink right (no admin, no Developer Mode); PAAS_NO_SYMLINKS=1 makes Linux behave so (tests)"""
+    return os.name == "nt" or os.environ.get("PAAS_NO_SYMLINKS") == "1"
+
+
+def is_junction(p):
+    try:
+        return bool(getattr(os.path, "isjunction", lambda x: False)(p))
+    except OSError:
+        return False
+
+
+def same(a, b):
+    try:
+        return os.path.samefile(a, b) or os.path.realpath(a) == os.path.realpath(b)
+    except OSError:
+        return False
+
+
+def make_link(target, p):
+    """a symlink; where Windows refuses one: a directory junction (no admin needed) or, for a file, a hard link (re-made
+    by link_files after every git pull, which replaces the file and so breaks the hard link)"""
+    if not (os.environ.get("PAAS_NO_SYMLINKS") == "1"):
+        try:
+            os.symlink(target, p, target_is_directory=os.path.isdir(target))
+            return
+        except (OSError, NotImplementedError):
+            if os.name != "nt":
+                raise
+    if os.path.isdir(target):
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(target, p)
+        else:
+            os.symlink(target, p)                            # the test stand-in for a junction
+    else:
+        os.link(target, p)
+
+
+def link_files(team=None):
+    """The knowledge files that are hard links (Windows): a git pull wrote a new file in the clone, so ~/.claude/brain/<file>
+    still holds the old one. Lines written there since are added to the clone's file, then the link is made again.
+    Symlinks and junctions need nothing. Returns the names re-linked."""
+    team = team or active()
+    if not team or external(team_dir(team)):
+        return []
+    k = os.path.join(team_dir(team), "knowledge")
+    out = []
+    for name in LINKS:
+        p, t = os.path.join(BRAIN, name), os.path.join(k, name)
+        if not os.path.isfile(t) or os.path.islink(p) or not os.path.isfile(p) or same(p, t):
+            continue
+        mine, theirs = read(p), read(t)
+        extra = [l for l in mine.splitlines() if l.strip() and l not in theirs.splitlines()]
+        if extra and os.path.getmtime(p) > os.path.getmtime(t) - 1:
+            write(t, theirs.rstrip("\n") + "\n" + "\n".join(extra) + "\n")
+        os.remove(p)
+        os.link(t, p)
+        out.append(name)
+    for name, _ in RULES:                  # the rules: the team's file wins (they are edited in the team repository, never here)
+        p, t = os.path.join(BRAIN, name), os.path.join(team_dir(team), "rules", name)
+        if not os.path.isfile(t) or os.path.islink(p) or not os.path.isfile(p) or same(p, t):
+            continue
+        os.remove(p)
+        os.link(t, p)
+        out.append(name)
+    return out
+
+
+def copy_rule(src, dst):
+    if os.path.islink(dst):                                   # multi-user VM: a link to root's shared copy
+        os.remove(dst)
+    shutil.copy(src, dst)
+
+
+def rule_file(tdir, plug, name):
+    """where a rule of the team is read: the team repository's rules/<name>, else (an older team repository) the plugin's copy"""
+    own = os.path.join(tdir, "rules", name)
+    if os.path.isfile(own):
+        return own
+    return os.path.join(plug, "brain", dict(RULES)[name]) if plug else ""
+
+
+def link_rule(name, target):
+    """~/.claude/brain/<name> -> the team's rules/<name>. Nothing is written into the team's repository. A plain file there
+    is an earlier generated copy (copy_rule and the installers rewrote it every time), so the link replaces it."""
+    p = os.path.join(BRAIN, name)
+    if os.path.islink(p):
+        if os.readlink(p) == target:
+            return
+        os.remove(p)                                          # another team's rules, or root's shared copy (multi-user VM)
+    elif os.path.isfile(p):
+        if same(p, target):
+            return                                            # Windows: already the hard link
+        os.remove(p)
+    make_link(target, p)
+
+
+def ensure_import():
+    """~/.claude/CLAUDE.md imports ~/.claude/brain/main.md. A CLAUDE.md that is the brain's own full text (an installed VM:
+    its first line is the brain's title) would load the rules twice: it is kept as CLAUDE.md.bak.<time> and becomes the
+    import line; a CLAUDE.md of the person's own only gets the import line added."""
+    md = os.path.join(HOME, "CLAUDE.md")
+    text = read(md)
+    if IMPORT in text.split():
+        return
+    if text.startswith("# Brain:"):
+        import time
+        shutil.copy(md, md + ".bak." + time.strftime("%Y%m%d%H%M%S"))
+        write(md, "<!-- the brain's rules come from your team's repository (rules/main.md); add your own lines below -->\n"
+                  + IMPORT + "\n")
+        return
+    with open(md, "a", encoding="utf-8") as f:
+        f.write("\n" + IMPORT + "\n")
+
+
+def apply_rules(tdir, plug, persona=True):
+    """the team's rules into ~/.claude/brain: links into rules/ (the team repository), or copies of the plugin's for an older
+    team repository without rules/. main.md is linked only from rules/ (plugin installs copy it in bootstrap)."""
+    for name, tpl in RULES:
+        if name == "persona.md" and not persona:
+            continue
+        own = os.path.join(tdir, "rules", name)
+        if os.path.isfile(own):
+            link_rule(name, own)
+            if name == "main.md":
+                ensure_import()
+        elif name in ("persona.md", "storage.md"):
+            copy_rule(os.path.join(plug, "brain", tpl), os.path.join(BRAIN, name))
+        elif name == "coding.md" and not os.path.exists(os.path.join(BRAIN, name)):
+            shutil.copy(os.path.join(plug, "brain", tpl), os.path.join(BRAIN, name))
+
+
+def installed():
+    return jload(STATE, {"skills": [], "agents": [], "mcp": []})
+
+
+def market_bin():
+    return next((p for p in ("/opt/paas/bin/paas-market", os.path.expanduser("~/.local/bin/paas-market"),
+                             "/usr/local/bin/paas-market") if os.path.isfile(p)), "")
+
+
+def market(*args):
+    try:
+        r = subprocess.run([sys.executable, market_bin()] + list(args), capture_output=True, text=True, timeout=90,
+                           stdin=subprocess.DEVNULL, env=dict(os.environ, PAAS_MARKET=os.environ.get("PAAS_MARKET", "/opt/paas/marketplace")))
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except Exception as e:
+        return 127, str(e)
+
+
+def mcp_ready(cfg):
+    """a server entry of the team's mcp.json with its placeholders filled (HOST, TOKEN) and a command that exists"""
+    cmd = cfg.get("command", "")
+    if cmd and os.path.isabs(cmd) and not os.path.exists(cmd):
+        return False
+    return "HOST" not in cfg.get("url", "") and "TOKEN" not in json.dumps(cfg.get("headers", {}))
+
+
+def claude_mcp(*args):
+    try:
+        r = subprocess.run(["claude", "mcp"] + list(args), capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except Exception as e:
+        return 127, str(e)
+
+
+def plugin_mcp(plug, servers):
+    """The plugin's .mcp.json, built from the team repository's mcp.json: docs-local (the team knowledge, and the library
+    where it is installed: the VM), docs-http (the VM's docs service for the team over HTTPS: its library and the team's
+    knowledge, a native Claude Code connection that needs no Python, for laptops and other machines; the VM's managed
+    settings switch it off there, docs-local has the same), plus every http server whose address and token are filled in
+    (a placeholder would fail at every session start). Claude Code connects them wherever the plugin is enabled: no
+    per-person `claude mcp` command. Returns the server names."""
+    out = {"docs-local": {"command": "${CLAUDE_PLUGIN_ROOT}/bin/docs-local"}}
+    ds = servers.get("docs-search") or {}
+    if isinstance(ds, dict) and ds.get("url") and mcp_ready(ds):
+        out["docs-http"] = {"type": "http", "url": ds["url"], **({"headers": ds["headers"]} if ds.get("headers") else {})}
+    for n, c in sorted(servers.items()):
+        if n in ("docs-local", "docs-search", "docs-http") or not isinstance(c, dict) or c.get("command") or not c.get("url") or not mcp_ready(c):
+            continue
+        out[n] = {"type": c.get("type") or "http", "url": c["url"], **({"headers": c["headers"]} if c.get("headers") else {})}
+    write(os.path.join(plug, ".mcp.json"), json.dumps({"mcpServers": out}, indent=2, sort_keys=True) + "\n")
+    return sorted(out)
+
+
+def load_servers(plug, tdir=None):
+    """The team's MCP servers from the one place they live, the plugin: the connected ones from its .mcp.json (docs-http
+    there is the team's docs-search), the ones still waiting for an address or a token from team.json's mcp_pending.
+    {name: entry} in the shape the team editor works on. A team repository published before this layout keeps them in
+    its own mcp.json (tdir): that one is read until publish.py or the team editor moves it into the plugin."""
+    if tdir and os.path.isfile(os.path.join(tdir, "mcp.json")):
+        return jload(os.path.join(tdir, "mcp.json"))
+    out = {}
+    for n, c in (jload(os.path.join(plug, ".mcp.json")).get("mcpServers") or {}).items():
+        if n != "docs-local" and isinstance(c, dict):
+            out["docs-search" if n == "docs-http" else n] = c
+    for n, c in (jload(os.path.join(plug, "team.json")).get("mcp_pending") or {}).items():
+        if isinstance(c, dict):
+            out.setdefault(n, c)
+    return out
+
+
+def save_servers(plug, servers, t=None):
+    """The servers back into the plugin, each in one place: the filled-in ones into .mcp.json (Claude Code connects them),
+    the rest (an address or token still missing, a command) into team.json's mcp_pending: in t when the caller writes
+    team.json itself, else into the file. Returns the names the plugin connects."""
+    names = plugin_mcp(plug, servers)
+    connected = {"docs-search" if n == "docs-http" else n for n in names}
+    pending = {n: c for n, c in sorted(servers.items())
+               if n not in connected and n not in ("docs-local", "docs-http") and isinstance(c, dict)}
+    meta = t if t is not None else jload(os.path.join(plug, "team.json"))
+    if pending:
+        meta["mcp_pending"] = pending
+    else:
+        meta.pop("mcp_pending", None)
+    if t is None:
+        write(os.path.join(plug, "team.json"), json.dumps(meta, indent=2, sort_keys=True) + "\n")
+    return names
+
+
+def apply_mcp(t, old, tdir):
+    """The team's MCP servers come with the plugin (its .mcp.json, written by publish.py and the team editor): nothing is
+    registered per person. Servers an earlier version of this tool registered with
+    `claude mcp add-json` or the marketplace are removed; a server still without an address gets a note. Returns {}."""
+    prev = old.get("mcp", {})
+    prev = {m: "market" for m in prev} if isinstance(prev, list) else prev
+    mine = jload(os.path.join(HOME, "paas-market.json")).get("installed", {})
+    for m, via in prev.items():
+        if via == "team" and shutil.which("claude"):
+            claude_mcp("remove", "-s", "user", m)
+        elif via == "market" and market_bin() and f"mcp/{m}" in mine:
+            market("remove", f"mcp/{m}")
+    allow_plugin_tools(t.get("name"), t.get("mcp", []))
+    servers = load_servers(plugin_dir(tdir), tdir)
+    for m in t.get("mcp", []):
+        if m != "docs-local" and not mcp_ready(servers.get(m) or {}):
+            print(f"note: MCP {m}: no address or token for the team yet (Brain tab, Team, Edit)")
+    return {}
+
+
+def allow_plugin_tools(team, mcp):
+    """~/.claude/settings.json permissions.allow: the active team plugin's MCP servers. Claude Code names a plugin's tools
+    mcp__plugin_paas-brain-<team>_<server>__<tool>, so a bare `mcp__<server>` rule never matches them and a session in the
+    default permission mode would ask before every read. The previous teams' rules go; a file that does not parse is left alone."""
+    p = os.path.join(HOME, "settings.json")
+    try:
+        s = json.load(open(p)) if os.path.exists(p) else {}
+    except Exception:
+        print(f"note: {p} is not valid JSON; the team's permission rules were not written into it")
+        return
+    allow = s.setdefault("permissions", {}).setdefault("allow", [])
+    allow[:] = [r for r in allow if not str(r).startswith("mcp__plugin_paas-brain-")]
+    if team:
+        allow += [f"mcp__plugin_paas-brain-{team}_{'docs-http' if m == 'docs-search' else m}" for m in mcp]
+    write(p, json.dumps(s, indent=2) + "\n")
+
+
+def claude(*args):
+    try:
+        r = subprocess.run(["claude", "plugin"] + list(args), capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except Exception as e:
+        return 127, str(e)
+
+
+def apply_plugin(team, tdir):
+    """plugin mode: this team's plugin installed and enabled from the person's clone (a marketplace added from a local
+    path loads in place, so a sync brings new skills to the next session with no update step), every other local team's
+    plugin disabled, the pre-team plugin and a user-scope docs-local (the plugin carries its own) removed"""
+    if not shutil.which("claude"):
+        print("note: claude is not in PATH; the plugin is registered next time (paas-team use " + team + ")")
+        return
+    name = "paas-brain-" + team
+    rc, out = claude("marketplace", "add", tdir)
+    if rc:
+        claude("marketplace", "update", name)                 # already there (this clone, or the team's GitLab url): fine
+    rc, out = claude("list")
+    if f"{name}@{name}" in out:
+        claude("update", f"{name}@{name}")
+        claude("enable", f"{name}@{name}")
+    else:
+        rc, out = claude("install", f"{name}@{name}", "--scope", "user")
+        if rc:
+            rc, out = claude("install", f"{name}@{name}")
+        if rc:
+            print(f"note: plugin not installed: {out[-200:]}\n      run: claude plugin marketplace add {tdir} && claude plugin install {name}@{name}")
+    for other in local_teams():
+        if other != team:
+            for pid in plugin_ids(other):
+                claude("disable", pid)
+    if "paas-brain@paas-brain" in out:                        # the pre-team laptop plugin
+        claude("uninstall", "paas-brain@paas-brain")
+    claude_mcp("remove", "-s", "user", "docs-local")           # one docs-local only: the plugin's (same library, plus the knowledge index)
+    mp = os.path.join(HOME, "paas-market.json")                 # the marketplace's record of it goes too, so its list stays true
+    st = jload(mp)
+    if "mcp/docs-local" in st.get("installed", {}):
+        st["installed"].pop("mcp/docs-local")
+        write(mp, json.dumps(st, indent=2) + "\n")
+    strip_settings_hooks()
+
+
+HOOK_SCRIPTS = ("block-write-tools.py", "docs-hints.py", "py-lint.py", "notes-check.py", "capture-nudge.py", "docs-leads.py", "session-start.py")
+
+
+def strip_settings_hooks():
+    """~/.claude/settings.json of an install made without --team carries the brain's hooks; the plugin runs them now"""
+    p = os.path.join(HOME, "settings.json")
+    s = jload(p)
+    hooks = s.get("hooks") or {}
+    changed = False
+    for ev in list(hooks):
+        groups = hooks[ev]
+        for e in list(groups):
+            keep = [h for h in e.get("hooks", []) if not any(h.get("command", "").endswith("/hooks/" + sc) for sc in HOOK_SCRIPTS)]
+            if len(keep) != len(e.get("hooks", [])):
+                changed = True
+                e["hooks"] = keep
+            if not e["hooks"]:
+                groups.remove(e)
+        if not groups:
+            hooks.pop(ev)
+    if changed:
+        s["hooks"] = hooks
+        write(p, json.dumps(s, indent=2) + "\n")
+
+
+def apply(team, say=True, skills=True, plugin_cmds=True, persona=True):
+    tdir = team_dir(team)
+    if external(tdir):
+        return apply_external(team, say=say) if plugin_cmds else ext_info(tdir)
+    clear_ext_env()                                           # an external brain's settings leave with it
+    plug = plugin_dir(tdir)
+    if not plug:
+        die(f"team {team} is not added (paas-team add {team} [<source>])")
+    t = info(tdir)
+    k = os.path.join(tdir, "knowledge")
+    for d in ("notes", "runbooks", "captures", "incidents"):
+        os.makedirs(os.path.join(k, d), exist_ok=True)
+    first = not read(os.path.join(BRAIN, "team")).strip()     # first team ever: the person's files move in
+    os.makedirs(BRAIN, exist_ok=True)
+    for name in LINKS:
+        link(name, os.path.join(k, name), os.path.join(plug, "brain", name) if name.endswith(".md") else None)
+    for name in ("notes.md", "environment.md", "tool-map.md"):    # the team's memory files start from the templates
+        if not os.path.exists(os.path.join(k, name)):
+            shutil.copy(os.path.join(plug, "brain", name), os.path.join(k, name))
+    apply_rules(tdir, plug, persona)                          # links into the team's rules/ (or the plugin's copies)
+    mine, copy = os.path.join(plug, "bin", "paas-team"), os.path.join(HOME, "tools", "paas-team")
+    if os.path.isfile(mine) and os.path.isfile(copy) and read(mine) != read(copy):   # the copy follows the plugin's version
+        shutil.copy(mine, copy)
+        os.chmod(copy, 0o755)
+    if skills and plugin_cmds:                                # a refresh after a sync needs none: the plugin loads in place;
+        apply_plugin(team, tdir)                              # a bootstrap from inside the plugin already provides them
+    write(STATE, json.dumps({"skills": [], "agents": [], "mcp": apply_mcp(t, installed(), tdir)}, indent=2) + "\n")
+    write(os.path.join(BRAIN, "team"), team + "\n")
+    write(os.path.join(TEAMS, ".applied"), json.dumps({"team": team, "digest": digest(plug), "version": t.get("version", "")}) + "\n")
+    chats = os.path.expanduser("~/chats/CLAUDE.md")          # regenerated by the session-start hook from the new rules
+    if os.path.exists(chats) and read(chats)[:40].startswith("<!-- generated by the brain"):
+        os.utime(os.path.join(BRAIN, "storage.md"), None)
+    ignore = os.path.join(BRAIN, ".gitignore")                # the old whole-brain history never tracks the team clones
+    if os.path.isdir(os.path.join(BRAIN, ".git")):
+        lines = read(ignore).splitlines()
+        for l in ("teams/", "team-sources/", "team", "persona.md", "main.md", "storage.md", "coding.md"):
+            if l not in lines:
+                lines.append(l)
+        write(ignore, "\n".join(lines) + "\n")
+    if say:
+        mcp = list(installed().get("mcp") or [])
+        print(f"team {team} ({t.get('title', team)}) active: {len(t.get('skills', []))} skills, "
+              f"{len(t.get('agents', []))} agents" + (f", MCP {', '.join(mcp)}" if mcp else "")
+              + f", version {t.get('version', '?')}; knowledge in {k}" + (" (your notes moved into it)" if first else ""))
+        print("Start a new Claude session (or a new chat in the web UI) to work with it.")
+    return t
+
+
+def use(team, source=None):
+    add(team, source)
+    apply(team)
+
+
+def bootstrap(team, source):
+    """Called by the plugin's own session-start hook on a bare `claude plugin install`: the team's knowledge clone, the
+    links, persona / rules, the core rules as ~/.claude/brain/main.md with one import line in the person's CLAUDE.md,
+    and this tool in ~/.claude/tools. No `claude plugin` command (the plugin is installed and enabled already)."""
+    add(team, source, quiet=True)
+    t = apply(team, say=False, skills=False, persona=False)
+    tdir = team_dir(team)
+    plug = plugin_dir(tdir)
+    if not os.path.isfile(os.path.join(tdir, "rules", "main.md")):   # an older team repository: the plugin's copy (apply linked rules/ otherwise)
+        shutil.copy(os.path.join(plug, "brain", "CLAUDE.md"), os.path.join(BRAIN, "main.md"))
+    ensure_import()
+    tools = os.path.join(HOME, "tools")
+    os.makedirs(tools, exist_ok=True)
+    shutil.copy(os.path.abspath(__file__), os.path.join(tools, "paas-team"))
+    os.chmod(os.path.join(tools, "paas-team"), 0o755)
+    apply_rules(tdir, plug)                                   # the persona after everything else: its presence is the hook's "done" mark
+    print(f"team {team} ({t.get('title', team)}) set up from the plugin: knowledge in {os.path.join(team_dir(team), 'knowledge')}, "
+          f"rules imported from ~/.claude/brain/main.md; tool: ~/.claude/tools/paas-team")
+
+
+def refresh():
+    """the whole apply again (after a repository update): plugin commands included"""
+    t = active()
+    if not t:
+        die("no active team (paas-team use <team>)")
+    apply(t, say=False)
+    print(f"team {t}: re-applied")
+
+
+def relink(background=False):
+    """the cheap re-apply after a sync pulled a new plugin (session start): files and links, then one `claude plugin
+    update` so a plugin installed from the team's GitLab marketplace (bootstrap, laptops) picks the new version up too; a
+    plugin read in place from the clone needs nothing. background: the update runs detached (it fetches the marketplace and
+    can take longer than a session-start hook may wait); a failed update is retried at the next session start"""
+    t = active()
+    if not t or external(team_dir(t)):
+        return
+    apply(t, say=False, plugin_cmds=False)
+    if not shutil.which("claude"):
+        return
+    if background:
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), "plugin-update"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    else:
+        plugin_update()
+
+
+def plugin_update():
+    """`claude plugin update` of the active team's plugin; when it fails (GitLab not reachable, timed out) the applied mark
+    is cleared, so needs-refresh says yes again at the next session start instead of never"""
+    t = active()
+    if not t:
+        return 1
+    # `claude plugin update` answers from the marketplace copy Claude Code already has: fetch the team's marketplace first,
+    # or a laptop stays on its first version (a local folder marketplace, the VM, needs no fetch: the update finds it current)
+    e = external(team_dir(t))
+    mk = e["marketplace"] if e else f"paas-brain-{t}"
+    rc, out = claude("marketplace", "update", mk)
+    if rc == 0:
+        for pid in plugin_ids(t):
+            rc, out = claude("update", pid)
+    if rc != 0:
+        st = jload(os.path.join(TEAMS, ".applied"))
+        st["digest"] = ""
+        write(os.path.join(TEAMS, ".applied"), json.dumps(st) + "\n")
+        print(f"team {t}: plugin update failed, retried at the next session start: {out[-200:]}")
+    return rc
+
+
+def needs_refresh():
+    """True when the active team's plugin changed since it was applied (after a sync pulled a new one)"""
+    t = active()
+    if not t or external(team_dir(t)):
+        return False                                          # an external brain loads in place: its own hooks pull it
+    plug = plugin_dir(team_dir(t))
+    st = jload(os.path.join(TEAMS, ".applied"))
+    return bool(plug) and (st.get("team") != t or st.get("digest") != digest(plug))
+
+
+def sync():
+    t = active()
+    if not t:
+        print("brain: no active team")
+        return 0
+    if external(team_dir(t)):                                 # its own workflow: never a commit or a push from here
+        tdir = team_dir(t)
+        if git(tdir, "status", "--porcelain", timeout=10)[1]:
+            print(f"brain {t}: local changes in {tdir}, not pulled (its own tools commit them)")
+            return 0
+        rc, out = git(tdir, "pull", "--ff-only", "-q", timeout=60)
+        refresh_layout(tdir)
+        print(f"brain {t}: up to date with its repository" if rc == 0 else f"brain {t}: pull failed: {out[-200:]}")
+        return 1 if rc else 0
+    nc = next((p for p in (os.path.join(HOME, "hooks", "notes-check.py"), "/opt/paas/hooks/notes-check.py",
+                           os.path.join(plugin_dir(team_dir(t)), "hooks", "notes-check.py")) if os.path.isfile(p)), "")
+    if nc:
+        try:
+            r = subprocess.run([sys.executable, nc, "--sync"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+            print(r.stdout.strip() or r.stderr.strip()[-200:])
+            rc = r.returncode
+        except subprocess.TimeoutExpired:
+            print("brain: sync still running after 60 s (remote not answering?); try again later")
+            rc = 1
+    else:
+        rc, out = git(team_dir(t), "pull", "--rebase", "--autostash", "-q", timeout=60)
+        print("brain: in sync" if rc == 0 else out[-200:])
+    if needs_refresh():
+        relink()
+        print(f"team {t}: updated to version {info(team_dir(t)).get('version', '?')} (new session needed)")
+    return 1 if rc else 0
+
+
+def set_remote(team, url):
+    tdir = team_dir(team)
+    if not plugin_dir(tdir):
+        die(f"team {team} is not added")
+    rc, _ = git(tdir, "remote", "get-url", "origin", timeout=5)
+    git(tdir, "remote", "set-url" if rc == 0 else "add", "origin", url, timeout=5)
+    print(f"team {team}: remote {url} (first sync: paas-team sync)")
+
+
+def off():
+    t = active()
+    if not t:
+        print("no active team")
+        return
+    if external(team_dir(t)):
+        if shutil.which("claude"):
+            for pid in plugin_ids(t):
+                claude("disable", pid)
+        clear_ext_env()
+        unlink_team(t)                                        # its knowledge links go; your own files come back
+        for name, _ in RULES:                                 # its rules stay usable as plain copies, as a team's do
+            p = os.path.join(BRAIN, name)
+            if os.path.islink(p) and os.path.realpath(p).startswith(os.path.realpath(team_dir(t)) + os.sep):
+                text = read(p)
+                os.remove(p)
+                write(p, text)
+        default = "/opt/paas/brain/persona.md"                # the VM's default persona (no team chosen)
+        pp = os.path.join(BRAIN, "persona.md")
+        if os.path.isfile(default):
+            copy_rule(default, pp)
+        elif os.path.isfile(pp + ".pre-team"):                # elsewhere: the persona from before the brain
+            os.replace(pp + ".pre-team", pp)
+        elif read(pp).startswith(EXT_PERSONA):
+            write(pp, "")                                     # never a persona naming a brain that is off
+        write(STATE, json.dumps({"skills": [], "agents": [], "mcp": {}}) + "\n")
+        os.remove(os.path.join(BRAIN, "team"))
+        print(f"no team: the {t} brain's plugin is disabled and its settings removed; its clone stays in {team_dir(t)}.")
+        return
+    plug = plugin_dir(team_dir(t))
+    for name in LINKS:                 # the team's memory stays in its repository (a copy would travel into the next team's)
+        p = os.path.join(BRAIN, name)
+        k = os.path.join(team_dir(t), "knowledge", name)
+        if os.path.islink(p):
+            os.remove(p)
+        elif is_junction(p):
+            os.rmdir(p)                                      # Windows: the junction only, the team's folder stays
+        elif os.path.isfile(p) and os.path.isfile(k) and same(p, k):
+            os.remove(p)                                     # Windows: the hard link only, the team's file stays
+        if os.path.lexists(p):
+            continue
+        if os.path.lexists(p + ".pre-team"):                   # the person's own, from before the first team
+            os.replace(p + ".pre-team", p)
+        elif name.endswith(".md"):
+            tpl = os.path.join(plug, "brain", name) if plug else ""
+            write(p, read(tpl) if os.path.isfile(tpl) else "")
+        else:
+            os.makedirs(p, exist_ok=True)
+    for name, _ in RULES:              # the team's rules stay usable as plain copies (rewritten by the next team or install)
+        p, r = os.path.join(BRAIN, name), os.path.join(team_dir(t), "rules", name)
+        if os.path.isfile(r) and (os.path.islink(p) or (os.path.isfile(p) and same(p, r))):
+            text = read(p)
+            os.remove(p)
+            write(p, text)
+    old = installed()
+    if shutil.which("claude"):
+        claude("disable", f"paas-brain-{t}@paas-brain-{t}")
+    apply_mcp({"mcp": []}, old, team_dir(t))
+    write(STATE, json.dumps({"skills": [], "agents": [], "mcp": {}}) + "\n")
+    os.remove(os.path.join(BRAIN, "team"))
+    print(f"no team: {t}'s plugin is disabled, its skills, agents and MCP servers with it (your own and marketplace ones stay); persona.md, storage.md and the "
+          f"knowledge files are plain copies in {BRAIN} now, yours to edit; the team clone stays in {team_dir(t)}.\n"
+          "Add skills from the marketplace (paas-market add skill/<name>, or the Market tab); paas-team use <team> joins a team again.")
+
+
+def candidates(kind):
+    """where a skill folder / agent file of a given name can be taken from when a team adds it: the person's own
+    ~/.claude copy (own or marketplace), the VM's marketplace, every team source and every local team"""
+    out = []
+    ext = "" if kind == "skills" else ".md"
+    act = active()
+    roots = [(os.path.join(HOME, kind), "mine"), (os.path.join(os.environ.get("PAAS_MARKET", "/opt/paas/marketplace"), "items", kind), "marketplace")]
+    for base in (SOURCES, TEAMS):
+        for d in sorted(glob.glob(os.path.join(base, "*", "paas-brain-*", kind))):
+            roots.append((d, "team " + d.split(os.sep)[-3]))
+    seen = set()
+    for root, src in roots:
+        if not os.path.isdir(root):
+            continue
+        for n in sorted(os.listdir(root)):
+            name = n[:-3] if ext and n.endswith(ext) else n
+            path = os.path.join(root, n)
+            ok = os.path.isfile(os.path.join(path, "SKILL.md")) if kind == "skills" else (n.endswith(ext) and os.path.isfile(path))
+            if ok and NAME.match(name.lower()) and name not in seen:
+                seen.add(name)
+                if src == "mine" and f"{kind[:-1]}/{name}" in jload(os.path.join(HOME, "paas-market.json")).get("installed", {}):
+                    src = "marketplace"
+                out.append({"name": name, "source": src, "path": path})
+    return out
+
+
+def show(team):
+    if external(team_dir(team)):
+        t = ext_info(team_dir(team))
+        return dict(t, local=True, remote=remote_of(team_dir(team)) or None, active=active() == team, persona="", rules="",
+                    environment="", mcp_servers={}, available_skills=[], available_agents=[])
+    tdir = team_dir(team) if plugin_dir(team_dir(team)) else os.path.join(SOURCES, team)
+    plug = plugin_dir(tdir)
+    if not plug:
+        die(f"no team {team}")
+    t = info(tdir)
+    servers = load_servers(plug, tdir)
+    b = os.path.join(plug, "brain")
+    return {"name": team, "title": t.get("title", team), "description": t.get("description", ""), "version": t.get("version", ""),
+            "local": tdir == team_dir(team), "remote": remote_of(tdir) or t.get("remote") or None, "active": active() == team,
+            "persona": read(rule_file(tdir, plug, "persona.md")), "rules": read(rule_file(tdir, plug, "storage.md")),
+            "main": read(rule_file(tdir, plug, "main.md")), "coding": read(rule_file(tdir, plug, "coding.md")),
+            "environment": read(os.path.join(b, "environment.md")),
+            "skills": t.get("skills", []), "agents": t.get("agents", []), "mcp": t.get("mcp", []),
+            "mcp_servers": {n: {"type": c.get("type", "http" if c.get("url") else "stdio"), "url": c.get("url", ""),
+                                "command": c.get("command", ""), "token_set": "Authorization" in c.get("headers", {}) and "TOKEN" not in json.dumps(c.get("headers")),
+                                "configured": mcp_ready(c)} for n, c in servers.items()},
+            "available_skills": [{"name": c["name"], "source": c["source"]} for c in candidates("skills")],
+            "available_agents": [{"name": c["name"], "source": c["source"]} for c in candidates("agents")]}
+
+
+def edit(team, change):
+    """apply a JSON change to the team's repository (local clone; added first when needed), commit, push, re-apply"""
+    if external(team_dir(team)):
+        die(f"{team} is changed in its own repository (its settings: paas-team env {team} KEY=VALUE)")
+    add(team, None, quiet=True)
+    tdir = team_dir(team)
+    if remote_of(tdir):                                       # edit on top of what the team has now
+        git(tdir, "add", "-A", timeout=30)
+        git(tdir, "commit", "-q", "-m", f"team {team}: before an edit", timeout=30)
+        rc, out = git(tdir, "pull", "--rebase", "-q", timeout=60)
+        if rc and git(tdir, "diff", "--name-only", "--diff-filter=U", timeout=5)[1]:
+            git(tdir, "rebase", "--abort", timeout=10)
+            die("the team repository changed in a way that clashes with this clone; run paas-team sync, resolve the "
+                "conflict it names, then edit again")
+        elif rc:
+            git(tdir, "rebase", "--abort", timeout=10)        # offline, or the remote did not answer: edit locally, push later
+    plug = plugin_dir(tdir)
+    b = os.path.join(plug, "brain")
+    pj = os.path.join(plug, "team.json")
+    t = jload(pj)
+    old_root = jload(os.path.join(tdir, "team.json"))          # an older repository's copy: its remote moves into the plugin's
+    if old_root.get("remote") and not t.get("remote"):
+        t["remote"] = old_root["remote"]
+    for k in ("title", "description"):
+        if isinstance(change.get(k), str):
+            t[k] = change[k].strip()
+    for k, f in (("persona", "persona.md"), ("rules", "storage.md"), ("main", "main.md"), ("coding", "coding.md"),
+                 ("environment", "environment.md")):
+        if isinstance(change.get(k), str) and change[k].strip():
+            own = os.path.join(tdir, "rules", f)           # the team's rules/ when the repository has it, else the plugin's copy
+            tpl = os.path.join(b, dict(RULES).get(f, f))   # (main.md started from the plugin's CLAUDE.md)
+            write(own if f != "environment.md" and os.path.isfile(own) else tpl, change[k].rstrip() + "\n")
+    for kind in ("skills", "agents"):
+        if not isinstance(change.get(kind), list):
+            continue
+        want = [str(n) for n in dict.fromkeys(change[kind]) if NAME.match(str(n).lower())]
+        have = set(t.get(kind, []))
+        cand = {c["name"]: c["path"] for c in candidates(kind)}
+        ext = "" if kind == "skills" else ".md"
+        for n in have - set(want):
+            p = os.path.join(plug, kind, n + ext)
+            shutil.rmtree(p, ignore_errors=True) if kind == "skills" else (os.path.isfile(p) and os.remove(p))
+        for n in want:
+            dst = os.path.join(plug, kind, n + ext)
+            if os.path.exists(dst):
+                continue
+            src = cand.get(n)
+            if not src:
+                die(f"{kind[:-1]} {n!r} is nowhere to be found (your ~/.claude, the marketplace, another team)")
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copytree(src, dst, ignore=shutil.ignore_patterns(".user-skill", "__pycache__")) if kind == "skills" else shutil.copy(src, dst)
+        t[kind] = want
+    servers = load_servers(plug, tdir)
+    for n in change.get("remove_mcp") or []:
+        servers.pop(str(n), None)
+    for n, c in (change.get("mcp_servers") or {}).items():
+        if not NAME.match(str(n).lower()) or not isinstance(c, dict):
+            continue
+        cur = dict(servers.get(n) or {})
+        if c.get("command"):
+            cur = {"type": "stdio", "command": str(c["command"]), "args": [str(a) for a in c.get("args") or []]}
+        elif c.get("url"):
+            cur = {"type": c.get("type") or "http", "url": str(c["url"]).strip(), **({"headers": cur["headers"]} if cur.get("headers") else {})}
+        if "token" in c:                                      # a string sets it, null / empty removes it, absent keeps it
+            tok = str(c["token"] or "").strip()
+            was = str((servers.get(n) or {}).get("headers", {}).get("Authorization", ""))
+            bare = bool(was) and not was.startswith("Bearer ")   # the catalog shape (or the admin) chose a bare secret: keep it so
+            if tok:
+                cur["headers"] = {"Authorization": tok if bare or tok.startswith("Bearer ") else "Bearer " + tok}
+            else:
+                cur.pop("headers", None)
+        servers[n] = cur
+    removed = {str(n) for n in change.get("remove_mcp") or []}
+    t["mcp"] = ["docs-local"] + [n for n in dict.fromkeys(list(t.get("mcp", [])) + list(servers)) if n != "docs-local" and n not in removed]
+    save_servers(plug, servers, t)                           # the plugin connects the filled-in servers for every member
+    write(pj, json.dumps(t, indent=2, sort_keys=True) + "\n")
+    bump_version(plug)                                       # a new version string: plugin-mode members get the new copy
+    for old in ("mcp.json", "team.json"):                    # one copy: an older repository's root files are now in the plugin
+        if os.path.isfile(os.path.join(tdir, old)):
+            os.remove(os.path.join(tdir, old))
+    git(tdir, "add", "-A", timeout=30)
+    git(tdir, "commit", "-q", "-m", f"brain tab: team {team} edited", timeout=30)
+    pushed = ""
+    if remote_of(tdir):
+        rc, out = git(tdir, "push", "-q", timeout=60)
+        pushed = "pushed to the team repository" if rc == 0 else "not pushed (the next sync retries): " + (out.splitlines()[-1][:120] if out else "?")
+    else:
+        pushed = "no remote: the change stays on this machine"
+    if active() == team:
+        apply(team, say=False)
+    print(f"edited team {team}: {len(t.get('skills', []))} skills, {len(t.get('agents', []))} agents, MCP {', '.join(t['mcp'])}; {pushed}"
+          + ("; re-applied, a new Claude session uses it" if active() == team else ""))
+
+
+def status():
+    d = listing()
+    act = d["active"]
+    if not act:
+        print("team: none active" + (f" ({len(d['teams'])} available: " + ", ".join(x["name"] for x in d["teams"]) + ")" if d["teams"] else ""))
+        return
+    t = next(x for x in d["teams"] if x["name"] == act)
+    print(f"team: {act} ({t['title']}), version {t['version']}, {t['skills']} skills, {t['agents']} agents")
+    tdir = team_dir(act)
+    if t["remote"]:
+        rc, out = git(tdir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}", timeout=5)
+        a, b = (out.split() + ["?", "?"])[:2] if rc == 0 else ("?", "?")
+        print(f"remote: {t['remote']} ({'in sync' if (a, b) == ('0', '0') else a + ' ahead, ' + b + ' behind'})")
+    else:
+        print("remote: none (paas-team remote %s <url>)" % act)
+    if needs_refresh():
+        print("the team repository changed since it was applied: paas-team refresh")
+    others = [x["name"] for x in d["teams"] if x["name"] != act]
+    if others:
+        print("other teams: " + ", ".join(others) + "   (paas-team use <team>)")
+
+
+def main(a):
+    cmd = a[0] if a else "status"
+    if cmd == "status":
+        status()
+    elif cmd == "list":
+        d = listing()
+        if "--json" in a:
+            print(json.dumps(d))
+        else:
+            for t in d["teams"]:
+                print("%s %-8s %-28s %s%s%s" % ("*" if t["active"] else " ", t["name"], t["title"][:28],
+                                               "local" if t["local"] else "available", f", {t['version']}" if t["version"] else "",
+                                               f", plugin {t.get('plugin')}" if t.get("external") else ""))
+            if not d["teams"]:
+                print("no teams (paas-team add <team> <git url>)")
+    elif cmd == "add" and len(a) >= 2:
+        add(a[1], a[2] if len(a) > 2 else None)
+        print(f"team {a[1]} added ({team_dir(a[1])}); paas-team use {a[1]} switches to it")
+    elif cmd == "use" and len(a) >= 2 and a[1] in ("none", "off"):
+        off()
+    elif cmd == "use" and len(a) >= 2:
+        use(a[1], a[2] if len(a) > 2 else None)
+    elif cmd == "show" and len(a) >= 2:
+        d = show(a[1])
+        if "--json" in a:
+            print(json.dumps(d))
+        else:
+            print(f"{d['name']}: {d['title']} ({d['version']}); skills {len(d['skills'])}, agents {len(d['agents'])}, MCP {', '.join(d['mcp'])}")
+            for n, c in d["mcp_servers"].items():
+                print(f"  {n}: {c['url'] or c['command']} {'ready' if c['configured'] else 'HOST / TOKEN not filled in'}")
+    elif cmd == "learn" and len(a) >= 2:
+        set_learn(a[1], a[2] if len(a) > 2 else "")
+    elif cmd == "relayout" and len(a) >= 2:                     # the learning hook: root or the brain changed brain.json
+        if external(team_dir(a[1])):
+            refresh_layout(team_dir(a[1]))
+    elif cmd == "layout" and len(a) >= 3:                       # the docs service: an external brain's folders, as detected here
+        print(json.dumps(brain_layout(a[1], a[2])))
+    elif cmd == "docs" and len(a) >= 2 and a[1] == "--all":
+        sys.exit(docs_all(pull="--no-pull" not in a))
+    elif cmd == "docs" and len(a) >= 2:
+        sys.exit(load_docs(a[1], force="--force" in a))
+    elif cmd == "env" and len(a) >= 2:
+        names = set_env(a[1], a[2:])
+        print(f"brain {a[1]}: settings {', '.join(names) or 'none'}" + (" (applied: start a new chat)" if active() == a[1] and a[2:] else ""))
+    elif cmd == "edit" and len(a) >= 2:
+        try:
+            change = json.load(sys.stdin)
+        except ValueError:
+            die("edit: JSON expected on stdin")
+        edit(a[1], change)
+    elif cmd == "bump" and len(a) >= 2:
+        plug = plugin_dir(team_dir(a[1]))
+        plug or die(f"team {a[1]} is not added")
+        print(bump_version(plug))
+    elif cmd == "bootstrap" and len(a) >= 3:
+        bootstrap(a[1], a[2])
+    elif cmd == "refresh":
+        refresh()
+    elif cmd == "relink":
+        relink(background="--background" in a)
+    elif cmd == "plugin-update":
+        sys.exit(plugin_update())
+    elif cmd == "link-files":
+        for n in link_files():
+            print(f"re-linked {n}")
+    elif cmd == "sync":
+        sys.exit(sync())
+    elif cmd == "remote" and len(a) >= 3:
+        set_remote(a[1], a[2])
+    elif cmd == "off":
+        off()
+    elif cmd == "needs-refresh":
+        sys.exit(0 if needs_refresh() else 1)
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

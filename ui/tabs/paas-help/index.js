@@ -214,52 +214,183 @@ const tab = (s) => `<span class="tb">${s}</span>`;
 
 const SECTIONS = [
   { id: 'start', title: 'Start here', body: `
-    <p>This is Claude in your browser, on a shared machine. Every person has their own workspace, chats and settings.
-    What Claude knows and can do comes from the <b>brains</b> you switch on.</p>
+    <p>This is Claude, your assistant at work. Ask in plain words: it looks things up, checks your systems when you ask it
+    to (through the brains you switch on), and writes reports, scripts and code for you.</p>
     <div class="grid">
-      <div class="card"><h3>1. Pick your brains</h3><p>${tab('Brain')}: switch on the ones you want. Each adds skills, helper agents, rules and connections.</p></div>
-      <div class="card"><h3>2. Start a chat</h3><p>New chat, then ask in plain words. A new chat picks up the brains you just switched on.</p></div>
-      <div class="card"><h3>3. Keep the results</h3><p>Files Claude saves under <code>~/reports</code> show up in ${tab('Reports')}.</p></div>
-    </div>` },
-  { id: 'brains', title: 'Brains', body: `
-    <p>A brain is a git repository of Claude Code content: skills (routines you call with <code>/name</code>), agents,
-    MCP servers (connections to other systems), hooks and a <code>CLAUDE.md</code> of rules. Your admin adds brains to
-    this machine; you choose which are on for you. You can have several on at once.</p>
-    <ul><li><b>On / off</b>: ${tab('Brain')} → Switch on. Start a new chat to use it. Tabs a brain brings appear after a page reload.</li>
-    <li><b>What it holds</b>: open "What it holds" on a brain's card.</li>
-    <li><b>Required</b> brains are on for everyone (for example a safety guard) and cannot be switched off.</li>
-    <li><b>Brain chip</b> in the message box: switch it to <b>Plain chat</b> for a quick question with no tools (faster, cheaper).</li>
-    <li>In a terminal: <code>paas-brain list</code>, <code>paas-brain on &lt;name&gt;</code>, <code>paas-brain off &lt;name&gt;</code>.</li></ul>` },
-  { id: 'chats', title: 'Chats and projects', body: `
-    <ul><li><b>Chats</b>: everyday questions, no project folder.</li>
-    <li><b>Projects</b>: a folder you work in (code, documents). Claude reads and edits files there; ${tab('Files')}, ${tab('Shell')} and ${tab('Git')} work on it.</li>
-    <li>${k('Enter')} sends, ${k('Shift')}+${k('Enter')} adds a line. Type <code>/</code> for commands and the skills of your brains.</li>
-    <li>Paste or drop files and screenshots into the message box.</li></ul>` },
-  { id: 'modes', title: 'Permission modes', body: `
-    <ul><li><b>Default</b>: Claude asks before it edits files or runs commands.</li>
-    <li><b>Accept edits</b>: file edits without asking; commands still ask.</li>
-    <li><b>Auto</b> / <b>Bypass</b>: fewer or no questions. A brain's guard (a hook) can still block or ask for a step.</li></ul>` },
-  { id: 'tabs', title: 'The tabs', body: `
-    <table><tbody>
-    <tr><td>${tab('Brain')}</td><td>Your brains: switch on and off, see what each holds. Root also adds brains from git.</td></tr>
-    <tr><td>${tab('Reports')}</td><td>Files Claude saved in <code>~/reports</code>: open, download.</td></tr>
-    <tr><td>${tab('Schedule')}</td><td>Prompts that run by themselves at set times; the answers land in <code>~/reports/scheduled</code>.</td></tr>
-    <tr><td>${tab('Browser')}</td><td>Apps you run on this machine (type a port such as <code>8000/docs</code>) and HTML files in your home folder.</td></tr>
-    <tr><td>${tab('Status')}</td><td>This machine's health and your usage (tokens, estimated cost).</td></tr>
-    <tr><td>${tab('Users')}</td><td>Root only: add people, reset passwords, lock or remove accounts.</td></tr>
-    </tbody></table>
-    <p>Brains can bring tabs of their own: they appear once the brain is on and the page is reloaded.</p>` },
-  { id: 'terminal', title: 'Terminal', body: `
-    <ul><li>${tab('Shell')} is a terminal on this machine, as you. <code>claude</code> there is the same Claude with the same brains.</li>
-    <li><code>paas-open 8000/docs</code> shows a page in the Browser tab.</li></ul>` },
-  { id: 'fixes', title: 'Common fixes', body: `
+      <div class="card"><h3>Knows your environment</h3><p>Through <b>brains</b>: each adds skills, helpers, rules and connections to your systems. Pick yours in ${tab('Brain')}.</p></div>
+      <div class="card"><h3>Asks before changes</h3><p>Edits and commands ask first (see the modes). A brain can block more, e.g. any change to production.</p></div>
+      <div class="card"><h3>Yours</h3><p>Your chats, files, reports and notes are your own. Nobody else sees them.</p></div>
+    </div>
+    <h3>Try this first</h3>
+    <ol><li>Press <b>New chat</b> in the left menu (${k('☰')} on a phone) and ask something, e.g. "what can the brains I have on do?".</li>
+    <li>Type ${k('/')} in the message box to see every command.</li>
+    <li>Ask for "an Excel of this list, sorted by size" and find it in ${tab('Reports')}.</li>
+    <li>Writing code? Create a <b>project</b> and set your Git name once (see <i>Projects</i>).</li>
+    <li>Open ${tab('Status')} to see what Claude can reach.</li></ol>` },
+
+  { id: 'chatting', title: 'Writing to Claude', body: `
+    <ul><li>${k('Enter')} sends, ${k('Shift')}+${k('Enter')} is a new line.</li>
+    <li><b>📎</b> attaches files (logs, screenshots, exports, up to 50 MB). Type ${k('@')} to point at a file in your project.</li>
+    <li>The answer appears <b>as it is written</b>. Steps Claude takes (searches, queries, commands) show as boxes: click one to see what it ran and what came back.</li>
+    <li><b>Thinking</b> is folded away: click "Thinking" to read how it reasoned.</li>
+    <li><b>Stop</b> (the square button) ends the answer. A note "No response requested" after it is normal.</li>
+    <li>The chat follows the answer down. Scroll up to read and it stays where you are; scroll back down to follow again.</li>
+    <li>Files Claude makes get a <b>↓ Download</b> button: one click and it is on your computer.</li></ul>
+    <h3>Sending more while it is still answering</h3>
+    <ul><li>Just send: your message waits in a <b>queue</b> above the box and goes out by itself when the answer ends.</li>
+    <li><b>Edit</b> or <b>Delete</b> a queued message if you change your mind.</li>
+    <li>Urgent? <b>Send now</b> stops the current answer and sends yours straight away.</li></ul>` },
+
+  { id: 'asking', title: 'Getting good answers', body: `
+    <ul><li><b>Name what you mean</b>: the system, host, service, ID or file. "Why is the orders API slow on app-02 since 9:00?" beats "it is slow".</li>
+    <li><b>Say whether to check live.</b> "What does this error mean?" is answered from the docs. "Check which volumes are over 90%" makes Claude look at the systems.</li>
+    <li>Answers start with the short answer, then the evidence, the findings and the <b>sources</b>. If something could not be checked, it says so: it does not guess.</li>
+    <li>Long lists or trends: ask for "a chart", "Excel" or "CSV".</li>
+    <li>Need a change made? Claude writes the steps <b>for you to run</b>, with checks before and after and how to undo it.</li>
+    <li>Tell it a fact once ("our prod SVMs start with svm_p") and it remembers it for next time.</li>
+    <li><b>Paste a log line, alert or code</b> and ask "explain this": Claude looks it up in the docs library and answers with sources.</li>
+    <li><b>Open a document</b>: "show me the start of the backup runbook". <b>Ask several things at once</b>: Claude searches for all of them together.</li></ul>
+    <h3>Ideas</h3>
+    <ul class="ex"><li>What can the brains I have on do?</li><li>Summarize this log and tell me what failed first.</li>
+    <li>What does this error mean and what do I do?</li><li>Make an Excel of these numbers with a chart.</li>
+    <li>Turn these notes into a runbook.</li><li>Build a FastAPI endpoint that lists orders, with tests.</li><li>Show me my app in the Browser tab.</li></ul>` },
+
+  { id: 'commands', title: '/ commands', body: `
+    <p>Type ${k('/')} in the message box (or press <b>/</b>). Keep typing to filter, ${k('↑')} ${k('↓')} and ${k('Enter')} to pick.</p>
+    <h3>Ready-made routines</h3>
+    <ul><li>Every skill of the brains you have on is a command: <code>/&lt;skill&gt;</code>. ${tab('Brain')} → Skills lists them, with what each does.</li>
+    <li>Skills you add from the ${tab('Marketplace')}, and your own, are commands too.</li></ul>
+    <p>You rarely have to type them: Claude picks the right one from your question.</p>
+    <h3>Handy commands</h3>
+    <ul><li><code>/clear</code> empties this chat and moves it to the archive (you can restore it). <code>/new</code> starts a new chat and keeps this one.</li>
+    <li><code>/compact</code> a long chat: Claude summarises it and carries on, quicker and cheaper.</li>
+    <li><code>/context</code> how full the chat is · <code>/cost</code> what it has used so far.</li>
+    <li><code>/review</code> looks over code changes in a project.</li></ul>` },
+
+  { id: 'chats', title: 'Chats', body: `
+    <ul><li><b>New chat</b> (the + at the top of the left menu): a fresh conversation, for questions and investigations.</li>
+    <li>The list on the left: <b>Conversations</b>, <b>Projects</b>, or <b>Running sessions</b> (chats answering right now).</li>
+    <li>Each chat's <b>⋯</b> menu: rename, archive or delete.</li>
+    <li>Like a terminal better? Your chats are there too: <code>claude --resume</code> picks one up, and the other way round.</li></ul>` },
+
+  { id: 'projects', title: 'Projects: code, files and Git', body: `
+    <p>A <b>project</b> is a folder you work in with Claude: an API, a script collection, a Terraform repo. Its chats run in that folder,
+    so Claude reads and edits the code there. A project also gets three more tabs: ${tab('Shell')}, ${tab('Files')} and ${tab('Source control')}.</p>
+    <h3>Set up Git once</h3>
+    <p>Before your first commit, tell Git who you are: <b>Settings → Git</b>, fill in your name and your GitLab e-mail, <b>Save</b>.
+    (Or in ${tab('Shell')}: <code>git config --global user.name "Your Name"</code> and <code>git config --global user.email you@company.com</code>.)</p>
+    <h3>Create a project</h3>
+    <ol><li>Press the <b>folder</b> button at the top of the left menu.</li>
+    <li><b>Existing workspace</b>: a folder you already have, e.g. <code>~/projects/orders-api</code>.
+      <b>New workspace</b>: a new folder, empty or <b>cloned from a Git URL</b> (your GitLab repository).</li>
+    <li>The repository needs a login? Clone it in a terminal first (<code>git clone https://gitlab.../group/repo.git</code>, it asks for your user and token), then add the folder as an existing workspace.</li></ol>
+    <h3>${tab('Files')}</h3>
+    <ul><li>The folder as a tree: search, open a file to read or edit it, save.</li>
+    <li>Right-click (long-press on a phone): new file or folder, rename, delete, copy path, <b>Upload files</b>, <b>Download</b>.</li>
+    <li>Simple, compact or detailed view (sizes, dates, permissions).</li></ul>
+    <h3>${tab('Shell')}</h3>
+    <p>A terminal in the project folder, as you: run tests, start your app (then see it in ${tab('Browser')}), use git or any tool.</p>
+    <h3>${tab('Source control')}</h3>
+    <ul><li><b>Changes</b>: every changed file with its diff; tick the files, write a message, <b>Commit</b>.</li>
+    <li><b>Commits</b>: the history. <b>Compare</b>: two branches side by side. <b>Branches</b>: switch, create, delete.</li>
+    <li><b>Fetch</b>, <b>Pull</b> and <b>Push</b> at the top, with how many commits are waiting each way.</li>
+    <li>Not a Git folder yet? <b>Run git init</b> starts one.</li></ul>
+    <p class="note">Or just ask in the project's chat: "commit this with a good message", "create a branch for the new endpoint", "what changed since yesterday?". Claude shows the diff and asks before it commits or pushes.</p>` },
+
+  { id: 'modes', title: 'How much Claude may do on its own', body: `
+    <p>Next to the send button: the <b>model</b> and the <b>approval mode</b>. ${k('Tab')} in the message box switches mode.</p>
+    <table><tr><th>Mode</th><th>Claude does on its own</th><th>Good for</th></tr>
+    <tr><td><b>Default</b></td><td>Reading and looking things up; asks before anything else</td><td>Everyday use</td></tr>
+    <tr><td><b>Auto</b></td><td>Each step is checked and allowed or refused for you, no questions</td><td>Long investigations without clicking "allow"</td></tr>
+    <tr><td><b>Accept edits</b></td><td>Edits and commands inside your project</td><td>Coding</td></tr>
+    <tr><td><b>Plan</b></td><td>Nothing: it only plans</td><td>Thinking a change through first</td></tr>
+    <tr><td><b>Bypass</b></td><td>Everything on the server with no questions: files, installs, service restarts, cluster changes (oc / kubectl / helm), database writes, terraform</td><td>When you trust the task and want no interruptions</td></tr></table>
+    <p class="note">Whatever the mode, a brain's guard (when one is on) can still block a step: Claude then gives you the step to run yourself.
+    In the other modes, when Claude asks to run something, read it, then <b>Allow</b> or <b>Deny</b> (and say why).</p>` },
+
+  { id: 'reports', title: 'Reports', body: `
+    <p>${tab('Reports')} holds everything Claude saved for you: Excel, CSV, charts, write-ups. Newest first.</p>
+    <ul><li>Click a file to preview it, <b>Download</b> to keep it. Filter by name at the top.</li>
+    <li>Scheduled runs are in the <code>scheduled</code> folder. Files over 25 MB are listed but not previewed.</li>
+    <li>Ask for one in any chat: "export this as Excel", "chart the latency for the last week".</li></ul>` },
+
+  { id: 'browser', title: 'Browser', body: `
+    <p>${tab('Browser')} shows web pages from your own work inside this page:</p>
+    <ul><li>An app you are building: type its port and path, e.g. <code>8000/docs</code>.</li>
+    <li>Your files and reports: <code>~/reports/</code>, an HTML report with its charts.</li>
+    <li>The <b>Your apps</b> row lists ports listening on this VM. ↗ opens the page in its own browser tab.</li>
+    <li>Or ask: "show it to me in the Browser tab".</li></ul>
+    <p class="note">It shows your own apps and files only, not internet sites or other people's apps.</p>` },
+
+  { id: 'chrome', title: 'Chrome on your PC (DevTools)', body: `
+    <p>With the <b>chrome-devtools</b> plugin (Marketplace → Add), Claude drives a Chrome window on <b>your</b> Windows PC:
+    opens your app, clicks, types, takes screenshots, reads the console and network, checks speed and accessibility.</p>
+    <ol><li>Ask Claude "connect my Chrome" (or run <code>paas-chrome windows</code>): it gives you one PowerShell line.</li>
+    <li>Paste it into PowerShell on your PC and sign in. A separate Chrome window opens (its own empty profile, not your everyday Chrome). Keep the PowerShell window open; close it to disconnect.</li>
+    <li>Ask: "open my app on port 8000 in Chrome and check the console", "test the login form", "why is this page slow?".</li></ol>
+    <p class="note">Several people on the same account: each chat uses its own PC. If more than one PC is connected, Claude asks which one is yours.
+    Switch a chat to another PC in the <b>Browser</b> tab ("Chrome on your PC") or just tell Claude.
+    Claude may open any site except the hosts your admin blocked (<code>/etc/paas/chrome-blocked-hosts</code>).</p>` },
+
+  { id: 'uiux', title: 'UI design (UI UX Pro Max)', body: `
+    <p>The <b>ui-ux-pro-max</b> plugin (Marketplace → Add) helps Claude design and review pages.</p>
+    <ul><li>Ask: "design a dashboard for our orders", "make this page look professional", "review this form's UX".</li>
+    <li>Fonts are installed locally from your npm (<code>@fontsource/…</code>), nothing loads from the internet.</li>
+    <li>AI image generation (logos from Gemini) is not available here: Claude draws logos and icons as SVG instead.</li></ul>` },
+
+  { id: 'brain', title: 'Brain', body: `
+    <p>${tab('Brain')} is what Claude knows and can use:</p>
+    <ul><li><b>Brains</b>: switch on the brains you want, several at once; root adds them from git. <b>Team</b>: a team profile with shared memory.</li>
+    <li><b>Search</b> the docs library yourself, or ask Claude in chat: it uses the same search.</li>
+    <li><b>Add documents</b>: upload PDFs or pages, or paste links to your wiki. Claude can search them a few seconds later.</li>
+    <li><b>Skills and agents</b>: read, adjust or create your own routines. <b>Share with everyone</b> offers one to your colleagues.</li>
+    <li><b>Systems</b> Claude can query, with <b>Check connections</b>, and your <b>memory</b> (the facts it remembers for you).</li>
+    <li><b>Hooks</b> (under MCP & hooks): small helpers around Claude's steps, like docs hints or the Python check. Switch any helper off or on for your own chats; a required brain's guard stays on.</li></ul>` },
+
+  { id: 'schedule', title: 'Schedule', body: `
+    <p>${tab('Schedule')} runs a question or routine for you, <b>daily</b>, on <b>weekdays</b> or <b>weekly</b>.</p>
+    <ul><li>Example: every weekday at 07:30, "check capacity on all arrays and list volumes over 85%".</li>
+    <li>Each run lands in ${tab('Reports')} and as a chat you can open and continue.</li>
+    <li><b>Run now</b> tries it straight away. <b>Edit</b> or <b>Delete</b> it any time. <b>Pause</b>/<b>Resume</b> a job.</li>
+    <li>Runs are unattended and cannot ask permission. Each run stops after 30 minutes or about $2 (sonnet model).</li></ul>` },
+
+  { id: 'status', title: 'Status', body: `
+    <p>${tab('Status')} has <b>Health</b>: is this VM in order (disk, memory, Claude Code, your brains, connections to your systems). And <b>Usage</b>: tokens and estimated cost (API prices, not a bill) per day, project and chat.</p>
+    <p>Claude says a system is unavailable? Look here first.</p>` },
+
+  { id: 'market', title: 'Marketplace', body: `
+    <p>${tab('Marketplace')} is what colleagues share: routines, helper agents and connections to more systems.</p>
+    <ul><li><b>Add</b> what you like, <b>Update</b> when there is a newer version, <b>Remove</b> it again.</li>
+    <li><b>Create and share</b> your own. Everyone can read shared items, so keep passwords out of them.</li></ul>` },
+
+  { id: 'account', title: 'Account and settings', body: `
+    <ul><li>Sign in with your usual user name and password. A sign-in lasts 12 hours. Forgot the password? Ask your admin.</li>
+    <li><b>Sign out</b>: bottom of the left menu, next to your name.</li>
+    <li><b>Quick settings</b> (the ‹ handle on the right edge): dark mode, language, show or hide thinking, send with ${k('Ctrl')}+${k('Enter')}.</li>
+    <li>You can use it from several browsers or your phone at once: it is the same chats everywhere.</li></ul>` },
+
+  { id: 'terminal', title: 'In a terminal', body: `
+    <ul><li><code>claude</code> starts the same Claude in a terminal; <code>claude --resume</code> lists your chats.</li>
+    <li><code>paas-open 8000/docs</code> shows a page in the Browser tab.</li>
+    <li><code>add-docs</code> adds your own documents to the docs Claude searches.</li></ul>` },
+
+  { id: 'safety', title: 'What Claude will and will not do', body: `
+    <ul><li><b>What it may change depends on your brains</b>: a guard brain can keep systems read-only; then you get the steps to run yourself.</li>
+    <li>Kubernetes / OpenShift changes, service restarts and database writes: it asks you first, except in <b>Bypass</b> mode.</li>
+    <li>Your own code and apps: it builds, runs and tests them with you.</li>
+        <li>Passwords and tokens never go into notes, reports or shared items.</li></ul>` },
+
+  { id: 'trouble', title: 'Something is wrong', body: `
     <dl>
-    <dt>A brain I switched on does nothing</dt><dd>Start a new chat: running chats keep the brains they started with.</dd>
-    <dt>A brain's tab is missing</dt><dd>Reload the page once after switching the brain on.</dd>
-    <dt>Too many "allow?" questions</dt><dd>Switch the permission mode to <b>Auto</b> or <b>Accept edits</b>.</dd>
-    <dt>"Your workspace did not start"</dt><dd>Wait a minute and sign in again; if it keeps happening, tell your admin (<code>journalctl -u paas-ui@&lt;you&gt;</code>).</dd>
+    <dt>Signed out after wrong passwords</dt><dd>5 wrong passwords, or too many tries from one shared address, lock sign-in for 10 minutes. Wait, then try again.</dd>
+    <dt>The answer seems stuck</dt><dd>Press <b>Stop</b> and send again. Still stuck: reload the page, your chat is kept.</dd>
+    <dt>You are back at the sign-in page</dt><dd>The 12 hours ended. Sign in again: nothing is lost.</dd>
+    <dt>"System unavailable"</dt><dd>Check ${tab('Status')}. If a system is red, tell your admin.</dd>
+    <dt>The chat got slow or forgets things</dt><dd>Run <code>/compact</code>, or start a new chat for a new topic.</dd>
+    <dt>Too many "allow?" questions</dt><dd>Switch to <b>Auto</b>, or <b>Bypass</b> for no questions at all. A step a brain's guard blocks cannot be allowed in any mode: run it yourself.</dd>
+    <dt>Browser tab: "Nothing of yours on port..."</dt><dd>The app is not running yet. Start it and press reload.</dd>
     </dl>
-    <p>Anything else: ask Claude in a chat.</p>` },
+    <p>Anything else: ask Claude in a chat, e.g. "how do I schedule a daily report?"</p>` },
 ];
 
 const CSS = `
@@ -290,7 +421,7 @@ const CSS = `
 export function mount(container) {
   container.innerHTML = `<style>${PAAS_CSS}</style><style>${CSS}</style><div class="paas ph"><nav><input type="search" placeholder="Search help…" aria-label="Search help"><div class="sr" role="status" aria-live="polite"></div>
     ${SECTIONS.map((s) => `<a href="#" data-s="${s.id}">${s.title}</a>`).join('')}</nav>
-    <main><div class="in">${header('How to use this workspace', 'What every part does and how to get the most out of it.')}
+    <main><div class="in">${header('How to use Peleg As A Service', 'What every part does and how to get the most out of it.')}
     ${SECTIONS.map((s) => `<section id="ph-${s.id}"><h2>${s.title}</h2>${s.body}</section>`).join('')}
     <div class="none" role="status" hidden>Nothing matches. Try another word, or just ask Claude in a chat.</div></div></main></div>`;
   const main = container.querySelector('main');

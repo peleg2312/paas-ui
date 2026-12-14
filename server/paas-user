@@ -75,6 +75,11 @@ next_port() {       # root: 41000; others: one above the highest port in use
   echo $((max + 1))
 }
 
+share_dir() {       # where <name> puts the skills and agents they share in the Marketplace (only they write it)
+  [ -d "$P/marketplace" ] || return 0
+  mkdir -p "$P/marketplace/contrib/$1"
+  chown "$1": "$P/marketplace/contrib/$1" 2>/dev/null || true; chmod 755 "$P/marketplace/contrib" "$P/marketplace/contrib/$1"
+}
 write_env() {       # the UI service settings of <name>: made once, port and secret kept afterwards; one writer at a time
   f="$ETC/$1.env"
   [ -f "$f" ] && return
@@ -113,6 +118,8 @@ except Exception: print("{}")' "$(home_of root)/.claude/settings.json") \
 set -eu
 cd "$HOME" 2>/dev/null || cd /
 P=$1; C=$HOME/.claude
+# reports: an account made before the move keeps its ~/storage-reports, seen as ~/reports
+[ -e "$HOME/reports" ] || [ ! -d "$HOME/storage-reports" ] || ln -s storage-reports "$HOME/reports"
 mkdir -p "$C" "$HOME/reports" "$HOME/chats" "$HOME/.claude-code-ui/plugins"
 # no first-run questions in `claude` (~/.claude.json), and the look of the managed settings in their own settings.json
 # (theme, status line, notifications); root's env for the keys they did not set themselves. Keys they set win.
@@ -161,6 +168,15 @@ for root, _, files in os.walk(sys.argv[1]):
             pass
 EOP
 touch "$C/.paas-entrypoint-migrated"; }
+# the Brain tab's sections: the shared docs library (searched by docs-local), an inbox for one's own documents
+# (add-docs), the memory notes Claude keeps; a real file or folder the person made is never replaced
+mkdir -p "$C/brain/notes" "$C/brain/inbox" "$HOME/.local/bin"
+[ -e "$C/brain/library" ] && [ ! -L "$C/brain/library" ] || ln -sfn "$P/library" "$C/brain/library"
+[ -f "$C/brain/notes.md" ] || printf '# Notes\n\nFacts learned in your sessions (one dated line each).\n' > "$C/brain/notes.md"
+[ -e "$HOME/.local/bin/add-docs" ] && [ ! -L "$HOME/.local/bin/add-docs" ] || ln -sfn "$P/tools/add-docs" "$HOME/.local/bin/add-docs"
+for l in banner themes; do [ -e "$C/$l" ] && [ ! -L "$C/$l" ] || ln -sfn "$P/$l" "$C/$l"; done   # the terminal look
+# the shared tools (decks, reports, the databases server, add-docs): a link to /opt/paas/tools, never over a real folder
+[ -e "$C/tools" ] && [ ! -L "$C/tools" ] || ln -sfn "$P/tools" "$C/tools"
 # the platform's UI tabs (replaced on every run; tabs a brain brought are its own, paas-brain sync handles them)
 for p in "$P"/ui-tabs/*/; do
   n=$(basename "$p")
@@ -175,8 +191,11 @@ if command -v git >/dev/null 2>&1 && [ -x "$P/bin/paas-git-credential" ]; then
     git config --global "credential.https://$h.useHttpPath" true 2>/dev/null || true
   done
 fi
+# the Marketplace: the items every person starts with (defaults.json), added once
+[ ! -x "$P/bin/paas-market" ] || [ -e "$C/.paas-market-defaults" ] || { PAAS_MARKET=$P/marketplace "$P/bin/paas-market" defaults >/dev/null 2>&1 && touch "$C/.paas-market-defaults"; } || echo "note: default Marketplace items not added (is claude installed?)"
 touch "$C/.paas-provisioned"
 EOS
+  share_dir "$u"
   # the brains: required ones for everyone, default ones at a person's first provision, and updates of those they have on
   CLAUDE_CLI_PATH=$(sed -n 's/^CLAUDE_CLI_PATH=//p' "$ETC/$u.env" 2>/dev/null | head -1) as_user "$u" "$P/bin/paas-brain" sync >/dev/null \
     || echo "note: paas-brain sync failed for $u (run: runuser -u $u -- $P/bin/paas-brain sync)" >&2
@@ -229,6 +248,7 @@ case "$cmd" in
     { if [ "${2:-}" = --delete-home ]; then userdel -r "$u"; else userdel "$u"; fi; } || ! id "$u" >/dev/null 2>&1 \
       || die "could not remove $u (processes still running?)"
     rm -f "$ETC/$u.env" "$ETC/$u.locked"
+    rm -rf "$P/marketplace/contrib/$u"                        # what they shared leaves the Marketplace (copies people added stay)
     echo "removed $u${2:+ (home deleted)}" ;;
   git-token)
     where=${1:-}; where=${where#https://}; where=${where#http://}

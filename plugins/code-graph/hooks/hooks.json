@@ -1,0 +1,8 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {"matcher": "Edit|Write|MultiEdit",
+       "hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/crg-hook\"", "timeout": 10}]}
+    ]
+  }
+}
