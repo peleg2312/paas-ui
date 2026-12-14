@@ -1,0 +1,535 @@
+diff --git a/server/modules/websocket/services/chat-websocket.service.ts b/server/modules/websocket/services/chat-websocket.service.ts
+index e2cf812a..71e5274a 100644
+--- a/server/modules/websocket/services/chat-websocket.service.ts
++++ b/server/modules/websocket/services/chat-websocket.service.ts
+@@ -936,6 +936,10 @@ export function handleChatConnection(
+       const messageType = typeof data.type === 'string' ? data.type : '';
+ 
+       switch (messageType) {
++        case 'ping':
++          // the browser checking that this socket is alive (after sleep, or a quiet minute): any frame back will do
++          if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ kind: 'pong', timestamp: Date.now() }));
++          return;
+         case 'chat.edit-send':
+           await handleChatEditSend(ws, userId, data, dependencies);
+           return;
+diff --git a/src/modules/chat/hooks/useChatRealtimeHandlers.ts b/src/modules/chat/hooks/useChatRealtimeHandlers.ts
+index 9021e787..045dd9cf 100644
+--- a/src/modules/chat/hooks/useChatRealtimeHandlers.ts
++++ b/src/modules/chat/hooks/useChatRealtimeHandlers.ts
+@@ -102,6 +102,8 @@ export function useChatRealtimeHandlers({
+   // listener so back-to-back permission events can dedupe and re-arm the
+   // notification sound before React finishes a rerender.
+   const pendingPermissionRequestsRef = useRef(pendingPermissionRequests);
++  // paas chat core: buffered stream text per session (see the stream_delta case)
++  const streamBuffersRef = useRef(new Map<string, { text: string; timer: number | null }>());
+ 
+   useEffect(() => {
+     pendingPermissionRequestsRef.current = pendingPermissionRequests;
+@@ -116,6 +118,16 @@ export function useChatRealtimeHandlers({
+       onSessionBackground?.(sid, collectRunningBackgroundTasks(normalizedToChatMessages(sessionStore.getMessages(sid))));
+     };
+ 
++    const streamBuffers = streamBuffersRef.current;
++    /** Takes a session's buffered stream text out, with its timer stopped. */
++    const flushStreamBuffer = (sid: string) => {
++      const buffer = streamBuffers.get(sid);
++      if (!buffer) return null;
++      if (buffer.timer) clearTimeout(buffer.timer);
++      streamBuffers.delete(sid);
++      return buffer;
++    };
++
+     const handleEvent = (msg: ServerEvent) => {
+       if (!msg.kind) {
+         return;
+@@ -276,15 +288,19 @@ export function useChatRealtimeHandlers({
+       /* -------------------------------------------------------------- */
+ 
+       // --- Streaming: buffer for performance ---
++      // One buffer per session (paas chat core): two chats streaming at once
++      // used to write into one shared string, so each showed the other's words.
+       if (msg.kind === 'stream_delta') {
+         const text = (msg.content as string) || '';
+-        if (!text) return;
+-        accumulatedStreamRef.current += text;
+-        if (!streamTimerRef.current) {
+-          streamTimerRef.current = window.setTimeout(() => {
+-            streamTimerRef.current = null;
+-            if (sid) {
+-              sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
++        if (!text || !sid) return;
++        const buffer = streamBuffers.get(sid) ?? { text: '', timer: null };
++        streamBuffers.set(sid, buffer);
++        buffer.text += text;
++        if (!buffer.timer) {
++          buffer.timer = window.setTimeout(() => {
++            buffer.timer = null;
++            if (streamBuffers.get(sid) === buffer) {
++              sessionStore.updateStreaming(sid, buffer.text, provider);
+             }
+           }, 100);
+         }
+@@ -296,17 +312,13 @@ export function useChatRealtimeHandlers({
+       }
+ 
+       if (msg.kind === 'stream_end') {
+-        if (streamTimerRef.current) {
+-          clearTimeout(streamTimerRef.current);
+-          streamTimerRef.current = null;
+-        }
+         if (sid) {
+-          if (accumulatedStreamRef.current) {
+-            sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
++          const buffer = flushStreamBuffer(sid);
++          if (buffer?.text) {
++            sessionStore.updateStreaming(sid, buffer.text, provider);
+           }
+           sessionStore.finalizeStreaming(sid);
+         }
+-        accumulatedStreamRef.current = '';
+         return;
+       }
+ 
+@@ -333,15 +345,11 @@ export function useChatRealtimeHandlers({
+       switch (msg.kind) {
+         case 'complete': {
+           // Flush any remaining streaming state
+-          if (streamTimerRef.current) {
+-            clearTimeout(streamTimerRef.current);
+-            streamTimerRef.current = null;
+-          }
+-          if (sid && accumulatedStreamRef.current) {
+-            sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
++          const buffer = sid ? flushStreamBuffer(sid) : null;
++          if (sid && buffer?.text) {
++            sessionStore.updateStreaming(sid, buffer.text, provider);
+             sessionStore.finalizeStreaming(sid);
+           }
+-          accumulatedStreamRef.current = '';
+ 
+           // `complete` is the unified terminal event — every provider run ends
+           // with exactly one, regardless of success, failure, or abort. The
+diff --git a/src/modules/chat/transcript/Markdown.tsx b/src/modules/chat/transcript/Markdown.tsx
+index bb921418..9fa9210b 100644
+--- a/src/modules/chat/transcript/Markdown.tsx
++++ b/src/modules/chat/transcript/Markdown.tsx
+@@ -17,7 +17,7 @@ import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
+ import { usePaletteOps } from '@/modules/command-palette';
+ import { useMarkdownWorkspaceProjectId } from '@/modules/chat/context/MarkdownWorkspaceContext';
+ import { PAAS_DOWNLOADABLE, downloadChatFile } from '@/modules/chat/transcript/paasDownload';
+-import { buildSyntaxTheme } from '@/modules/chat/utils/syntaxHighlightTheme';
++import { buildSyntaxClassCss, buildSyntaxTheme } from '@/modules/chat/utils/syntaxHighlightTheme';
+ import type { PrismStyleSheet } from '@/modules/chat/utils/syntaxHighlightTheme';
+ import { isQuoteAttribution, parseQuoteSourceHref } from '@/modules/chat/utils/quoteReply';
+ import type { QuoteReference } from '@/shared/types';
+@@ -319,28 +319,7 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
+         </button>
+       </div>
+ 
+-      <SyntaxHighlighter
+-        language={language}
+-        style={syntaxTheme.style}
+-        customStyle={{
+-          margin: 0,
+-          borderRadius: 0,
+-          fontSize: '0.8125rem',
+-          lineHeight: 1.6,
+-          padding: '0.5rem 1rem 1rem',
+-          // The container owns the background so the label row and code read as one panel.
+-          background: 'transparent',
+-        }}
+-        codeTagProps={{
+-          style: {
+-            fontFamily:
+-              'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+-            background: 'transparent',
+-          },
+-        }}
+-      >
+-        {raw}
+-      </SyntaxHighlighter>
++      <HighlightedCode raw={raw} language={language} />
+     </div>
+   );
+ };
+@@ -364,6 +343,62 @@ if (!document.getElementById(SYNTAX_THEME_STYLE_ELEMENT_ID)) {
+   document.head.appendChild(styleElement);
+ }
+ 
++// paas chat core: tokens styled by class (see buildSyntaxClassCss), and each
++// block highlighted once. A streamed reply re-renders its markdown ten times a
++// second; a code block whose text did not change returns the element it
++// already built (memo for the same position, the cache for a block that moved
++// from the streaming tail into the settled part or was scrolled back into view).
++const SYNTAX_SCOPE = '.cc-hl';
++const SYNTAX_CLASS_STYLE_ELEMENT_ID = 'cc-syntax-classes';
++if (!document.getElementById(SYNTAX_CLASS_STYLE_ELEMENT_ID)) {
++  const styleElement = document.createElement('style');
++  styleElement.id = SYNTAX_CLASS_STYLE_ELEMENT_ID;
++  styleElement.textContent = buildSyntaxClassCss(syntaxTheme.style, SYNTAX_SCOPE);
++  document.head.appendChild(styleElement);
++}
++const SYNTAX_PRE_STYLE: React.CSSProperties = {
++  ...(syntaxTheme.style['pre[class*="language-"]'] as React.CSSProperties),
++  margin: 0,
++  borderRadius: 0,
++  fontSize: '0.8125rem',
++  lineHeight: 1.6,
++  padding: '0.5rem 1rem 1rem',
++  // The container owns the background so the label row and code read as one panel.
++  background: 'transparent',
++};
++const SYNTAX_CODE_STYLE: React.CSSProperties = {
++  fontFamily:
++    'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
++  background: 'transparent',
++};
++const highlightCache = new Map<string, React.ReactElement>();
++const HIGHLIGHT_CACHE_MAX = 300;
++const HighlightedCode = memo(function HighlightedCode({ raw, language }: { raw: string; language: string }) {
++  const key = `${language}\u0000${raw}`;
++  const cached = highlightCache.get(key);
++  if (cached) {
++    highlightCache.delete(key); // most recently used last
++    highlightCache.set(key, cached);
++    return cached;
++  }
++  const element = (
++    <SyntaxHighlighter
++      language={language}
++      useInlineStyles={false}
++      className={SYNTAX_SCOPE.slice(1)}
++      customStyle={SYNTAX_PRE_STYLE}
++      codeTagProps={{ className: `language-${language}`, style: SYNTAX_CODE_STYLE }}
++    >
++      {raw}
++    </SyntaxHighlighter>
++  );
++  highlightCache.set(key, element);
++  if (highlightCache.size > HIGHLIGHT_CACHE_MAX) {
++    highlightCache.delete(highlightCache.keys().next().value as string);
++  }
++  return element;
++});
++
+ type MarkdownTableCellProps = {
+   children?: React.ReactNode;
+   align?: 'left' | 'center' | 'right';
+diff --git a/src/modules/chat/utils/syntaxHighlightTheme.ts b/src/modules/chat/utils/syntaxHighlightTheme.ts
+index 7441f716..bec49346 100644
+--- a/src/modules/chat/utils/syntaxHighlightTheme.ts
++++ b/src/modules/chat/utils/syntaxHighlightTheme.ts
+@@ -69,3 +69,30 @@ export function buildSyntaxTheme(light: PrismStyleSheet, dark: PrismStyleSheet):
+ function unionKeys(left: Record<string, unknown>, right: Record<string, unknown>): string[] {
+   return [...new Set([...Object.keys(left), ...Object.keys(right)])];
+ }
++
++/**
++ * paas chat core: the same theme as class rules, for SyntaxHighlighter with
++ * `useInlineStyles={false}`.
++ *
++ * With inline styles, react-syntax-highlighter works out every token's style
++ * object by walking all ~140 theme selectors for each token (createStyleObject),
++ * which took about 70 % of the browser's time while a reply with code streamed
++ * (10 re-renders a second). As classes, a token is a <span class="token keyword">
++ * and the browser applies the rules below. Plugin selectors (toolbars, line
++ * numbers, previewers, rainbow braces, diff-highlight, selection colours) and the
++ * pre/code root rules (passed as inline style on the two elements) are left out.
++ */
++export function buildSyntaxClassCss(style: PrismStyleSheet, scope: string): string {
++  const skip = /code-toolbar|line-highlight|line-numbers|command-line|prism-previewer|rainbow-braces|diff-highlight|selection|^token\.|\[class\*=|^pre\b|^code\b|^:not/;
++  const kebab = (property: string) => property.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
++  const rules: string[] = [];
++  for (const [selector, declarations] of Object.entries(style)) {
++    if (skip.test(selector)) continue;
++    const scoped = selector.startsWith('.')
++      ? `${scope} ${selector}`
++      : `${scope} .token.${selector}`;
++    const body = Object.entries(declarations).map(([k, v]) => `${kebab(k)}:${v}`).join(';');
++    if (body) rules.push(`${scoped}{${body}}`);
++  }
++  return rules.join('\n');
++}
+diff --git a/src/shared/context/WebSocketContext.tsx b/src/shared/context/WebSocketContext.tsx
+index 83a8ee8d..3291cde2 100644
+--- a/src/shared/context/WebSocketContext.tsx
++++ b/src/shared/context/WebSocketContext.tsx
+@@ -8,6 +8,42 @@ import type { ServerEvent } from '@/shared/types';
+ 
+ type ServerEventListener = (event: ServerEvent) => void;
+ 
++/*
++ * paas chat core: a connection that recovers in about a second instead of
++ * 3 s (or minutes, for a socket that died silently while the laptop slept), and
++ * that never drops what the person sends.
++ *
++ * - Reconnect: 250 ms, doubling to 8 s, with jitter (many people on one VM do
++ *   not all come back at the same instant after a restart); a successful open
++ *   resets it. Coming back online or to the tab skips the wait.
++ * - Liveness: a socket can read OPEN and be dead (sleep, VPN drop, NAT timeout).
++ *   After the computer wakes (a timer firing far too late, or the page's
++ *   `resume`), when the tab is shown again after a while, when the network comes
++ *   back, and every 25 s while the tab is visible and quiet, the client sends
++ *   `ping` and expects any frame back within 2 s, else it drops that socket and
++ *   opens a new one at once. Until the answer, what is sent waits in the outbox.
++ *   A hidden tab sends nothing, so the gate can still stop an unused workspace.
++ * - Outbox: a frame sent while there is no live socket, or while the socket is
++ *   being checked, waits (up to 2 minutes) and goes out on the next open one,
++ *   in order, instead of being thrown away with a console warning.
++ */
++const RECONNECT_BASE_MS = 250;
++const RECONNECT_MAX_MS = 8000;
++const PROBE_TIMEOUT_MS = 2000;
++const TICK_MS = 2000;
++/** A 2 s timer this late (or not run at all) means the computer slept or the page was frozen. */
++const TIME_JUMP_MS = 6000;
++const QUIET_PROBE_MS = 25000;
++const HIDDEN_PROBE_AFTER_MS = 10000;
++const OUTBOX_MAX = 100;
++const HIDDEN_RECONNECT_MS = 60000;
++const OUTBOX_MAX_AGE_MS = 120000;
++
++export const reconnectDelay = (attempt: number, random: () => number = Math.random): number => {
++  const ceiling = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** Math.max(0, attempt));
++  return Math.round(ceiling / 2 + random() * (ceiling / 2));
++};
++
+ /**
+  * Where the chat socket stands. `connecting` covers a handshake the provider
+  * started on purpose (after sign-in, or with a refreshed token) and the time
+@@ -75,6 +111,12 @@ const useWebSocketProviderState = (): WebSocketContextType => {
+   // not read as a lost connection, or every page load would flash the indicator.
+   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
+   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
++  const attemptRef = useRef(0);
++  const outboxRef = useRef<{ data: string; at: number }[]>([]);
++  const lastInboundRef = useRef(Date.now());
++  const probeTimerRef = useRef<NodeJS.Timeout | null>(null);
++  const hiddenSinceRef = useRef<number | null>(null);
++  const lastTickRef = useRef(Date.now());
+   const { isLoading: isAuthLoading, token, user } = useAuth();
+ 
+   const dispatch = useCallback((event: ServerEvent) => {
+@@ -87,6 +129,78 @@ const useWebSocketProviderState = (): WebSocketContextType => {
+     }
+   }, []);
+ 
++  const flushOutbox = useCallback(() => {
++    const socket = wsRef.current;
++    if (!socket || socket.readyState !== WebSocket.OPEN || probeTimerRef.current) return;
++    const now = Date.now();
++    const pending = outboxRef.current.filter((item) => now - item.at <= OUTBOX_MAX_AGE_MS);
++    outboxRef.current = [];
++    for (const item of pending) socket.send(item.data);
++  }, []);
++
++  /** The socket is gone (closed, or found dead): show it, and plan the next attempt. */
++  const lostSocket = useCallback((socket: WebSocket) => {
++    if (wsRef.current !== socket) return;
++    if (probeTimerRef.current) {
++      clearTimeout(probeTimerRef.current);
++      probeTimerRef.current = null;
++    }
++    socket.onopen = null;
++    socket.onmessage = null;
++    socket.onclose = null;
++    socket.onerror = null;
++    try { socket.close(); } catch { /* already closed */ }
++    wsRef.current = null;
++    setConnectionStatus('disconnected');
++    if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
++    // hidden: no hurry (and no waking a stopped workspace every few seconds); shown again: at once (onVisible)
++    const delay = document.visibilityState === 'hidden'
++      ? Math.max(HIDDEN_RECONNECT_MS, reconnectDelay(attemptRef.current))
++      : reconnectDelay(attemptRef.current);
++    attemptRef.current += 1;
++    reconnectTimeoutRef.current = setTimeout(() => {
++      reconnectTimeoutRef.current = null;
++      if (unmountedRef.current) return; // Prevent reconnection if unmounted
++      connectRef.current();
++    }, delay);
++  }, []);
++
++  /** Now instead of after the back-off: the network or the tab is back. */
++  const reconnectNow = useCallback(() => {
++    if (unmountedRef.current || wsRef.current) return;
++    if (reconnectTimeoutRef.current) {
++      clearTimeout(reconnectTimeoutRef.current);
++      reconnectTimeoutRef.current = null;
++    }
++    attemptRef.current = 0;
++    connectRef.current();
++  }, []);
++
++  /** Ask the server for any frame; none within PROBE_TIMEOUT_MS means the socket is dead. */
++  const probe = useCallback(() => {
++    const socket = wsRef.current;
++    if (!socket) {
++      reconnectNow();
++      return;
++    }
++    if (socket.readyState !== WebSocket.OPEN || probeTimerRef.current) return;
++    try {
++      socket.send(JSON.stringify({ type: 'ping' }));
++    } catch {
++      lostSocket(socket);
++      return;
++    }
++    probeTimerRef.current = setTimeout(() => {
++      probeTimerRef.current = null;
++      if (wsRef.current === socket) {
++        console.warn('WebSocket did not answer: reconnecting');
++        lostSocket(socket);
++      }
++    }, PROBE_TIMEOUT_MS);
++  }, [lostSocket, reconnectNow]);
++
++  const connectRef = useRef<() => void>(() => undefined);
++
+   // Named function expression so the reconnect timer below can call itself
+   // without reading the `connect` binding while it is still initializing.
+   const connect = useCallback(function connect() {
+@@ -94,7 +208,11 @@ const useWebSocketProviderState = (): WebSocketContextType => {
+     if (!IS_PLATFORM && (isAuthLoading || !user)) return;
+     try {
+       // Construct WebSocket URL
+-      const wsUrl = buildWebSocketUrl(token);
++      const baseUrl = buildWebSocketUrl(token);
++      // A hidden tab says so: the gate lets it join a running workspace but does not start a stopped one for it.
++      const wsUrl = baseUrl && document.visibilityState === 'hidden'
++        ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}bg=1`
++        : baseUrl;
+ 
+       if (!wsUrl) return console.warn('No authentication token found for WebSocket connection');
+ 
+@@ -104,17 +222,28 @@ const useWebSocketProviderState = (): WebSocketContextType => {
+       wsRef.current = websocket;
+ 
+       websocket.onopen = () => {
++        attemptRef.current = 0;
++        lastInboundRef.current = Date.now();
+         setConnectionStatus('connected');
+         if (hasConnectedRef.current) {
+           // This is a reconnect — signal so components can catch up on missed messages
+           dispatch({ kind: 'websocket_reconnected', timestamp: Date.now() });
+         }
+         hasConnectedRef.current = true;
++        flushOutbox();
+       };
+ 
+       websocket.onmessage = (event) => {
++        lastInboundRef.current = Date.now();
++        if (probeTimerRef.current && wsRef.current === websocket) {
++          // the socket answered: it is alive, and what waited for the check can go
++          clearTimeout(probeTimerRef.current);
++          probeTimerRef.current = null;
++          flushOutbox();
++        }
+         try {
+           const data = JSON.parse(event.data) as ServerEvent;
++          if ((data as { kind?: string }).kind === 'pong') return;
+           dispatch(data);
+         } catch (error) {
+           console.error('Error parsing WebSocket message:', error);
+@@ -128,14 +257,7 @@ const useWebSocketProviderState = (): WebSocketContextType => {
+         // Also reached when the very first attempt fails, which is a lost
+         // connection too. The effect cleanup detaches this handler before
+         // closing a socket on purpose, so a token refresh never gets here.
+-        setConnectionStatus('disconnected');
+-        wsRef.current = null;
+-
+-        // Attempt to reconnect after 3 seconds
+-        reconnectTimeoutRef.current = setTimeout(() => {
+-          if (unmountedRef.current) return; // Prevent reconnection if unmounted
+-          connect();
+-        }, 3000);
++        lostSocket(websocket);
+       };
+ 
+       websocket.onerror = (error) => {
+@@ -145,7 +267,48 @@ const useWebSocketProviderState = (): WebSocketContextType => {
+     } catch (error) {
+       console.error('Error creating WebSocket connection:', error);
+     }
+-  }, [dispatch, isAuthLoading, token, user]); // reconnect with current authentication state
++  }, [dispatch, isAuthLoading, token, user, flushOutbox, lostSocket]); // reconnect with current authentication state
++  connectRef.current = connect;
++
++  // Back to the tab, back online, page restored from the back/forward cache: check the socket at once (or open one)
++  // instead of trusting a connection that may have died while nobody looked. Quiet and visible: check every 25 s.
++  useEffect(() => {
++    const onVisible = () => {
++      if (document.visibilityState === 'hidden') {
++        hiddenSinceRef.current = Date.now();
++        return;
++      }
++      const hiddenFor = hiddenSinceRef.current === null ? 0 : Date.now() - hiddenSinceRef.current;
++      hiddenSinceRef.current = null;
++      if (!wsRef.current) reconnectNow();
++      else if (hiddenFor > HIDDEN_PROBE_AFTER_MS) probe();
++    };
++    const onOnline = () => (wsRef.current ? probe() : reconnectNow());
++    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) onOnline(); };
++    document.addEventListener('visibilitychange', onVisible);
++    document.addEventListener('resume', onOnline);
++    window.addEventListener('online', onOnline);
++    window.addEventListener('pageshow', onPageShow);
++    lastTickRef.current = Date.now();
++    const timer = setInterval(() => {
++      const now = Date.now();
++      const slept = now - lastTickRef.current > TIME_JUMP_MS;
++      lastTickRef.current = now;
++      if (slept) {
++        onOnline();
++        return;
++      }
++      if (document.visibilityState !== 'visible') return;
++      if (now - lastInboundRef.current > QUIET_PROBE_MS) probe();
++    }, TICK_MS);
++    return () => {
++      document.removeEventListener('visibilitychange', onVisible);
++      document.removeEventListener('resume', onOnline);
++      window.removeEventListener('online', onOnline);
++      window.removeEventListener('pageshow', onPageShow);
++      clearInterval(timer);
++    };
++  }, [probe, reconnectNow]);
+ 
+   // Declared after `connect` so the effect body does not reference it before
+   // initialization. `connect` is memoized on [dispatch, isAuthLoading, token,
+@@ -166,6 +329,10 @@ const useWebSocketProviderState = (): WebSocketContextType => {
+       if (reconnectTimeoutRef.current) {
+         clearTimeout(reconnectTimeoutRef.current);
+       }
++      if (probeTimerRef.current) {
++        clearTimeout(probeTimerRef.current);
++        probeTimerRef.current = null;
++      }
+       const activeSocket = wsRef.current;
+       if (activeSocket) {
+         // Prevent the intentionally closed, old-token socket from scheduling
+@@ -187,12 +354,18 @@ const useWebSocketProviderState = (): WebSocketContextType => {
+ 
+   const sendMessage = useCallback((message: unknown) => {
+     const socket = wsRef.current;
+-    if (socket && socket.readyState === WebSocket.OPEN) {
+-      socket.send(JSON.stringify(message));
+-    } else {
+-      console.warn('WebSocket not connected');
++    const data = JSON.stringify(message);
++    // not heard from in a while, or just woken (the 2 s timer has not run since): check before trusting it
++    const stale = Date.now() - lastInboundRef.current > QUIET_PROBE_MS || Date.now() - lastTickRef.current > TIME_JUMP_MS;
++    if (socket && socket.readyState === WebSocket.OPEN && !probeTimerRef.current && !stale) {
++      socket.send(data);
++      return;
+     }
+-  }, []);
++    // no live socket, or one not heard from in a while: keep it, check (or open) the socket, send it then
++    outboxRef.current.push({ data, at: Date.now() });
++    if (outboxRef.current.length > OUTBOX_MAX) outboxRef.current.shift();
++    probe();
++  }, [probe]);
+ 
+   const subscribe = useCallback((listener: ServerEventListener) => {
+     listenersRef.current.add(listener);

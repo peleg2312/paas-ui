@@ -238,7 +238,7 @@ function ensureInstance(user) {
       if (await healthy(port)) return port;
       log(`starting paas-ui@${user}`);
       await run('systemctl', ['start', `paas-ui@${user}`], 30000);
-      for (const end = Date.now() + 60000; Date.now() < end; await sleep(500)) {
+      for (const end = Date.now() + 60000; Date.now() < end; await sleep(100)) { // ~0.4 s to boot: answer as soon as it is up
         if (await healthy(port)) return port;
       }
       log(`paas-ui@${user} did not answer /health within 60 s`);
@@ -268,6 +268,16 @@ const instanceLogin = (port, username, password) => new Promise((resolve) => {
   req.end(body);
 });
 
+/** A socket to the user's instance if it is running now, else null (never starts it). */
+function reachUpstream(user) {
+  const port = instancePort(user);
+  if (!port) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const s = net.connect(port, '127.0.0.1');
+    s.once('connect', () => resolve(s.setNoDelay(true).on('error', () => {}))).once('error', () => resolve(null));
+  });
+}
+
 /** A socket to the user's instance, starting the instance when it is not running (crash, reboot, stopped). */
 async function connectUpstream(user) {
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -277,7 +287,7 @@ async function connectUpstream(user) {
       const s = net.connect(port, '127.0.0.1');
       s.once('connect', () => resolve(s)).once('error', () => resolve(null));
     });
-    if (sock) return sock.on('error', () => { /* the request or pipe using it reports it */ });
+    if (sock) return sock.setNoDelay(true).on('error', () => { /* the request or pipe using it reports it */ }); // streamed tokens go out at once
   }
   return null;
 }
@@ -285,7 +295,12 @@ async function connectUpstream(user) {
 // ---- idle stop: an instance nobody uses gives its RAM back; the next request starts it again (connectUpstream) ----
 
 const lastSeen = new Map(); // user -> time of the last forwarded request
-const sockets = new Map(); // user -> open upgraded (WebSocket) connections
+const openSockets = new Map(); // user -> Set of { lastUsed } for each open upgraded (WebSocket) connection
+// What the idle sweep counts as "in use": a socket the browser sent something on (anything but a pong) within the idle
+// time. A visible chat tab checks its socket every 25 s; a hidden one sends nothing, so a tab left open overnight no
+// longer keeps a whole workspace (~430 MB) running. A running claude still always does (hasClaude), and so does any
+// other socket (a Shell tab may run a long build with nobody typing).
+const sockets = { get: (u) => [...(openSockets.get(u) || [])].filter((s) => !s.chat || Date.now() - s.lastUsed <= IDLE_MS).length };
 const touch = (user) => lastSeen.set(user, Date.now());
 
 // a running Claude Code of that user: the native binary (comm "claude") or the npm install (node .../claude-code/cli.js);
@@ -528,7 +543,11 @@ function upgrade(req, socket, head) {
   const user = sessionUser(req);
   if (!user) return socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
   touch(user);
-  connectUpstream(user).then((up) => {
+  // bg=1: a hidden tab reconnecting. It may join a running workspace, but it does not start a stopped one (that would
+  // undo the idle stop); the tab connects for real when it is shown again.
+  const background = /[?&]bg=1(&|$)/.test(req.url);
+  (background ? reachUpstream(user) : connectUpstream(user)).then((up) => {
+    if (!up && background) return socket.end('HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
     if (!up) return socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
     if (socket.destroyed) return up.destroy();
     const h = { ...forwardHeaders(req), connection: 'Upgrade', upgrade: req.headers.upgrade };
@@ -536,10 +555,21 @@ function upgrade(req, socket, head) {
     for (const [k, v] of Object.entries(h)) for (const one of [].concat(v)) raw += `${k}: ${one}\r\n`;
     up.write(`${raw}\r\n`);
     if (head.length) up.write(head);
-    sockets.set(user, (sockets.get(user) || 0) + 1);
+    socket.setNoDelay(true);
+    const mine = { lastUsed: Date.now(), chat: req.url.split('?')[0] === '/ws' };
+    if (!openSockets.has(user)) openSockets.set(user, new Set());
+    openSockets.get(user).add(mine);
+    // a browser frame starts with 0x81/0x82 (text/binary) or 0x01/0x02/0x00 (fragments); 0x8A is a pong to the
+    // instance's own 30 s ping, which says nothing about a person being there
+    socket.on('data', (chunk) => { if (chunk[0] !== 0x8A) { mine.lastUsed = Date.now(); touch(user); } });
     let counted = true;
     const close = () => {
-      if (counted) { counted = false; sockets.set(user, Math.max(0, sockets.get(user) - 1)); touch(user); }
+      if (counted) {
+        counted = false;
+        openSockets.get(user)?.delete(mine);
+        if (!openSockets.get(user)?.size) openSockets.delete(user);
+        touch(user);
+      }
       up.destroy();
       socket.destroy();
     };

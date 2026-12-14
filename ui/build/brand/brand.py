@@ -653,5 +653,11 @@ edit("src/modules/chat/modals/CommandResultModal.tsx",
 strings("chat.json", misc__modalMeta__costEyebrow="Chat memory", misc__modalMeta__costTitle="How full is this chat?",
         misc__modalMeta__costSubtitle="What Claude keeps in mind for this conversation, and what to do when it fills up.",
         misc__showTokenUsage="Show chat memory")
+# chat core (docs/CHAT-CORE.md): reconnects in ~1 s and checks the socket after sleep (nothing typed is lost), one
+# stream buffer per chat, code highlighted by CSS class and once per block. One patch against the branded files.
+import subprocess as _sp  # noqa: E402
+_cc = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "chatcore.patch")], cwd=SRC, capture_output=True, text=True)
+if _cc.returncode:
+    sys.exit(f"brand: chatcore.patch does not apply (upstream or brand.py changed: rebuild it)\n{_cc.stderr}")
 exec(open(os.path.join(HERE, "chat.py"), encoding="utf-8").read())    # chat fixes, same edit()
 print(f"branded {SRC} as {NAME}")
