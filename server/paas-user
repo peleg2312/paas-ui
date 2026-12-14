@@ -19,6 +19,10 @@
 #                                 host (a group token) or for one repository (a project token); every account's git and
 #                                 paas-brain pull with it (https urls)
 #   paas-user list [--json]       everyone, with port, locked and running
+#   paas-user refresh [<name>|--all|--pending]   restart the UIs (and run hosts) an update left on older files or settings:
+#                                 at once for a person with no claude / omp running, later for the others (the gate retries
+#                                 every 10 s while /run/paas/restart-pending has names). install.sh runs it; a UI that is
+#                                 already current is never restarted
 #   paas-user context [<tokens>|default] [--json]   the context window Claude Code gives the regular model (plain opus on
 #                                 the gateway's model name; auto-compaction runs at about 80-85% of it), for everyone, terminal
 #                                 and web UI: 100000-1000000 (300k works too), or default (200000 assumed); no value prints it.
@@ -30,6 +34,7 @@ export PATH="/usr/local/sbin:/usr/sbin:/sbin:$PATH"     # useradd / usermod / ch
 P=/opt/paas
 ETC=/etc/paas/users
 BASE_PORT=41000
+PENDING=/run/paas/restart-pending   # people whose UI waits for a restart (an update came while their engine was running)
 die() { echo "paas-user: $*" >&2; exit 1; }
 valid() { echo "$1" | grep -Eq '^[a-z0-9_][a-z0-9_.-]{0,63}$' || die "'$1' is not a valid user name"; }
 valid_brain() { echo "$1" | grep -Eq '^[a-z][a-z0-9_-]{0,31}$' || die "'$1' is not a valid brain name"; }
@@ -103,12 +108,28 @@ EOF
   ) 9>/run/paas/user-env.lock
 }
 
-unit_user() {       # an all-digit name in User=%i is read by systemd as a numeric UID: give that instance the account's real UID
-  case "$1" in *[!0-9]*) return 0 ;; esac
+unit_user() {       # per-person drop-ins of the UI and its run host: their own resource slice; an all-digit name in User=%i
+  # is read by systemd as a numeric UID, so such an instance gets the account's real UID
   uid=$(id -u "$1" 2>/dev/null) || return 0; gid=$(id -g "$1")
-  d=/etc/systemd/system/paas-ui@$1.service.d; want=$(printf '[Service]\nUser=%s\nGroup=%s\n' "$uid" "$gid")
-  [ "$(cat "$d/user.conf" 2>/dev/null)" = "$want" ] && return 0
-  mkdir -p "$d" && printf '%s\n' "$want" > "$d/user.conf" && systemctl daemon-reload 2>/dev/null || true
+  changed=0
+  # paas-ui@ and paas-runner@ of one person share one budget (/etc/systemd/system/paas-.slice.d/limits.conf): the slice
+  # paas-<name>.slice, with a dash in the name escaped (a raw one would nest the slice under another person's)
+  sl=$(printf 'paas-%s.slice' "$(printf '%s' "$1" | sed 's/-/\\x2d/g')")
+  for unit in paas-ui@$1.service paas-runner@$1.service; do
+    want=$(printf '[Service]\nSlice=%s\n' "$sl")
+    case "$1" in *[!0-9]*) ;; *) want=$(printf '%s\nUser=%s\nGroup=%s\n' "$want" "$uid" "$gid") ;; esac
+    d=/etc/systemd/system/$unit.d
+    [ "$(cat "$d/user.conf" 2>/dev/null)" = "$want" ] && continue
+    mkdir -p "$d" && printf '%s\n' "$want" > "$d/user.conf" && changed=1
+  done
+  case "$1" in *[!0-9]*) ;; *)
+    d=/etc/systemd/system/paas-runner@$1.socket.d; want=$(printf '[Socket]\nSocketUser=%s\nSocketGroup=%s\n' "$uid" "$gid")
+    [ "$(cat "$d/user.conf" 2>/dev/null)" = "$want" ] || { mkdir -p "$d" && printf '%s\n' "$want" > "$d/user.conf" && changed=1; } ;;
+  esac
+  [ $changed = 1 ] || return 0
+  systemctl daemon-reload 2>/dev/null || true
+  # one already running takes its new settings at its next refresh (one that starts now has them already)
+  ! systemctl is-active --quiet "paas-ui@$1" "paas-runner@$1" 2>/dev/null || { mkdir -p "$PENDING" && touch "$PENDING/$1"; }
 }
 
 provision() {       # UI tabs, first-run settings, git credentials, then the person's brains (paas-brain sync)
@@ -206,7 +227,44 @@ EOS
 
 kill_user() { loginctl terminate-user "$1" >/dev/null 2>&1 || true; pkill -KILL -u "$1" 2>/dev/null || true; sleep 1; }   # their claude / shells too
 
-start_ui() { systemctl enable --now "paas-ui@$1" >/dev/null 2>&1 || echo "note: could not start paas-ui@$1 (systemctl status paas-ui@$1)"; }
+start_ui() {        # the UI, and the socket of its run host (systemd starts the host on the first chat; it exits when idle)
+  systemctl enable --now "paas-runner@$1.socket" >/dev/null 2>&1 || echo "note: could not start paas-runner@$1.socket (systemctl status paas-runner@$1.socket)"
+  systemctl enable --now "paas-ui@$1" >/dev/null 2>&1 || echo "note: could not start paas-ui@$1 (systemctl status paas-ui@$1)"
+}
+stop_ui() { u=$1; shift; systemctl "$@" "paas-ui@$u" "paas-runner@$u.socket" "paas-runner@$u.service" >/dev/null 2>&1 || true; }
+
+# a Claude Code or omp of <name> is running (the gate's idle sweep asks the same): a chat turn, background work, a claude in
+# the Shell tab. pgrep exit 1 = none; any other failure counts as running
+engine_running() { pgrep -u "$1" -f '(^|/)(claude|omp)( |$)|claude-code/cli\.js' >/dev/null 2>&1; [ $? -ne 1 ]; }
+# the unit runs from older files: its working folder is not in the current release (ui/install-ui.sh), or was deleted
+stale_files() {
+  pid=$(systemctl show -p MainPID --value "$1" 2>/dev/null); [ "${pid:-0}" != 0 ] || return 1
+  cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null) || return 1
+  [ "$cwd" != "$(readlink -f "$P/ui/app")" ]
+}
+refresh_one() {     # restart what is stale now if <name> runs no engine; else leave a note for later (the gate retries)
+  u=$1; ui=paas-ui@$u.service; rh=paas-runner@$u.service; ui_old=0; rh_old=0
+  if systemctl is-active --quiet "$ui"; then { [ -f "$PENDING/$u" ] || stale_files "$ui"; } && ui_old=1; fi
+  if systemctl is-active --quiet "$rh"; then { [ -f "$PENDING/$u" ] || stale_files "$rh"; } && rh_old=1; fi
+  if [ $ui_old = 0 ] && [ $rh_old = 0 ]; then rm -f "$PENDING/$u"; return 0; fi
+  if engine_running "$u"; then mkdir -p "$PENDING"; touch "$PENDING/$u"; echo "$u: busy (a chat or claude is running): later"; return 0; fi
+  # the run host first: it is idle (no engine), and the socket starts the new one at the next chat
+  [ $rh_old = 0 ] || systemctl stop "$rh" 2>/dev/null || true
+  [ $ui_old = 0 ] || systemctl try-restart "$ui" 2>/dev/null || echo "note: could not restart $ui"
+  rm -f "$PENDING/$u"; echo "$u: restarted on the current release"; RESTARTED=1
+}
+gc_releases() {     # UI releases (ui/install-ui.sh) that are not current and that no process runs from any more: deleted
+  cur=$(readlink -f "$P/ui" 2>/dev/null) || return 0
+  for r in "$P"/ui-releases/*/; do
+    r=${r%/}; [ "$r" != "$cur" ] && [ -d "$r" ] || continue
+    for pd in /proc/[0-9]*; do
+      case "$(readlink "$pd/exe" 2>/dev/null || true)|$(readlink "$pd/cwd" 2>/dev/null || true)|" in *"$r/"*|*"$r|"*) continue 2 ;; esac
+    done
+    grep -qsF "$r/" /proc/[0-9]*/maps 2>/dev/null && continue
+    rm -rf "$r" && echo "old UI release $(basename "$r") removed"
+  done
+}
+
 
 usage() { sed -n '2,/^set -eu/{/^set -eu/!p;}' "$0" | sed 's/^# \{0,1\}//'; }
 for x in "$@"; do case "$x" in -h|--help) usage; exit 0 ;; esac; done   # help anywhere on the line
@@ -225,7 +283,7 @@ remove_user() {     # <name> <delete-home 0|1>: everything this VM keeps for the
   u=$1; del=$2; removed=
   uid=$(id -u "$u" 2>/dev/null || true); h=$(home_of "$u")
   local_account "$u" && dir=0 || dir=1
-  systemctl disable --now "paas-ui@$u" >/dev/null 2>&1 || true; removed="$removed, UI service"
+  stop_ui "$u" disable --now; removed="$removed, UI service and run host"
   if [ -n "$uid" ]; then
     removed="$removed, $(stop_schedules "$uid") running schedule(s)"
     kill_user "$u"
@@ -247,9 +305,10 @@ remove_user() {     # <name> <delete-home 0|1>: everything this VM keeps for the
     [ -z "$h" ] || [ ! -f "$h/.claude/paas-schedule/jobs.json" ] || mv "$h/.claude/paas-schedule/jobs.json" "$h/.claude/paas-schedule/jobs.json.removed-$(date +%Y%m%d)"
     removed="$removed, account (home $h kept)"
   fi
-  rm -f "$ETC/$u.env" "$ETC/$u.locked"; removed="$removed, UI settings"   # the env file also takes them off the schedule timer
-  if [ -d "/etc/systemd/system/paas-ui@$u.service.d" ]; then
-    rm -rf "/etc/systemd/system/paas-ui@$u.service.d"; systemctl daemon-reload 2>/dev/null || true; removed="$removed, service drop-in"
+  rm -f "$ETC/$u.env" "$ETC/$u.locked" "$PENDING/$u"; removed="$removed, UI settings"   # the env file also takes them off the schedule timer
+  if [ -d "/etc/systemd/system/paas-ui@$u.service.d" ] || [ -d "/etc/systemd/system/paas-runner@$u.service.d" ] || [ -d "/etc/systemd/system/paas-runner@$u.socket.d" ]; then
+    rm -rf "/etc/systemd/system/paas-ui@$u.service.d" "/etc/systemd/system/paas-runner@$u.service.d" "/etc/systemd/system/paas-runner@$u.socket.d"
+    systemctl daemon-reload 2>/dev/null || true; removed="$removed, service drop-ins"
   fi
   [ ! -d "$P/marketplace/contrib/$u" ] || { rm -rf "$P/marketplace/contrib/$u"; removed="$removed, Marketplace shares"; }   # copies people added stay
   echo "removed $u: ${removed#, }"
@@ -312,7 +371,7 @@ case "$cmd" in
     u=${1:-}; valid "$u"; [ "$u" != root ] || die "root cannot be locked here"
     usermod -L "$u" 2>/dev/null || echo "note: $u is a directory account: the gate's marker locks them here, the directory account itself stays as it is"
     touch "$ETC/$u.locked"                                     # the gate drops a live cookie of a locked user
-    systemctl stop "paas-ui@$u" 2>/dev/null || true; kill_user "$u"; echo "locked $u" ;;
+    stop_ui "$u" stop; kill_user "$u"; echo "locked $u" ;;
   unlock)
     u=${1:-}; valid "$u"; usermod -U "$u" 2>/dev/null || true; rm -f "$ETC/$u.locked"; start_ui "$u"; echo "unlocked $u" ;;
   remove)
@@ -360,6 +419,17 @@ case "$cmd" in
       [ $failed = 0 ] || die "$failed of $total account(s) not provisioned (see the notes above)"
     else valid "${1:-}"; provision "$1" || die "$1 not fully provisioned (see the note above)"; fi
     echo "provisioned" ;;
+  refresh)
+    case "${1:-}" in
+      --all) set -- $(systemctl list-units --plain --no-legend --state=active 'paas-ui@*.service' 'paas-runner@*.service' 2>/dev/null \
+                 | sed -n 's/^paas-\(ui\|runner\)@\([^ ]*\)\.service .*/\2/p' | sort -u) $(ls "$PENDING" 2>/dev/null) ;;
+      --pending) set -- $(ls "$PENDING" 2>/dev/null) ;;
+      '') die "usage: paas-user refresh <name>|--all|--pending" ;;
+      *) valid "$1" ;;
+    esac
+    RESTARTED=0
+    for n in $(printf '%s\n' "$@" | sort -u); do valid "$n"; refresh_one "$n"; done
+    [ $RESTARTED = 0 ] || { sleep 1; gc_releases; } ;;
   list)
     json=0; [ "${1:-}" = --json ] && json=1
     if [ $json = 1 ]; then printf '['; fi
@@ -414,7 +484,9 @@ EOP
 ) || exit 1
     [ -n "$v" ] || { echo "$n"; exit 0; }
     D=/etc/systemd/system/paas-ui@.service.d
-    if [ "$n" = 0 ]; then rm -f "$D/context.conf"; else mkdir -p "$D"; printf '[Service]\n# the web UI context counter: the same window as paas-user context\nEnvironment=CONTEXT_WINDOW=%s\n' "$n" > "$D/context.conf"; fi
+    for D in $D /etc/systemd/system/paas-runner@.service.d; do   # the UI's counter and the run host's engine
+      if [ "$n" = 0 ]; then rm -f "$D/context.conf"; else mkdir -p "$D"; printf '[Service]\n# the web UI context counter: the same window as paas-user context\nEnvironment=CONTEXT_WINDOW=%s\n' "$n" > "$D/context.conf"; fi
+    done
     systemctl daemon-reload 2>/dev/null || true
     if [ $json = 1 ]; then printf '{"ok":true,"tokens":%s}\n' "$([ "$n" = 0 ] && echo null || echo "$n")"
     else echo "regular model window: $([ "$n" = 0 ] && echo '200000 (default)' || echo "$n") tokens, for new sessions (terminal and web UI); opus[1m] keeps 1M"; fi ;;

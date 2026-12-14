@@ -1,0 +1,33 @@
+[Unit]
+Description=Peleg As A Service run host (chat engine runs) for %i
+# Owns the chat runs of %i (Claude Agent SDK), so they outlive paas-ui@%i restarting (crash, update, out of memory,
+# systemctl restart). Socket-activated by paas-runner@%i.socket; exits by itself after PAAS_RUNNER_IDLE_MS (default
+# 5 min) with nothing running, and the next chat starts it again, on the current release of /opt/paas/ui.
+Requires=paas-runner@%i.socket
+After=network.target nss-user-lookup.target paas-runner@%i.socket
+Wants=nss-user-lookup.target
+
+[Service]
+User=%i
+EnvironmentFile=/etc/paas/users/%i.env
+# the engine environment of the UI unit (paas-ui@.service): the engine runs here now. Limits: the same drop-in as the UI
+# (paas-runner@.service.d/limits.conf), and both share the person's slice (paas-<name>.slice, paas-user)
+Environment=HOST=127.0.0.1 NODE_ENV=production
+Environment=CLAUDE_CODE_ENTRYPOINT=paas-ui
+Environment=PAAS_RUNNER_ROLE=host PAAS_RUNNER=socket PAAS_RUNNER_SOCKET=/run/paas-runner/%i.sock
+# the UI unit's process tuning (see paas-ui@.service): the same providers, the same per-person compile cache (shared
+# with the UI), two malloc arenas; load-env.ts keeps the last two away from the engines it starts
+Environment=PAAS_DISABLED_PROVIDERS=codex,cursor,opencode
+CacheDirectory=paas-ui/%i
+CacheDirectoryMode=0700
+Environment=NODE_COMPILE_CACHE=/var/cache/paas-ui/%i
+Environment=MALLOC_ARENA_MAX=2
+WorkingDirectory=/opt/paas/ui/app
+ExecStart=/opt/paas/ui/node/bin/node /opt/paas/ui/app/dist-server/server/runner.js
+# An idle exit is a clean exit, and a crashed host cannot get its runs back by restarting: the socket starts a fresh one
+# at the next connection, and the UI ends the lost runs with an error.
+Restart=no
+# On stop the host ends its runs (marked aborted, exit 143) and writes that to their logs before exiting. paas-user
+# refresh stops it only when no engine of the person is running.
+KillMode=control-group
+TimeoutStopSec=10
