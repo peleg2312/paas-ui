@@ -31,9 +31,29 @@ s["spinnerTipsOverride"] = {"label": "Tip", "tips": [
     "Paste an error or a log line and ask \"explain this\"",
     "Schedule: let a prompt run by itself every morning",
     "Teach it a fact once: it is kept in your notes for every session"]}
+# from fresh-main's merge_settings.py, the platform part (the storage hooks and lines belong to the storage brain):
+# an air-gapped VM: tool schemas loaded on demand, no auto-update or other outside traffic, no tools that need internet
+env = s.setdefault("env", {})
+env.setdefault("ENABLE_CODE_SECURITY_REVIEW", "0")
+env.setdefault("ENABLE_TOOL_SEARCH", "true")
+for k in ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER"):
+    env.setdefault(k, "1")
+env.pop("CLAUDE_CODE_DISABLE_1M_CONTEXT", None)                # opus[1m] stays selectable (paas-user context sets the window)
+allow = s.setdefault("permissions", {}).setdefault("allow", [])
+for rule in ("mcp__plugin_chrome-devtools_chrome-devtools", "mcp__plugin_presentations_deck"):   # Marketplace plugins' tools
+    if rule not in allow:
+        allow.append(rule)
+amenv = s.setdefault("autoMode", {}).setdefault("environment", ["$defaults"])
+for line in (
+    "Host containment: Claude Code runs on a shared, air-gapped RHEL 9 VM (no internet), one Linux account per person. "
+    "Editing files in the person's home and projects, running scripts and tests, and building and running their own "
+    "apps and local services on this VM is the intended work",
+    "Source control: the offline git server configured as the git remote(s) on this VM, and all repos on it"):
+    if line not in amenv:
+        amenv.append(line)
 deny = s.setdefault("permissions", {}).setdefault("deny", [])
 # "//" is an absolute path in permission rules: the shared API key, users' secrets and brain settings live there
-for rule in ("Read(//etc/paas/**)",):
+for rule in ("Read(//etc/paas/**)", "WebFetch", "WebSearch", "NotebookEdit"):
     if rule not in deny:
         deny.append(rule)
 os.makedirs(os.path.dirname(path), exist_ok=True)

@@ -174,6 +174,22 @@ mkdir -p "$C/brain/notes" "$C/brain/inbox" "$HOME/.local/bin"
 [ -e "$C/brain/library" ] && [ ! -L "$C/brain/library" ] || ln -sfn "$P/library" "$C/brain/library"
 [ -f "$C/brain/notes.md" ] || printf '# Notes\n\nFacts learned in your sessions (one dated line each).\n' > "$C/brain/notes.md"
 [ -e "$HOME/.local/bin/add-docs" ] && [ ! -L "$HOME/.local/bin/add-docs" ] || ln -sfn "$P/tools/add-docs" "$HOME/.local/bin/add-docs"
+# an old real tools folder (a single-user install before) is set aside, so the shared tools are used (fresh-main 7920df3)
+if [ -d "$C/tools" ] && [ ! -L "$C/tools" ]; then mv "$C/tools" "$C/tools.before-shared-$(date +%Y%m%d%H%M)"; fi
+rm -rf "$HOME/.claude-code-ui/plugins/paas-usage"         # merged into Status long ago (fresh-main a248f62)
+# plain chats (~/chats): prompt cache kept 1 hour, work pauses to read results (fresh-main 59f4abd); theirs wins
+mkdir -p "$HOME/chats/.claude"
+python3 - "$HOME/chats/.claude/settings.json" <<'EOP' || true
+import json, os, sys
+p = sys.argv[1]
+try:
+    s = json.load(open(p)) if os.path.exists(p) else {}
+except ValueError:
+    sys.exit(0)
+if "promptCacheTtl" not in s:
+    s["promptCacheTtl"] = "1h"
+    json.dump(s, open(p, "w"), indent=2)
+EOP
 for l in banner themes; do [ -e "$C/$l" ] && [ ! -L "$C/$l" ] || ln -sfn "$P/$l" "$C/$l"; done   # the terminal look
 # the shared tools (decks, reports, the databases server, add-docs): a link to /opt/paas/tools, never over a real folder
 [ -e "$C/tools" ] && [ ! -L "$C/tools" ] || ln -sfn "$P/tools" "$C/tools"

@@ -1,0 +1,14 @@
+{
+  "name": "paas-kit",
+  "owner": {
+    "name": "paas-kit"
+  },
+  "description": "paas-kit: shorter shell output (rtk), on for every user. The optional coding plugins are in the paas Market.",
+  "plugins": [
+    {
+      "name": "rtk",
+      "source": "./rtk",
+      "description": "Shorter shell output for the model (rtk, with its own hook): commands rtk knows - git, ls, cat, grep, find, tests, builds, oc / kubectl / docker, curl ... - run in their short form"
+    }
+  ]
+}

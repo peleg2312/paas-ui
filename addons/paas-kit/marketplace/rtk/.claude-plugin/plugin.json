@@ -1,0 +1,8 @@
+{
+  "name": "rtk",
+  "version": "2.0.0",
+  "description": "Shorter shell output for the model (rtk with its own Claude Code hook)",
+  "author": {
+    "name": "paas-kit"
+  }
+}

@@ -5,6 +5,7 @@
 # gate. Needs docker, the UI bundle in ui/bundle, and on the host:
 #   CLAUDE_PKG  a folder with node_modules/.bin/claude (npm install --prefix <dir> @anthropic-ai/claude-code)
 #   GIT_PREFIX  optional: a folder with bin/git, for an image without git (mounted at the same path)
+#   PY312_PREFIX optional: a folder with bin/python3.12 (paas-kit needs it; without it the kit checks are skipped)
 #   sh tests/test-install.sh
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -13,6 +14,7 @@ I=${TEST_IMAGE:-geerlingguy/docker-rockylinux9-ansible:latest}     # Rocky 9 wit
 : "${CLAUDE_PKG:?set CLAUDE_PKG to a folder with node_modules/.bin/claude}"
 docker rm -f $C >/dev/null 2>&1 || true
 EXTRA=""; [ -z "${GIT_PREFIX:-}" ] || EXTRA="-v $GIT_PREFIX:$GIT_PREFIX:ro -e GIT_PREFIX=$GIT_PREFIX"
+[ -z "${PY312_PREFIX:-}" ] || EXTRA="$EXTRA -v $PY312_PREFIX:$PY312_PREFIX:ro -e PY312_PREFIX=$PY312_PREFIX -e PY312=1"   # conda: same path
 # shellcheck disable=SC2086
 docker run -d --name $C --platform linux/amd64 --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   -v "$ROOT:/repo:ro" -v "$CLAUDE_PKG:/opt/claude-pkg:ro" $EXTRA $I /usr/lib/systemd/systemd >/dev/null
@@ -22,7 +24,8 @@ set -u
 for i in $(seq 30); do systemctl is-system-running 2>/dev/null | grep -Eq 'running|degraded' && break; sleep 1; done
 # container only: logind leaves su hanging in its optional pam_systemd session step (a VM is fine)
 sed -i '/pam_systemd/d' /etc/pam.d/system-auth /etc/pam.d/password-auth
-[ -z "${GIT_PREFIX:-}" ] || ln -sf "$GIT_PREFIX/bin/git" /usr/local/bin/git
+if [ -n "${GIT_PREFIX:-}" ]; then cp -a "$GIT_PREFIX" /opt/gitenv && chmod -R a+rX /opt/gitenv && ln -sf /opt/gitenv/bin/git /usr/local/bin/git; fi
+[ -z "${PY312:-}" ] || ln -sf "$PY312_PREFIX/bin/python3.12" /usr/local/bin/python3.12
 ln -sf /opt/claude-pkg/node_modules/.bin/claude /usr/local/bin/claude
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 FAIL=0
@@ -43,7 +46,7 @@ git -C $B init -q -b main && git -C $B add -A && git -C $B commit -qm one
 echo sk-test-not-a-real-key > /tmp/key
 
 sh /repo/install.sh --brain example=/repo/brains/example --brain teamx=$B --default-brain example --required-brain teamx \
-  --api-key-file /tmp/key --people 4 > /tmp/install.log 2>&1
+  --api-key-file /tmp/key --people 4 --kit-upstream http://127.0.0.1:9 > /tmp/install.log 2>&1
 check "install.sh exits 0"                  "$?" 0
 tail -12 /tmp/install.log
 check "gate running"                        "$(systemctl is-active paas-gate)" active
@@ -53,6 +56,14 @@ check "managed: API key helper"             "$(has '"apiKeyHelper": "/opt/paas/b
 check "managed: required brain's plugins"   "$(has '"ops@teamx": true' $M) $(has '"guard@teamx": true' $M)" "yes yes"
 check "brains on the VM"                    "$(paas-brain list | awk '{print $1 $2}' | tr '\n' ' ')" "onexample onteamx "
 check "brain files readable by paas-users"  "$(stat -c %G /opt/paas/brains/teamx)" paas-users
+if [ -n "${PY312:-}" ]; then
+check "paas-kit: rtk, ast-grep on the PATH"  "$(command -v rtk >/dev/null && echo rtk) $(command -v ast-grep >/dev/null && echo ast-grep)" "rtk ast-grep"
+check "paas-kit: settings for everyone"     "$(ls /etc/claude-code/managed-settings.d/ 2>/dev/null | grep -c paas-kit)" 1
+for i in $(seq 30); do systemctl is-active -q paas-headroom && break; sleep 2; done   # its first start loads the venv
+check "paas-kit: Headroom running"          "$(systemctl is-active paas-headroom)" active
+systemctl is-active -q paas-headroom || journalctl -u paas-headroom -n 25 --no-pager
+check "paas-kit: status"                    "$(paas-kit status >/dev/null 2>&1; echo $?)" 0
+fi
 check "no storage words in the platform"    "$(grep -rilE 'powermax|powerflex|ontap|netapp|storage (array|brain|system|team)' /opt/paas/ui-tabs /opt/paas/bin | wc -l)" 0
 
 # a new person: the default and the required brain, installed into their own Claude Code
@@ -79,6 +90,28 @@ check "alice: off survives a provision"     "$(paas-user provision alice >/dev/n
 runuser -u alice -- sh -c 'cd; paas-brain on example' >/dev/null
 check "alice: example on again"             "$(runuser -u alice -- sh -c 'cd; claude plugin list' | grep -c brain-example@paas-example)" 1
 
+# switching: a team (Team section, paas-team) and brains (Brains section) side by side, neither disturbs the other
+T=/srv/teamy; mkdir -p $T/.claude-plugin $T/plugins/teamy-kit/.claude-plugin $T/plugins/teamy-kit/skills/handover
+echo '{"name":"teamy","owner":{"name":"team y"},"plugins":[{"name":"teamy-kit","source":"./plugins/teamy-kit"}]}' > $T/.claude-plugin/marketplace.json
+echo '{"name":"teamy-kit"}' > $T/plugins/teamy-kit/.claude-plugin/plugin.json
+printf -- '---\nname: handover\ndescription: Shift handover notes\n---\nSteps.\n' > $T/plugins/teamy-kit/skills/handover/SKILL.md
+git -C $T init -q -b main && git -C $T add -A && git -C $T commit -qm one && chmod -R a+rX $T
+plist() { runuser -u alice -- sh -c 'cd; claude plugin list' 2>/dev/null; }
+enabled() { plist | grep -A4 "$1" | grep -c 'enabled'; }
+runuser -u alice -- sh -c "cd; paas-team add teamy $T" > /tmp/team-add.log 2>&1
+runuser -u alice -- sh -c "cd; paas-team use teamy" > /tmp/team-use.log 2>&1
+check "team on: its plugin enabled"         "$(enabled teamy-kit@teamy)" 1
+check "team on: brains still enabled"       "$(enabled brain-example@paas-example) $(enabled ops@teamx)" "1 1"
+runuser -u alice -- sh -c 'cd; paas-brain off example' >/dev/null
+check "brain off: team untouched"           "$(enabled teamy-kit@teamy) $(plist | grep -c brain-example)" "1 0"
+runuser -u alice -- sh -c 'cd; paas-brain on example' >/dev/null
+runuser -u alice -- sh -c "cd; paas-team use none" > /tmp/team-none.log 2>&1
+check "team off: brains still enabled"      "$(enabled brain-example@paas-example) $(enabled ops@teamx)" "1 1"
+check "team off: its plugin not enabled"    "$(enabled teamy-kit@teamy)" 0
+runuser -u alice -- sh -c "cd; paas-team use teamy" >/dev/null 2>&1
+check "team back on, brains on"             "$(enabled teamy-kit@teamy) $(enabled brain-example@paas-example) $(enabled ops@teamx)" "1 1 1"
+for i in 1 2 3; do runuser -u alice -- sh -c 'cd; paas-brain off ops; paas-brain on ops' >/dev/null 2>&1; done
+check "brain off/on x3: one clean entry"    "$(plist | grep -c 'ops@teamx') $(enabled ops@teamx) $(grep -c 'brain teamx' $H/CLAUDE.md)" "1 1 2"
 # the Brain tab's backend, as alice
 cd /opt/paas/ui-tabs/paas-brain
 runuser -u alice -- sh -c "cd /opt/paas/ui-tabs/paas-brain && HOME=/home/alice /opt/paas/ui/node/bin/node server.js" > /tmp/tab.out 2>&1 &

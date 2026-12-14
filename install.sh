@@ -3,7 +3,7 @@
 #
 #   sh install.sh [--brain <name>=<git url>]... [--default-brain <name>]... [--required-brain <name>]...
 #                 [--groups "grp1,grp2"] [--people N] [--api-key-file F] [--git-host H --git-token-file F]
-#                 [--library <folder with docs-library-*.part-*>] [--dry-run]
+#                 [--library <folder with docs-library-*.part-*>] [--kit-upstream <model url>] [--no-kit] [--dry-run]
 #
 # What it sets up (nothing about any particular brain):
 #   /opt/paas/ui            the web UI (ui/bundle), run once per person by systemd (paas-ui@<user>, 127.0.0.1 only)
@@ -25,6 +25,9 @@
 # --people N           people working at the same time (sizes each person's memory and CPU budget).
 # --git-host H         with --git-token-file F: a token for every https repository on H (private brains).
 # --library DIR        install the documentation library from DIR (e.g. storage-mcp-servers/library: its .part-* files).
+# paas-kit (addons/paas-kit: rtk shorter shell output, Headroom smaller model input, ast-grep) is installed too, for
+# everyone; it needs python3.12 (dnf install python3.12). --kit-upstream URL: the model address Headroom forwards to,
+# when it is not found by itself. --no-kit: leave it out (--kit brings it back).
 # Flags are remembered in /etc/paas/install.conf, so later runs need none. Secrets are asked once when missing (with a
 # terminal) or read from the --*-file flags; they are never printed.
 set -eu
@@ -32,7 +35,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 P=/opt/paas
 ETC=/etc/paas
 CONF=$ETC/install.conf
-DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""
+DRY=0; BRAINS=""; DEFAULTS=""; REQUIRED=""; GROUPS_CSV=""; PEOPLE=""; API_KEY_FILE=""; GIT_HOST=""; GIT_TOKEN_FILE=""; LIBRARY=""; NO_KIT=""; KIT_UPSTREAM=""
 [ -f "$CONF" ] && . "$CONF"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -46,6 +49,9 @@ while [ $# -gt 0 ]; do
     --api-key-file) API_KEY_FILE=$2; shift 2 ;;
     --git-host) GIT_HOST=$(printf '%s' "$2" | tr 'A-Z' 'a-z'); shift 2 ;;
     --git-token-file) GIT_TOKEN_FILE=$2; shift 2 ;;
+    --no-kit) NO_KIT=1; shift ;;
+    --kit) NO_KIT=""; shift ;;
+    --kit-upstream) KIT_UPSTREAM=$2; shift 2 ;;
     --library) LIBRARY=$(cd "$2" && pwd) || { echo "install: --library: no folder $2"; exit 1; }; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) sed -n '2,/^set -eu/{/^set -eu/!p;}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -64,7 +70,7 @@ note "sign-in groups: paas-users${GROUPS_CSV:+,$GROUPS_CSV}  people at once: ${P
 [ "$DRY" = 0 ] || { echo; echo "dry run: nothing changed"; exit 0; }
 [ "$(id -u)" = 0 ] || { echo "install: run as root"; exit 1; }
 
-say "[1/10] packages"
+say "[1/11] packages"
 MISSING=""
 for c in git python3 openssl setfacl runuser systemctl; do command -v "$c" >/dev/null 2>&1 || MISSING="$MISSING $c"; done
 [ -z "$MISSING" ] || { echo "missing:$MISSING  ->  dnf install git python3 openssl acl util-linux systemd"; exit 1; }
@@ -72,10 +78,10 @@ CLAUDE=$(command -v claude 2>/dev/null || true)
 [ -n "$CLAUDE" ] && note "claude: $CLAUDE" || { note "claude: not found"; todo "install Claude Code for everyone (e.g. npm install -g @anthropic-ai/claude-code), then run this again"; }
 mkdir -p "$ETC"; chmod 755 "$ETC"
 { echo "# written by install.sh; run it again without flags to reuse these"
-  for v in BRAINS DEFAULTS REQUIRED GROUPS_CSV PEOPLE GIT_HOST LIBRARY; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
+  for v in BRAINS DEFAULTS REQUIRED GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM; do eval "printf '%s=%s\n' $v \"'\$$v'\""; done; } > "$CONF"
 chmod 644 "$CONF"
 
-say "[2/10] accounts group, folders, tools"
+say "[2/11] accounts group, folders, tools"
 getent group paas-users >/dev/null || groupadd paas-users
 mkdir -p "$P/bin" "$P/brains" "$P/teams" "$ETC/users" "$ETC/tls" "$ETC/brains" "$ETC/git" /etc/claude-code
 chmod 755 "$P" "$P/bin" "$P/brains" "$ETC/brains" "$ETC/git"; chmod 700 "$ETC/users"
@@ -91,7 +97,7 @@ printf '#!/bin/sh\n# apiKeyHelper for everyone'"'"'s Claude Code (managed settin
 chmod 755 "$P/bin/paas-api-key"
 note "tools in $P/bin"
 
-say "[3/10] the web UI"
+say "[3/11] the web UI"
 sh "$HERE/ui/install-ui.sh"
 rm -rf "$P/ui-tabs.new"; cp -R "$HERE/ui/tabs" "$P/ui-tabs.new"
 find "$P/ui-tabs.new" -maxdepth 1 -type f -delete               # shared.js and the sync script are build-time only
@@ -120,7 +126,7 @@ TasksMax=${PAAS_TASKS_MAX:-512}
 EOL
 systemctl daemon-reload
 
-say "[4/10] shared tools, plugins, docs library, Marketplace"
+say "[4/11] shared tools, plugins, docs library, Marketplace"
 command -v setfacl >/dev/null 2>&1 || { echo "install: the acl package is required (dnf install acl)"; exit 1; }
 swap() {   # swap <source dir> <name under /opt/paas>: copy beside, then rename in, so a failed copy keeps the old one
   rm -rf "$P/$2.new" "$P/$2.old"
@@ -191,17 +197,17 @@ setfacl -m u:paas-market:rx "$P/marketplace" 2>/dev/null || true
 install -m 755 "$HERE/server/paas-market-serve.py" "$P/bin/paas-market-serve"
 install -m 644 "$HERE/server/paas-market-serve.service" /etc/systemd/system/paas-market-serve.service
 
-say "[5/10] who may sign in"
+say "[5/11] who may sign in"
 if [ -n "$GROUPS_CSV" ] || [ ! -f "$ETC/allowed-groups" ]; then
   { echo "# groups whose members may sign in (one per line; local or AD groups); root always may"; echo paas-users
     printf '%s\n' "$GROUPS_CSV" | tr ',' '\n' | grep -v '^$' | grep -vx paas-users || true; } > "$ETC/allowed-groups"
 fi
 chmod 644 "$ETC/allowed-groups"
-for g in $(grep -v '^#' "$ETC/allowed-groups" | grep -v '^$' | grep -vx paas-users || true); do
+for g in $(grep -v '^#' "$ETC/allowed-groups" | sed 's/[[:blank:]]*$//; s/^[[:blank:]]*//' | grep -v '^$' | grep -vx paas-users || true); do
   getent group "$g" >/dev/null 2>&1 && note "group $g: known" || { note "group $g: UNKNOWN here"; todo "join the VM to the directory (realm join), or fix the group name in $ETC/allowed-groups"; }
 done
 
-say "[6/10] the API key"
+say "[6/11] the API key"
 if [ -s "$ETC/api-key" ]; then note "already set ($ETC/api-key)"
 elif [ -n "$API_KEY_FILE" ]; then head -n1 "$API_KEY_FILE" > "$ETC/api-key"; note "stored from $API_KEY_FILE"
 elif [ -t 0 ]; then
@@ -213,7 +219,7 @@ fi
 chown root:paas-users "$ETC/api-key"; chmod 640 "$ETC/api-key"
 python3 "$HERE/server/managed_settings.py" /etc/claude-code/managed-settings.json "$P"
 
-say "[7/10] git access for private brains"
+say "[7/11] git access for private brains"
 if [ -n "$GIT_HOST" ] && [ -n "$GIT_TOKEN_FILE" ]; then
   head -n1 "$GIT_TOKEN_FILE" | "$P/bin/paas-user" git-token "$GIT_HOST" >/dev/null && note "token for every repository on $GIT_HOST: stored"
 elif [ -n "$GIT_HOST" ]; then
@@ -222,14 +228,14 @@ elif [ -n "$GIT_HOST" ]; then
   else todo "paas-user git-token $GIT_HOST   (a token that can read the brains' repositories)"; fi
 else note "no --git-host: public or local brains only (paas-user git-token <host> adds a token later)"; fi
 # the people who may sign in read the API key and git tokens through ACLs (an AD account is in no local group)
-for g in $(grep -v '^#' "$ETC/allowed-groups" | grep -v '^$' | grep -vx paas-users || true); do
+for g in $(grep -v '^#' "$ETC/allowed-groups" | sed 's/[[:blank:]]*$//; s/^[[:blank:]]*//' | grep -v '^$' | grep -vx paas-users || true); do
   getent group "$g" >/dev/null 2>&1 || continue
   setfacl -m "g:$g:r" "$ETC/api-key" 2>/dev/null || true
   for d in "$P/marketplace" "$P/teams" "$P/plugin-sources"; do [ -d "$d" ] && setfacl -R -m "g:$g:rX" -m "d:g:$g:rX" "$d" 2>/dev/null || true; done
   for tf in "$ETC"/git/*.token; do [ -f "$tf" ] && setfacl -m "g:$g:r" "$tf" 2>/dev/null || true; done
 done
 
-say "[8/10] brains"
+say "[8/11] brains"
 for b in $BRAINS; do
   n=${b%%=*}; u=${b#*=}
   if [ -d "$P/brains/$n" ]; then set -- update "$n"; else set -- add "$n" "$u"; fi
@@ -241,10 +247,11 @@ for n in $REQUIRED; do [ -d "$P/brains/$n" ] && "$P/bin/paas-brain" set "$n" --r
 "$P/bin/paas-brain" managed
 [ -n "$("$P/bin/paas-brain" list 2>/dev/null | grep -v '^no brains')" ] || note "no brains yet: add one with --brain <name>=<git url>, paas-brain add, or root's Brain tab"
 
-say "[9/10] the sign-in gate"
+say "[9/11] the sign-in gate"
 sh "$HERE/server/install-gate.sh" | sed 's/^/   /'
 
 if [ -f "$ETC/tls/paas-ui.crt" ]; then
+  cp "$ETC/tls/paas-ui.crt" "$P/paas-ui.crt"; chmod 644 "$P/paas-ui.crt"   # the public certificate, for hooks that verify TLS
   cp "$ETC/tls/paas-ui.crt" "$ETC/tls/paas-ui.key" "$ETC/market/"; echo PAAS_MARKET_TLS=1 > "$ETC/market/market.env"
   chown root:paas-market "$ETC/market"/*; chmod 640 "$ETC/market"/*
   systemctl daemon-reload; systemctl enable -q paas-market-serve; systemctl restart paas-market-serve
@@ -252,7 +259,17 @@ if [ -f "$ETC/tls/paas-ui.crt" ]; then
   note "Marketplace for other VMs: https://$FQ:3443 (token: cat $ETC/market/token)"
 fi
 
-say "[10/10] people"
+say "[10/11] paas-kit (rtk, Headroom, ast-grep)"
+if [ -n "$NO_KIT" ]; then note "left out (--no-kit)"
+elif ! command -v python3.12 >/dev/null 2>&1; then note "needs python3.12"; todo "dnf install -y python3.12, then run this again for paas-kit (rtk, Headroom)"
+else
+  set --; [ -z "$KIT_UPSTREAM" ] || set -- --upstream "$KIT_UPSTREAM"
+  if sh "$HERE/addons/paas-kit/install.sh" "$@" > /tmp/paas-kit-install.log 2>&1; then
+    tail -4 /tmp/paas-kit-install.log | sed 's/^/   /'
+  else tail -6 /tmp/paas-kit-install.log | sed 's/^/   /'; todo "paas-kit: see /tmp/paas-kit-install.log (model address: --kit-upstream https://<the model address Claude uses>)"; fi
+fi
+
+say "[11/11] people"
 command -v restorecon >/dev/null 2>&1 && restorecon -R "$P" "$ETC" 2>/dev/null || true
 chmod -R a+rx "$P/bin" "$P/ui/node/bin" 2>/dev/null || true
 "$P/bin/paas-user" add root >/dev/null && note "root: its UI behind the gate"

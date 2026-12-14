@@ -37,6 +37,7 @@ any time (`git pull && sh install.sh`): it remembers its flags.
 | A private git server | `paas-user git-token git.example.com` (token on stdin) |
 | Install a documentation library (e.g. the storage one) | `sh install.sh --library /path/to/storage-mcp-servers/library` |
 | Offer another skill / plugin marketplace | `paas-market source add <git url or folder>` |
+| paas-kit: Headroom's model address, or switch parts off | `sh install.sh --kit-upstream https://<model>`; `paas-kit status`, `paas-kit headroom off` |
 | Let other VMs use this Marketplace | `paas-market connect https://<this vm>:3443 <token>` there (token: `/etc/paas/market/token`) |
 
 Each person: Brain tab → Brains → Switch on, then start a new chat. In a terminal: `paas-brain list`, `paas-brain on <name>`.
@@ -60,6 +61,7 @@ Each person: Brain tab → Brains → Switch on, then start a new chat. In a ter
 | [`ui/`](ui/) | The web UI: the offline `bundle/`, its `tabs/` (Brain, Marketplace, Reports, Schedule, Browser, Status, Help, Users), [`branding.json`](ui/branding.json), the `build/` that makes the bundle, the Windows app shortcut |
 | [`market/`](market/) | `paas-market` and the general skills and agents it starts with; `mcp.json` is the MCP catalog (empty: root adds servers) |
 | [`plugins/`](plugins/) | Claude Code plugins offered in the Marketplace |
+| [`addons/paas-kit`](addons/paas-kit/) | rtk (shorter shell output), Headroom (smaller model input), ast-grep: on for everyone, installed by `install.sh` (needs python3.12; `--no-kit` leaves it out) |
 | [`tools/`](tools/) | Shared tools in everyone's `~/.claude/tools` (decks, reports, databases server, add-docs, paas-team), the docs engine, the terminal look, the offline dev tools |
 | [`brains/example`](brains/example/) | A small brain to copy when you start your own |
 | [`docs/`](docs/) | [Brains](docs/BRAINS.md), [architecture](docs/ARCHITECTURE.md), [building the UI](docs/BUILD.md), [the gate's contract](docs/GATE-SPEC.md), [moving from storage-mcp-servers](docs/MIGRATING.md) |

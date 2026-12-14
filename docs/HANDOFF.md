@@ -11,6 +11,8 @@ Paste this whole file into the new chat as the first message (it is also in the 
 3. "Still not the UI that runs: the Schedule, Help, the Marketplace and everything; a lot is missing, find it."
 4. "The Brain tab, everything: make sure it is the latest from fresh-main and every new bundle and everything from
    test_temp."
+5. "Are you sure it is the latest, every bug fix in there, and switching between brains the best?" and "Headroom, rtk,
+   the plugins, the Marketplace: all there?"
 
 So the target is: **the full UI exactly as it runs on the user's VM (every tab, every Brain section, the
 Marketplace), in its own repo, with no storage brain built in, and any number of brains added from git.**
@@ -48,6 +50,9 @@ tools/claude-tools/   deck.py, deck_mcp.py, report.py, db_mcp.py, add-docs, paas
 tools/docs/           docs engine: docs_index.py, search_cli.py (installed as library/search.py), mcp_stdio.py, docs_text.py
 tools/look/           banner (paas-banner.py, paas-statusline.py), themes/paas.json
 tools/devtools/       offline wheels + install-devtools.sh (ruff, basedpyright, pypdf, python-pptx, db drivers)
+addons/paas-kit/      rtk + Headroom + ast-grep: fresh-main's paas-kit code (c029542) + the payload from test_temp's
+                      paas-kit-and-block-alerts-2026-11-24.zip (headroom wheels, tiktoken data, patched rtk binary);
+                      install.sh installs it (needs python3.12; --no-kit, --kit-upstream <model url>)
 brains/example/       a minimal brain to copy
 docs/                 BRAINS.md, ARCHITECTURE.md, BUILD.md, GATE-SPEC.md, MIGRATING.md, HANDOFF.md (this file)
 tests/                test-install.sh (37 checks, Rocky 9 container), test-gate.sh (16 gate checks + extras)
@@ -76,7 +81,7 @@ Browser · Status · Help · Users (root only).
 - The original **Team** section (paas-team: one team profile with shared memory, the team editor, external brains)
   is kept as it was on fresh-main, next to the new Brains section.
 - Stays in storage-mcp-servers: the MCP servers, the 1.1 GB docs library (install it with `--library`), brain/teams,
-  the storage rules, the docs service on 8443. paas-kit is NOT in paas-ui (a separate add-on, by choice).
+  the storage rules, the docs service on 8443, block-alerts (a storage alert e-mail skill).
 
 ## Fixes made along the way (all in paas-ui)
 
@@ -88,7 +93,16 @@ Browser · Status · Help · Users (root only).
 - No storage examples left in Team, Docs, Reports, Schedule, Help, the Marketplace search or the banner.
 - `~/storage-reports` renamed `~/reports` everywhere; accounts that already have `~/storage-reports` get a link.
 - The library reads "local" until a full one is installed.
-- Tests after the last fixes: test-install.sh 37/37, test-gate.sh all passed.
+- Audit of fresh-main fixes: every fresh-main commit touching a rewritten file (paas-user, install-shared,
+  install-multiuser, managed_settings, install-ui, merge_settings: 71 commits) was checked. Restored what had been lost:
+  ENABLE_TOOL_SEARCH, DISABLE_AUTOUPDATER, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, ENABLE_CODE_SECURITY_REVIEW=0,
+  WebFetch/WebSearch/NotebookEdit denied, Chrome DevTools + deck tools pre-approved, auto-mode description of the VM,
+  old ~/.claude/tools set aside (7920df3), old paas-usage tab removed (a248f62), ~/chats 1h prompt cache (59f4abd),
+  allowed-groups trimmed, /opt/paas/paas-ui.crt. The other session's commits (df05778, 07af2ca, 9223b09: su timeout
+  kill) are in fresh-main and in paas-ui.
+- Switching tested: a team (paas-team) and brains side by side, each switched on/off without disturbing the other;
+  repeated off/on leaves one clean entry.
+- Tests after the last fixes: test-install.sh 48/48 (with paas-kit), test-gate.sh all passed.
 
 ## Demo artifacts (claude.ai, owned by the user)
 
@@ -112,6 +126,7 @@ Docker works (start `dockerd` if it is not running). EL9 package mirrors are blo
 `geerlingguy/docker-rockylinux9-ansible` (Rocky 9 + systemd, no git), Claude Code from npm
 (`npm install --prefix <dir> @anthropic-ai/claude-code`, pass `CLAUDE_PKG=<dir>`) and git from conda-forge via
 micromamba (pass `GIT_PREFIX=<env dir>`):
-`CLAUDE_PKG=... GIT_PREFIX=... sh tests/test-install.sh` and `sh tests/test-gate.sh`.
+`CLAUDE_PKG=... GIT_PREFIX=... PY312_PREFIX=/opt/py312 sh tests/test-install.sh` and `sh tests/test-gate.sh`
+(python 3.12 for paas-kit: `micromamba create -p /opt/py312 -c conda-forge python=3.12`, same path on host and container).
 Rebuilding the UI bundle: `WORK=<scratch> sh ui/build/build-bundle.sh` (docs/BUILD.md).
 Commit rule: no Co-Authored-By line (the user's earlier CLAUDE.md rule).
