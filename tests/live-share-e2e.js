@@ -56,11 +56,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('role must be watch or send', bad.status === 400, bad.text);
   const noJson = await req('alice', 'POST', '/paas-gate/live', undefined, { 'content-type': 'text/plain' });
   check('share needs JSON (no form CSRF)', noJson.status === 415 || noJson.status === 400, String(noJson.status));
-  const sh = await req('alice', 'POST', '/paas-gate/live', { sessionId: sid, title: 'E2E chat', people: { bob: 'send' }, hours: 2 });
+  const sh = await req('alice', 'POST', '/paas-gate/live', { sessionId: sid, title: 'E2E chat', people: { bob: 'send' } });
   const id = sh.json?.share?.id;
   check('alice shares with bob (send)', sh.status === 200 && /^[A-Za-z0-9_-]{32}$/.test(id || ''), sh.text);
   const mode = fs.statSync(`/etc/paas/live/${id}.json`).mode & 0o777;
   check('share file is root-only 600', mode === 0o600, mode.toString(8));
+  check('a share has no expiry (until revoked)', sh.json.share.expires === null, String(sh.json.share.expires));
 
   // eve is not invited
   const eveInfo = await req('eve', 'GET', `/paas-gate/live/${id}/info`);
