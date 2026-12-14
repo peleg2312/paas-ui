@@ -1,11 +1,14 @@
 'use strict';
 /**
- * Peleg As A Service sign-in gate (GATE-SPEC.md): the only listener on the network (HTTPS :3001, runs as root).
+ * The PaaS web UI's sign-in gate (GATE-SPEC.md): the only listener on the network (HTTPS :3001, runs as root).
  * It checks a VM account's password with su, makes sure that user's own UI instance runs (paas-ui@<user>, 127.0.0.1
  * only) and forwards the browser to it. Routing comes only from the signed paas_gate cookie.
  * Node standard library plus the UI's own node-pty; nothing is fetched from the internet.
  */
 const fs = require('fs');
+// the product name on the sign-in page: ui/branding.json, copied beside the gate by install-gate.sh
+let BRAND = 'PaaS web UI';
+try { BRAND = JSON.parse(fs.readFileSync(require('path').join(__dirname, 'branding.json'), 'utf8')).name || BRAND; } catch { /* default */ }
 const http = require('http');
 const https = require('https');
 const net = require('net');
@@ -347,7 +350,7 @@ function sessionUser(req) {
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const signInPage = (error, username = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light">
-<title>Sign in - Peleg As A Service</title><style>
+<title>Sign in - ${esc(BRAND)}</title><style>
 :root{--g:linear-gradient(120deg,#a78bfa 0%,#818cf8 30%,#60a5fa 55%,#22d3ee 80%,#34d399 100%);--bg:#0d0f1a;--card:#141725;
 --fg:#eceff8;--muted:#9aa1b8;--line:#23273a;--input:#0f1120;--inline:#2c3148;--errfg:#fca5a5;--errbg:rgba(248,113,113,.12);
 --foot:#9aa1b8;--warn:#fbbf24;--ring:#c4b5fd;--btnfg:#0b0d1a}
@@ -377,14 +380,14 @@ small{display:block;margin-top:6px;color:var(--warn);font-size:13px}
 .slow{margin:12px 0 0;text-align:center;color:var(--muted);font-size:13px}
 .foot{margin-top:22px;text-align:center;color:var(--foot);font-size:13px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}</style></head><body><main>
-<form class="card" method="post" action="/paas-gate/login" aria-labelledby="t"><div class="logo" aria-hidden="true">${LOGO}</div><h1 id="t">Peleg As A Service</h1>
+<form class="card" method="post" action="/paas-gate/login" aria-labelledby="t"><div class="logo" aria-hidden="true">${LOGO}</div><h1 id="t">${esc(BRAND)}</h1>
 <p class="sub">Sign in with this VM's account</p>${error ? `<p class="err" id="err" role="alert">${esc(error)}</p>` : ''}
 <label for="u">Username</label><input id="u" name="username" value="${esc(username)}" autocomplete="username" autocapitalize="none" required ${username ? '' : 'autofocus'} ${error ? 'aria-describedby="err"' : ''}>
 <label for="p">Password</label><div class="pw"><input id="p" name="password" type="password" autocomplete="current-password" required ${username ? 'autofocus' : ''} ${error ? 'aria-describedby="err"' : ''}>
 <button type="button" class="eye" id="eye" aria-label="Show password" aria-pressed="false">Show</button></div>
 <small id="caps" role="status" hidden>Caps Lock is on</small>
 <button type="submit" id="go">Sign In</button><p class="slow" id="slow" role="status" hidden>Still working. A first sign-in can take up to a minute while your workspace starts.</p>
-<div class="foot">Runs on this VM · read-only toward infrastructure</div></form></main>
+<div class="foot">Runs on this VM</div></form></main>
 <noscript><style>.pw button,#caps{display:none}</style></noscript>
 <script>try{localStorage.removeItem('auth-token')}catch(e){}
 var f=document.querySelector('form'),b=document.getElementById('go'),p=document.getElementById('p'),e=document.getElementById('eye'),
@@ -397,7 +400,7 @@ e.setAttribute('aria-label',(s?'Hide':'Show')+' password')};
 /* Caps Lock from the letters typed: getModifierState is wrong through RDP / VDI clients and for letters without case */var cl=null;p.onkeydown=function(k){var ch=k.key||'';if(ch.length===1&&ch.toLowerCase()!==ch.toUpperCase()){cl=(ch!==ch.toLowerCase())!==k.shiftKey;c.hidden=!cl}};p.onkeyup=function(k){if(k.key==='CapsLock'&&cl!==null){cl=!cl;c.hidden=!cl}};p.onblur=function(){c.hidden=true};
 </script></body></html>`;
 
-const signedInPage = (token) => '<!doctype html><meta charset="utf-8"><title>Signing in - Peleg As A Service</title><script>'
+const signedInPage = (token) => '<!doctype html><meta charset="utf-8"><title>Signing in - ' + esc(BRAND) + '</title><script>'
   + `localStorage.setItem('auth-token', ${JSON.stringify(token).replace(/</g, '\\u003c')});location.replace('/');</script>`
   + '<noscript><meta http-equiv="refresh" content="0;url=/"></noscript><p style="font:16px system-ui;padding:24px">Signing you in\u2026</p>';
 
