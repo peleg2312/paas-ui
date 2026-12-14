@@ -235,7 +235,8 @@ const STATE = { Locked: ['fail', 'Cannot sign in'], Active: ['ok', 'Their chat i
 
 export function mount(container, api) {
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Users', 'Each person signs in with their own VM account and gets their own chats, files and brains. You (root) can see everything.', '<span class="slot"></span>')}
-    <div class="subtabs" role="tablist"><button role="tab" aria-selected="true" data-pane="people">People</button><button role="tab" aria-selected="false" data-pane="models">Models</button></div>
+    <div class="subtabs" role="tablist"><button role="tab" aria-selected="true" data-pane="people">People</button><button role="tab" aria-selected="false" data-pane="models">Models</button><button role="tab" aria-selected="false" data-pane="vm">This VM</button></div>
+    <div class="pane-vm" hidden></div>
     <div class="pane-models" hidden><div class="mo-form"></div><div class="card"><div class="mo-list">${skeleton('table')}</div></div></div>
     <div class="pane-people"><div class="form-slot"></div><div class="card"><div class="list">${skeleton('table')}</div></div>
     <form class="card ctx" novalidate><h3>Chat context window</h3>
@@ -440,9 +441,75 @@ export function mount(container, api) {
     container.querySelectorAll('.subtabs [data-pane]').forEach((o) => o.setAttribute('aria-selected', String(o === t)));
     container.querySelector('.pane-people').hidden = t.dataset.pane !== 'people';
     container.querySelector('.pane-models').hidden = t.dataset.pane !== 'models';
+    container.querySelector('.pane-vm').hidden = t.dataset.pane !== 'vm';
+    addBtn.style.display = t.dataset.pane === 'vm' ? 'none' : '';
+    if (t.dataset.pane === 'vm' && !vmLoaded) { vmLoaded = true; mountVm(container.querySelector('.pane-vm'), api, say, status); }
     addBtn.innerHTML = icon('plus') + (t.dataset.pane === 'models' ? ' Add profile' : ' Add person');
     if (t.dataset.pane === 'models' && !moLoaded) loadModels();
   }));
+  let vmLoaded = false;
+  load();
+}
+
+// ---- This VM: paas doctor, the add-ons, and /etc/paas/paas.yaml itself (server/paas). Saving writes the file only
+// when it validates, then starts paas-apply.service (it never runs the installer, which would restart this UI) ----
+const ADDONS = [
+  ['headroom', 'Headroom', 'Smaller model input (lossless profile), in front of the model'],
+  ['rtk', 'rtk', 'Shorter shell output for Claude'],
+  ['schedule', 'Schedules', 'The Schedule tab\'s clock'],
+  ['sandbox', 'Sandbox', 'Claude\'s shell commands in bubblewrap', true],
+  ['login_banner', 'Login banner', 'A system card at SSH and console logins', true],
+  ['market_server', 'Marketplace on 3443', 'The old read-only Marketplace for other VMs', true],
+];
+function mountVm(pane, api, say, status) {
+  pane.innerHTML = `<div class="card"><h3>Health</h3><div class="vm-health">${skeleton('table')}</div></div>
+    <div class="card"><h3>Add-ons</h3><p class="sub" style="margin:4px 0 10px">Saved in /etc/paas/paas.yaml and applied within a minute. Those marked * need <code>paas apply</code> in a terminal (it restarts everyone's web UI).</p><div class="vm-addons">${skeleton('table')}</div></div>
+    <form class="card vm-file" novalidate><h3>Settings file</h3><p class="sub" style="margin:4px 0 10px">/etc/paas/paas.yaml: everything root sets on this VM (docs/ADMIN.md). Nothing is saved unless the whole file is valid.</p>
+      <div class="field"><label for="vm-text">paas.yaml</label><textarea id="vm-text" class="vm-text" spellcheck="false" style="min-height:320px;font-family:ui-monospace,monospace;font-size:13px"></textarea></div>
+      <div class="vm-probs" role="alert"></div>
+      <div class="row" style="justify-content:flex-start;padding-bottom:14px"><button type="button" class="btn ghost vm-check">Check</button><button type="submit" class="btn vm-save">Save and apply</button><span class="sub vm-st" role="status"></span></div></form>`;
+  const q = (x) => pane.querySelector(x);
+  const probs = (list) => { q('.vm-probs').innerHTML = list && list.length ? `<div class="alert"><b>${list.length} problem${list.length > 1 ? 's' : ''}, nothing saved</b><ul>${list.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>` : ''; };
+  async function load() {
+    const r = await api.rpc('GET', 'vm').catch((e) => ({ out: String(e.message || e) }));
+    if (!r.ok) { q('.vm-health').replaceChildren(errorBlock(r.out, load)); q('.vm-addons').innerHTML = ''; return; }
+    const d = r.doctor || {};
+    const rows = [];
+    rows.push(['Settings file', d.config && d.config.length ? d.config.join('; ') : 'Valid', !(d.config && d.config.length)]);
+    for (const [u, st] of Object.entries(d.services || {})) rows.push([u, st, st === 'active']);
+    if (d.drift && typeof d.drift === 'object') {
+      const people = Object.entries(d.drift.people || {});
+      rows.push(['People\'s settings', !d.drift.vm && !people.length ? 'Everyone matches' : `${people.map(([u, n]) => `${u} ${n}`).join(', ')}${d.drift.vm ? ` · VM ${d.drift.vm}` : ''} (fixed within 15 min)`, !d.drift.vm && !people.length ? true : 'warn']);
+    }
+    q('.vm-health').innerHTML = `<div class="table-wrap"><table><tbody>${rows.map(([a, b, ok]) => `<tr><td>${esc(a)}</td><td class="sub">${esc(b)}</td><td><span class="pill ${ok === 'warn' ? 'warn' : ok ? 'ok' : 'fail'}">${ok === 'warn' ? 'Fixing' : ok ? 'OK' : 'Problem'}</span></td></tr>`).join('')}</tbody></table></div>`;
+    const ad = r.addons || {};
+    q('.vm-addons').innerHTML = `<div class="table-wrap"><table><tbody>${ADDONS.map(([k, label, sub, inst]) => `<tr><td><b>${esc(label)}${inst ? ' *' : ''}</b><div class="sub">${esc(sub)}</div></td>
+      <td><span class="pill ${ad[k] === true ? 'ok' : ad[k] === false ? '' : 'warn'}">${ad[k] === true ? 'On' : ad[k] === false ? 'Off' : 'Not set'}</span></td>
+      <td><button type="button" class="btn sm ${ad[k] === true ? 'ghost' : ''}" data-k="${k}" data-on="${ad[k] === true ? 'off' : 'on'}">${ad[k] === true ? 'Turn off' : 'Turn on'}</button></td></tr>`).join('')}</tbody></table></div>`;
+    q('.vm-addons').querySelectorAll('[data-k]').forEach((b) => b.addEventListener('click', async () => {
+      const restore = busy(b, 'Saving…');
+      const x = await api.rpc('POST', 'vm-addon', { name: b.dataset.k, on: b.dataset.on === 'on' }).catch((e) => ({ out: String(e.message || e) }));
+      restore();
+      if (x.ok) { say(x.out); load(); } else status.error(x.out);
+    }));
+    if (!q('.vm-text').dataset.dirty) q('.vm-text').value = r.text || '';
+  }
+  q('.vm-text').addEventListener('input', (e) => { e.target.dataset.dirty = '1'; probs(null); q('.vm-st').textContent = ''; });
+  q('.vm-check').addEventListener('click', async (e) => {
+    const restore = busy(e.currentTarget, 'Checking…');
+    const r = await api.rpc('POST', 'vm-check', { text: q('.vm-text').value }).catch((x) => ({ problems: [String(x.message || x)] }));
+    restore();
+    probs(r.problems);
+    q('.vm-st').textContent = r.ok ? 'Valid' : '';
+  });
+  q('.vm-file').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const restore = busy(q('.vm-save'), 'Saving…');
+    const r = await api.rpc('POST', 'vm-save', { text: q('.vm-text').value }).catch((x) => ({ problems: [String(x.message || x)] }));
+    restore();
+    probs(r.problems);
+    if (r.ok) { delete q('.vm-text').dataset.dirty; say(r.out || 'Saved; applying now'); setTimeout(load, 4000); }
+  });
   load();
 }
 

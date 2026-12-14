@@ -40,6 +40,19 @@ whose settings drifted. **A setting left out of the file is left as it is on the
 changed, applies the model and add-ons. It never runs the installer, because that restarts everyone's UI; a change
 that needs it waits for your own `paas apply` (`paas doctor` says so).
 
+## From the web UI
+
+Root's **Users** tab has a **This VM** subtab: the `paas doctor` report, a switch per add-on, and paas.yaml itself
+with **Check** and **Save and apply**. A save is written only when the whole file is valid, then `paas-apply.service`
+applies it within a minute. Changes that need the installer (sandbox, login banner, the 3443 Marketplace, brains,
+sign-in groups) wait for `paas apply` in a terminal, because the installer restarts everyone's web UI.
+
+One setting from a terminal: `paas config set addons.headroom on`, `paas config get model.name`,
+`paas config unset limits.memory_max`. These rewrite the file without its comments; edit the file by hand to keep them.
+
+The model profiles in **Users → Models** still work. `paas apply` re-applies `model:` only when that part of paas.yaml
+changed since the last apply, so an edit made in the tab is kept until you change `model:` in the file.
+
 ## Secrets
 
 Never in the yaml. `paas secret set gitlab-token` reads the value (hidden) and keeps it in

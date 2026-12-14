@@ -7,7 +7,9 @@
                                              file or the code changed (--full: always); then the model, the add-ons and
                                              everyone who drifted (paas-settings fix). paas-apply.timer runs
                                              `paas apply --timer` every 15 min: the same, but never the installer
-  paas config show | check | path            the file, validated
+  paas config show | check [-] | path        the file, validated (check -: a text on stdin, JSON answer)
+  paas config get|set|unset KEY [VALUE]      one setting by its dotted name: paas config set addons.headroom on
+  paas config write -                        replace the file with stdin, only when it validates (the Users tab)
   paas config import [--force]               write paas.yaml from what this VM has now (install.conf, model profiles,
                                              paas-kit, the schedule timer); for a VM installed before paas.yaml
   paas doctor [--model] [--json]             one health report: config, services, settings drift (--model: a real
@@ -352,6 +354,10 @@ def load_state():
         return {}
 
 
+def section_hash(c, k):
+    return hashlib.sha256(json.dumps(c.get(k), sort_keys=True).encode()).hexdigest()
+
+
 def yaml_hash():
     try:
         return hashlib.sha256(open(CONFIG, "rb").read()).hexdigest()
@@ -434,8 +440,14 @@ def apply(c, full=False, dry=False, timer=False):
     else:
         say("installer: nothing changed in its part of paas.yaml or in the code (paas apply --full runs it anyway)")
 
-    apply_model(c, dry)
-    apply_addons(c, dry)
+    secs = {k: section_hash(c, k) for k in ("model", "addons")}
+    old = st.get("sections") or {}
+    if full or old.get("model") != secs["model"]:
+        apply_model(c, dry)
+    elif (c.get("model") or {}).get("base_url"):
+        say("model: unchanged in paas.yaml since the last apply (changes made in the Users tab are kept)")
+    if full or old.get("addons") != secs["addons"]:
+        apply_addons(c, dry)
     say("people")
     settings_fix(dry)
     if not dry:
@@ -443,7 +455,7 @@ def apply(c, full=False, dry=False, timer=False):
             h, rev = st.get("install_conf"), st.get("source")
         with open(STATE, "w") as f:
             json.dump({"install_conf": h, "source": rev, "limits": c.get("limits"), "yaml": yaml_hash(),
-                       "at": int(time.time())}, f)
+                       "sections": secs, "at": int(time.time())}, f)
     say("done" if not dry else "dry run: nothing changed")
 
 
@@ -872,15 +884,88 @@ def cmd_restore(a):
 # --------------------------------------------------------------------------------------------- main
 
 
+def check_text(text):
+    try:
+        c = yaml_mod().safe_load(text) or {}
+    except Exception as e:  # noqa: BLE001
+        return [f"not valid YAML: {e}"]
+    return validate(c)
+
+
+def write_text(text):
+    tmp = CONFIG + ".new"
+    with open(tmp, "w") as f:
+        f.write(text if text.endswith("\n") else text + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, CONFIG)
+
+
+def dig(c, path):
+    for k in path:
+        if not isinstance(c, dict) or k not in c:
+            return None
+        c = c[k]
+    return c
+
+
+def put(c, path, value, remove=False):
+    for k in path[:-1]:
+        if not isinstance(c.get(k), dict):
+            c[k] = {}
+        c = c[k]
+    if remove:
+        c.pop(path[-1], None)
+    else:
+        c[path[-1]] = value
+
+
+def parse_value(v):
+    """on/off/true/false, numbers and [a, b] lists as YAML reads them; anything else stays text"""
+    try:
+        x = yaml_mod().safe_load(v)
+    except Exception:  # noqa: BLE001
+        return v
+    return x if isinstance(x, (bool, int, list, dict)) else v
+
+
 def cmd_config(a):
     sub = a[0] if a else "show"
     if sub == "path":
         print(CONFIG)
     elif sub == "show":
         sys.stdout.write(open(CONFIG).read() if os.path.exists(CONFIG) else f"# no {CONFIG} yet\n")
+    elif sub == "check" and a[1:2] == ["-"]:          # check a text on stdin (the Users tab, before saving)
+        errs = check_text(sys.stdin.read())
+        print(json.dumps({"ok": not errs, "problems": errs}))
+        return 1 if errs else 0
     elif sub == "check":
         load()
         print(f"{CONFIG}: ok")
+    elif sub == "write" and a[1:2] == ["-"]:          # replace the file with stdin, only when it validates
+        need_root()
+        text = sys.stdin.read()
+        errs = check_text(text)
+        if errs:
+            print(json.dumps({"ok": False, "problems": errs}))
+            return 1
+        write_text(text)
+        print(json.dumps({"ok": True}))
+    elif sub == "get" and len(a) == 2:
+        v = dig(load(), a[1].split("."))
+        print(json.dumps(v) if isinstance(v, (dict, list, bool)) or v is None else v)
+    elif sub in ("set", "unset") and len(a) == (3 if sub == "set" else 2):
+        need_root()
+        c = load() if os.path.exists(CONFIG) else {}
+        path = a[1].split(".")
+        if sub == "set":
+            put(c, path, parse_value(a[2]))
+        else:
+            put(c, path, None, remove=True)
+        errs = validate(c)
+        if errs:
+            die("not saved:\n  " + "\n  ".join(errs))
+        write_config(c)
+        print(f"{a[1]} {'set' if sub == 'set' else 'removed'}; it takes effect at the next paas apply (or within 15 min)")
     elif sub == "import":
         need_root()
         if os.path.exists(CONFIG) and "--force" not in a:
@@ -892,7 +977,9 @@ def cmd_config(a):
         write_config(c)
         print(f"wrote {CONFIG}; check it, then: paas apply")
     else:
-        die("usage: paas config show | check | path | import [--force]")
+        die("usage: paas config show | check [-] | path | import [--force] | get KEY | set KEY VALUE | unset KEY | "
+            "write -")
+    return 0
 
 
 def main(argv):
@@ -913,7 +1000,7 @@ def main(argv):
         else:
             apply(load(), full="--full" in a, dry="--dry-run" in a)
     elif cmd == "config":
-        cmd_config(a)
+        return cmd_config(a)
     elif cmd == "doctor":
         return cmd_doctor(a)
     elif cmd == "secret":

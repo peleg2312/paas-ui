@@ -14,7 +14,7 @@ const run = (args, input) => new Promise((resolve) => {
 function body(req) {
   return new Promise((resolve, reject) => {
     let s = '';
-    req.on('data', (c) => { s += c; if (s.length > 10000) req.destroy(); });
+    req.on('data', (c) => { s += c; if (s.length > 262144) req.destroy(); });
     req.on('end', () => { try { resolve(JSON.parse(s || '{}')); } catch (e) { reject(e); } });
   });
 }
@@ -103,6 +103,40 @@ Object.assign(routes, {
     return name(b) ? runSettings(['fix', b.name, '--json'], 900000) : { ok: false, out: 'Unknown user' };
   },
   'POST /settings-show': async (b) => (name(b) ? runSettings(['show', b.name, '--json'], 120000) : { ok: false, out: 'Unknown user' }),
+});
+
+// This VM (server/paas): the health report, the add-ons and /etc/paas/paas.yaml. A save starts paas-apply.service,
+// which applies a changed file but never the installer (that would restart this very UI).
+const PAAS_BIN = process.env.PAAS_BIN || ['/opt/paas/bin/paas', '/usr/local/sbin/paas'].find((p) => fs.existsSync(p)) || 'paas';
+const ADDONS = new Set(['headroom', 'rtk', 'schedule', 'sandbox', 'login_banner', 'market_server']);
+const paas = (args, input, timeout = 120000) => new Promise((resolve) => {
+  const p = execFile(PAAS_BIN, args, { timeout, cwd: '/', maxBuffer: 8 << 20 }, (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout}${stderr}`.trim().replace(/^paas: /gm, ''), stdout: String(stdout) }));
+  p.stdin.end(input || '');
+});
+const applySoon = () => new Promise((resolve) => execFile('systemctl', ['start', '--no-block', 'paas-apply.service'], { cwd: '/' }, () => resolve()));
+const json = (r) => { try { return JSON.parse(r.stdout.trim()); } catch { return null; } };
+Object.assign(routes, {
+  'GET /vm': async () => {
+    const [doc, text, ad] = await Promise.all([paas(['doctor', '--json'], '', 300000), paas(['config', 'show']), paas(['config', 'get', 'addons'])]);
+    const d = json(doc);
+    if (!d) return { ok: false, out: /ENOENT/.test(doc.out) ? 'paas is not installed: run the installer again' : doc.out.slice(-600) };
+    return { ok: true, doctor: d, text: text.stdout, addons: json(ad) || {} };
+  },
+  'POST /vm-addon': async (b) => {
+    if (!ADDONS.has(b.name)) return { ok: false, out: 'Unknown add-on' };
+    const r = await paas(['config', 'set', `addons.${b.name}`, b.on ? 'on' : 'off']);
+    if (!r.ok) return r;
+    await applySoon();
+    const inst = ['sandbox', 'login_banner', 'market_server'].includes(b.name);
+    return { ok: true, out: `${b.name} ${b.on ? 'on' : 'off'} saved; ${inst ? 'run paas apply in a terminal to finish' : 'applying now'}` };
+  },
+  'POST /vm-check': async (b) => json(await paas(['config', 'check', '-'], String(b.text || ''))) || { ok: false, problems: ['paas gave no answer'] },
+  'POST /vm-save': async (b) => {
+    const r = json(await paas(['config', 'write', '-'], String(b.text || '')));
+    if (!r) return { ok: false, problems: ['paas gave no answer'] };
+    if (r.ok) { await applySoon(); r.out = 'Saved; applying now (a change that needs the installer waits for paas apply in a terminal)'; }
+    return r;
+  },
 });
 
 const server = http.createServer(async (req, res) => {
