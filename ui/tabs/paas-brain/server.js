@@ -330,7 +330,8 @@ function sourceOf(kind, id, mine) {
   return 'brain';
 }
 
-// every other installed Claude Code plugin that is on (not the team plugins, listed through pluginTeam): Claude Code's own
+// every other installed Claude Code plugin that is on (not the active team's plugin, listed through pluginTeam; a team
+// repository switched on as a brain by paas-brain is an ordinary plugin here): Claude Code's own
 // record (~/.claude/plugins/installed_plugins.json) and enabledPlugins in the user and managed settings, managed winning
 function otherPlugins() {
   const rec = json(path.join(C, 'plugins', 'installed_plugins.json')) || {};
@@ -340,7 +341,7 @@ function otherPlugins() {
   for (const [id, v] of Object.entries(rec.plugins || {})) {
     const e = Array.isArray(v) ? (v.find((x) => x && x.scope === 'user') || v[0]) : v;
     const name = id.split('@')[0];
-    if (!e || !e.installPath || on[id] === false || name.startsWith('paas-brain-') || id === team?.id || !fs.existsSync(e.installPath)) continue;
+    if (!e || !e.installPath || on[id] === false || (team && name === `paas-brain-${team.team}`) || id === team?.id || !fs.existsSync(e.installPath)) continue;
     out.push({ id, name, dir: e.installPath });
   }
   return out;
@@ -589,10 +590,25 @@ const bnamed = (n, fn) => (BNAME.test(String(n || '')) ? fn(n) : { ok: false, ou
 const broot = (fn) => (ROOT ? fn() : { ok: false, out: 'Only root manages the brains of this VM' });
 
 const routes = {
+  // the Marketplace from inside the Brain tab: what can be added to this person's own Claude, and adding it (paas-market,
+  // as this user, the same as the Marketplace tab does)
+  'GET /market': async () => {
+    if (!MARKET_BIN) return { ok: false, out: 'The Marketplace is not installed on this VM' };
+    const r = await run('python3', [MARKET_BIN, 'list', '--json'], 60000);
+    if (!r.ok) return { ok: false, out: r.out };
+    try {
+      return { ok: true, items: JSON.parse(r.out).filter((x) => x && x.id && !x.team).map((x) => ({ id: x.id, kind: x.kind, name: x.name, description: x.description || '', added: !!x.added, source: x.source_title || x.source || '' })) };
+    } catch { return { ok: false, out: 'Could not read the Marketplace' }; }
+  },
+  'POST /market-add': async (_q, b) => {
+    if (!MARKET_BIN || !/^(skill|agent|mcp|plugin)\/[a-z0-9][a-z0-9_.-]{0,60}(@[a-z0-9][a-z0-9_.-]{0,40})?$/.test(String(b.id || ''))) return { ok: false, out: 'Unknown item' };
+    return run('python3', [MARKET_BIN, 'add', b.id], 120000);
+  },
   'GET /brains-list': () => brainJson(['list', '--json']),
   'GET /brains-show': (q) => bnamed(q.get('name'), (n) => brainJson(['show', n, '--json'])),
   'POST /brains-on': (_q, b) => bnamed(b.name, (n) => brainRun(['on', n])),
   'POST /brains-off': (_q, b) => bnamed(b.name, (n) => brainRun(['off', n])),
+  'POST /brains-use': (_q, b) => bnamed(b.name, (n) => brainRun(['use', n])),
   'POST /brains-add': (_q, b) => broot(() => bnamed(b.name, (n) => (BURL.test(String(b.url || ''))
     ? brainRun(['add', n, b.url, ...(b.default ? ['--default'] : []), ...(b.required ? ['--required'] : [])])
     : { ok: false, out: 'Git url: https://..., ssh://..., git@host:group/repo.git or a folder on this VM' }))),

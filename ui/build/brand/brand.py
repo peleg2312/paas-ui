@@ -477,7 +477,7 @@ edit("src/modules/mcp/McpServers.tsx",
 # plain chats (~/chats) have no project to browse: only Chat and the brain's tabs there; projects keep all of them
 edit("src/modules/project-workspace/WorkspaceHeader.tsx",
      # the title column takes only what a title needs, so the tab strip fits without scrolling on laptop screens
-     ('sm:max-w-[min(34%,24rem)] sm:flex-[1_1_18rem]', 'sm:max-w-[min(30%,20rem)] sm:flex-[0_1_14rem]'),
+     ('sm:max-w-[min(34%,24rem)] sm:flex-[1_1_18rem]', 'sm:max-w-[min(26%,16rem)] sm:flex-[0_1_10rem]'),
      ("                shouldShowBrowserTab={shouldShowBrowserTab}\n              />",
       "                shouldShowBrowserTab={shouldShowBrowserTab}\n                isChats={/[\\/]chats$/.test(selectedProject.fullPath)}\n              />"))
 edit("src/modules/project-workspace/WorkspaceTabs.tsx",
@@ -485,7 +485,7 @@ edit("src/modules/project-workspace/WorkspaceTabs.tsx",
      ("  shouldShowBrowserTab,\n}: WorkspaceTabsProps) {", "  shouldShowBrowserTab,\n  isChats,\n}: WorkspaceTabsProps) {"),
      ("    ...BASE_TABS,\n", "    ...(isChats ? BASE_TABS.slice(0, 1) : BASE_TABS),\n"),
      # the tab strip is the main navigation: taller pills, larger icons, the labels always shown (phones: the active one)
-     ('className="h-8 max-w-44 px-2.5 py-[5px]"', 'className="h-9 max-w-52 px-3"'),
+     ('className="h-8 max-w-44 px-2.5 py-[5px]"', 'className="h-9 max-w-52 px-2.5"'),
      ('<tab.icon className="h-3.5 w-3.5 shrink-0"', '<tab.icon className="h-4 w-4 shrink-0"'),
      ("className=\"flex h-3.5 w-3.5 shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full\"",
       "className=\"flex h-4 w-4 shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full\""),
@@ -654,4 +654,9 @@ strings("chat.json", misc__modalMeta__costEyebrow="Chat memory", misc__modalMeta
         misc__modalMeta__costSubtitle="What Claude keeps in mind for this conversation, and what to do when it fills up.",
         misc__showTokenUsage="Show chat memory")
 exec(open(os.path.join(HERE, "chat.py"), encoding="utf-8").read())    # chat fixes, same edit()
+# a shared-chat link (https://<host>/#share=<id>, the Chats tab) opens that tab: the app otherwise starts on the last tab and
+# its router drops the fragment, so the id is also kept in sessionStorage ('paas-share') for the tab to read
+edit("src/modules/project-workspace/hooks/useProjectsState.ts",
+     ("const readPersistedTab = (): AppTab => {\n  try {\n",
+      "const readPersistedTab = (): AppTab => {\n  try {\n    if (/^#share=[\\w.-]{1,120}$/.test(window.location.hash)) {\n      sessionStorage.setItem('paas-share', window.location.hash.slice(7));\n      return 'plugin:paas-chats' as AppTab;\n    }\n"))
 print(f"branded {SRC} as {NAME}")

@@ -219,8 +219,9 @@ const CSS = `
 .paas .sw{position:relative;width:40px;height:22px;flex:none;cursor:pointer}.paas .sw input{opacity:0;width:0;height:0;position:absolute}
 .paas .sw:after{content:'';position:absolute;inset:-11px -4px}
 .paas .sw span{position:absolute;inset:0;border-radius:999px;background:hsl(var(--muted));border:1px solid hsl(var(--border));transition:.15s}
-.paas .sw span:before{content:'';position:absolute;width:16px;height:16px;left:2px;top:2px;border-radius:50%;background:hsl(var(--background));box-shadow:0 1px 2px hsl(var(--foreground)/.25);transition:.15s}
-.paas .sw input:checked+span{background:var(--paas-gradient,hsl(var(--primary)));border-color:transparent}.paas .sw input:checked+span:before{transform:translateX(18px)}
+.paas .sw span:before{content:'';position:absolute;width:16px;height:16px;left:2px;top:2px;border-radius:50%;background:hsl(var(--muted-foreground));box-shadow:0 1px 2px hsl(var(--foreground)/.25);transition:.15s}
+.paas .sw input:checked+span{background:var(--paas-gradient,hsl(var(--primary)));border-color:transparent}.paas .sw input:checked+span:before{transform:translateX(18px);background:#fff}
+.paas .sw span{border-color:hsl(var(--muted-foreground)/.6)}.paas .sw input:disabled+span{opacity:.55;cursor:not-allowed}
 .paas .sw input:focus-visible+span{outline:2px solid hsl(var(--ring));outline-offset:2px}
 .paas .res{padding:12px 0;border-bottom:1px solid hsl(var(--border))}.paas .res:last-child{border:0}
 .paas .res a{color:hsl(var(--primary));font-weight:600;text-decoration:none}.paas .res a:hover{text-decoration:underline}
@@ -246,6 +247,19 @@ const CSS = `
 .paas .field input[type=checkbox],.paas .ted td input[type=checkbox]{width:16px;height:16px;min-height:0;padding:0;margin:0;flex:none;accent-color:hsl(var(--primary))}
 .paas .t-list label{display:flex;gap:8px;align-items:center;padding:4px 0;flex-wrap:nowrap}.paas .t-list label .tag,.paas .t-list label .sub{margin-left:auto;flex:none}
 .paas .ted td input.m-url{min-width:240px}.paas .ted td label.sub{display:inline-flex;gap:6px;align-items:center;margin-left:8px;white-space:nowrap}
+.paas .bx-intro .sub{max-width:72ch}.paas .bx-sum{font-size:13px;color:hsl(var(--muted-foreground));white-space:nowrap}
+.paas .bx-steps{display:flex;flex-wrap:wrap;gap:6px 18px;margin:10px 0 0;padding:0;list-style:none;counter-reset:s;font-size:13px;color:hsl(var(--muted-foreground))}
+.paas .bx-steps li{counter-increment:s;display:flex;gap:6px;align-items:center}.paas .bx-steps li::before{content:counter(s);display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:700;background:hsl(var(--muted));color:hsl(var(--foreground))}
+.paas .bx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;align-items:start}.paas .bx-grid .card{margin:0}
+.paas .bx{display:flex;flex-direction:column;gap:6px;border-left:3px solid hsl(var(--border))}.paas .bx.on{border-left-color:hsl(var(--primary))}
+.paas .bx-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.paas .bx-name h3{margin:0}.paas .bx-name code{font-size:11.5px}
+.paas .bx-tog{display:flex;align-items:center;gap:8px;flex:none;font-size:12.5px;font-weight:600;cursor:pointer}.paas .bx-tog .bx-st{color:hsl(var(--muted-foreground))}.paas .bx.on .bx-st{color:hsl(var(--foreground))}
+.paas .bx-tags:empty{display:none}.paas .bx-act{flex:none}.paas .bx-sum b{display:block;font-size:17px;color:hsl(var(--foreground));margin:0}.paas .bx.on{box-shadow:0 0 0 1px hsl(var(--primary)/.6)}
+.paas .mk summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.paas .mk summary::-webkit-details-marker{display:none}.paas .mk summary b{display:inline-flex;align-items:center;gap:6px}.paas .mk summary .ico{width:16px;height:16px}
+.paas .mk-row{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid hsl(var(--border))}.paas .mk-row:last-child{border:0}.paas .mk-t{min-width:0}.paas .mk-d{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.paas .mk-q{width:100%;min-height:36px;padding:6px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:hsl(var(--background));color:inherit;font:inherit}
+.paas .linkish{align-self:flex-start;background:none;border:0;padding:4px 0;font:inherit;font-size:12.5px;color:hsl(var(--muted-foreground));text-decoration:underline;cursor:pointer}.paas .linkish:hover{color:hsl(var(--foreground))}.paas .bx-counts{font-weight:500}
+.paas .bx-l{margin-top:6px}.paas .bx-l ul{margin:4px 0 0;padding-left:18px}.paas .bx-p{margin-top:8px}
+.paas .bx-admin{margin-top:6px;padding-top:10px;border-top:1px solid hsl(var(--border));gap:8px 12px}.paas .bx-admin .btn{padding:0 10px}
 @media (max-width:640px){.paas{padding:16px}.paas .grid,.paas .two{grid-template-columns:1fr}.paas pre{max-height:none}}`;
 
 const TABS = [['docs', 'Docs library'], ['team', 'Team'], ['brains', 'Brains'], ['skills', 'Skills'], ['agents', 'Agents'], ['mcp', 'MCP & hooks'], ['memory', 'Memory']];
@@ -351,6 +365,7 @@ export function mount(container, api) {
       const r = await api.rpc('GET', 'mcp-status').catch((x) => ({ out: String(x) }));
       pre.textContent = r.out || '(no output)'; done();
     });
+    pane.prepend(marketPicker(['mcp'], 'tool servers (MCP)'));
   }
 
 
@@ -366,35 +381,59 @@ export function mount(container, api) {
     const said = (x, okText) => { if (x.ok) st.say(okText || x.out); else st.error(x.out || 'Failed'); };
     if (!r.ok) { pane.append(errorBlock(r.out || 'paas-brain is not installed on this VM', renderBrains)); return; }
     const root = !!r.root;
-    pane.append(el(`<div class="card"><h3>Brains on this VM</h3><div class="sub">Switch on the ones you want: their skills, agents, rules and MCP servers join every new chat. Several can be on at once; a required one is on for everyone. Next to a team (the Team section), not instead of it.</div></div>`));
+    const using = r.brains.filter((b) => b.on && !b.required);
+    const always = r.brains.filter((b) => b.required);
+    pane.append(el(`<div class="card bx-intro"><div class="spread"><div><h3>Your brain</h3>
+        <div class="sub">A brain is a team's know-how for Claude: its skills, helper agents, rules and tool servers. Use one brain at a time: picking another one replaces it. Your chats, files and notes stay as they are.</div></div>
+        <div class="bx-sum">${using.length ? `Now using<b>${esc(using.map((b) => b.title).join(', '))}</b>` : 'No brain in use'}</div></div>
+      <ol class="bx-steps"><li><b>Pick</b> the brain for your work.</li><li><b>Start a new chat</b>: it has that brain's skills and agents.</li><li><b>Switch</b> any time.</li></ol>
+      ${always.length ? `<div class="sub" style="margin-top:8px">Always on for everyone on this VM: ${always.map((b) => `<b>${esc(b.title)}</b>`).join(', ')}.</div>` : ''}</div>`));
     if (!r.brains.length) pane.append(emptyBlock(root ? 'Add the first brain from git below.' : 'Ask your admin to add a brain to this VM.', null, null, { title: 'No brains yet', icon: 'box' }));
-    const list = (title, xs) => (xs && xs.length ? `<div style="margin-top:6px"><b>${esc(title)}</b> (${xs.length})<ul style="margin:4px 0 0;padding-left:18px">${xs.map((x) =>
+    const list = (title, xs) => (xs && xs.length ? `<div class="bx-l"><b>${esc(title)}</b><ul>${xs.map((x) =>
       `<li><code>${esc(x.name || x)}</code>${x.description ? ` <span class="sub">${esc(x.description)}</span>` : ''}</li>`).join('')}</ul></div>` : '');
-    for (const b of r.brains) {
-      const c = el(`<div class="card" data-id="${esc(b.name)}"><div class="spread"><div class="row"><h3>${esc(b.title)}</h3>
-          <span class="pill ${b.on ? 'ok' : 'warn'}">${b.on ? 'On' : 'Off'}</span>${tags([b.required && ['required', 'On for everyone'], b.default && ['default', 'On for new people']], 3)}</div>
-          <button type="button" style="flex:none;white-space:nowrap" class="btn ${b.on ? 'ghost' : ''} sm sw" ${b.required && !root ? 'disabled title="Required on this VM"' : ''}>${b.required && !root ? 'Required' : b.on ? 'Switch off' : 'Switch on'}</button></div>
-        <div class="sub desc" style="margin-top:4px"></div><details style="margin-top:8px"><summary class="sub">What it holds</summary><div class="det">${skeleton('list')}</div></details></div>`);
+    const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+    const grid = el('<div class="bx-grid"></div>');
+    pane.append(grid);
+    const brains = [...r.brains].sort((x, y) => (y.on - x.on) || (x.required - y.required) || String(x.title).localeCompare(y.title));
+    for (const b of brains) {
+      const act = b.required ? '<span class="tag" title="On for everyone on this VM">Always on</span>'
+        : b.on ? `<span class="pill ok">In use</span>` : '<button type="button" class="btn sm use">Use this brain</button>';
+      const c = el(`<div class="card bx ${b.on ? 'on' : ''}" data-id="${esc(b.name)}">
+        <div class="bx-top"><div class="bx-name"><h3>${esc(b.title)}</h3>${b.title === b.name ? '' : `<code class="sub">${esc(b.name)}</code>`}</div>
+          <div class="bx-act">${act}</div></div>
+        <div class="row bx-tags">${b.default ? '<span class="tag" title="New people start with it">Default</span>' : ''}</div>
+        <div class="sub desc"></div>
+        <div class="bx-counts sub">${skeleton('list')}</div>
+        <details><summary class="sub">What it holds</summary><div class="det"></div></details>
+        ${b.on && !b.required ? '<button type="button" class="linkish stop">Stop using it</button>' : ''}</div>`);
       const show = call('GET', `brains-show?name=${encodeURIComponent(b.name)}`);
-      show.then((x) => { if (x.ok) c.querySelector('.desc').textContent = x.description || ''; });
-      c.querySelector('details').addEventListener('toggle', async (e) => {
-        if (!e.target.open || e.target.dataset.loaded) return;
-        const x = await show; e.target.dataset.loaded = '1';
-        c.querySelector('.det').innerHTML = x.ok ? x.plugins.map((p) => `<div style="margin-top:8px"><b>${esc(p.name)}</b>${list('Skills', p.skills)}${list('Agents', p.agents)}${list('Commands', p.commands)}${list('MCP servers', (p.mcp || []).map((name) => ({ name })))}${p.hooks ? '<div class="sub">Has hooks: they run in every chat while the brain is on.</div>' : ''}</div>`).join('')
-          + `<div class="sub" style="margin-top:8px">Rules (CLAUDE.md): ${x.rules ? 'yes' : 'no'} · Tabs: ${esc(x.tabs.join(', ') || 'none')} · Version ${esc(x.version || '?')}${x.url ? ` · ${esc(x.url)}` : ''}</div>`
-          : `<div class="sub bad">${esc(x.out || 'Could not read it')}</div>`;
+      show.then((x) => {
+        if (!x.ok) { c.querySelector('.bx-counts').innerHTML = `<span class="bad">${esc(x.out || 'Could not read it')}</span>`; return; }
+        if (b.title === b.name && x.description && x.description.length < 60) { c.querySelector('h3').textContent = x.description.replace(/ brain$/, ''); if (b.on && !b.required) { const nb = pane.querySelector('.bx-sum b'); if (nb && nb.textContent === b.title) nb.textContent = c.querySelector('h3').textContent; } c.querySelector('.bx-name').insertAdjacentHTML('beforeend', `<code class="sub">${esc(b.name)}</code>`); }
+        else c.querySelector('.desc').textContent = x.description || '';
+        const sum = (k) => x.plugins.reduce((t, p) => t + (p[k] || []).length, 0);
+        const parts = [[sum('skills'), 'skill'], [sum('agents'), 'agent'], [sum('commands'), 'command'], [sum('mcp'), 'tool server']].filter((q) => q[0]).map((q) => n(q[0], q[1]));
+        if (x.rules) parts.push('rules');
+        if (x.tabs.length) parts.push(n(x.tabs.length, 'tab'));
+        c.querySelector('.bx-counts').textContent = parts.join(' · ') || 'Empty so far';
+        c.querySelector('.det').innerHTML = x.plugins.map((p) => `<div class="bx-p"><b>${esc(p.name)}</b>${list('Skills', p.skills)}${list('Agents', p.agents)}${list('Commands', p.commands)}${list('Tool servers (MCP)', (p.mcp || []).map((name) => ({ name })))}${p.hooks ? '<div class="sub">Has hooks: they run in every chat while the brain is on.</div>' : ''}</div>`).join('')
+          + `<div class="sub" style="margin-top:8px">Rules (CLAUDE.md): ${x.rules ? 'yes' : 'no'} · Tabs: ${esc(x.tabs.join(', ') || 'none')} · Version ${esc(x.version || '?')}${x.url ? ` · ${esc(x.url)}` : ''}</div>`;
       });
-      c.querySelector('.sw').addEventListener('click', async (e) => {
-        const done = busy(e.currentTarget, b.on ? 'Switching off...' : 'Installing...');
-        const x = await call('POST', b.on ? 'brains-off' : 'brains-on', { name: b.name });
-        done(); said(x, x.ok ? `${b.title}: ${b.on ? 'off' : 'on'}. Start a new chat (reload the page for a brain's own tabs).` : '');
-        if (x.ok) await refresh();
-      });
+      const go = async (btn, path, busyText, okText) => {
+        const done = busy(btn, busyText);
+        grid.querySelectorAll('.use, .stop').forEach((x) => { x.disabled = true; });
+        const x = await call('POST', path, { name: b.name });
+        done(); said(x, x.ok ? okText : '');
+        if (x.ok) await refresh(); else grid.querySelectorAll('.use, .stop').forEach((y) => { y.disabled = false; });
+      };
+      c.querySelector('.use')?.addEventListener('click', (e) => go(e.currentTarget, 'brains-use', 'Switching…', `Now using ${b.title}. Start a new chat to use it (reload the page for its own tabs).`));
+      c.querySelector('.stop')?.addEventListener('click', (e) => go(e.currentTarget, 'brains-off', 'Stopping…', `${b.title} is off. New chats have no brain until you pick one.`));
       if (root) {
-        const a = el(`<div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid hsl(var(--border))">
-          <label class="row" style="gap:6px"><input type="checkbox" class="d" ${b.default ? 'checked' : ''}> Default</label>
-          <label class="row" style="gap:6px"><input type="checkbox" class="q" ${b.required ? 'checked' : ''}> Required</label>
-          <button type="button" class="btn ghost sm up">${icon('refresh')}Update from git</button>
+        const a = el(`<div class="row bx-admin">
+          <label class="row" style="gap:6px" title="The brain new people start with"><input type="checkbox" class="d" ${b.default ? 'checked' : ''}> Default</label>
+          <label class="row" style="gap:6px" title="On for everyone next to their own brain; people cannot switch it off"><input type="checkbox" class="q" ${b.required ? 'checked' : ''}> Always on</label>
+          <span style="flex:1"></span>
+          <button type="button" class="btn ghost sm up">${icon('refresh')}Update</button>
           <button type="button" class="btn danger sm rm">${icon('trash')}Remove</button></div>`);
         const set = async () => said(await call('POST', 'brains-set', { name: b.name, default: a.querySelector('.d').checked, required: a.querySelector('.q').checked }));
         a.querySelector('.d').addEventListener('change', set);
@@ -407,15 +446,15 @@ export function mount(container, api) {
         });
         c.append(a);
       }
-      pane.append(c);
+      grid.append(c);
     }
     if (!root) return;
     const f = el(`<form class="card" autocomplete="off"><h3>Add a brain</h3>
       <div class="sub" style="margin-bottom:8px">Any git repository with Claude Code content: a plugin marketplace, a plugin, skills/ and agents/ folders, or a .claude/ folder, with an optional CLAUDE.md of rules. Nothing in it is changed; its skills and agents also appear in the Marketplace.</div>
       <div class="row">${field('Name', '<input class="bn" required pattern="[a-z][a-z0-9_\\-]{0,31}" placeholder="team-x">')}
       <div style="flex:1 1 360px">${field('Git url or folder', '<input class="bu" required placeholder="https://gitlab.example.com/group/brain.git">')}</div></div>
-      <div class="row"><label class="row" style="gap:6px"><input type="checkbox" class="bd"> Default: on for new people</label>
-        <label class="row" style="gap:6px"><input type="checkbox" class="br"> Required: on for everyone</label>
+      <div class="row"><label class="row" style="gap:6px"><input type="checkbox" class="bd"> Default: new people start with it</label>
+        <label class="row" style="gap:6px"><input type="checkbox" class="br"> Always on for everyone</label>
         <button class="btn" type="submit">${icon('plus')}Add</button></div></form>`);
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -864,6 +903,44 @@ export function mount(container, api) {
   }
 
   // Skills: edit any (whole file); create and delete yours (never touched by an install)
+  // Add from the Marketplace, inside the section it fills: search, one click, it is in your own Claude (new chats)
+  let marketCache = null;
+  let mkKeep = null;                                         // re-opened after an add re-renders the section
+  function marketPicker(kinds, what) {
+    const box = el(`<details class="card mk"><summary><b>${icon('plus')} Add ${esc(what)} from the Marketplace</b> <span class="sub">to your own Claude, in one click</span></summary>
+      <input class="mk-q" type="search" placeholder="Search ${esc(what)}…" aria-label="Search the Marketplace" style="margin-top:10px">
+      <div class="mk-list">${skeleton('list')}</div><div class="mk-st"></div></details>`);
+    const st = statusLine(box.querySelector('.mk-st'));
+    const draw = () => {
+      const q = box.querySelector('.mk-q').value.trim().toLowerCase();
+      const xs = (marketCache.items || []).filter((x) => kinds.includes(x.kind) && !x.added && (!q || `${x.name} ${x.description}`.toLowerCase().includes(q)));
+      box.querySelector('.mk-list').innerHTML = xs.length ? xs.slice(0, 8).map((x) => `<div class="mk-row"><div class="mk-t"><b>${esc(x.kind === 'skill' ? '/' : '')}${esc(x.name.split('@')[0])}</b> <span class="tag">${esc(x.kind)}</span>${x.source ? ` <span class="sub">from ${esc(x.source)}</span>` : ''}<div class="sub mk-d">${esc(x.description)}</div></div>
+        <button type="button" class="btn sm mk-add" data-id="${esc(x.id)}">${icon('plus')}Add</button></div>`).join('') + (xs.length > 8 ? `<div class="sub" style="margin-top:6px">${xs.length - 8} more: search to narrow it down, or open the Marketplace tab.</div>` : '')
+        : `<div class="sub" style="padding:8px 0">${q ? 'Nothing matches.' : `Everything here is already added.`}</div>`;
+      box.querySelectorAll('.mk-add').forEach((b) => b.addEventListener('click', async () => {
+        const done = busy(b, 'Adding…');
+        const r = await api.rpc('POST', 'market-add', { id: b.dataset.id }).catch((e) => ({ ok: false, out: String(e.message || e) }));
+        done();
+        if (!r.ok) { st.error(r.out || 'Not added'); return; }
+        const it = marketCache.items.find((x) => x.id === b.dataset.id); if (it) it.added = true;
+        mkKeep = { what, at: Date.now(), q: box.querySelector('.mk-q').value, msg: `Added ${b.dataset.id.split('/')[1].split('@')[0]}. Start a new chat to use it.` };
+        await refresh(); render();
+      }));
+    };
+    box.addEventListener('toggle', async () => {
+      if (!box.open) return;
+      if (!marketCache) marketCache = await api.rpc('GET', 'market').catch((e) => ({ ok: false, out: String(e.message || e) }));
+      if (!marketCache.ok) { box.querySelector('.mk-list').innerHTML = `<div class="sub bad">${esc(marketCache.out || 'The Marketplace did not answer')}</div>`; marketCache = null; return; }
+      draw();
+    });
+    box.querySelector('.mk-q').addEventListener('input', () => marketCache && draw());
+    if (mkKeep && mkKeep.what === what && Date.now() - mkKeep.at < 8000) {   // every render in the next seconds (refresh renders too)
+      const k = mkKeep;
+      box.querySelector('.mk-q').value = k.q; box.open = true; setTimeout(() => st.say(k.msg), 0);   // open: the toggle handler lists again
+    }
+    return box;
+  }
+
   function renderSkills(editing = null) {
     dirty = false;
     const mine = data.skills.filter((x) => x.mine);
@@ -879,9 +956,10 @@ export function mount(container, api) {
       <div class="d" title="${esc(x.description)}">${esc(x.description)}</div><div class="row">${actions('skill', x.dir, x)}</div></div>`;
     pane.innerHTML = `<div class="row spread"><span class="sub">${data.skills.length} skills · ${mine.length} of them yours</span>
       ${editing ? '' : '<button class="btn new">New skill</button>'}</div>
-      <div class="sub" style="margin-top:6px">Team skills come and go with the team; your own and marketplace skills stay. Add more in the Market tab.${data.pluginName ? ` In Claude they are called /${esc(data.pluginName)}:&lt;skill&gt;.` : ''}</div>${form}
+      <div class="sub" style="margin-top:6px">Team skills come and go with the team; your own and marketplace skills stay. Add more below, from the Marketplace.${data.pluginName ? ` In Claude they are called /${esc(data.pluginName)}:&lt;skill&gt;.` : ''}</div>${form}
       ${mine.length ? `<div class="sec-label">Your skills</div><div class="grid">${mine.map(card).join('')}</div><div class="sec-label">${data.pluginTeam ? `From your team (${esc(data.pluginTeam.toUpperCase())})` : 'Built in'}</div>` : '<div style="height:12px"></div>'}
       <div class="grid">${data.skills.filter((x) => !x.mine).map(card).join('')}</div>`;
+    if (!editing) pane.querySelector('.grid, .sec-label')?.before(marketPicker(['skill', 'plugin'], 'skills and plugins'));
     pane.querySelector('.new')?.addEventListener('click', () => renderSkills({}));
     pane.querySelector('.f-cancel')?.addEventListener('click', () => renderSkills());
     const fst = pane.querySelector('.f-stbox') ? statusLine(pane.querySelector('.f-stbox')) : null;
@@ -906,6 +984,7 @@ export function mount(container, api) {
     pane.innerHTML = `<div class="row spread"><span class="sub">${data.agents.length} agents: helpers Claude hands a task to (they run with their own instructions and tools)</span>
       <button class="btn new">New agent</button></div><div style="height:12px"></div>${data.agents.length ? `<div class="grid">${data.agents.map(card).join('')}</div>`
       : emptyBlock('Add a helper Claude can hand a task to: click New agent above.', '', null, { icon: 'box', title: 'No agents yet' }).outerHTML}`;
+    pane.querySelector('.row.spread').after(marketPicker(['agent'], 'agents'));
     pane.querySelector('.new').addEventListener('click', () => editFile('agent', '', true, renderAgents));
     pane.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => editFile('agent', b.dataset.edit, false, renderAgents)));
     wireShare(renderAgents);

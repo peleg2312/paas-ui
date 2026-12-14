@@ -19,6 +19,7 @@ Root (the VM):
 Everyone:
   paas-brain list [--json]        the brains on this VM, which are on for you
   paas-brain show <name> [--json] what a brain holds: plugins, skills, agents, commands, MCP servers, rules, tabs
+  paas-brain use <name>             one brain at a time: switch to it, the others go off (required ones stay)
   paas-brain on <name> | off <name>
   paas-brain sync                 re-apply the brains you have on (after an update); people new to the VM get the defaults
 
@@ -45,6 +46,7 @@ CLAUDE = os.environ.get("CLAUDE_HOME") or os.path.join(HOME, ".claude")
 STATE = os.path.join(CLAUDE, "paas-brains.json")
 UI_PLUGINS = os.path.join(HOME, ".claude-code-ui", "plugins")
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+NAMELIKE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")       # a marketplace name that is one plain folder name
 ENVKEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -88,6 +90,8 @@ def touch(p):
 
 def git(*args, cwd=None, check=True):
     cmd = ["git", "-c", f"credential.helper={CRED}", "-c", "credential.useHttpPath=true"] if os.path.exists(CRED) else ["git"]
+    if cwd:                                                    # the clones are root's: without this git refuses them to
+        cmd += ["-c", f"safe.directory={cwd}"]                 # everyone else ("dubious ownership")
     try:
         r = subprocess.run(cmd + list(args), cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL,
                            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
@@ -256,11 +260,37 @@ def describe(n):
 def rules_file(n):
     d = brain_dir(n)
     r = meta(n).get("rules")
-    for c in ([r] if r else ["CLAUDE.md", ".claude/CLAUDE.md"]):
+    for c in ([r] if r else ["CLAUDE.md", ".claude/CLAUDE.md", "rules/main.md"]):
         p = os.path.normpath(os.path.join(d, c))
         if p.startswith(d) and os.path.isfile(p):
             return p
     return None
+
+
+TEAM_IMPORT = re.compile(r"(?:^|\s)@~/\.claude/brain/([A-Za-z0-9_.-]+\.md)\b", re.M)
+
+
+def rule_imports(n):
+    """The files to import for the brain's rules. A team brain (storage-mcp-servers' publish.py) keeps them in rules/: its
+    main.md imports its neighbours as @~/.claude/brain/<file>, where a team member's setup links them. A person here
+    without that link gets the brain's own copy imported beside it (imports are relative to the importing file, so
+    plain @persona.md imports need nothing)."""
+    first = rules_file(n)
+    if not first:
+        return []
+    out, todo = [first], [first]
+    while todo:
+        f = todo.pop(0)
+        try:
+            text = open(f, encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        for x in TEAM_IMPORT.findall(text):
+            mine, theirs = os.path.join(CLAUDE, "brain", x), os.path.join(os.path.dirname(f), x)
+            if theirs not in out and not os.path.exists(mine) and os.path.isfile(theirs):
+                out.append(theirs)
+                todo.append(theirs)
+    return out
 
 
 def tabs_of(n):
@@ -293,7 +323,7 @@ def load_env(n):
 def acl(path):
     """The brains are read by everyone who may sign in: group paas-users and the directory groups in allowed-groups."""
     subprocess.run(["chgrp", "-R", "paas-users", path], capture_output=True)
-    subprocess.run(["chmod", "-R", "u+rwX,g+rX,o-rwx", path], capture_output=True)
+    subprocess.run(["chmod", "-R", "u+rwX,g+rX,g-w,o-rwx", path], capture_output=True)
     subprocess.run(["chmod", "755", BRAINS], capture_output=True)
     try:
         groups = [g.strip() for g in open("/etc/paas/allowed-groups") if g.strip() and not g.startswith("#")]
@@ -478,20 +508,70 @@ def cmd_update(a):
     write_managed()
 
 
+def people():
+    """Every account that may have brains on: the web UI's people (/etc/paas/users/<name>.env, directory accounts too)
+    and any local account; with their home."""
+    import pwd
+    seen = {}
+    try:
+        listed = [f[:-4] for f in os.listdir("/etc/paas/users") if f.endswith(".env")]
+    except OSError:
+        listed = []
+    for u in listed + [p.pw_name for p in pwd.getpwall()]:
+        if u in seen:
+            continue
+        try:
+            seen[u] = pwd.getpwnam(u).pw_dir
+        except KeyError:
+            pass
+    return seen
+
+
+def switch_off_everywhere(n):
+    """Switch brain n off for every person who has it on, as that person (as paas-user does), before it leaves the VM."""
+    me = "/opt/paas/bin/paas-brain"                            # people can run the installed one (not root's checkout)
+    me = me if os.path.isfile(me) else os.path.abspath(__file__)
+    done = []
+    for u, home in sorted(people().items()):
+        st = load(os.path.join(home, ".claude", "paas-brains.json"), {})
+        if n not in (st.get("on") or {}):
+            continue
+        env = {**os.environ}
+        env.pop("CLAUDE_HOME", None)
+        try:                                                   # the claude this person's UI uses (paas-user does the same)
+            for line in open(f"/etc/paas/users/{u}.env"):
+                if line.startswith("CLAUDE_CLI_PATH="):
+                    env["CLAUDE_CLI_PATH"] = line.strip().split("=", 1)[1]
+        except OSError:
+            pass
+        try:
+            r = subprocess.run(["runuser", "-u", u, "--", "sh", "-c", 'cd "$HOME" 2>/dev/null || cd /; exec "$@"', "sh",
+                                me, "off", n], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900, env=env)
+            ok = r.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        if ok:
+            done.append(u)
+        else:
+            print(f"note: {n} not switched off for {u} (it is, at their next sync / sign-in)")
+    return done
+
+
 def cmd_remove(a):
     need_root()
     n = check_name(a[0] if a else "")
     reg = registry()
-    reg.pop(n, None)
+    reg.pop(n, None)                                           # first: a required brain may be switched off now
     save(REGISTRY, reg)
     write_managed()
+    off = switch_off_everywhere(n) if os.path.isdir(brain_dir(n)) else []
     market("remove", n)
     if os.path.isdir(brain_dir(n)):
         shutil.rmtree(brain_dir(n))
     for f in (env_path(n), os.path.join(ETC, f"{n}.json")):
         if os.path.exists(f):
             os.remove(f)
-    print(f"brain {n} removed (people who had it on lose it at their next sync / sign-in)")
+    print(f"brain {n} removed" + (f", switched off for {', '.join(off)}" if off else ""))
 
 
 def cmd_env(a):
@@ -547,16 +627,18 @@ def settings_edit(fn):
     save(p, s, 0o600)
 
 
-def set_rules(n, path):
+def set_rules(n, paths):
     p = os.path.join(CLAUDE, "CLAUDE.md")
     s = open(p).read() if os.path.exists(p) else ""
     s = re.sub(rf"\n?# >>> brain {re.escape(n)}\n.*?# <<< brain {re.escape(n)}\n", "", s, flags=re.S)
-    if path:
-        s = s.rstrip("\n") + ("\n\n" if s.strip() else "") + f"# >>> brain {n}\n@{path}\n# <<< brain {n}\n"
+    if paths:
+        s = s.rstrip("\n") + ("\n\n" if s.strip() else "") + f"# >>> brain {n}\n" + "".join(f"@{p}\n" for p in paths) + \
+            f"# <<< brain {n}\n"
     if s or os.path.exists(p):
         os.makedirs(CLAUDE, exist_ok=True)
-        with open(p, "w") as f:
+        with os.fdopen(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644), "w") as f:
             f.write(s)
+            os.fchmod(f.fileno(), os.fstat(f.fileno()).st_mode & 0o7777 & ~0o022)   # never writable by others
 
 
 def apply_on(n, st):
@@ -607,7 +689,7 @@ def apply_on(n, st):
         if not e:
             s.pop("env", None)
     settings_edit(edit)
-    set_rules(n, rules_file(n))
+    set_rules(n, rule_imports(n))
     tabs = []
     for t, src in tabs_of(n):
         dst = os.path.join(UI_PLUGINS, f"brain-{n}-{t}")
@@ -640,6 +722,12 @@ def apply_off(n, st):
                 s.pop(k)
     settings_edit(edit)
     set_rules(n, None)
+    # the plugin copies Claude Code keeps: removed once no marketplace of that name is known (managed settings included)
+    cache = os.path.join(CLAUDE, "plugins", "cache", mkt)
+    if NAMELIKE.match(mkt) and os.path.isdir(cache) and not os.path.islink(cache) and \
+            mkt not in load(os.path.join(CLAUDE, "plugins", "known_marketplaces.json"), {}) and \
+            mkt not in load(MANAGED, {}).get("extraKnownMarketplaces", {}):
+        shutil.rmtree(cache, ignore_errors=True)
     for t in prev.get("tabs", []):
         shutil.rmtree(os.path.join(UI_PLUGINS, t), ignore_errors=True)
 
@@ -670,6 +758,28 @@ def cmd_off(a):
     print(f"{n}: off (start a new chat)")
 
 
+def cmd_use(a):
+    """one brain at a time: switch to <name>, every other brain this person has on goes off (required ones stay)"""
+    n = check_name(a[0] if a else "")
+    if not os.path.isdir(brain_dir(n)):
+        die(f"no brain '{n}' on this VM (paas-brain list)")
+    st, reg = state(), registry()
+    gone = [x for x in list(st["on"]) if x != n and not reg.get(x, {}).get("required")]
+    for x in gone:
+        apply_off(x, st)
+    notes = apply_on(n, st) if n not in st["on"] else []
+    save(STATE, st, 0o600)
+    # a team profile from the Team section (paas-team) is another brain: one at a time means it goes off too
+    team = os.path.join(CLAUDE, "brain", "team")
+    active = open(team).read().strip() if os.path.isfile(team) else ""
+    if active not in ("", "none") and shutil.which("paas-team") and \
+            subprocess.run(["paas-team", "off"], capture_output=True, text=True).returncode == 0:
+        gone.append(f"team profile {active}")
+    print(f"{n}: in use{' instead of ' + ', '.join(gone) if gone else ''} (start a new chat to use it)")
+    for x in notes:
+        print("note: " + x)
+
+
 def cmd_sync(a):
     st = state()
     reg = registry()
@@ -678,9 +788,10 @@ def cmd_sync(a):
         if not os.path.isdir(brain_dir(n)):
             apply_off(n, st)
             print(f"{n}: removed from the VM, switched off")
+    picked = next((n for n in names() if reg.get(n, {}).get("default")), None) if first else None   # one default at a time
     for n in names():
         r = reg.get(n, {})
-        if n in st["on"] or r.get("required") or (first and r.get("default")):
+        if n in st["on"] or r.get("required") or n == picked:
             for x in apply_on(n, st):
                 print(f"{n}: note: {x}")
     st["seeded"] = True
@@ -718,10 +829,11 @@ def cmd_show(a):
 
 
 def main():
+    os.umask(os.umask(0o022) | 0o022)                          # nothing written here (or by claude) is writable by others
     cmds = {"add": cmd_add, "set": cmd_set, "update": cmd_update, "remove": cmd_remove, "env": cmd_env,
             "managed": lambda a: (need_root(), write_managed()),          # the installer: required brains into managed settings
 
-            "list": cmd_list, "show": cmd_show, "on": cmd_on, "off": cmd_off, "sync": cmd_sync}
+            "list": cmd_list, "show": cmd_show, "on": cmd_on, "off": cmd_off, "use": cmd_use, "sync": cmd_sync}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(__doc__.strip())
         sys.exit(0 if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help") else 1)
