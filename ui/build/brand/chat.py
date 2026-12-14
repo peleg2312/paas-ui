@@ -454,3 +454,24 @@ edit("server/modules/providers/list/claude/claude-runtime.provider.ts",
       "  }\n"),
      ("    const mcpServers = await loadMcpConfig(options.cwd);\n    if (mcpServers) {\n",
       "    const mcpServers = options.brain === false ? null : await loadMcpConfig(options.cwd);\n    if (mcpServers) {\n"))
+
+# --- Share live chip in the message box (overlay PaasLiveShare.tsx, docs/LIVE-SHARE.md): the owner shares this chat
+# with colleagues on the VM (watch, or watch and send), copies the link, sees who is watching and revokes. Right after
+# the Brain chip (anchored on the Brain section's result above); ChatInterface passes the chat's id and title. Draws
+# nothing without the gate (dev) or before a new chat's first message (no session id yet).
+edit("src/modules/chat/composer/ChatComposer.tsx",
+     ("import ComposerBrainMenu from '@/modules/chat/composer/ComposerBrainMenu';\n",
+      "import ComposerBrainMenu from '@/modules/chat/composer/ComposerBrainMenu';\n"
+      "import PaasLiveShare from '@/modules/chat/composer/PaasLiveShare';\n"),
+     ("type ChatComposerProps = {\n",
+      "type ChatComposerProps = {\n  paasLiveSessionId?: string | null;\n  paasLiveTitle?: string;\n"),
+     ("}: ChatComposerProps) {\n",
+      "  paasLiveSessionId = null,\n  paasLiveTitle,\n}: ChatComposerProps) {\n"),
+     ("            <ComposerBrainMenu />\n\n",
+      "            <ComposerBrainMenu />\n\n"
+      "            <PaasLiveShare key={paasLiveSessionId ?? 'new'} sessionId={paasLiveSessionId} title={paasLiveTitle} />\n\n"))
+edit("src/modules/chat/ChatInterface.tsx",
+     ("          <ChatComposer\n",
+      "          <ChatComposer\n"
+      "          paasLiveSessionId={boundScheduleSessionId}\n"
+      "          paasLiveTitle={quoteSourceTitle}\n"))
