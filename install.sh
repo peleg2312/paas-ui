@@ -126,6 +126,8 @@ install -m 755 "$HERE/tools/claude-tools/paas-team" "$P/bin/paas-team"; ln -sfn 
 install -m 755 "$HERE/tools/claude-tools/paas-library" "$P/bin/paas-library"
 install -m 755 "$HERE/market/paas_market.py" "$P/bin/paas-market"; ln -sfn "$P/bin/paas-market" /usr/local/bin/paas-market
 ln -sfn "$P/bin/paas-user" /usr/local/sbin/paas-user
+install -m 755 "$HERE/server/paas" "$P/bin/paas"; ln -sfn "$P/bin/paas" /usr/local/sbin/paas   # one admin command, paas.yaml
+ln -sfn "$HERE" "$P/source"                                   # where paas apply finds these files again
 ln -sfn "$P/bin/paas-brain" /usr/local/bin/paas-brain
 ln -sfn "$P/bin/paas-open" /usr/local/bin/paas-open
 printf '#!/bin/sh\n# apiKeyHelper for everyone'"'"'s Claude Code (managed settings): the key root keeps in /etc/paas/api-key\nexec head -n1 /etc/paas/api-key\n' > "$P/bin/paas-api-key"
@@ -379,5 +381,6 @@ GP=$(sed -n 's/^GATE_PORT=//p' "$ETC/gate.env" 2>/dev/null | head -1); GP=${GP:-
 echo
 echo "done. Sign in: https://$FQ:$GP (a Linux or directory account in an allowed group; root always)."
 echo "Add people: paas-user add <name>   (or root's Users tab).  Add brains: paas-brain add <name> <git url>   (or root's Brain tab)."
-echo "Update later: git pull && sh install.sh"
+echo "Settings: /etc/paas/paas.yaml, then paas apply   (paas config import writes it from this install; paas doctor checks)"
+echo "Update later: git pull && paas apply"
 [ -z "$TODO" ] || { echo; echo "left for you:$TODO"; }
