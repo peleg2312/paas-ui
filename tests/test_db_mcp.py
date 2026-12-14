@@ -7,7 +7,8 @@ import json, os, subprocess, sys, tempfile
 
 PG, MG = os.environ.get("DB_MCP_TEST_PG"), os.environ.get("DB_MCP_TEST_MONGO")
 if not (PG and MG):
-    sys.exit(print("db-mcp: SKIPPED, NOT RUN: the read-only guard was not tested (set DB_MCP_TEST_PG and DB_MCP_TEST_MONGO)", file=sys.stderr))
+    print("db-mcp: SKIPPED, NOT RUN: the read-only guard was not tested (set DB_MCP_TEST_PG and DB_MCP_TEST_MONGO)", file=sys.stderr)
+    sys.exit(77)
 import psycopg, pymongo  # noqa: E402
 
 with psycopg.connect(PG, autocommit=True) as c:                      # seed (the test, not the server, writes)

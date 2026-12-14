@@ -1,0 +1,73 @@
+# The quick tests on every pull request and push to main, and the Rocky 9 container tests (install, gate, upgrade).
+# The container tests follow docs/HANDOFF.md "How to test in a cloud session": git and python 3.12 from conda-forge
+# (micromamba, cached), Claude Code from addons/claude-code.
+name: test
+on:
+  pull_request:
+  push:
+    branches: [main]
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  TEST_IMAGE: mirror.gcr.io/geerlingguy/docker-rockylinux9-ansible:latest
+  GIT_PREFIX: /opt/gitenv-host
+  PY312_PREFIX: /opt/py312
+
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test dependencies
+        run: |
+          python -m pip install pyyaml python-pptx openpyxl
+          npm install --no-save --no-package-lock playwright      # the Brain tab's headless tests
+          npx playwright install --with-deps chromium
+      - name: Quick tests (db_mcp skips without databases)
+        run: PY=python sh scripts/run_tests.sh
+
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps: &container
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0            # the upgrade test installs an older commit first
+      - name: Let the runner write /opt (the conda envs live at the same path on the host and in the container)
+        run: sudo chown "$USER" /opt
+      - uses: actions/cache@v4
+        id: envs
+        with:
+          path: |
+            /opt/gitenv-host
+            /opt/py312
+          key: conda-git-py312-v1
+      - name: git and python 3.12 from conda-forge
+        if: steps.envs.outputs.cache-hit != 'true'
+        run: |
+          curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xj -C /tmp bin/micromamba
+          /tmp/bin/micromamba create -y -q -p "$GIT_PREFIX" -c conda-forge git
+          /tmp/bin/micromamba create -y -q -p "$PY312_PREFIX" -c conda-forge python=3.12
+      - name: Pull the Rocky 9 image
+        run: docker pull "$TEST_IMAGE"
+      - name: Container tests
+        run: |
+          if [ "$GITHUB_JOB" = upgrade ]; then
+            OLD_REV="${{ github.event.pull_request.base.sha || 'HEAD~1' }}" sh tests/test-upgrade.sh
+          else
+            sh tests/test-install.sh
+            sh tests/test-gate.sh
+          fi
+
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps: *container
