@@ -646,4 +646,12 @@ strings("chat.json", misc__modalMeta__costEyebrow="Chat memory", misc__modalMeta
         misc__modalMeta__costSubtitle="What Claude keeps in mind for this conversation, and what to do when it fills up.",
         misc__showTokenUsage="Show chat memory")
 exec(open(os.path.join(HERE, "chat.py"), encoding="utf-8").read())    # chat fixes, same edit()
+# omp (Oh My Pi) as a second engine next to Claude: the provider's new files are in overlay/ (server/modules/providers/
+# list/omp, src/shared/ui/OmpLogo.tsx); the edits to upstream files (registry, routes, provider lists, labels) are one
+# patch against the branded tree, applied last so it sees every edit above. A failing patch stops the build.
+import subprocess  # noqa: E402
+_r = subprocess.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "omp-provider.patch")], cwd=SRC,
+                    capture_output=True, text=True)
+if _r.returncode:
+    sys.exit(f"brand: omp-provider.patch does not apply (upstream or brand.py changed: rebuild the patch)\n{_r.stderr}")
 print(f"branded {SRC} as {NAME}")
