@@ -728,4 +728,17 @@ if _cc.returncode:
 _ln = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "lean.patch")], cwd=SRC, capture_output=True, text=True)
 if _ln.returncode:
     sys.exit(f"brand: lean.patch does not apply (upstream, brand.py or chatcore.patch changed: rebuild it)\n{_ln.stderr}")
+# message box (after lean.patch): one elevated card with a focus ring, a round Send that turns into a Stop that reads as stop,
+# labelled chips of one height that scroll sideways on phones, attachment chips with thumbnail / kind / size, a key-hint line
+# on wide desktop screens, "Reconnecting..." in the box while the socket is down (sends wait in its outbox), 16 px text and
+# 40 px targets on touch screens. New file src/modules/chat/composer/composer.css; one patch against the branded files.
+_cx = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "composer.patch")], cwd=SRC, capture_output=True, text=True)
+if _cx.returncode:
+    sys.exit(f"brand: composer.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_cx.stderr}")
+# chat transcript UX (after composer.patch): a failed turn is one card that says why (overloaded, rate limited, gateway down,
+# context full) with Retry; Regenerate on the last reply; a stop leaves the partial reply with a "Stopped" marker (live
+# and in history); long code blocks open folded and scroll sideways on phones; a polite live line when a reply ends.
+_su = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "stream-ux.patch")], cwd=SRC, capture_output=True, text=True)
+if _su.returncode:
+    sys.exit(f"brand: stream-ux.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_su.stderr}")
 print(f"branded {SRC} as {NAME}")

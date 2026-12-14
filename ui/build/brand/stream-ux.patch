@@ -1,0 +1,1013 @@
+diff --git a/server/modules/providers/list/claude/claude-sessions.provider.ts b/server/modules/providers/list/claude/claude-sessions.provider.ts
+index d0feb764..e7a8f75e 100644
+--- a/server/modules/providers/list/claude/claude-sessions.provider.ts
++++ b/server/modules/providers/list/claude/claude-sessions.provider.ts
+@@ -1394,6 +1394,18 @@ export class ClaudeSessionsProvider implements IProviderSessions {
+     }
+ 
+     if (raw.message?.role === 'user' && raw.message?.content && raw.isMeta !== true) {
++      // Claude Code records a stop as a user row "[Request interrupted by user…]". It is not the
++      // person's words, but the transcript should still say the reply above it was stopped.
++      const interruptText = typeof raw.message.content === 'string'
++        ? raw.message.content
++        : Array.isArray(raw.message.content) && raw.message.content.length === 1 && raw.message.content[0]?.type === 'text'
++          ? String(raw.message.content[0].text || '')
++          : '';
++      if (interruptText.startsWith('[Request interrupted by user')) {
++        return [createNormalizedMessage({
++          id: `${baseId}_stopped`, sessionId, timestamp: ts, provider: PROVIDER, kind: 'status', status: 'turn_stopped',
++        })];
++      }
+       if (Array.isArray(raw.message.content)) {
+         // Image attachments sent through the SDK are persisted as base64
+         // `image` blocks next to the prompt text. Collect them so the UI can
+diff --git a/src/index.css b/src/index.css
+index 854cda59..f52f5500 100644
+--- a/src/index.css
++++ b/src/index.css
+@@ -1465,3 +1465,10 @@ body > .bg-gray-900.pointer-events-none { background: #15161f; color: #f3f3f6; b
+ 
+ /* tab plugins: map their shadow tokens to the elevation scale */
+ #root .paas { --shadow-sm: var(--e1); --shadow-md: var(--e2); }
++
++/* ---- stream UX: a long code block opens folded, its last lines fading out ---- */
++.paas-code-folded { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.5rem), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 3.5rem), transparent); }
++/* Fenced code keeps its lines (code and logs read by shape): it scrolls sideways, on phones too, instead of the
++   transcript's global break-all wrap that splits words mid-way */
++.chat-message .paas-code-block pre, .chat-message .paas-code-block pre code { white-space: pre !important; word-break: normal; overflow-wrap: normal; }
++.chat-message .paas-code-block pre { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+diff --git a/src/modules/chat/ChatInterface.tsx b/src/modules/chat/ChatInterface.tsx
+index b0d608ce..5bfc45a3 100644
+--- a/src/modules/chat/ChatInterface.tsx
++++ b/src/modules/chat/ChatInterface.tsx
+@@ -495,6 +495,50 @@ function ChatInterface({
+     }
+   }, [onNavigateToSession, quoteSourceSessionId, revealQuoteSource]);
+ 
++  /**
++   * Retry / Regenerate: the last message the person sent, sent again in place
++   * of itself, through the same edit-and-resend the pencil uses — so the
++   * failed or unwanted reply is replaced rather than piling up under it. The
++   * edit state lands on the next render; the submit waits for it there. What
++   * was being typed meanwhile comes back once the retry has left.
++   */
++  const pendingRetryRef = useRef<{ anchorId: string; draft: string; text: string } | null>(null);
++  // Read at click time, so the callback stays one object and typing or a stream
++  // tick does not re-render the transcript through it.
++  const retryStateRef = useRef({ chatMessages, input, isProcessing, supportsMessageEditing, beginEditMessage, setInput });
++  retryStateRef.current = { chatMessages, input, isProcessing, supportsMessageEditing, beginEditMessage, setInput };
++  const handleRetryLastTurn = useCallback(() => {
++    const state = retryStateRef.current;
++    if (state.isProcessing) return;
++    const lastUser = [...state.chatMessages].reverse().find((message) => message.type === 'user' && !message.sideQuestion);
++    if (!lastUser || !String(lastUser.content || '').trim()) return;
++    const anchorId = lastUser.transcriptAnchorId;
++    if (!state.supportsMessageEditing || !anchorId) {
++      // No way to replace the turn: the message goes back in the box to send again.
++      state.setInput(String(lastUser.content || ''));
++      textareaRef.current?.focus();
++      return;
++    }
++    if (lastUser.images?.length || lastUser.files?.length) {
++      // Attachments are not resent by an edit: hand it over to be checked first.
++      state.beginEditMessage(lastUser);
++      return;
++    }
++    pendingRetryRef.current = { anchorId, draft: state.input, text: String(lastUser.content || '') };
++    state.beginEditMessage(lastUser);
++  }, [textareaRef]);
++  useEffect(() => {
++    const pending = pendingRetryRef.current;
++    if (!pending || editingAnchorId !== pending.anchorId) return;
++    pendingRetryRef.current = null;
++    void Promise.resolve(handleSubmit({ preventDefault: () => undefined } as unknown as React.FormEvent<HTMLFormElement>))
++      .finally(() => {
++        // The composer keeps the box as it is when it changed during the send
++        // (here: the retried text replaced a draft), so put the draft back.
++        setInput((current) => (!current || current === pending.text ? pending.draft : current));
++      });
++  }, [editingAnchorId, handleSubmit, setInput]);
++
+   useEscapeToAbortSession({
+     canAbortSession,
+     onAbortSession: handleAbortSession,
+@@ -678,6 +722,7 @@ function ChatInterface({
+               onQuoteInReply={handleQuoteInReply}
+               onQuoteInNewSession={onStartNewSession ? handleQuoteInNewSession : undefined}
+               onOpenQuoteSource={handleOpenQuoteSource}
++              onRetryLastTurn={handleRetryLastTurn}
+             />
+           </TranscriptSessionContext.Provider>
+         </MarkdownWorkspaceContext.Provider>
+diff --git a/src/modules/chat/hooks/useChatMessages.ts b/src/modules/chat/hooks/useChatMessages.ts
+index f6338ded..03174d94 100644
+--- a/src/modules/chat/hooks/useChatMessages.ts
++++ b/src/modules/chat/hooks/useChatMessages.ts
+@@ -579,9 +579,16 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
+ 
+       // stream_end, complete, status, permission_*, session_created
+       // are control events — not rendered as messages
++      case 'status':
++        // A stop the person made: one marker under the partial reply. The live
++        // marker and the stored one never sit side by side, but a replay could.
++        if (msg.status === 'turn_stopped' && !converted[converted.length - 1]?.turnStopped) {
++          converted.push({ type: 'assistant', content: '', timestamp: msg.timestamp, turnStopped: true, id: msg.id });
++        }
++        break;
++
+       case 'stream_end':
+       case 'complete':
+-      case 'status':
+       case 'permission_request':
+       case 'permission_resolved':
+       case 'permission_cancelled':
+diff --git a/src/modules/chat/hooks/useChatRealtimeHandlers.ts b/src/modules/chat/hooks/useChatRealtimeHandlers.ts
+index b910fef8..58c846b2 100644
+--- a/src/modules/chat/hooks/useChatRealtimeHandlers.ts
++++ b/src/modules/chat/hooks/useChatRealtimeHandlers.ts
+@@ -417,8 +417,19 @@ export function useChatRealtimeHandlers({
+           }
+ 
+           if (msg.aborted) {
+-            // Abort was requested — the complete event confirms it. No
+-            // further UI action is needed beyond clearing the entry above.
++            // Abort was requested — the complete event confirms it. The
++            // partial reply stays; a marker under it says it was stopped (the
++            // stored transcript has the same marker, see the Claude history reader).
++            if (sid) {
++              sessionStore.appendRealtime(sid, {
++                id: `turn_stopped_${Date.now()}`,
++                sessionId: sid,
++                timestamp: new Date().toISOString(),
++                provider,
++                kind: 'status',
++                status: 'turn_stopped',
++              } as NormalizedMessage);
++            }
+             break;
+           }
+ 
+diff --git a/src/modules/chat/hooks/useChatSessionState.ts b/src/modules/chat/hooks/useChatSessionState.ts
+index 59cb8237..a3140186 100644
+--- a/src/modules/chat/hooks/useChatSessionState.ts
++++ b/src/modules/chat/hooks/useChatSessionState.ts
+@@ -1019,7 +1019,7 @@ export function useChatSessionState({
+         );
+ 
+         if (targetElement) {
+-          targetElement.scrollIntoView({ block: 'center', behavior: 'smooth' });
++          targetElement.scrollIntoView({ block: 'center', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+           targetElement.classList.add('search-highlight-flash');
+           setTimeout(() => targetElement.classList.remove('search-highlight-flash'), 4000);
+           searchScrollTimerRef.current = null;
+@@ -1223,7 +1223,7 @@ export function useChatSessionState({
+       // retries never run.
+       const element = container ? findRenderedMessageElement(container, message.timestamp, remaining === 0) : null;
+       if (element) {
+-        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
++        element.scrollIntoView({ behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+         return;
+       }
+       if (remaining > 0) {
+diff --git a/src/modules/chat/tests/liveParts.test.tsx b/src/modules/chat/tests/liveParts.test.tsx
+index db8cbb33..294cd269 100644
+--- a/src/modules/chat/tests/liveParts.test.tsx
++++ b/src/modules/chat/tests/liveParts.test.tsx
+@@ -177,5 +177,7 @@ test('handler: a replayed delta the tab already counted is skipped; complete set
+   assert.equal(realtime[0].content, 'abc');
+   send({ kind: 'tool_input_delta', partId: 'p:1', offset: 0, content: '{"a', toolId: 't', toolName: 'Write' });
+   send({ kind: 'complete', exitCode: 0, aborted: true });
+-  assert.deepEqual(realtime.map((row) => [row.kind, row.streaming]), [['thinking', undefined]]);
++  // The partial thought stays; a stop marker follows it.
++  assert.deepEqual(realtime.map((row) => [row.kind, row.streaming]), [['thinking', undefined], ['status', undefined]]);
++  assert.equal(realtime[1].status, 'turn_stopped');
+ });
+diff --git a/src/modules/chat/tests/streamUx.test.tsx b/src/modules/chat/tests/streamUx.test.tsx
+new file mode 100644
+index 00000000..acf02700
+--- /dev/null
++++ b/src/modules/chat/tests/streamUx.test.tsx
+@@ -0,0 +1,159 @@
++import assert from 'node:assert/strict';
++
++import { fireEvent, render, screen } from '@testing-library/react';
++import { test, vi } from 'vitest';
++
++import '@/modules/i18n';
++import type { ChatMessage, NormalizedMessage } from '@/shared/types';
++import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
++import {
++  classifyChatError,
++  dropEchoedErrorRows,
++  isSynthesizedErrorReply,
++  stripErrorWrappers,
++} from '@/modules/chat/transcript/chatErrorInfo';
++import { ChatErrorCard } from '@/modules/chat/transcript/ChatErrorCard';
++import { describeTurnEnd } from '@/modules/chat/transcript/TurnAnnouncer';
++import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
++import { countRowsAfter } from '@/modules/chat/transcript/JumpToLatestButton';
++
++vi.mock('@/modules/command-palette', () => ({
++  usePaletteOps: () => ({ openFileInEditor: vi.fn(), openDirectory: vi.fn() }),
++}));
++
++const { default: MessageComponent } = await import('@/modules/chat/transcript/MessageComponent');
++const { Markdown, CODE_BLOCK_FOLD_LINES } = await import('@/modules/chat/transcript/Markdown');
++const { isRetryTargetRow } = await import('@/modules/chat/transcript/ChatMessagesPane');
++
++const OVERLOADED = 'API Error: Repeated 529 Overloaded errors. The API is at capacity — this is usually temporary.';
++
++test('errors are classified by what happened, with the wrapper text gone', () => {
++  assert.equal(classifyChatError(`Claude Code returned an error result: ${OVERLOADED}`).kind, 'overloaded');
++  assert.equal(classifyChatError('API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}').kind, 'rate_limited');
++  assert.equal(classifyChatError('API Error: Connection error. connect ECONNREFUSED 127.0.0.1:4000').kind, 'unreachable');
++  assert.equal(classifyChatError('API Error: 400 prompt is too long: 210000 tokens > 200000 maximum').kind, 'context_full');
++  assert.equal(classifyChatError('API Error: 500 Internal server error').kind, 'server');
++  assert.equal(classifyChatError('Claude Code is not installed.').kind, 'unknown');
++  assert.equal(classifyChatError('prompt is too long').retryable, false);
++  assert.equal(classifyChatError(OVERLOADED).retryable, true);
++  assert.equal(stripErrorWrappers(`Claude Code returned an error result: ${OVERLOADED}`), OVERLOADED);
++});
++
++test('only a reply that starts with "API Error" is a failed request', () => {
++  assert.equal(isSynthesizedErrorReply(OVERLOADED), true);
++  assert.equal(isSynthesizedErrorReply('An API Error happens when the key is wrong.'), false);
++});
++
++test('the run error that repeats the failed reply is dropped; a different one stays', () => {
++  const reply: ChatMessage = { type: 'assistant', content: OVERLOADED, timestamp: 1 };
++  const echo: ChatMessage = { type: 'error', content: `Claude Code returned an error result: ${OVERLOADED}`, timestamp: 2 };
++  const other: ChatMessage = { type: 'error', content: 'Session file is locked', timestamp: 3 };
++  assert.deepEqual(dropEchoedErrorRows([reply, echo]), [reply]);
++  assert.deepEqual(dropEchoedErrorRows([reply, other]), [reply, other]);
++  const plain = [{ type: 'assistant', content: 'hi', timestamp: 1 }];
++  assert.equal(dropEchoedErrorRows(plain), plain, 'nothing dropped: same array, so memoised lists stay put');
++});
++
++test('the card names the problem, retries on click, and keeps the raw text behind Details', () => {
++  const onRetry = vi.fn();
++  render(<ChatErrorCard content={OVERLOADED} onRetry={onRetry} />);
++  assert.ok(screen.getByText('The model is overloaded'));
++  assert.equal(screen.queryByText(OVERLOADED), null, 'raw text is folded away');
++  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
++  assert.equal(onRetry.mock.calls.length, 1);
++  fireEvent.click(screen.getByRole('button', { name: /Details/ }));
++  assert.ok(screen.getByText(OVERLOADED));
++});
++
++test('a full context offers no Retry (sending the same again cannot work)', () => {
++  render(<ChatErrorCard content="API Error: 400 prompt is too long" onRetry={() => undefined} />);
++  assert.ok(screen.getByText('This chat is too long for the model'));
++  assert.equal(screen.queryByRole('button', { name: 'Retry' }), null);
++});
++
++test('a stop is one marker row, live or stored, never two in a row', () => {
++  const base = { sessionId: 's', provider: 'claude' as const, timestamp: '2026-12-14T10:00:00.000Z' };
++  const rows = normalizedToChatMessages([
++    { ...base, id: 'a', kind: 'text', role: 'assistant', content: 'partial' },
++    { ...base, id: 'b', kind: 'status', status: 'turn_stopped' },
++    { ...base, id: 'c', kind: 'status', status: 'turn_stopped' },
++    { ...base, id: 'd', kind: 'status', text: 'token_budget' },
++  ] as NormalizedMessage[]);
++  assert.equal(rows.length, 2);
++  assert.equal(rows[1].turnStopped, true);
++  assert.equal(describeTurnEnd(rows[1]), 'stopped');
++  assert.equal(describeTurnEnd({ type: 'assistant', content: OVERLOADED, timestamp: 1 }), 'failed');
++  assert.equal(describeTurnEnd(rows[0]), 'finished');
++});
++
++const renderRow = (message: ChatMessage, onRetry?: () => void) => render(
++  <UiPreferencesProvider>
++    <MessageComponent message={message} prevMessage={null} createDiff={() => []} provider="claude" onRetry={onRetry} />
++  </UiPreferencesProvider>,
++);
++
++test('a reply the engine wrote from a failed request draws as the error card', () => {
++  const onRetry = vi.fn();
++  renderRow({ type: 'assistant', content: OVERLOADED, timestamp: 1 }, onRetry);
++  assert.ok(screen.getByText('The model is overloaded'));
++  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
++  assert.equal(onRetry.mock.calls.length, 1);
++});
++
++test('the stop marker says Stopped and offers Regenerate only when given one', () => {
++  const marker: ChatMessage = { type: 'assistant', content: '', turnStopped: true, timestamp: 1 };
++  const view = renderRow(marker);
++  assert.ok(screen.getByText('Stopped'));
++  assert.equal(screen.queryByRole('button', { name: /Regenerate/ }), null);
++  view.unmount();
++  const onRetry = vi.fn();
++  renderRow(marker, onRetry);
++  fireEvent.click(screen.getByRole('button', { name: /Regenerate/ }));
++  assert.equal(onRetry.mock.calls.length, 1);
++});
++
++test('the last reply gets a Regenerate button; a reply still streaming does not', () => {
++  const onRetry = vi.fn();
++  const view = renderRow({ type: 'assistant', content: 'Done.', timestamp: 1 }, onRetry);
++  fireEvent.click(screen.getByRole('button', { name: 'Regenerate' }));
++  assert.equal(onRetry.mock.calls.length, 1);
++  view.unmount();
++  renderRow({ type: 'assistant', content: 'Still writ', isStreaming: true, timestamp: 1 }, onRetry);
++  assert.equal(screen.queryByRole('button', { name: 'Regenerate' }), null);
++});
++
++test('Retry / Regenerate go only on a reply, a failed turn or a stop marker', () => {
++  assert.equal(isRetryTargetRow({ type: 'assistant', content: 'x', timestamp: 1 }), true);
++  assert.equal(isRetryTargetRow({ type: 'error', content: 'x', timestamp: 1 }), true);
++  assert.equal(isRetryTargetRow({ type: 'assistant', turnStopped: true, timestamp: 1 }), true);
++  assert.equal(isRetryTargetRow({ type: 'assistant', isToolUse: true, toolName: 'Bash', timestamp: 1 }), false);
++  assert.equal(isRetryTargetRow({ type: 'user', content: 'x', timestamp: 1 }), false);
++  assert.equal(isRetryTargetRow({ type: 'assistant', content: 'x', isStreaming: true, timestamp: 1 }), false);
++});
++
++test('a long code block opens folded and unfolds on request; a short one has no toggle', () => {
++  const lines = CODE_BLOCK_FOLD_LINES + 10;
++  const long = '```text\n' + Array.from({ length: lines }, (_, i) => `line ${i}`).join('\n') + '\n```';
++  const view = render(<Markdown>{long}</Markdown>);
++  const toggle = screen.getByRole('button', { name: `Show all ${lines} lines` });
++  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
++  assert.ok(view.container.querySelector('.paas-code-folded'));
++  fireEvent.click(toggle);
++  assert.equal(view.container.querySelector('.paas-code-folded'), null);
++  assert.ok(screen.getByRole('button', { name: 'Show less' }));
++  view.unmount();
++  render(<Markdown>{'```text\na\nb\n```'}</Markdown>);
++  assert.equal(screen.queryByRole('button', { name: /Show all/ }), null);
++});
++
++test('older pages loading above do not count as new messages below', () => {
++  const reply = (i: number): ChatMessage => ({ type: 'assistant', content: `r${i}`, timestamp: i * 1000 });
++  const shown = [reply(10), reply(11)];
++  const baseline = shown[1];
++  // Two older rows prepended, nothing new below.
++  assert.equal(countRowsAfter([reply(1), reply(2), ...shown], baseline), 0);
++  // One new reply below.
++  assert.equal(countRowsAfter([reply(1), ...shown, reply(12)], baseline), 1);
++  // The store replaced the objects on a refresh: matched by time instead.
++  assert.equal(countRowsAfter([reply(1), reply(10), reply(11), reply(12)], { ...baseline }), 1);
++});
+diff --git a/src/modules/chat/transcript/ChatErrorCard.tsx b/src/modules/chat/transcript/ChatErrorCard.tsx
+new file mode 100644
+index 00000000..03635452
+--- /dev/null
++++ b/src/modules/chat/transcript/ChatErrorCard.tsx
+@@ -0,0 +1,83 @@
++import { useState } from 'react';
++import { useTranslation } from 'react-i18next';
++import { AlertTriangleIcon, ChevronDownIcon, RotateCcwIcon } from 'lucide-react';
++
++import { cn } from '@/shared/utils';
++import { CHAT_ERROR_COPY, classifyChatError } from '@/modules/chat/transcript/chatErrorInfo';
++
++type ChatErrorCardProps = {
++  /** The raw error text, as the provider reported it. */
++  content: string;
++  /** Sends the turn again; absent when it cannot be retried from here (not the last turn, a run in flight). */
++  onRetry?: () => void;
++};
++
++/**
++ * A failed turn: what happened in a few words, what to do about it, a Retry
++ * when sending again can help, and the provider's own text one click away
++ * instead of in the reader's face. Rendered by MessageComponent for error rows
++ * and for replies the engine wrote up from a failed request.
++ */
++export function ChatErrorCard({ content, onRetry }: ChatErrorCardProps) {
++  const { t } = useTranslation('chat');
++  const info = classifyChatError(content);
++  const copy = CHAT_ERROR_COPY[info.kind];
++  // An unrecognised error has no better words than its own, so they show.
++  const [showDetail, setShowDetail] = useState(info.kind === 'unknown');
++  const temporary = info.kind === 'overloaded' || info.kind === 'rate_limited' || info.kind === 'timeout';
++
++  return (
++    <div
++      className="paas-error-card rounded-xl border border-border bg-card px-3.5 py-3 shadow-sm"
++      data-error-kind={info.kind}
++    >
++      <div className="flex items-start gap-3">
++        <span
++          className={cn(
++            'mt-0.5 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full',
++            temporary ? 'bg-[rgb(var(--warn)/.14)] text-[rgb(var(--warn))]' : 'bg-[rgb(var(--bad)/.14)] text-[rgb(var(--bad))]',
++          )}
++          aria-hidden
++        >
++          <AlertTriangleIcon className="h-4 w-4" />
++        </span>
++        <div className="min-w-0 flex-1">
++          <div className="text-sm font-medium text-foreground">
++            {t(`errorCard.${info.kind}.title`, { defaultValue: copy.title })}
++          </div>
++          <div className="mt-0.5 text-sm text-muted-foreground">
++            {t(`errorCard.${info.kind}.hint`, { defaultValue: copy.hint })}
++          </div>
++          <div className="mt-2.5 flex flex-wrap items-center gap-2">
++            {onRetry && info.retryable && (
++              <button
++                type="button"
++                onClick={onRetry}
++                className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 text-xs font-medium text-foreground shadow-sm transition-colors hover:bg-accent"
++              >
++                <RotateCcwIcon className="h-3.5 w-3.5" aria-hidden />
++                {t('errorCard.retry', { defaultValue: 'Retry' })}
++              </button>
++            )}
++            {info.detail && (
++              <button
++                type="button"
++                onClick={() => setShowDetail((open) => !open)}
++                aria-expanded={showDetail}
++                className="inline-flex h-8 items-center gap-1 rounded-[10px] px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
++              >
++                {t('errorCard.details', { defaultValue: 'Details' })}
++                <ChevronDownIcon className={cn('h-3.5 w-3.5 transition-transform', showDetail && 'rotate-180')} aria-hidden />
++              </button>
++            )}
++          </div>
++          {showDetail && info.detail && (
++            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/60 px-2.5 py-2 font-mono text-xs text-muted-foreground">
++              {info.detail}
++            </pre>
++          )}
++        </div>
++      </div>
++    </div>
++  );
++}
+diff --git a/src/modules/chat/transcript/ChatMessagesPane.tsx b/src/modules/chat/transcript/ChatMessagesPane.tsx
+index 5387423f..b6407c90 100644
+--- a/src/modules/chat/transcript/ChatMessagesPane.tsx
++++ b/src/modules/chat/transcript/ChatMessagesPane.tsx
+@@ -23,6 +23,8 @@ import LoadAllMessagesOverlay from '@/modules/chat/transcript/LoadAllMessagesOve
+ import ChatExportMenu from '@/modules/chat/transcript/ChatExportMenu';
+ import { BackgroundTasksStrip } from '@/modules/chat/transcript/BackgroundTasksStrip';
+ import QuoteSelectionMenu from '@/modules/chat/transcript/QuoteSelectionMenu';
++import { TurnAnnouncer } from '@/modules/chat/transcript/TurnAnnouncer';
++import { dropEchoedErrorRows } from '@/modules/chat/transcript/chatErrorInfo';
+ 
+ /**
+  * How many of the newest rows mount with real content on the first commit,
+@@ -91,8 +93,21 @@ type ChatMessagesPaneProps = {
+   onQuoteInNewSession?: (selectedText: string) => void;
+   /** Goes to the reply a quote in a sent message was taken from. */
+   onOpenQuoteSource: (reference: QuoteReference, message: ChatMessage) => void;
++  /** Sends the last turn again; offered on the transcript's last row while nothing runs. */
++  onRetryLastTurn?: () => void;
+ };
+ 
++/**
++ * Whether a row can carry Retry / Regenerate as the last row of the transcript:
++ * a reply, a failed turn or a stop marker — not a tool call, a thought or a
++ * notice, which are not the answer to send again.
++ */
++export const isRetryTargetRow = (message: ChatMessage | null | undefined): boolean => Boolean(
++  message && !message.sideQuestion && !message.isToolUse && !message.isThinking && !message.isTaskNotification
++  && !message.compact && !message.contextCleared && !message.isStreaming
++  && (message.type === 'error' || message.type === 'assistant'),
++);
++
+ /**
+  * Keys for the rows inside a collapsed tool group. They only have to be unique
+  * among that group's own rows (ToolGroupContainer disambiguates repeats), so
+@@ -159,6 +174,7 @@ function ChatMessagesPane({
+   onQuoteInReply,
+   onQuoteInNewSession,
+   onOpenQuoteSource,
++  onRetryLastTurn,
+   onFileOpen,
+   onShowSettings,
+   onGrantToolPermission,
+@@ -169,7 +185,7 @@ function ChatMessagesPane({
+   const { t } = useTranslation('chat');
+   const lazyRows = useLazyRowObserver(scrollContainerRef);
+   const groupedVisibleMessages = useMemo(
+-    () => groupConsecutiveTools(visibleMessages, Boolean(showThinking)),
++    () => groupConsecutiveTools(dropEchoedErrorRows(visibleMessages), Boolean(showThinking)),
+     [visibleMessages, showThinking],
+   );
+   // A turn's finished steps fold into one "Worked for…" row; the live tail stays unfolded.
+@@ -323,6 +339,9 @@ function ChatMessagesPane({
+           {(() => {
+             let prevMessage: ChatMessage | null = null;
+             const rowCount = listItems.length;
++            const lastItem = listItems[rowCount - 1];
++            const retryRow = onRetryLastTurn && !isProcessing && lastItem && !isWorkGroupItem(lastItem) && !isToolGroupItem(lastItem)
++              && isRetryTargetRow(lastItem as ChatMessage) ? lastItem : null;
+ 
+             return listItems.map((item, index) => {
+               // Rows near the tail mount their content on first commit so the
+@@ -414,6 +433,7 @@ function ChatMessagesPane({
+                     onEditMessage={onEditMessage}
+                     onForkFromMessage={onForkFromMessage}
+                     onOpenQuoteSource={onOpenQuoteSource}
++                    onRetry={item === retryRow ? onRetryLastTurn : undefined}
+                   />
+                 </LazyMessageRow>
+               );
+@@ -422,6 +442,7 @@ function ChatMessagesPane({
+         </>
+       )}
+       </div>
++      <TurnAnnouncer isProcessing={isProcessing} messages={chatMessages} />
+       <QuoteSelectionMenu
+         containerRef={scrollContainerRef}
+         onQuoteInReply={onQuoteInReply}
+diff --git a/src/modules/chat/transcript/JumpToLatestButton.tsx b/src/modules/chat/transcript/JumpToLatestButton.tsx
+index 5c364fc0..65c1b444 100644
+--- a/src/modules/chat/transcript/JumpToLatestButton.tsx
++++ b/src/modules/chat/transcript/JumpToLatestButton.tsx
+@@ -20,6 +20,19 @@ const isReadableRow = (message: ChatMessage): boolean =>
+   && !message.isToolUse
+   && !message.isThinking;
+ 
++/**
++ * Readable rows after `baseline`: found by identity, else (the store replaced
++ * the objects on a refresh) by time — never by position, which shifts when
++ * older history is prepended.
++ */
++export function countRowsAfter(messages: ChatMessage[], baseline: ChatMessage): number {
++  const index = messages.lastIndexOf(baseline);
++  if (index >= 0) return messages.slice(index + 1).filter(isReadableRow).length;
++  const since = new Date(baseline.timestamp).getTime();
++  if (!Number.isFinite(since)) return 0;
++  return messages.filter((message) => new Date(message.timestamp).getTime() > since && isReadableRow(message)).length;
++}
++
+ /**
+  * The "jump to latest" pill above the composer while the transcript is
+  * scrolled up: an arrow alone when nothing changed, "Jump to latest" while a
+@@ -30,18 +43,20 @@ const isReadableRow = (message: ChatMessage): boolean =>
+  */
+ export function JumpToLatestButton({ visible, messages, isProcessing, onJump }: JumpToLatestButtonProps) {
+   const { t } = useTranslation('chat');
+-  // How many rows the transcript had when the person scrolled up; rows past it are "new".
+-  const [baseline, setBaseline] = useState<number | null>(null);
++  // The newest row when the person scrolled up; only rows after it are "new".
++  // A row, not a count: older pages loading above while scrolled up grow the
++  // list too, and those are not new messages.
++  const [baseline, setBaseline] = useState<ChatMessage | null>(null);
+ 
+   useEffect(() => {
+-    setBaseline(visible ? messages.length : null);
++    setBaseline(visible ? messages[messages.length - 1] ?? null : null);
+     // Only the moment the person scrolls away sets the baseline, not each new row.
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [visible]);
+ 
+   if (!visible || messages.length === 0) return null;
+ 
+-  const newCount = baseline === null ? 0 : messages.slice(baseline).filter(isReadableRow).length;
++  const newCount = baseline === null ? 0 : countRowsAfter(messages, baseline);
+   const label = newCount > 0
+     ? t('transcript.newMessages', { count: newCount, defaultValue: newCount === 1 ? '{{count}} new message' : '{{count}} new messages' })
+     : isProcessing
+diff --git a/src/modules/chat/transcript/Markdown.tsx b/src/modules/chat/transcript/Markdown.tsx
+index e8268179..c7c4f596 100644
+--- a/src/modules/chat/transcript/Markdown.tsx
++++ b/src/modules/chat/transcript/Markdown.tsx
+@@ -1,4 +1,4 @@
+-import React, { memo, useMemo, useState } from 'react';
++import React, { memo, useMemo, useRef, useState } from 'react';
+ import ReactMarkdown from 'react-markdown';
+ import type { Nodes, Root } from 'mdast';
+ import remarkBreaks from 'remark-breaks';
+@@ -22,6 +22,7 @@ import type { PrismStyleSheet } from '@/modules/chat/utils/syntaxHighlightTheme'
+ import { isQuoteAttribution, parseQuoteSourceHref } from '@/modules/chat/utils/quoteReply';
+ import type { QuoteReference } from '@/shared/types';
+ import { useTranscriptSessionId } from '@/modules/chat/context/TranscriptSessionContext';
++import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
+ 
+ type MarkdownProps = {
+   children: React.ReactNode;
+@@ -243,9 +244,20 @@ type CodeBlockProps = {
+ };
+ 
+ // `node` is destructured out so react-markdown's hast node never reaches the DOM.
++/**
++ * A code block longer than this many lines opens folded to its first screenful,
++ * so one long log does not push the rest of the reply a page away. Folding is a
++ * fixed max-height, so a block still streaming in stops growing the reply
++ * instead of shoving everything below it down on every line.
++ */
++export const CODE_BLOCK_FOLD_LINES = 30;
++
+ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: CodeBlockProps) => {
+   const { t } = useTranslation('chat');
+   const [copied, setCopied] = useState(false);
++  const [expanded, setExpanded] = useState(false);
++  const blockRef = useRef<HTMLDivElement | null>(null);
++  const isExporting = useIsExportingTranscript();
+   // Fenced blocks carry a trailing newline in the tree; trim it so the
+   // highlighter doesn't render an empty final line.
+   const raw = (Array.isArray(children) ? children.join('') : String(children ?? '')).replace(/\n$/, '');
+@@ -273,8 +285,21 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
+     return <MermaidDiagram code={raw} />;
+   }
+ 
++  const lineCount = raw.split('\n').length;
++  const foldable = !isExporting && lineCount > CODE_BLOCK_FOLD_LINES;
++  const folded = foldable && !expanded;
++  const toggleFold = () => {
++    setExpanded((open) => !open);
++    // Folding a long block back keeps its head on screen rather than leaving
++    // the reader wherever its tail used to be.
++    const block = blockRef.current;
++    if (expanded && block && block.getBoundingClientRect().top < 0) {
++      block.scrollIntoView({ block: 'start' });
++    }
++  };
++
+   return (
+-    <div className="group my-3 overflow-hidden rounded-xl border border-border bg-muted/50 shadow-sm dark:bg-zinc-900">
++    <div ref={blockRef} data-code-lines={lineCount} className="paas-code-block group my-3 overflow-hidden rounded-xl border border-border bg-muted/50 shadow-sm dark:bg-zinc-900">
+       {/* Label row shares the block's background — no divider, ChatGPT-style */}
+       <div className="flex items-center justify-between px-4 pt-2">
+         <span className="select-none text-xs text-muted-foreground">{languageLabel}</span>
+@@ -320,7 +345,25 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
+         </button>
+       </div>
+ 
+-      <HighlightedCode raw={raw} language={language} />
++      {foldable ? (
++        <>
++          <div className={folded ? 'paas-code-folded relative max-h-[24rem] overflow-hidden' : undefined}>
++            <HighlightedCode raw={raw} language={language} />
++          </div>
++          <button
++            type="button"
++            onClick={toggleFold}
++            aria-expanded={!folded}
++            className="paas-code-fold flex w-full items-center justify-center gap-1 border-t border-border/70 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
++          >
++            {folded
++              ? t('codeBlock.showAll', { count: lineCount, defaultValue: 'Show all {{count}} lines' })
++              : t('codeBlock.showLess', { defaultValue: 'Show less' })}
++          </button>
++        </>
++      ) : (
++        <HighlightedCode raw={raw} language={language} />
++      )}
+     </div>
+   );
+ };
+diff --git a/src/modules/chat/transcript/MessageComponent.tsx b/src/modules/chat/transcript/MessageComponent.tsx
+index baf34365..f2d5e395 100644
+--- a/src/modules/chat/transcript/MessageComponent.tsx
++++ b/src/modules/chat/transcript/MessageComponent.tsx
+@@ -1,6 +1,6 @@
+ import { memo, useCallback, useMemo, useRef } from 'react';
+ import { useTranslation } from 'react-i18next';
+-import { Bot, GitBranchIcon, PencilIcon, XIcon } from 'lucide-react';
++import { Bot, GitBranchIcon, PencilIcon, RotateCcwIcon, SquareIcon, XIcon } from 'lucide-react';
+ import { useAuth } from '@/modules/auth';
+ 
+ import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult, LLMProvider,DiffLine,Project,QuoteReference } from '@/shared/types';
+@@ -19,6 +19,8 @@ import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRende
+ import { MemoryCitations } from '@/modules/chat/transcript/MemoryCitations';
+ import { PaasReportReady } from '@/modules/chat/transcript/paasReportReady';
+ import { useDismissSideQuestion } from '@/modules/chat/hooks/useSideQuestions';
++import { ChatErrorCard } from '@/modules/chat/transcript/ChatErrorCard';
++import { isSynthesizedErrorReply } from '@/modules/chat/transcript/chatErrorInfo';
+ 
+ type MessageComponentProps = {
+   message: ChatMessage;
+@@ -47,6 +49,12 @@ type MessageComponentProps = {
+    * along because the source is looked for among the replies before it.
+    */
+   onOpenQuoteSource?: (reference: QuoteReference, message: ChatMessage) => void;
++  /**
++   * Sends the last turn again (Retry on a failed turn, Regenerate on a reply,
++   * on a stop marker). Only the transcript's last row gets it, and only while
++   * nothing runs.
++   */
++  onRetry?: () => void;
+ };
+ 
+ const COPY_HIDDEN_TOOL_NAMES = new Set(['Bash', 'Edit', 'Write', 'ApplyPatch']);
+@@ -73,7 +81,7 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
+ /** Key under which Reasoning remembers how long a thought took (see Reasoning's durationKey). */
+ const thinkingDurationKey = (content: string) => (content ? `${content.length}:${content.slice(0, 160)}` : undefined);
+ 
+-const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource }: MessageComponentProps) => {
++const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, showRawParameters, showThinking, selectedProject, provider, onEditMessage, onForkFromMessage, onOpenQuoteSource, onRetry }: MessageComponentProps) => {
+   const { t } = useTranslation('chat');
+   // A side question never groups with its neighbours: it is drawn as its own
+   // tinted aside regardless of what came before or after it.
+@@ -102,6 +110,12 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+     },
+     [message.content, message.isThinking, message.type, provider]
+   );
++  // A failed request the engine wrote up as its reply ("API Error: …") is a
++  // failed turn, drawn like one rather than as prose.
++  const isErrorTurn = message.type === 'error' || (
++    message.type === 'assistant' && !message.isToolUse && !message.isThinking && !message.isStreaming
++    && isSynthesizedErrorReply(formattedMessageContent)
++  );
+   const assistantCopyContent = message.isToolUse
+     ? String(message.displayText || message.content || '')
+     : formattedMessageContent;
+@@ -124,6 +138,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+   const shouldShowUserCopyControl = !isExporting && message.type === 'user' && userCopyContent.trim().length > 0;
+   const shouldShowAssistantCopyControl = !isExporting &&
+     message.type === 'assistant' &&
++    !isErrorTurn &&
+     assistantCopyContent.trim().length > 0 &&
+     !isCommandOrFileEditToolResponse &&
+     !message.isThinking;
+@@ -271,6 +286,22 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+             </div>
+           )}
+         </div>
++      ) : message.turnStopped ? (
++        /* The reply above was stopped by the person; what it wrote so far stays. */
++        <div className="paas-turn-stopped flex w-full items-center gap-2 py-0.5 text-xs text-muted-foreground">
++          <SquareIcon className="h-3 w-3 flex-shrink-0 fill-current" aria-hidden />
++          <span>{t('message.stopped', { defaultValue: 'Stopped' })}</span>
++          {onRetry && !isExporting && (
++            <button
++              type="button"
++              onClick={onRetry}
++              className="ml-1 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
++            >
++              <RotateCcwIcon className="h-3 w-3" aria-hidden />
++              {t('message.regenerate', { defaultValue: 'Regenerate' })}
++            </button>
++          )}
++        </div>
+       ) : message.contextCleared ? (
+         /* Where the context was cleared: the model remembers nothing above this line */
+         <div className="flex w-full items-center gap-3 py-1" role="separator">
+@@ -321,7 +352,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+       ) : (
+         /* Claude/Error/Tool messages on the left */
+         <div className="w-full">
+-          {!isGrouped && (
++          {!isGrouped && message.type !== 'error' && (
+             <div className="mb-2 flex items-center space-x-3">
+               {message.type === 'error' ? (
+                 <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-red-600 text-sm text-white">
+@@ -444,6 +475,8 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+                   )
+                 )}
+               </>
++            ) : isErrorTurn ? (
++              <ChatErrorCard content={formattedMessageContent} onRetry={isExporting ? undefined : onRetry} />
+             ) : message.isThinking ? (
+               /* Thinking messages — Reasoning component (ai-elements pattern) */
+               <Reasoning
+@@ -549,6 +582,17 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+                 {shouldShowAssistantCopyControl && (
+                   <MessageSpeakControl content={assistantCopyContent} />
+                 )}
++                {onRetry && !isErrorTurn && !isExporting && !message.isStreaming && (
++                  <button
++                    type="button"
++                    onClick={onRetry}
++                    title={t('message.regenerate', { defaultValue: 'Regenerate' })}
++                    aria-label={t('message.regenerate', { defaultValue: 'Regenerate' })}
++                    className="paas-regenerate rounded p-1 transition-colors hover:bg-muted hover:text-foreground"
++                  >
++                    <RotateCcwIcon className="h-3.5 w-3.5" aria-hidden />
++                  </button>
++                )}
+                 {/* Which model actually answered, as the provider recorded it
+                     on this row. Provenance rather than an affordance, so unlike
+                     copy and speak it is not gated on the copy control, and an
+diff --git a/src/modules/chat/transcript/TurnAnnouncer.tsx b/src/modules/chat/transcript/TurnAnnouncer.tsx
+new file mode 100644
+index 00000000..aa1cec5f
+--- /dev/null
++++ b/src/modules/chat/transcript/TurnAnnouncer.tsx
+@@ -0,0 +1,67 @@
++import { useEffect, useRef, useState } from 'react';
++import { useTranslation } from 'react-i18next';
++
++import type { ChatMessage } from '@/shared/types';
++import { CHAT_ERROR_COPY, classifyChatError, isSynthesizedErrorReply } from '@/modules/chat/transcript/chatErrorInfo';
++
++/** What a finished turn ended as, read from the transcript's last row. */
++export function describeTurnEnd(last: ChatMessage | undefined): 'stopped' | 'failed' | 'finished' {
++  if (!last) return 'finished';
++  if (last.turnStopped) return 'stopped';
++  if (last.type === 'error' || (last.type === 'assistant' && !last.isToolUse && isSynthesizedErrorReply(String(last.content || '')))) {
++    return 'failed';
++  }
++  return 'finished';
++}
++
++type TurnAnnouncerProps = {
++  isProcessing: boolean;
++  messages: ChatMessage[];
++};
++
++/**
++ * A screen reader hears when a reply is done (or stopped, or failed) without
++ * having every streamed word read out: one polite line, only on the moment a
++ * run ends in the chat being viewed.
++ */
++export function TurnAnnouncer({ isProcessing, messages }: TurnAnnouncerProps) {
++  const { t } = useTranslation('chat');
++  const [text, setText] = useState('');
++  const wasProcessing = useRef(isProcessing);
++  const messagesRef = useRef(messages);
++  messagesRef.current = messages;
++
++  useEffect(() => {
++    const ended = wasProcessing.current && !isProcessing;
++    wasProcessing.current = isProcessing;
++    if (isProcessing) {
++      setText('');
++      return undefined;
++    }
++    if (!ended) return undefined;
++    // The last rows land with or after `complete` (a stop marker after the abort round trip); read them a beat later.
++    const timer = window.setTimeout(() => {
++      const list = messagesRef.current;
++      const last = list[list.length - 1];
++      const end = describeTurnEnd(last);
++      if (end === 'stopped') {
++        setText(t('announce.stopped', { defaultValue: 'Reply stopped.' }));
++      } else if (end === 'failed') {
++        const kind = classifyChatError(String(last?.content || '')).kind;
++        setText(t('announce.failed', {
++          defaultValue: 'Reply failed: {{reason}}',
++          reason: t(`errorCard.${kind}.title`, { defaultValue: CHAT_ERROR_COPY[kind].title }),
++        }));
++      } else {
++        setText(t('announce.finished', { defaultValue: 'Reply finished.' }));
++      }
++    }, 1200);
++    return () => window.clearTimeout(timer);
++  }, [isProcessing, t]);
++
++  return (
++    <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="turn-announcer">
++      {text}
++    </div>
++  );
++}
+diff --git a/src/modules/chat/transcript/chatErrorInfo.ts b/src/modules/chat/transcript/chatErrorInfo.ts
+new file mode 100644
+index 00000000..f58b62bb
+--- /dev/null
++++ b/src/modules/chat/transcript/chatErrorInfo.ts
+@@ -0,0 +1,144 @@
++/**
++ * Turns the text of a failed turn into something a person can act on: what
++ * went wrong in a few words, why, and whether trying again can help.
++ *
++ * Provider-neutral on purpose: it reads only the text a provider put in an
++ * `error` row or in a reply it synthesized for a failed request (Claude Code
++ * writes "API Error: …" as the assistant's reply), so another engine's errors
++ * are read the same way as long as they say what happened.
++ */
++
++export type ChatErrorKind =
++  | 'overloaded'
++  | 'rate_limited'
++  | 'unreachable'
++  | 'context_full'
++  | 'auth'
++  | 'timeout'
++  | 'server'
++  | 'unknown';
++
++export type ChatErrorInfo = {
++  kind: ChatErrorKind;
++  /** The error text without wrapper prefixes, for the details disclosure. */
++  detail: string;
++  /** Whether sending the same message again can work (false: something has to change first). */
++  retryable: boolean;
++};
++
++/** Wrappers that say where an error passed through, not what it was. */
++const WRAPPER_PREFIXES = [
++  /^Claude Code returned an error result:\s*/i,
++  /^Claude Code process exited with code \d+:?\s*/i,
++  /^Error:\s*/,
++];
++
++/** Strips the wrapper prefixes, so two rows for one failure compare equal. */
++export function stripErrorWrappers(text: string): string {
++  let out = String(text || '').trim();
++  for (let changed = true; changed;) {
++    changed = false;
++    for (const prefix of WRAPPER_PREFIXES) {
++      const next = out.replace(prefix, '');
++      if (next !== out) {
++        out = next.trim();
++        changed = true;
++      }
++    }
++  }
++  return out;
++}
++
++/**
++ * Whether an assistant reply is really a failed request the engine wrote up
++ * as text ("API Error: 529 …"). Only the start counts: a reply that merely
++ * talks about API errors is a reply.
++ */
++export function isSynthesizedErrorReply(content: string): boolean {
++  return /^API Error\b/.test(String(content || '').trimStart());
++}
++
++export function classifyChatError(text: string): ChatErrorInfo {
++  const detail = stripErrorWrappers(text);
++  const has = (re: RegExp) => re.test(detail);
++  let kind: ChatErrorKind = 'unknown';
++  if (has(/prompt is too long|context (length|window)|too many tokens|maximum context|context_length_exceeded|input is too long/i)) {
++    kind = 'context_full';
++  } else if (has(/\b529\b|overloaded|at capacity/i)) {
++    kind = 'overloaded';
++  } else if (has(/\b429\b|rate[ _-]?limit|too many requests|quota/i)) {
++    kind = 'rate_limited';
++  } else if (has(/\b401\b|\b403\b|authenticat|invalid api key|unauthori[sz]ed|permission denied|forbidden/i)) {
++    kind = 'auth';
++  } else if (has(/ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ECONNRESET|connection (error|refused|reset)|unable to connect|fetch failed|network|socket hang up|getaddrinfo/i)) {
++    kind = 'unreachable';
++  } else if (has(/timed? ?out|ETIMEDOUT|deadline/i)) {
++    kind = 'timeout';
++  } else if (has(/\b5\d\d\b|internal server error|bad gateway|service unavailable|api_error|server_error/i)) {
++    kind = 'server';
++  }
++  return { kind, detail, retryable: kind !== 'context_full' && kind !== 'auth' };
++}
++
++/** English fallbacks for the i18n keys `errorCard.<kind>.title` / `.hint`. */
++export const CHAT_ERROR_COPY: Record<ChatErrorKind, { title: string; hint: string }> = {
++  overloaded: {
++    title: 'The model is overloaded',
++    hint: 'It is busy right now. Nothing was lost — try again in a moment.',
++  },
++  rate_limited: {
++    title: 'Rate limit reached',
++    hint: 'Too many requests in a short time. Wait a little, then try again.',
++  },
++  unreachable: {
++    title: 'Could not reach the model',
++    hint: 'The model gateway did not answer. Check that it is running, then try again.',
++  },
++  context_full: {
++    title: 'This chat is too long for the model',
++    hint: 'Clear the context or start a new chat, then ask again.',
++  },
++  auth: {
++    title: 'The model gateway refused the request',
++    hint: 'Its key or permissions are not accepted. Ask your administrator.',
++  },
++  timeout: {
++    title: 'The model took too long to answer',
++    hint: 'Try again; a shorter request can help.',
++  },
++  server: {
++    title: 'The model gateway had an error',
++    hint: 'Usually temporary. Try again.',
++  },
++  unknown: {
++    title: 'Something went wrong',
++    hint: 'The reply could not be finished.',
++  },
++};
++
++type RowLike = { type: string; content?: string; isToolUse?: boolean; isThinking?: boolean; isStreaming?: boolean };
++
++/**
++ * One failure, one row. Claude Code reports a failed request twice: as a reply
++ * ("API Error: …", which is also what the stored transcript keeps) and then as
++ * the run's error ("Claude Code returned an error result: API Error: …"). The
++ * second row says nothing new, so it goes; an error that does add something stays.
++ */
++export function dropEchoedErrorRows<T extends RowLike>(messages: T[]): T[] {
++  let dropped = false;
++  const kept: T[] = [];
++  for (const message of messages) {
++    const previous = kept[kept.length - 1];
++    if (message.type === 'error' && previous && !previous.isToolUse && !previous.isThinking
++        && (previous.type === 'error' || (previous.type === 'assistant' && isSynthesizedErrorReply(String(previous.content || ''))))) {
++      const said = stripErrorWrappers(String(message.content || ''));
++      const before = stripErrorWrappers(String(previous.content || ''));
++      if (said && before && (said === before || before.includes(said) || said.includes(before))) {
++        dropped = true;
++        continue;
++      }
++    }
++    kept.push(message);
++  }
++  return dropped ? kept : messages;
++}
+diff --git a/src/shared/types.ts b/src/shared/types.ts
+index 83e97f2d..367a932e 100644
+--- a/src/shared/types.ts
++++ b/src/shared/types.ts
+@@ -376,6 +376,8 @@ export type SubagentInfo = {
+ /** One rendered entry in a chat transcript — user turn, assistant turn, tool call and result, local command output, or subagent container — and the shape the chat message list and message components consume. */
+ export type ChatMessage = {
+   type: string;
++  /** A marker row: the reply above it was stopped by the person (no content of its own). */
++  turnStopped?: boolean;
+   content?: string;
+   displayText?: string;
+   timestamp: string | number | Date;
