@@ -23,6 +23,11 @@ Also picked up when present:
   (`# >>> brain <name>` ... `# <<< brain <name>`). Removed again when the brain is switched off. A team brain's
   `main.md` imports its neighbours as `@~/.claude/brain/<file>`; for a person who has no such file, the brain's own
   `rules/<file>` is imported in the same block.
+- Reference docs the rules import from a `docs/` (or `reference/`, `knowledge/`, `kb/`) folder, e.g. `@docs/ports.md`:
+  in omp they are not inlined but found on demand (paas-smart-picker, docs/OMP.md "Extensions"; one line in the
+  prompt names the set). Rules, `rules/` files and anything with `smart-picker: always` (or `always: true`) in its
+  front matter stay in full from the start; `smart-picker: search` sends any other imported file behind search.
+  Claude Code inlines every import as before.
 - `paas/tabs/<tab>/manifest.json`: UI tabs the brain adds (same format as [`ui/tabs`](../ui/tabs/README.md)). They
   appear for people who have the brain on, after a page reload.
 - `paas-brain.json`: optional description of the brain for the Brain tab, and paths for unusual layouts:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline MCP servers the storage tasks do not need, so the tool list looks like a real person's (about 12 servers):
-`extra.py NAME` with NAME one of tickets, vcenter, netbox, kubernetes, grafana, ldap. Canned answers.
+`extra.py NAME` with NAME one of tickets, vcenter, netbox, kubernetes, ldap (grafana: grafana.py). Canned answers.
 ab-engines storage set."""
 import os
 import sys
@@ -37,11 +37,6 @@ SERVERS = {
         "get_pvc": ("A PersistentVolumeClaim with its storage class and bound volume.", schema({"namespace": S("namespace"), "name": S("PVC name")}, ["namespace", "name"])),
         "list_storageclasses": ("Storage classes and their provisioners (Trident, Pure CSI).", schema()),
         "get_events": ("Events of a namespace.", schema({"namespace": S("namespace")}, ["namespace"])),
-    },
-    "grafana": {
-        "search_dashboards": ("Find dashboards by title.", schema({"query": S("title text")}, ["query"])),
-        "query_prometheus": ("Run a PromQL query over a time range.", schema({"expr": S("PromQL"), "range": S("e.g. 1h")}, ["expr"])),
-        "list_annotations": ("Annotations of a dashboard.", schema({"dashboard": S("dashboard uid")}, ["dashboard"])),
     },
     "ldap": {
         "find_user": ("Look up a user by login or name: mail, manager, groups.", schema({"q": S("login or name")}, ["q"])),

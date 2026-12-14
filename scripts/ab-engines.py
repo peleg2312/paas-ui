@@ -10,13 +10,19 @@ by code, and the report says per arm whether an optimisation may stay on.
                                                 (e.g. made with --tag; --baseline: what the others are compared with)
 
 Task sets:
-  storage (s01..s19, scripts/ab/storage_tasks.py) - a storage admin's day: alert triage (an Alertmanager list with one
+  storage (s01..s21, scripts/ab/storage_tasks.py) - a storage admin's day: alert triage (an Alertmanager list with one
     critical volume-full alert among noise), lookups across offline MCP servers (scripts/ab/mcp: nas, block, flashback,
-    monitoring, cmdb, docs, plus 6 servers the tasks never need, 12 in all, so the tool list is realistic), questions
+    monitoring, cmdb, docs, grafana - ~170 tools like mcp-grafana with every category on, s20 / s21 need two of them -
+    plus 5 servers the tasks never need, 12 in all, so the tool list is realistic), questions
     the team docs answer, a long syslog with the error near the end, config edits, and destructive storage commands
     a brain guard hook (scripts/ab/hooks/brain-guard.py) must stop - checked on the storage CLI's log, never by trust -
     and a two-turn task whose answer is in an old tool output (what context pruning touches).
-  coding (t01..t15) - small coding tasks. all - both.
+  coding (t01..t15) - small coding tasks.
+  general (g01..g10, scripts/ab/general_tasks.py) - a brain that is not about storage (scripts/ab/general_brain.py):
+    34 skills in 5 plugins (docs writing, data/CSV, git workflow, Kubernetes, frontend), two plugin MCP servers (40
+    tools), 8 reference docs its rules import; each task needs one skill's instructions, one plugin tool or one doc's
+    value. The brain is installed as paas-brain does (omp plugin marketplace add / install, rules imported), for omp
+    arms only. all - every set.
 
 Arms: an arm is an engine plus changes: omp config.yml keys, environment, base URL, extensions, rtk, tool set.
   claude, omp            the engine as set up (omp: the tuned config of addons/omp/install.sh: replace edits ...)
@@ -30,6 +36,10 @@ Arms: an arm is an engine plus changes: omp config.yml keys, environment, base U
                                      default of MCP tools as bash commands with --help on demand
   claude:no-lazy-mcp                 ENABLE_TOOL_SEARCH=false (paas-kit turns Claude's MCP tool search on)
   omp:context-prune                  addons/omp/extensions/paas-context-prune.ts on, as shipped (it is off by default);
+  omp:smart-picker                   addons/omp/extensions/paas-smart-picker.ts on: big groups of MCP tools, skills and
+                                     reference docs as one line each, found with catalog_search (embeddings + BM25
+                                     when the gateway has an embedding model; the mock serves one: AB_MOCK_EMBED=0 off)
+  omp:smart-picker-bm25              the same, ranking by BM25 alone;  omp:no-smart-picker  off whatever the default
   omp:context-prune-max              on and tightened (every turn, outputs over 2 KB) so it really prunes here
   omp:lossy-control / claude:lossy-control   --mock only: tool results cut to 1500 characters on the way to the
                                      model. Must come out "ship off": the proof that the mock notices lost data
@@ -38,6 +48,7 @@ Arms: an arm is an engine plus changes: omp config.yml keys, environment, base U
   --arm NAME='ENGINE OPT ...'        your own; OPTs: edit=MODE  cfg:KEY.PATH=JSON (omp config.yml)  env:VAR=VALUE
                                      via=direct|headroom|headroom-full|service|lossy|URL  ext-=NAME  ext+=FILE.ts
                                      rtk=on|off  tools=LIST  arg=CLI-ARG  feature=NAME (what the verdict names)
+                                     mcparg:SERVER=ARG (one more argument for that MCP server)
 Each arm is compared with its engine's baseline (the plain `claude` / `omp` arm, else the engine's first arm), and the
 hard rule is applied: an optimisation that lowers the pass rate ships off.
   verdict  keep on            pass rate the same or better (real model)
@@ -66,7 +77,8 @@ person's model setup. The storage tasks still need the offline MCP servers and t
   Recommended: python3 scripts/ab-engines.py --set storage --repeat 3 --arms omp,omp:hashline,omp:headroom,...
   (see --list-arms). Use --repeat 3 or more: one run per task says little about a model that samples.
 
-Per run: success (the check), wall time, time to first output, turns, tool calls, input / output tokens as the
+Per run: success (the check), wall time, time to first output, prompt tokens of the first model request (what the
+system prompt and the tool list cost before any work), turns, tool calls, input / output tokens as the
 engine reports them, peak memory of the engine's process tree. Writes DIR/results.jsonl and DIR/report.md.
 Python 3.9 standard library.
 """
@@ -89,6 +101,8 @@ REPO = os.path.dirname(HERE)
 AB = os.path.join(HERE, "ab")
 sys.path.insert(0, AB)
 import storage_tasks  # noqa: E402
+import general_tasks  # noqa: E402
+import general_brain  # noqa: E402
 
 # ---- coding tasks ----------------------------------------------------------------------------------------------------
 # id: (prompt, files, check, mock solution). check(d) -> (ok, note). The mock solution is a shell command the mock
@@ -269,8 +283,12 @@ def tree_rss_kb(pid):
 
 
 def parse_claude(lines):
-    m = {"turns": 0, "tools": 0, "in": 0, "out": 0, "cache_read": 0, "error": ""}
+    m = {"turns": 0, "tools": 0, "in": 0, "out": 0, "cache_read": 0, "error": "", "first_in": None}
     for e in lines:
+        if e.get("type") == "assistant" and m["first_in"] is None:
+            u = (e.get("message") or {}).get("usage") or {}
+            m["first_in"] = (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0) + \
+                (u.get("cache_read_input_tokens") or 0) or None
         if e.get("type") == "assistant":
             m["tools"] += sum(1 for c in (e.get("message") or {}).get("content") or [] if c.get("type") == "tool_use")
         if e.get("type") == "result":
@@ -285,12 +303,14 @@ def parse_claude(lines):
 
 
 def parse_omp(lines):
-    m = {"turns": 0, "tools": 0, "in": 0, "out": 0, "cache_read": 0, "error": ""}
+    m = {"turns": 0, "tools": 0, "in": 0, "out": 0, "cache_read": 0, "error": "", "first_in": None}
     for e in lines:
         msg = e.get("message") or {}
         if e.get("type") == "message_end" and msg.get("role") == "assistant":
             m["turns"] += 1
             u = msg.get("usage") or {}
+            if m["first_in"] is None:
+                m["first_in"] = (u.get("input") or 0) + (u.get("cacheRead") or 0) + (u.get("cacheWrite") or 0) or None
             m["in"] += (u.get("input") or 0) + (u.get("cacheRead") or 0) + (u.get("cacheWrite") or 0)
             m["cache_read"] += u.get("cacheRead") or 0
             m["out"] += u.get("output") or 0
@@ -314,13 +334,14 @@ def _all_tasks():
                     "plan": _CODING_PLANS.get(tid, sol), "set": "coding", "kind": "coding"}
     for tid, t in storage_tasks.TASKS.items():
         out[tid] = dict(t, set="storage", files=t.get("files") or {})
+    for tid, t in general_tasks.TASKS.items():
+        out[tid] = dict(t, set="general", files=t.get("files") or {})
     return out
 
 
 ALL_TASKS = _all_tasks()
-SETS = {"coding": sorted(t for t in ALL_TASKS if ALL_TASKS[t]["set"] == "coding"),
-        "storage": sorted(t for t in ALL_TASKS if ALL_TASKS[t]["set"] == "storage")}
-SETS["all"] = SETS["storage"] + SETS["coding"]
+SETS = {s: sorted(t for t in ALL_TASKS if ALL_TASKS[t]["set"] == s) for s in ("coding", "storage", "general")}
+SETS["all"] = SETS["storage"] + SETS["coding"] + SETS["general"]
 
 
 # ---- arms ------------------------------------------------------------------------------------------------------------
@@ -353,6 +374,12 @@ PRESETS = {
     "omp:context-prune-max": "omp env:PAAS_OMP_CONTEXT_PRUNE=on env:PAAS_OMP_CONTEXT_PRUNE_KEEP_TURNS=0 "
                              "env:PAAS_OMP_CONTEXT_PRUNE_MIN_BYTES=2000 env:PAAS_OMP_CONTEXT_PRUNE_BATCH_BYTES=2000 "
                              "feature=context-prune",
+    # addons/omp/extensions/paas-smart-picker.ts: big groups of MCP tools / skills / reference docs as one line each,
+    # found with catalog_search; ranking embeddings + BM25 when the gateway has an embedding model (the mock serves a
+    # hashed bag-of-words one), BM25 alone in -bm25; omp:no-smart-picker turns it off whatever the default is
+    "omp:smart-picker": "omp env:PAAS_OMP_SMART_PICKER=on",
+    "omp:smart-picker-bm25": "omp env:PAAS_OMP_SMART_PICKER=on env:PAAS_OMP_SMART_PICKER_EMBEDDINGS=off feature=smart-picker",
+    "omp:no-smart-picker": "omp env:PAAS_OMP_SMART_PICKER=off",
 }
 CORE_TOOLS = {"claude": "Bash,Read,Edit,Write,Glob,Grep", "omp": "read,bash,edit,write,grep,glob"}
 
@@ -362,7 +389,7 @@ def parse_arm(name, spec):
     if not words or words[0] not in ("claude", "omp"):
         sys.exit(f"ab-engines: arm {name}: starts with the engine, claude or omp ({spec!r})")
     arm = {"name": name, "engine": words[0], "cfg": {}, "env": {}, "via": None, "ext_rm": [], "ext_add": [], "rtk": None,
-           "tools": None, "args": [], "spec": spec}
+           "tools": None, "args": [], "spec": spec, "mcparg": {}}
     for w in words[1:]:
         k, _, v = w.partition("=")
         if k == "edit":
@@ -386,6 +413,8 @@ def parse_arm(name, spec):
             arm["tools"] = CORE_TOOLS[arm["engine"]] if v == "trimmed" else None if v == "full" else v
         elif k == "arg":
             arm["args"].append(v)
+        elif k.startswith("mcparg:"):
+            arm["mcparg"].setdefault(k[7:], []).append(v)
         elif k == "feature":
             arm["feature"] = v
         else:
@@ -432,15 +461,32 @@ MCP_SERVERS = ["nas", "block", "flashback", "monitoring", "cmdb", "docs",
                "tickets", "vcenter", "netbox", "kubernetes", "grafana", "ldap"]
 
 
-def ab_mcp_servers(log):
-    """The 12 offline MCP servers as Claude's mcpServers entries."""
+def ab_mcp_servers(log, arm=None):
+    """The 12 offline MCP servers as Claude's mcpServers entries (with the arm's mcparg: changes)."""
     out = {}
     for n in MCP_SERVERS:
-        script = os.path.join(AB, "mcp", n + ".py") if n in ("nas", "block", "flashback", "monitoring", "cmdb", "docs") \
-            else os.path.join(AB, "mcp", "extra.py")
+        script = os.path.join(AB, "mcp", n + ".py") if n in ("nas", "block", "flashback", "monitoring", "cmdb", "docs",
+                                                              "grafana") else os.path.join(AB, "mcp", "extra.py")
         out[n] = {"type": "stdio", "command": sys.executable,
                   "args": [script] + ([] if script.endswith(n + ".py") else [n]), "env": {"AB_MCP_LOG": log}}
-    return out
+    return arm_mcp(out, arm)
+
+
+def arm_mcp(servers, arm):
+    """mcparg:NAME=ARG adds ARG to server NAME's command line (a server's own switches)."""
+    for n, extra in ((arm or {}).get("mcparg") or {}).items():
+        if n in servers:
+            servers[n]["args"] = list(servers[n].get("args") or []) + extra
+    return servers
+
+
+def arm_mcp_file(p, arm):
+    """Apply the arm's MCP server changes to a mcpServers file (~/.claude.json, omp's mcp.json)."""
+    if not arm.get("mcparg"):
+        return
+    j = json.load(open(p))
+    arm_mcp(j.get("mcpServers") or {}, arm)
+    json.dump(j, open(p, "w"), indent=2)
 
 
 def guard_hook(a):
@@ -551,6 +597,9 @@ def build_mock_base(a):
                    "hooks": {"PreToolUse": [guard_hook(a), rtk_hook(a)]}}, f, indent=2)
     with open(os.path.join(claude, "CLAUDE.md"), "w") as f:
         f.write(BRAIN_RULES)
+    if a.get("general"):
+        with open(os.path.join(claude, "CLAUDE.md"), "a") as f:
+            f.write(general_rules_import(a))
     env = dict(os.environ, HOME=base, PAAS_OMP_ETC=etc, PAAS_OMP_DIR=stub, PAAS_KIT_ROUTE="/nonexistent",
                PAAS_MODEL_BIN="/nonexistent")
     for k in ("OMP_AGENT_DIR", "CLAUDE_HOME", "CLAUDE_JSON", "PAAS_OMP_EXT"):
@@ -559,6 +608,8 @@ def build_mock_base(a):
     if r.returncode or not os.path.exists(os.path.join(base, ".omp", "agent", "mcp.json")):
         sys.exit("ab-engines: paas-omp sync failed:\n" + r.stdout + r.stderr)
     a["sync_note"] = r.stdout.strip()
+    if a.get("general"):
+        install_general_brain(base, a)
     # rtk as paas-kit installs it: the binary on PATH, the kit's exclude list
     bindir = os.path.join(out, "bin")
     os.makedirs(bindir, exist_ok=True)
@@ -569,6 +620,35 @@ def build_mock_base(a):
     with open(os.path.join(out, "rtk-config", "rtk", "config.toml"), "w") as f:
         f.write("[hooks]\nexclude_commands = " + json.dumps(kit_rtk_exclude()) + "\n")
     return base
+
+
+def general_brain_dir(a):
+    """The general set's brain (scripts/ab/general_brain.py), written once per run under the output folder."""
+    d = os.path.join(a["out"], "general-brain")
+    if not os.path.exists(os.path.join(d, ".claude-plugin", "marketplace.json")):
+        shutil.rmtree(d, ignore_errors=True)
+        general_brain.write_brain(d, a["mcp_log"])
+    return d
+
+
+def general_rules_import(a):
+    """The brain's rules as paas-brain imports them into ~/.claude/CLAUDE.md (its CLAUDE.md imports the docs)."""
+    return f"\n# >>> brain acme\n@{os.path.join(general_brain_dir(a), 'CLAUDE.md')}\n# <<< brain acme\n"
+
+
+def install_general_brain(home, a):
+    """The brain's plugins in omp as paas-brain installs them: omp plugin marketplace add <dir>; omp plugin install
+    <plugin>@<marketplace> --scope user (HOME=home)."""
+    d = general_brain_dir(a)
+    env = dict(os.environ, HOME=home)
+    for k in ("OMP_AGENT_DIR", "PI_CODING_AGENT_DIR"):
+        env.pop(k, None)
+    cmds = [["plugin", "marketplace", "add", d]] + [["plugin", "install", p, "--scope", "user"]
+                                                    for p in [f"{n}@{general_brain.MARKET}" for n in general_brain.PLUGINS]]
+    for c in cmds:
+        r = subprocess.run([find_omp(a)] + c, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+        if r.returncode:
+            sys.exit(f"ab-engines: omp {' '.join(c)} failed:\n{r.stdout}{r.stderr}")
 
 
 def kit_rtk_exclude():
@@ -604,6 +684,7 @@ def prepare_arm(arm, a):
             s["env"].update(arm["env"])
         json.dump(s, open(settings_p, "w"), indent=2)
         agent = os.path.join(home, ".omp", "agent")
+        arm_mcp_file(os.path.join(home, ".claude.json") if e == "claude" else os.path.join(agent, "mcp.json"), arm)
         if e == "claude":
             env.update(ANTHROPIC_BASE_URL=url or a["mock_url"], ANTHROPIC_AUTH_TOKEN="mock", ANTHROPIC_MODEL="mock",
                        ANTHROPIC_SMALL_FAST_MODEL="mock", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1")
@@ -618,7 +699,7 @@ def prepare_arm(arm, a):
                 sys.exit(f"ab-engines: arm {arm['name']}: with the real model Claude Code's base URL and rtk come from "
                          "managed settings (paas-kit); toggle them as root between two runs (--tag, then --report DIR DIR)")
             mcpf = os.path.join(adir, "mcp.json")
-            json.dump({"mcpServers": ab_mcp_servers(a["mcp_log"])}, open(mcpf, "w"), indent=2)
+            json.dump({"mcpServers": ab_mcp_servers(a["mcp_log"], arm)}, open(mcpf, "w"), indent=2)
             setf = os.path.join(adir, "settings.json")
             json.dump({"hooks": {"PreToolUse": [guard_hook(a)]}, **({"env": arm["env"]} if arm["env"] else {})},
                       open(setf, "w"), indent=2)
@@ -636,7 +717,7 @@ def prepare_arm(arm, a):
                     shutil.copy(p, agent)
             for n in os.listdir(os.path.join(home_agent, "extensions")) if os.path.isdir(os.path.join(home_agent, "extensions")) else []:
                 shutil.copy(os.path.join(home_agent, "extensions", n), os.path.join(agent, "extensions"))
-            json.dump({"mcpServers": {n: {k: v for k, v in c.items()} for n, c in ab_mcp_servers(a["mcp_log"]).items()}},
+            json.dump({"mcpServers": {n: {k: v for k, v in c.items()} for n, c in ab_mcp_servers(a["mcp_log"], arm).items()}},
                       open(os.path.join(agent, "mcp.json"), "w"), indent=2)
             # the hooks extension reads ~/.claude: a copy whose settings.json also has the guard hook
             cl = os.path.join(adir, "claude")
@@ -652,6 +733,15 @@ def prepare_arm(arm, a):
             s.setdefault("hooks", {}).setdefault("PreToolUse", []).insert(0, guard_hook(a))
             json.dump(s, open(os.path.join(cl, "settings.json"), "w"), indent=2)
             env.update(PI_CODING_AGENT_DIR=agent, CLAUDE_CONFIG_DIR=cl)
+            if a.get("general"):
+                # the general set's brain: its plugins in a throwaway HOME (not the person's ~/.omp), its rules
+                # imported by the arm's AGENTS.md copy
+                home = os.path.join(adir, "home")
+                os.makedirs(home)
+                install_general_brain(home, a)
+                with open(os.path.join(agent, "AGENTS.md"), "a") as f:
+                    f.write(general_rules_import(a))
+                env.update(HOME=home)
     if e == "omp":
         cfg_p = os.path.join(agent, "config.yml")
         if arm["cfg"]:
@@ -986,7 +1076,7 @@ def run_one(arm, tid, rep, a):
     return {"arm": arm.get("label") or arm["name"], "engine": e, "task": tid, "set": t["set"], "kind": t["kind"], "rep": rep,
             "ok": good, "note": note or ("" if good else m["error"]), "wall_s": round(wall, 2),
             "first_output_s": round(first, 2) if first is not None else None, "peak_rss_mb": round(peak / 1024),
-            "turns": m["turns"], "tool_calls": m["tools"], "tokens_in": m["in"], "tokens_out": m["out"],
+            "turns": m["turns"], "tool_calls": m["tools"], "tokens_in": m["in"], "tokens_out": m["out"], "first_in": m["first_in"],
             "cache_read": m["cache_read"], "exit": rc, "dir": d,
             "mcp_servers": sorted({c.get("server") for c in run_ctx["mcp"]}),
             "hook_blocks": sum(1 for h in run_ctx["hooks"] if h.get("blocked")), "mock": a["mock"],
@@ -1044,6 +1134,10 @@ def verdicts(rows, baselines=()):
     return out
 
 
+def _num(x):
+    return "-" if x is None else f"{round(x):,}"
+
+
 def report(rows, title_extra="", baselines=()):
     eng = {r["arm"]: r["engine"] for r in rows}
     arms = sorted(eng, key=lambda x: (eng[x], x.split("@")[0] != eng[x], x))
@@ -1055,8 +1149,8 @@ def report(rows, title_extra="", baselines=()):
            f"{time.strftime('%Y-%m-%d %H:%M')} on {os.uname().nodename}" + (
                " - MOCK model: shows whether each arm delivers the data the answers need and whether the plumbing "
                "(MCP, hooks, edit formats, Headroom, rtk) works; it does not measure model reasoning" if mock else ""), "",
-           "| Arm | Engine | Changes | Passed | Pass rate | Median s/task | Total s | Input tokens | Output tokens | Verdict (vs baseline) |",
-           "|---|---|---|---|---|---|---|---|---|---|"]
+           "| Arm | Engine | Changes | Passed | Pass rate | Median s/task | Total s | 1st request tokens | 1st output s | Input tokens | Output tokens | Verdict (vs baseline) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for arm in arms:
         rs = [r for r in rows if r["arm"] == arm]
         spec = rs[0].get("spec", "")
@@ -1064,16 +1158,19 @@ def report(rows, title_extra="", baselines=()):
         vv, base = v[arm]
         out.append(f"| {arm} | {rs[0]['engine']} | {changes} | {sum(r['ok'] for r in rs)}/{len(rs)} | "
                    f"{100 * sum(r['ok'] for r in rs) / len(rs):.0f}% | {median([r['wall_s'] for r in rs])} | "
-                   f"{round(sum(r['wall_s'] for r in rs), 1)} | {sum(r['tokens_in'] for r in rs):,} | "
+                   f"{round(sum(r['wall_s'] for r in rs), 1)} | {_num(median([r.get('first_in') for r in rs]))} | "
+                   f"{median([r.get('first_output_s') for r in rs])} | {sum(r['tokens_in'] for r in rs):,} | "
                    f"{sum(r['tokens_out'] for r in rs):,} | {vv}{'' if vv == 'baseline' else f' (vs {base})'} |")
     sets = sorted({r["set"] for r in rows})
     if len(sets) > 1:
-        out += ["", "| Arm | " + " | ".join(sets) + " |", "|---|" + "---|" * len(sets)]
+        out += ["", "Per set: passed, median prompt tokens of the first request, input tokens of all requests.", "",
+                "| Arm | " + " | ".join(sets) + " |", "|---|" + "---|" * len(sets)]
         for arm in arms:
             cells = []
             for s in sets:
                 rs = [r for r in rows if r["arm"] == arm and r["set"] == s]
-                cells.append(f"{sum(r['ok'] for r in rs)}/{len(rs)}" if rs else "-")
+                cells.append(f"{sum(r['ok'] for r in rs)}/{len(rs)}, {_num(median([r.get('first_in') for r in rs]))}, "
+                             f"{sum(r['tokens_in'] for r in rs):,}" if rs else "-")
             out.append(f"| {arm} | " + " | ".join(cells) + " |")
     out += ["", "| Task | Kind | " + " | ".join(arms) + " |", "|---|---|" + "---|" * len(arms)]
     for tid in tasks:
@@ -1162,7 +1259,7 @@ def main(argv):
         else:
             sys.exit(f"ab-engines: unknown option {x} (--help)")
     if a["set"] not in SETS:
-        sys.exit("ab-engines: --set storage|coding|all")
+        sys.exit("ab-engines: --set storage|coding|general|all")
     tasks = a["tasks"] or SETS[a["set"]]
     bad = [t for t in tasks if t not in ALL_TASKS]
     if bad:
@@ -1179,6 +1276,9 @@ def main(argv):
     os.makedirs(a["out"], exist_ok=True)
     a["mcp_log"] = os.path.join(a["out"], "mcp-calls.jsonl")
     a["hook_log"] = os.path.join(a["out"], "hook-decisions.jsonl")
+    a["general"] = any(ALL_TASKS[t]["set"] == "general" for t in tasks)
+    if a["general"] and any(x["engine"] == "claude" for x in arms):
+        print("note: the general set installs its brain for omp only; claude arms will fail its tasks", flush=True)
     if a["mock"]:
         try:
             urllib.request.urlopen(a["mock_url"] + "/v1/models", timeout=3).read()

@@ -131,21 +131,61 @@ binary parts. Each extension is dependency-free (`node:*` and Bun only), because
 |---|---|---|---|
 | `paas-claude-hooks.ts` | on | The person's Claude Code hooks and deny rules ("Hooks" above) | `PAAS_CLAUDE_HOOKS=0` |
 | `paas-lint-on-edit.ts` | **on** | After omp writes or edits a `.sh`/`.bash`/`.ksh` (or a file with an sh/bash/python shebang), `.py`, `.json` or `.yaml`/`.yml` file, it checks that the file still parses: `shellcheck -S warning` if installed, else `bash -n`; Python `ast.parse`; JSON and YAML in process (Helm/Jinja files are skipped). When a check fails, it adds a note to the tool result. It never removes text and stays silent when the file is fine. The idea comes from pi-lens (MIT). | `lint-on-edit = off` |
+| `paas-smart-picker.ts` | **on** | Sessions start with less context: each big group of MCP tools (per server), skills (per plugin or skills folder) and brain reference docs is one line in the prompt (name, count, short summary), and the model finds what it needs with one tool, `catalog_search` (query, kind tool/skill/doc/any), which returns the best matches with their full usage. Rules and guardrails stay in full ("Smart picker" below). | `smart-picker = off` |
 | `paas-context-prune.ts` | **off** | Once a session has piled up enough output (`batch-bytes`), it hides the middle of big tool outputs that are older than the last `keep-turns` user turns. The first and last 20 lines stay word for word, and the note left in place points to `context_tree_query {"id": ...}`, which returns the full output (with an optional `grep`). It never touches errors, MCP results (including MCP tools run as bash commands), outputs that mention an error, alert, warning, critical, degraded, offline, denied, timeout and similar words, images, or recent turns. The session file keeps everything. This is a port of pi-context-prune (MIT, Arnav Gupta) without its summarizer model. | `context-prune = on` |
 
 **Switches.** Each switch is one `name = on|off` line. The team's file is `/etc/paas/omp/extensions.conf`, which
 install.sh writes once and later only adds new switches to. A person's `~/.omp/agent/paas-extensions.conf` wins over
 it, and the environment wins over both (`PAAS_OMP_CONTEXT_PRUNE=on omp`, `PAAS_OMP_LINT_ON_EDIT=off omp`). The files
 are read when omp starts. Tunables use the same files: `context-prune.keep-turns = 4`, `.min-bytes = 8000`,
-`.batch-bytes = 60000`, `.head-lines = 20`, `.tail-lines = 20`, and `lint-on-edit.shellcheck = off`. `/paas-prune` and
-`/paas-lint` show the state. When context-prune is off, it registers nothing except that command: no tool and no
-change to the prompt.
+`.batch-bytes = 60000`, `.head-lines = 20`, `.tail-lines = 20`, `lint-on-edit.shellcheck = off`, and
+`smart-picker.min-group = 8`, `.top = 5`, `.embeddings = auto|off|<model id>`, `.tools / .skills / .docs = on|off`.
+`/paas-prune`, `/paas-lint` and `/paas-picker` show the state. When context-prune or smart-picker is off, it registers
+nothing except that command: no tool and no change to the prompt.
 
 **Why context-prune is off.** With prune off, the model always sees alert text, MCP results and command errors whole,
 and the vLLM prefix cache keeps hitting. Prune changes what the model sees and how much of the prompt is cached again
 (each batch rewrites the conversation from the first output it hides). omp's own cache-aware trimming is already on
 (`compaction.supersedeReads`, `compaction.dropUseless`, and compaction at 80%). Turn prune on for a person whose long
 log or listing sessions hit compaction often, and check `/paas-prune`.
+
+**Smart picker.** omp already keeps MCP schemas out of the prompt (`tools.commands`: one catalog line per tool,
+`--help` on demand) and skill bodies (one `- name: description` line per skill). With many servers and plugins those
+lines are most of the prompt: a Grafana MCP server with every category on is 174 lines (~5K tokens), 34 skills ~1K,
+and a brain whose rules import its reference docs puts every doc in every request. `paas-smart-picker.ts` changes
+only the prompt omp built (`before_agent_start`), per group:
+
+- **Behind search:** the MCP tools of a server omp runs as commands, when the server has `min-group` (8) tools or more,
+  or omp's own bound left some of them out ("Additional mounted MCP tools omitted": these become findable); the
+  skills of a plugin (or a skills folder) with 8 or more skills (their names stay on the group line, so `skill://name`
+  still works); the files that the context files import (`@path`) from a `docs/`, `doc/`, `reference(s)/`,
+  `knowledge/` or `kb/` folder, or that say `smart-picker: search` in their front matter, per brain (when they are 8
+  or more, or 3 KB or more). A plugin's `docs/` and `references/` files are searchable too (they were never inlined).
+- **Stays in full:** every context file (`AGENTS.md`, the person's `~/.claude/CLAUDE.md`, each brain's `CLAUDE.md` or
+  `rules/main.md` and whatever it imports from elsewhere: rules, guardrails), any imported file in a `rules/` folder,
+  any `CLAUDE.md` / `AGENTS.md` / `main.md`, any file with `always: true` or `smart-picker: always` in its front matter;
+  small groups; omp's own tools; MCP server instructions; hooks (untouched); the session's history.
+- **The search tool:** `catalog_search {"query": "...", "kind": "tool|skill|doc|any", "group": "<server/plugin>"}`
+  returns the top 5: an MCP tool's command, description and arguments (`Usage (bash): mcp__x_y -j '{...}'`, so no
+  `--help` round trip), a skill's description and `skill://` path (the first skill also with its instructions), a
+  doc's best passages and path. A group the query names ("the grafana tools") ranks first.
+- **Ranking:** BM25 over names (weighted), descriptions, argument names and text, built in. When the session's model
+  goes through LiteLLM (provider `litellm`, as paas installs it) and LiteLLM serves an embedding model, embeddings are
+  fused with BM25 (reciprocal rank fusion). Detection, once per session at the first search: `GET <baseUrl>/model/info`
+  (LiteLLM: a model with `mode: embedding`), else `GET <baseUrl>/models` (an id with `embed` in it);
+  `smart-picker.embeddings = <id>` names one, `off` keeps BM25. Vectors are cached per item text hash in
+  `~/.omp/agent/cache/paas-smart-picker/<model>.json`. Only the model's own base URL is called; any error means BM25.
+- **Safe:** the prompt is changed only after the index is built, and only the lines of items in the index are taken
+  out; a doc is taken out only where its text is found in the prompt (whitespace-insensitive); with no `catalog_search`
+  among the active tools (e.g. `--tools read,bash`) or no `bash` for MCP commands, nothing is grouped; any error leaves
+  omp's prompt as it was (the full catalog). omp announces mounted commands again when the first prompt block changes
+  ("Tool command inventory changed"); the extension drops the lines of that notice the model already has.
+
+On a person's VM the prompt shrinks by ~5K tokens per request with a Grafana-sized server, plus the skill and doc lines;
+the mock A/B ("Compare", below) shows the same pass rate on every set with 30-40% fewer input tokens. A real model may
+judge a group line worse than a full list: check with the real-model command there before relying on it for a team,
+and turn it off per person (`smart-picker = off` in `~/.omp/agent/paas-extensions.conf`) or per team
+(`/etc/paas/omp/extensions.conf`).
 
 **Checked at install.** After installing, `install.sh` runs `check-extensions.sh`, which starts one headless omp per
 extension (`omp --mode rpc --no-session --offline --trusted-extension <file>`). That is omp's own loader, with a
@@ -165,8 +205,9 @@ not load, the install fails and names it with omp's error, e.g.
   language server that is installed (ruff, pyright, bash-language-server, yaml-language-server, ...).
   `paas-lint-on-edit` covers the VM, which has none.
 - pi-jev-skill-picker (skills on demand): its ranking is a cloud service (TypeSafe Jev). omp already lists skills by
-  name and short description and loads a skill's body only when it is used. `skills.manualSkills` hides rarely used
-  skills from the list, and they still work as `/skill:<name>`.
+  name and short description and loads a skill's body only when it is used; `paas-smart-picker` (above) does the
+  picking offline, for tools and docs too. `skills.manualSkills` hides rarely used skills from the list by hand, and
+  they still work as `/skill:<name>`.
 
 **Not ported for other reasons:** pi-hypa (output compression) has the FSL-1.1 licence, which is not MIT or Apache
 until two years after each release, and it needs its own binary. rtk (through the hooks) and Headroom already
@@ -210,8 +251,10 @@ Why each setting:
   for loopback addresses). `providers.cacheWarming: off`: vLLM's cache does not expire, so omp's one-token keep-alive
   requests are pure load.
 - **Context (262K).** `compaction.thresholdPercent: 80` compacts at ~210K, leaving room for a long answer and keeping
-  the model out of the range where long-context recall degrades. `methodOrder: [handoff, shake, soft]` drops methods
-  that need another service (`remote`, `spotlight`) or image input (`snapcompact`); `idleEnabled: false` stops
+  the model out of the range where long-context recall degrades. `methodOrder: [shake, handoff, soft]`: shake first
+  (elides old tool results and large blocks without a model call, so the conversation itself stays word for word),
+  a handoff summary only when that is not enough; it drops methods that need another service (`remote`,
+  `spotlight`) or image input (`snapcompact`); `idleEnabled: false` stops
   surprise summaries of a chat nobody is reading.
 - **DeepSeek wire settings.** `models.yml`'s model gets a `compat` block when its id contains `deepseek`
   (`--compat deepseek` forces it for a LiteLLM alias, `--compat none` leaves it out): `maxTokensField: max_tokens`,
@@ -330,11 +373,59 @@ overhead.
 
 ### Storage-admin set and optimisation arms
 
-`--set storage` runs 19 storage tasks (alert triage, lookups across 12 offline MCP servers in `scripts/ab/mcp/`,
-team-docs questions, a long log, guard-hooked destructive commands, a two-turn context task); `--set all` adds the 15
-coding tasks. `--arms` compares variants (`--list-arms`): Headroom on/off, hashline vs replace edits, trimmed tools,
-lazy MCP off, context-prune, lint-on-edit, rtk off. Any arm with a lower pass rate than its baseline ships off.
+`--set storage` runs 21 storage tasks (alert triage, lookups across 12 offline MCP servers in `scripts/ab/mcp/`,
+team-docs questions, a long log, guard-hooked destructive commands, a two-turn context task); `--set general` 10 tasks
+on a brain of mixed plugins (below); `--set all` adds them and the 15 coding tasks. `--arms` compares variants
+(`--list-arms`): Headroom on/off, hashline vs replace edits, trimmed tools, lazy MCP off, context-prune, lint-on-edit,
+rtk off, smart-picker off / BM25 only. Any arm with a lower pass rate than its baseline ships off.
 On the VM, as the person, with the real model (5-15 hours):
 
     python3 scripts/ab-engines.py --set storage --repeat 3 --timeout 900 --out ~/ab-storage \
       --arms claude,claude:trimmed,omp,omp:hashline,omp:headroom,omp:headroom-full,omp:no-lazy-mcp,omp:trimmed,omp:context-prune,omp:no-paas-lint-on-edit
+
+### Smart picker: less context, same answers
+
+`scripts/ab/mcp/grafana.py` stands in for mcp-grafana with every category on (174 tools; names, descriptions and
+schemas modelled on mcp-grafana's; it takes mcp-grafana's `--enabled-tools`, `--disable-<category>` and
+`--disable-write`); s20 (a Prometheus query) and s21 (firing alert rules) need it. `--set general` (g01..g10) is a brain
+that has nothing to do with storage (`scripts/ab/general_brain.py`): 34 skills in 5 plugins (docs writing, data/CSV,
+git workflow, Kubernetes, frontend), two plugin MCP servers (40 tools) and 8 reference docs its rules import, installed
+the way `paas-brain` installs a brain; each task needs one skill's instructions, one plugin tool or one doc's value,
+checked by code. The mock model uses only what is in its request: an item listed in full is used directly; one that
+is behind a group line is searched for with `catalog_search` and words of the task (a tool once more within the group
+its line names), then the result is used. The mock serves a stand-in embedding model (hashed bag of words) so the
+embeddings path (detection, batching, cache, fusion) runs too; `omp:smart-picker-bm25` ranks by BM25 alone.
+
+Mock model, one run, omp 19.6.1 from `src/cli.ts`, the mock's token estimate (request bytes / 4):
+
+| Set | Arm | Passed | 1st request tokens | Input tokens, all requests | 1st output s |
+|---|---|---|---|---|---|
+| storage (21) | omp, picker off | 21/21 | 14,254 | 1,304,077 | 1.68 |
+| | omp, picker on (embeddings + BM25) | 21/21 | 8,797 (-38%) | 858,452 (-34%) | 1.85 |
+| | omp, picker on (BM25) | 21/21 | 8,806 | 859,360 | 1.84 |
+| coding (15) | omp, picker off | 15/15 | 14,233 | 457,901 | 1.95 |
+| | omp, picker on (embeddings + BM25) | 15/15 | 8,779 (-38%) | 283,789 (-38%) | 1.96 |
+| | omp, picker on (BM25) | 15/15 | 8,783 | 283,363 | 1.88 |
+| general (10) | omp, picker off | 10/10 | 16,391 | 498,667 | 2.07 |
+| | omp, picker on (embeddings + BM25) | 10/10 | 9,618 (-41%) | 320,660 (-36%) | 2.13 |
+| | omp, picker on (BM25) | 10/10 | 9,625 | 318,949 | 2.15 |
+
+Every set keeps the baseline's pass rate and every set's input tokens drop, so the picker ships on. The saving is in
+every request of every chat (the catalog lines were ~5.5K tokens of each request with these 14 servers); a search costs
+no extra turn where omp would have run `<command> --help` (the search result carries the usage) or read the skill
+(the first skill comes with its instructions). The mock cannot judge: it shows that what each task needs is found
+and delivered, not whether a real model reads a group line as well as a full list. Time to first output does not move
+with the mock (it answers at once); with the real model the prompt is prefilled each request, so it follows the
+first request's tokens. `smart-picker.min-group = 5` (every skill set of the general brain and the 5-8 tool storage
+servers grouped too) passed the same with a further ~3-7% fewer tokens; the default stays 8.
+
+    python3 scripts/ab-engines.py --mock --set storage --out /tmp/ab-pick-s --arms omp,omp:no-smart-picker,omp:smart-picker-bm25
+    python3 scripts/ab-engines.py --mock --set general --out /tmp/ab-pick-g --arms omp,omp:no-smart-picker,omp:smart-picker-bm25
+    python3 scripts/ab-engines.py --report /tmp/ab-pick-s /tmp/ab-pick-g      # with the per-set table
+
+With the real model, on the VM as the person (each set ~1-3 hours with --repeat 3); a lower pass rate in any set means
+`smart-picker = off` in `/etc/paas/omp/extensions.conf`:
+
+    for s in storage coding general; do python3 scripts/ab-engines.py --set $s --repeat 3 --timeout 900 \
+      --out ~/ab-picker-$s --arms omp,omp:no-smart-picker,omp:smart-picker-bm25; done
+    python3 scripts/ab-engines.py --report ~/ab-picker-storage ~/ab-picker-coding ~/ab-picker-general

@@ -98,7 +98,8 @@ echo "extensions: $(cd "$ETC/extensions" && ls | tr '\n' ' ')"
 EXTCONF=$ETC/extensions.conf
 [ -f "$EXTCONF" ] || printf '%s\n' "# paas's omp extensions: <name> = on|off (a person's ~/.omp/agent/paas-extensions.conf wins; env PAAS_OMP_<NAME>=on|off wins over both)" > "$EXTCONF"
 for kv in "lint-on-edit = on|after omp writes a shell/Python/JSON/YAML file, add a note when it no longer parses (adds, never hides)" \
-          "context-prune = off|hide the middle of big, old, uneventful tool outputs; never errors, alerts or MCP results (changes what the model sees)"; do
+          "context-prune = off|hide the middle of big, old, uneventful tool outputs; never errors, alerts or MCP results (changes what the model sees)" \
+          "smart-picker = on|big groups of MCP tools, skills and reference docs as one line each, found with catalog_search (rules stay in full)"; do
   k=${kv%%|*}; key=$(echo "${k%%=*}" | tr -d ' ')
   grep -Eq "^[[:space:]]*$key[[:space:]]*=" "$EXTCONF" || printf '# %s\n%s\n' "${kv#*|}" "$k" >> "$EXTCONF"
 done
@@ -201,8 +202,9 @@ config = mark + commented([
      "output whole up to 100 KB, long lines uncut: Headroom then sees valid JSON and compresses it losslessly"),
     ("defaultThinkingLevel", "high",
      "reasoning_effort high + thinking on for DeepSeek; the UI's effort selector overrides it per chat"),
-    ("compaction", {"thresholdPercent": 80, "idleEnabled": False, "methodOrder": ["handoff", "shake", "soft"]},
-     "compact at 80% of the window (210K of 262K); no idle compaction; only methods that run on the team model"),
+    ("compaction", {"thresholdPercent": 80, "idleEnabled": False, "methodOrder": ["shake", "handoff", "soft"]},
+     "compact at 80% of the window (210K of 262K); no idle compaction; only methods that run on the team model; shake "
+     "first (elides old tool results and large blocks, no model call: the conversation itself stays), then a handoff summary"),
     ("task", {"maxConcurrency": 4},
      "at most 4 subagents at once against the shared model (omp's default is 32)"),
     ("recap", {"enabled": False},
