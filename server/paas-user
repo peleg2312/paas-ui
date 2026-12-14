@@ -9,7 +9,11 @@
 #   paas-user env <name>          the UI instance file (port, secret) if missing; the gate calls it at a first sign-in
 #   paas-user passwd <name>       new password (stdin, or asked)
 #   paas-user lock|unlock <name>  block / allow signing in (lock also ends their UI, sessions and processes)
-#   paas-user remove <name> [--delete-home]   remove the account and its UI (home kept unless --delete-home)
+#   paas-user remove <name> [--delete-home]   remove the account and its UI (home kept unless --delete-home); a directory
+#                                 (AD) account itself stays: only its UI, schedules, shared chats and settings here go
+#   paas-user status [<name>]     per person: UI running, port, claude processes, running schedules, home size, locked
+#   paas-user restart <name>      restart their web UI (paas-ui@<name>)
+#   paas-user logs <name> [-n N]  the last N (default 100) lines of their web UI's log
 #   paas-user provision <name>|--all          re-apply the UI tabs and the person's brains (after updates)
 #   paas-user git-token <host>[/<group>/<project>.git] [<user>]   store a GitLab token (stdin, or asked): for the whole
 #                                 host (a group token) or for one repository (a project token); every account's git and
@@ -19,6 +23,7 @@
 #                                 the gateway's model name; auto-compaction runs at about 80-85% of it), for everyone, terminal
 #                                 and web UI: 100000-1000000 (300k works too), or default (200000 assumed); no value prints it.
 #                                 The 1M model (opus[1m]) keeps its 1M window. New sessions get it; a running chat at its next start
+#   -h, --help                    this text
 set -eu
 export PATH="/usr/local/sbin:/usr/sbin:/sbin:$PATH"     # useradd / usermod / chpasswd live in sbin; the UI calls this with a short PATH
 [ "$(id -u)" = 0 ] || { echo "paas-user: run as root"; exit 1; }
@@ -186,18 +191,94 @@ if command -v git >/dev/null 2>&1 && [ -x "$P/bin/paas-git-credential" ]; then
 fi
 # the Marketplace: the items every person starts with (defaults.json), added once
 [ ! -x "$P/bin/paas-market" ] || [ -e "$C/.paas-market-defaults" ] || { PAAS_MARKET=$P/marketplace "$P/bin/paas-market" defaults >/dev/null 2>&1 && touch "$C/.paas-market-defaults"; } || echo "note: default Marketplace items not added (is claude installed?)"
-touch "$C/.paas-provisioned"
 EOS
   share_dir "$u"
   # the brains: required ones for everyone, default ones at a person's first provision, and updates of those they have on
-  CLAUDE_CLI_PATH=$(sed -n 's/^CLAUDE_CLI_PATH=//p' "$ETC/$u.env" 2>/dev/null | head -1) as_user "$u" "$P/bin/paas-brain" sync >/dev/null \
-    || echo "note: paas-brain sync failed for $u (run: runuser -u $u -- $P/bin/paas-brain sync)" >&2
-  return 0
+  if ! CLAUDE_CLI_PATH=$(sed -n 's/^CLAUDE_CLI_PATH=//p' "$ETC/$u.env" 2>/dev/null | head -1) as_user "$u" "$P/bin/paas-brain" sync >/dev/null; then
+    echo "note: paas-brain sync failed for $u (run: runuser -u $u -- $P/bin/paas-brain sync)" >&2
+    return 1             # no marker yet: the gate provisions again at the next sign-in (one already set up keeps theirs)
+  fi
+  # omp (addons/omp), when installed: the team's model, their rules and the brains' rules, their Claude MCP servers
+  [ ! -x "$P/bin/paas-omp" ] || as_user "$u" "$P/bin/paas-omp" sync -q \
+    || echo "note: paas-omp sync failed for $u (run: runuser -u $u -- $P/bin/paas-omp sync)" >&2
+  runuser -u "$u" -- touch "$h/.claude/.paas-provisioned"   # the gate's "set up" marker: only after the brains synced
 }
 
 kill_user() { loginctl terminate-user "$1" >/dev/null 2>&1 || true; pkill -KILL -u "$1" 2>/dev/null || true; sleep 1; }   # their claude / shells too
 
 start_ui() { systemctl enable --now "paas-ui@$1" >/dev/null 2>&1 || echo "note: could not start paas-ui@$1 (systemctl status paas-ui@$1)"; }
+
+usage() { sed -n '2,/^set -eu/{/^set -eu/!p;}' "$0" | sed 's/^# \{0,1\}//'; }
+for x in "$@"; do case "$x" in -h|--help) usage; exit 0 ;; esac; done   # help anywhere on the line
+
+local_account() { awk -F: -v u="$1" '$1 == u { f = 1 } END { exit !f }' /etc/passwd; }   # a directory (sssd / AD) account is not in /etc/passwd
+
+stop_schedules() {  # the running Schedule runs of a uid (transient units paas-schedule-u<uid>-*); prints how many
+  n=0
+  for unit in $(systemctl list-units --plain --no-legend --all "paas-schedule-u$1-*" 2>/dev/null | awk '{print $1}'); do
+    systemctl stop "$unit" >/dev/null 2>&1 || true; n=$((n + 1))
+  done
+  echo $n
+}
+
+remove_user() {     # <name> <delete-home 0|1>: everything this VM keeps for them; a directory account itself stays
+  u=$1; del=$2; removed=
+  uid=$(id -u "$u" 2>/dev/null || true); h=$(home_of "$u")
+  local_account "$u" && dir=0 || dir=1
+  systemctl disable --now "paas-ui@$u" >/dev/null 2>&1 || true; removed="$removed, UI service"
+  if [ -n "$uid" ]; then
+    removed="$removed, $(stop_schedules "$uid") running schedule(s)"
+    kill_user "$u"
+    if [ -d "$P/shared-chats" ]; then
+      ns=$(find "$P/shared-chats" -maxdepth 1 -type f -uid "$uid" -name '*.json' | wc -l)
+      find "$P/shared-chats" -maxdepth 1 -type f -uid "$uid" -name '*.json' -delete 2>/dev/null || true
+      removed="$removed, $ns shared chat(s)"
+    fi
+  fi
+  if [ $dir = 1 ]; then
+    [ $del = 0 ] || echo "note: $u is not a local account (directory / AD, or already gone): the account and its home ${h:-} stay as they are"
+    # their jobs would start again if they sign in later: set aside (kept, not deleted)
+    [ -z "$h" ] || [ ! -f "$h/.claude/paas-schedule/jobs.json" ] || { mv "$h/.claude/paas-schedule/jobs.json" "$h/.claude/paas-schedule/jobs.json.removed-$(date +%Y%m%d)" && removed="$removed, schedules set aside"; }
+  elif [ $del = 1 ]; then
+    userdel -r "$u" || ! id "$u" >/dev/null 2>&1 || die "could not remove $u (processes still running?)"
+    removed="$removed, account, home $h"
+  else
+    userdel "$u" || ! id "$u" >/dev/null 2>&1 || die "could not remove $u (processes still running?)"
+    [ -z "$h" ] || [ ! -f "$h/.claude/paas-schedule/jobs.json" ] || mv "$h/.claude/paas-schedule/jobs.json" "$h/.claude/paas-schedule/jobs.json.removed-$(date +%Y%m%d)"
+    removed="$removed, account (home $h kept)"
+  fi
+  rm -f "$ETC/$u.env" "$ETC/$u.locked"; removed="$removed, UI settings"   # the env file also takes them off the schedule timer
+  if [ -d "/etc/systemd/system/paas-ui@$u.service.d" ]; then
+    rm -rf "/etc/systemd/system/paas-ui@$u.service.d"; systemctl daemon-reload 2>/dev/null || true; removed="$removed, service drop-in"
+  fi
+  [ ! -d "$P/marketplace/contrib/$u" ] || { rm -rf "$P/marketplace/contrib/$u"; removed="$removed, Marketplace shares"; }   # copies people added stay
+  echo "removed $u: ${removed#, }"
+}
+
+status_user() {     # one person, one line per fact
+  u=$1; f="$ETC/$u.env"
+  port=$(sed -n 's/^SERVER_PORT=//p' "$f" 2>/dev/null | head -n1)
+  ui=$(systemctl is-active "paas-ui@$u" 2>/dev/null || true)
+  locked=no; { [ -f "$ETC/$u.locked" ] || passwd -S "$u" 2>/dev/null | grep -q ' L\| LK'; } && locked=yes
+  uid=$(id -u "$u" 2>/dev/null || true); h=$(home_of "$u")
+  echo "$u"
+  echo "  UI:         ${ui:-unknown} (paas-ui@$u, port ${port:-none})"
+  echo "  locked:     $locked"
+  if [ -n "$uid" ]; then
+    np=$(pgrep -u "$uid" -f '(^|/)(claude|omp)( |$)|claude-code/cli\.js' 2>/dev/null | wc -l)
+    echo "  processes:  $np claude/omp"
+    sch=$(systemctl list-units --plain --no-legend "paas-schedule-u$uid-*" 2>/dev/null | awk '{print $1}' | tr '\n' ' ')
+    echo "  schedules:  ${sch:-none running}"
+  else
+    echo "  account:    not found (left the directory, or sssd offline?)"
+  fi
+  if [ -n "$h" ] && [ -d "$h" ]; then
+    sz=$(timeout 10 du -sh "$h" 2>/dev/null | cut -f1) || true
+    echo "  home:       $h (${sz:-size not counted in 10 s})"
+  else
+    echo "  home:       ${h:-none} (missing)"
+  fi
+}
 
 cmd=${1:-}; [ $# -eq 0 ] || shift
 if [ $# -gt 0 ]; then first=$(lower "$1"); shift; set -- "$first" "$@"; fi     # AD names are lower case
@@ -212,7 +293,7 @@ case "$cmd" in
         usermod -aG paas-users "$u" 2>/dev/null || echo "note: $u not added to paas-users (directory account?); /etc/paas/allowed-groups decides who may sign in"
       else ask_password "$u"; useradd -m -G paas-users "$u"; printf '%s:%s\n' "$u" "$a" | chpasswd; fi   # a bad password leaves no half-made account
     fi
-    write_env "$u"; provision "$u"
+    write_env "$u"; provision "$u" || true      # a brain sync that failed is retried at their first sign-in
     for b in $brains; do as_user "$u" "$P/bin/paas-brain" on "$b" || echo "note: brain $b not switched on for $u"; done
     start_ui "$u"
     echo "added $u (UI port $(sed -n 's/^SERVER_PORT=//p' "$ETC/$u.env"))" ;;
@@ -235,14 +316,25 @@ case "$cmd" in
   unlock)
     u=${1:-}; valid "$u"; usermod -U "$u" 2>/dev/null || true; rm -f "$ETC/$u.locked"; start_ui "$u"; echo "unlocked $u" ;;
   remove)
-    u=${1:-}; valid "$u"; [ "$u" != root ] || die "root cannot be removed"
-    systemctl disable --now "paas-ui@$u" >/dev/null 2>&1 || true
-    kill_user "$u"
-    { if [ "${2:-}" = --delete-home ]; then userdel -r "$u"; else userdel "$u"; fi; } || ! id "$u" >/dev/null 2>&1 \
-      || die "could not remove $u (processes still running?)"
-    rm -f "$ETC/$u.env" "$ETC/$u.locked"
-    rm -rf "$P/marketplace/contrib/$u"                        # what they shared leaves the Marketplace (copies people added stay)
-    echo "removed $u${2:+ (home deleted)}" ;;
+    u=${1:-}; valid "$u"; [ "$u" != root ] || die "root cannot be removed"; shift; del=0
+    for x in "$@"; do case "$x" in --delete-home) del=1 ;; *) die "unknown option '$x' (remove <name> [--delete-home])" ;; esac; done
+    id "$u" >/dev/null 2>&1 || [ -f "$ETC/$u.env" ] || die "no account $u"
+    remove_user "$u" $del ;;
+  status)
+    if [ -n "${1:-}" ]; then valid "$1"; [ -f "$ETC/$1.env" ] || id "$1" >/dev/null 2>&1 || die "no account $1"; status_user "$1"
+    else for f in "$ETC"/*.env; do [ -f "$f" ] || continue; status_user "$(basename "$f" .env)"; done; fi ;;
+  restart)
+    u=${1:-}; valid "$u"; [ -f "$ETC/$u.env" ] || die "$u has no web UI here (no $ETC/$u.env)"
+    [ ! -f "$ETC/$u.locked" ] || die "$u is locked (paas-user unlock $u)"
+    systemctl restart "paas-ui@$u" || die "could not restart paas-ui@$u (systemctl status paas-ui@$u)"
+    echo "restarted paas-ui@$u" ;;
+  logs)
+    u=${1:-}; valid "$u"; shift; n=100
+    while [ $# -gt 0 ]; do
+      case "$1" in -n) [ $# -ge 2 ] || die "-n needs a number"; n=$2; shift 2 ;; -n*) n=${1#-n}; shift ;; *) die "unknown option '$1' (logs <name> [-n N])" ;; esac
+    done
+    echo "$n" | grep -Eq '^[0-9]{1,5}$' || die "-n: a number of lines (up to 99999)"
+    journalctl -u "paas-ui@$u" -n "$n" --no-pager ;;
   git-token)
     where=${1:-}; where=${where#https://}; where=${where#http://}
     host=${where%%/*}; rpath=${where#"$host"}; rpath=${rpath#/}
@@ -261,10 +353,12 @@ case "$cmd" in
     echo "GitLab token for $what stored ($f): every account and paas-brain pull with it (https urls)" ;;
   provision)
     if [ "${1:-}" = --all ]; then     # one account that is gone (left AD, sssd offline) is skipped, the others still get the update
-      for f in "$ETC"/*.env; do [ -f "$f" ] || continue; n=$(basename "$f" .env)
-        ( provision "$n" ) || echo "note: $n skipped (account not found or provisioning failed); the others continue" >&2
+      total=0; failed=0
+      for f in "$ETC"/*.env; do [ -f "$f" ] || continue; n=$(basename "$f" .env); total=$((total + 1))
+        ( provision "$n" ) || { failed=$((failed + 1)); echo "note: $n skipped (account not found or provisioning failed); the others continue" >&2; }
       done
-    else valid "${1:-}"; provision "$1"; fi
+      [ $failed = 0 ] || die "$failed of $total account(s) not provisioned (see the notes above)"
+    else valid "${1:-}"; provision "$1" || die "$1 not fully provisioned (see the note above)"; fi
     echo "provisioned" ;;
   list)
     json=0; [ "${1:-}" = --json ] && json=1
@@ -324,5 +418,5 @@ EOP
     systemctl daemon-reload 2>/dev/null || true
     if [ $json = 1 ]; then printf '{"ok":true,"tokens":%s}\n' "$([ "$n" = 0 ] && echo null || echo "$n")"
     else echo "regular model window: $([ "$n" = 0 ] && echo '200000 (default)' || echo "$n") tokens, for new sessions (terminal and web UI); opus[1m] keeps 1M"; fi ;;
-  *) sed -n '2,/^set -eu/{/^set -eu/!p;}' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) usage; exit 1 ;;
 esac

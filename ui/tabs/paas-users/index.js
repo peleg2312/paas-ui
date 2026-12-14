@@ -2,82 +2,115 @@
 // Shared UI helpers for the tab plugins. Tabs are loaded through a Blob URL and cannot import siblings,
 // so sync-shared.py pastes this block at the top of every index.js. Use: root element gets class "paas".
 const PAAS_CSS = `
-.paas{font:14px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;color:hsl(var(--foreground));padding:16px 28px 40px;max-width:1120px;margin:0 auto;box-sizing:border-box}
+.paas{--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:20px;--s6:24px;--s8:32px;--s10:40px;--s12:48px;
+--r-sm:6px;--r-md:8px;--r:10px;--r-lg:12px;--r-full:999px;
+--fs-xs:12px;--fs-sm:13px;--fs-md:14px;--fs-lg:16px;--fs-xl:18px;--fs-2xl:24px;--fs-3xl:28px;
+--font:Inter,ui-sans-serif,system-ui,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+--c-ok:rgb(var(--ok,19 116 54));--c-warn:rgb(var(--warn,154 74 7));--c-bad:rgb(var(--bad,185 28 28));--c-info:rgb(var(--info,109 40 217));--c-off:rgb(var(--off,75 85 99));
+--t-ok:rgb(var(--ok,19 116 54)/.12);--t-warn:rgb(var(--warn,154 74 7)/.12);--t-bad:rgb(var(--bad,185 28 28)/.12);--t-info:rgb(var(--info,109 40 217)/.12);--t-off:rgb(var(--off,75 85 99)/.12);
+--measure:72ch;--ease:cubic-bezier(.2,.7,.3,1);
+font:var(--fs-md)/1.5 var(--font);color:hsl(var(--foreground));padding:var(--s4) var(--s8) var(--s10);max-width:1120px;margin:0 auto;box-sizing:border-box}
 .paas *,.paas *::before,.paas *::after{box-sizing:border-box}
-.paas h2{font-size:18px;font-weight:600;line-height:1.3;margin:0}
-.paas h3{font-size:14px;font-weight:600;margin:0}
-.paas .sub{color:hsl(var(--muted-foreground));font-size:13px}
+.paas,.paas-modal,.paas-toasts{--e1:0 1px 2px rgb(30 27 75/.06);--e2:0 1px 2px rgb(30 27 75/.06),0 8px 24px -10px rgb(30 27 75/.18);--e3:0 2px 4px rgb(30 27 75/.06),0 24px 56px -16px rgb(30 27 75/.28);--shadow-sm:var(--e1);--shadow-md:var(--e2);
+--tonal:color-mix(in srgb,hsl(var(--primary)) 12%,hsl(var(--card)));--tonal-h:color-mix(in srgb,hsl(var(--primary)) 18%,hsl(var(--card)));--tonal-fg:color-mix(in srgb,hsl(var(--primary)) 80%,hsl(var(--foreground)));
+--tx2:color-mix(in srgb,hsl(var(--foreground)) 45%,hsl(var(--muted-foreground)));--border-strong:color-mix(in srgb,hsl(var(--foreground)) 14%,hsl(var(--border)));--well:hsl(var(--card));--spectrum:var(--paas-gradient,hsl(var(--primary)))}
+.dark .paas,.dark .paas-modal,.dark .paas-toasts{--e1:inset 0 1px 0 rgb(255 255 255/.04);--e2:inset 0 1px 0 rgb(255 255 255/.05),0 10px 30px -12px rgb(0 0 0/.6);--e3:inset 0 1px 0 rgb(255 255 255/.06),0 0 0 1px rgb(0 0 0/.4),0 28px 64px -20px rgb(0 0 0/.75);
+--tonal-fg:hsl(var(--primary));--border-strong:color-mix(in srgb,hsl(var(--primary)) 28%,hsl(var(--border)));--well:hsl(var(--background));
+--t-ok:rgb(var(--ok)/.14);--t-warn:rgb(var(--warn)/.14);--t-bad:rgb(var(--bad)/.14);--t-info:rgb(var(--info)/.14);--t-off:rgb(var(--off)/.14)}
+.paas table,.paas .kv,.paas .count,.paas .tile,.paas .pill,.paas .tag,.paas time,.paas .num{font-variant-numeric:tabular-nums}
+.paas h2{font-size:20px;font-weight:600;line-height:26px;letter-spacing:-.015em;margin:0}
+.paas h3{font-size:15px;font-weight:600;line-height:20px;letter-spacing:-.008em;margin:0}
+.paas .sub{color:var(--tx2);font-size:13px;line-height:18px}
 .paas .head{display:flex;gap:8px 16px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:0 0 10px;margin-bottom:16px;border-bottom:1px solid hsl(var(--border))}
 .paas .head>div:first-child{min-width:0;flex:1 1 320px;display:flex;gap:4px 12px;flex-wrap:wrap;align-items:baseline}.paas .head .sub{margin-top:0;max-width:70ch}
 .paas .head .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .paas .row{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:center}
 .paas .spread{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
-.paas .card{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:16px 20px;margin-top:16px;transition:border-color .15s}
-.paas .card[data-id]:hover,.paas .grid .item:hover{border-color:hsl(var(--primary))}
-.paas .grid .item.have{border-color:hsl(var(--primary));box-shadow:0 0 0 3px hsl(var(--ring)/.2)}
-.paas .sec-label{margin:24px 0 8px;font:600 12px/1.4 inherit;color:hsl(var(--muted-foreground));text-transform:uppercase;letter-spacing:.08em}
-.paas .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:0 16px;border:1px solid transparent;border-radius:10px;font:600 13px/1.4 inherit;cursor:pointer;color:hsl(222 47% 11%);background:var(--paas-gradient,hsl(var(--primary)));transition:opacity .15s,background-color .15s,border-color .15s}
-.paas .btn:hover:not(:disabled){opacity:.92}
+.paas .card{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:16px 20px;margin-top:16px;box-shadow:var(--e1);transition:border-color .12s,box-shadow .12s}
+.paas .card[data-id]:hover,.paas .grid .item:hover{border-color:var(--border-strong);box-shadow:var(--e2)}
+.paas .grid .item.have{border-color:hsl(var(--primary));background:var(--tonal)}
+.paas .sec-label{margin:32px 0 8px;font:600 12px/16px var(--font);color:hsl(var(--muted-foreground));letter-spacing:.01em}
+.paas .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 16px;border:1px solid transparent;border-radius:10px;font:600 13.5px/1.4 var(--font);cursor:pointer;color:#0B0D1A;background:var(--spectrum);box-shadow:inset 0 1px 0 rgb(255 255 255/.35),0 6px 16px -8px rgb(129 140 248/.55);transition:filter .12s,background-color .12s,border-color .12s,color .12s,transform .08s var(--ease)}
+.dark .paas .btn{box-shadow:inset 0 1px 0 rgb(255 255 255/.35)}
+.paas .btn:hover:not(:disabled){filter:brightness(1.06)}
+.paas .btn:active:not(:disabled){transform:scale(.98)}
+.paas .btn:is(.ghost,.link,.tonal,.danger){box-shadow:none}.paas .btn:is(.ghost,.link,.tonal,.danger):hover:not(:disabled){filter:none}
+.paas .btn.tonal{background:var(--tonal);color:var(--tonal-fg);border-color:transparent}
+.paas .btn.tonal:hover:not(:disabled){background:var(--tonal-h)}
 .paas .btn.ghost{background:none;color:hsl(var(--foreground));border-color:hsl(var(--border));font-weight:500}
-.paas .btn.ghost:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
+.paas .btn.ghost:hover:not(:disabled){background:hsl(var(--accent))}
 .paas .btn.link{background:none;border-color:transparent;color:hsl(var(--primary));font-weight:500;padding:0 8px}
-.paas .btn.link:hover:not(:disabled){background:hsl(var(--accent));opacity:1}
-.paas .btn.danger{background:none;color:hsl(var(--destructive));border-color:hsl(var(--destructive))}
-.paas .btn.danger.solid{background:hsl(var(--destructive));color:hsl(var(--background))}
-.paas .btn.sm{min-height:30px;padding:0 12px;font-size:12px}
+.paas .btn.link:hover:not(:disabled){background:hsl(var(--accent))}
+.paas .btn.danger{background:none;color:var(--c-bad);border-color:color-mix(in srgb,var(--c-bad) 55%,transparent)}
+.paas .btn.danger:hover:not(:disabled){background:var(--t-bad)}
+.paas .btn.danger.solid{background:var(--c-bad);color:#fff;border-color:transparent}
+.dark .paas .btn.danger.solid{color:hsl(232 28% 7%)}
+.paas .btn.sm{min-height:30px;padding:0 12px;font-size:12.5px}
 .paas .btn.link.sm{padding:0 8px}
 .paas .btn:disabled,.paas .btn[aria-busy=true]{opacity:.55;cursor:not-allowed}
+.paas .btn:not(.ghost):not(.link):not(.tonal):not(.danger):disabled{background:hsl(var(--accent));color:hsl(var(--muted-foreground));box-shadow:none;opacity:1}
 .paas .btn[aria-busy=true]{cursor:progress}
-.paas .btn svg,.paas .ico{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.paas .field{display:flex;flex-direction:column;gap:4px;margin:0 0 12px}
-.paas .field>label{font-weight:600;font-size:13px}
-.paas .field input,.paas .field select,.paas .field textarea{width:100%;min-height:36px;padding:7px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:hsl(var(--background));color:inherit;font:inherit}
+.paas .btn svg,.paas .ico{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.paas .field{display:flex;flex-direction:column;gap:6px;margin:0 0 12px}
+.paas .field>label{font-weight:500;font-size:13px}
+.paas .field input,.paas .field select,.paas .field textarea{width:100%;min-height:36px;padding:7px 12px;border:1px solid hsl(var(--input));border-radius:10px;background:var(--well);color:inherit;font:inherit;transition:border-color .12s,box-shadow .12s}
+.paas :is(.field input,.field select,.field textarea,.search>input):hover:not(:focus):not(:disabled){border-color:var(--tx2)}
 .paas .field textarea{min-height:90px;resize:vertical}
 .paas .field .hint{font-size:12px;color:hsl(var(--muted-foreground))}
-.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea{border-color:hsl(var(--destructive))}
-.paas .field .error{font-size:12px;color:hsl(var(--destructive))}
-.paas .tag,.paas .badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;border-radius:999px;padding:0 8px;color:hsl(var(--muted-foreground));background:none;border:1px solid hsl(var(--border));white-space:nowrap}
+.paas .field.invalid input,.paas .field.invalid select,.paas .field.invalid textarea,.paas .field.invalid input:focus-visible,.paas .field.invalid textarea:focus-visible,.paas .field.invalid select:focus-visible{border-color:var(--c-bad)}
+.paas .field .error,.paas .form-actions .error,.paas .err{font-size:12px;color:var(--c-bad)}
+.paas .field .error:not(:empty)::before{content:'\\25B2';font-size:9px;margin-right:6px;vertical-align:1px}
+.paas .tag,.paas .badge{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;line-height:18px;border-radius:6px;padding:0 7px;color:var(--tx2);background:none;border:1px solid hsl(var(--border));white-space:nowrap}
 .paas .tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.paas .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;line-height:20px;border-radius:999px;padding:0 10px;color:hsl(var(--foreground));background:hsl(var(--muted))}
-.paas .pill::before{content:'';width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
-.paas .pill.ok::before{background:hsl(var(--primary))}
-.paas .pill.warn{border:1px dashed hsl(var(--muted-foreground))}.paas .pill.warn::before{background:hsl(var(--muted-foreground));border-radius:2px}
-.paas .pill.fail{color:hsl(var(--destructive));background:color-mix(in srgb,hsl(var(--destructive)) 12%,transparent)}.paas .pill.fail::before{border-radius:0;clip-path:polygon(50% 0,100% 100%,0 100%)}
+.paas .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;line-height:22px;min-height:22px;border-radius:999px;padding:0 8px;letter-spacing:.01em;white-space:nowrap;color:hsl(var(--foreground));background:hsl(var(--muted))}
+.paas .pill::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.paas .pill.ok{color:var(--c-ok);background:var(--t-ok)}
+.paas .pill.warn{color:var(--c-warn);background:var(--t-warn)}.paas .pill.warn::before{border-radius:2px}
+.paas .pill.fail,.paas .pill.bad{color:var(--c-bad);background:var(--t-bad)}.paas .pill.fail::before,.paas .pill.bad::before{border-radius:0;clip-path:polygon(50% 0,100% 100%,0 100%)}
+.paas .pill.info{color:var(--c-info);background:var(--t-info)}
+.paas .pill.off{color:var(--c-off);background:var(--t-off)}.paas .pill.off::before{background:none;border:1.5px solid currentColor}
+.paas .pill.plain::before{display:none}
 .paas .table-wrap{overflow:auto;max-height:min(60vh,560px);-webkit-overflow-scrolling:touch}
 .paas table{width:100%;border-collapse:collapse;font-size:14px}
-.paas th,.paas td{padding:10px 12px;text-align:left;border-bottom:1px solid hsl(var(--border));vertical-align:middle}
-.paas th{position:sticky;top:0;z-index:1;background:hsl(var(--card));color:hsl(var(--muted-foreground));font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.06em;white-space:nowrap}
+.paas th,.paas td{padding:9px 12px;text-align:left;border-bottom:1px solid hsl(var(--border));vertical-align:middle}
+.paas th{position:sticky;top:0;z-index:1;background:hsl(var(--card));color:hsl(var(--muted-foreground));font-weight:600;font-size:12px;letter-spacing:.01em;white-space:nowrap;border-bottom-color:var(--border-strong)}
 .paas tr:last-child td{border-bottom:0}
 .paas th.n,.paas td.n{text-align:right;font-variant-numeric:tabular-nums}
-.paas .seg{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;border:1px solid hsl(var(--border));border-radius:10px;padding:3px;width:max-content;max-width:100%}
+.paas .seg{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;border:1px solid hsl(var(--border));border-radius:10px;padding:3px;background:hsl(var(--background));width:max-content;max-width:100%}
 .paas .seg::-webkit-scrollbar,.paas .subtabs::-webkit-scrollbar{display:none}
-.paas .seg button{flex:none;min-height:30px;padding:0 14px;border:0;border-radius:8px;background:none;color:hsl(var(--muted-foreground));font:500 13px/1.4 inherit;cursor:pointer;white-space:nowrap}
+.paas .seg button{flex:none;min-height:30px;padding:0 14px;border:0;border-radius:8px;background:none;color:var(--tx2);font:500 13px/1.4 var(--font);transition:color .12s,background-color .12s;cursor:pointer;white-space:nowrap}
 .paas .seg button:hover{color:hsl(var(--foreground))}
-.paas .seg button[aria-pressed=true],.paas .seg button[aria-selected=true]{background:hsl(var(--accent));color:hsl(var(--foreground))}
+.paas .seg button[aria-pressed=true],.paas .seg button[aria-selected=true]{background:hsl(var(--card));color:hsl(var(--foreground));font-weight:600;box-shadow:var(--e1),inset 0 0 0 1px hsl(var(--border))}
 .paas .subtabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid hsl(var(--border));margin-bottom:16px}
-.paas .subtabs button{position:relative;flex:none;min-height:40px;padding:0 14px;border:0;background:none;color:hsl(var(--muted-foreground));font:500 14px/1.4 inherit;cursor:pointer;white-space:nowrap}
+.paas .subtabs button{position:relative;flex:none;min-height:40px;padding:0 14px;border:0;background:none;color:var(--tx2);font:500 14px/1.4 var(--font);cursor:pointer;white-space:nowrap;transition:color .12s}
 .paas .subtabs button:hover{color:hsl(var(--foreground))}
 .paas .subtabs button[aria-selected=true]{color:hsl(var(--foreground));font-weight:600}
-.paas .subtabs button[aria-selected=true]::after{content:'';position:absolute;left:10px;right:10px;bottom:-1px;height:2px;border-radius:2px;background:var(--paas-gradient,hsl(var(--primary)))}
+.paas .subtabs button[aria-selected=true]::after{content:'';position:absolute;left:10px;right:10px;bottom:-1px;height:2px;border-radius:1px;background:var(--spectrum);animation:paas-line .2s var(--ease)}
+@keyframes paas-line{from{transform:scaleX(.4);opacity:0}to{transform:none;opacity:1}}
 .paas .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:16px}
-.paas .tile{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:16px;min-width:0}
-.paas .tile .k{font-size:12px;font-weight:500;color:hsl(var(--muted-foreground));text-transform:uppercase;letter-spacing:.06em}
-.paas .tile .v{font-size:28px;line-height:1.2;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.paas .tile{border:1px solid hsl(var(--border));background:hsl(var(--card));border-radius:12px;padding:16px;min-width:0;box-shadow:var(--e1)}
+.paas .tile .k{font-size:12px;line-height:16px;font-weight:600;color:hsl(var(--muted-foreground));letter-spacing:.01em}
+.paas .tile .v{font-size:28px;line-height:32px;letter-spacing:-.02em;font-weight:600;margin-top:6px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .paas .tile .v.sm{font-size:18px;line-height:1.5}
-.paas .tile .v small,.paas .tile .u{font-size:13px;font-weight:400;color:hsl(var(--muted-foreground))}
-.paas .tile .sub{margin-top:2px}
-.paas .gauge{height:4px;border-radius:4px;background:hsl(var(--muted));margin-top:12px;overflow:hidden}
-.paas .gauge i{display:block;height:100%;border-radius:4px;background:var(--paas-gradient,hsl(var(--primary)))}
+.paas .tile .v small,.paas .tile .u{font-size:13px;font-weight:400;letter-spacing:0;color:var(--tx2)}
+.paas .tile .sub{margin-top:4px}
+.paas .tiles.strip{gap:0;border:1px solid hsl(var(--border));border-radius:12px;background:hsl(var(--card));box-shadow:var(--e1);overflow:hidden}
+.paas .tiles.strip>.tile{border:0;border-radius:0;background:none;box-shadow:-1px 0 0 hsl(var(--border)),0 -1px 0 hsl(var(--border));padding:16px 20px}
+.paas .tiles.strip>.tile.warn .k::after{content:' \\25A0';color:var(--c-warn)}.paas .tiles.strip>.tile.fail .k::after{content:' \\25B2';color:var(--c-bad)}
+.paas .gauge{height:4px;border-radius:2px;background:hsl(var(--accent));margin-top:12px;overflow:hidden}
+.paas .gauge i{display:block;height:100%;border-radius:2px;background:var(--spectrum)}
 .paas .gauge.warn i{background:hsl(var(--foreground)/.55)}.paas .gauge.fail i{background:hsl(var(--destructive))}
 .paas .live{min-height:20px;font-size:13px;color:hsl(var(--muted-foreground))}
 .paas .live:empty{min-height:0}
-.paas .live.err,.paas .alert{color:hsl(var(--destructive))}
-.paas .alert{border:1px solid hsl(var(--destructive));border-radius:12px;padding:14px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
-.paas .empty{padding:48px 16px;margin-top:16px;text-align:center;color:hsl(var(--muted-foreground));display:flex;flex-direction:column;gap:8px;align-items:center;max-width:46ch;margin-inline:auto}
-.paas .empty .ei{width:48px;height:48px;border-radius:50%;background:hsl(var(--muted));color:hsl(var(--muted-foreground));display:grid;place-items:center;margin-bottom:4px}
-.paas .empty .ei svg{width:22px;height:22px}
-.paas .empty .et{font-size:15px;font-weight:600;color:hsl(var(--foreground))}
-.paas .empty .btn{margin-top:8px}
+.paas .live.err,.paas .alert{color:var(--c-bad)}
+.paas .alert{border:1px solid color-mix(in srgb,var(--c-bad) 40%,transparent);background:var(--t-bad);border-radius:12px;padding:12px 16px;margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.paas .empty{padding:24px 0;margin-top:8px;text-align:left;color:var(--tx2);font-size:13px;line-height:18px;display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+.paas .empty>span:not(.ei):not(.et){max-width:52ch}
+.paas .empty .ei{width:40px;height:40px;border-radius:12px;background:hsl(var(--card));border:1px solid hsl(var(--border));box-shadow:var(--e1);color:var(--tx2);display:grid;place-items:center;margin-bottom:8px}
+.paas .empty .ei svg{width:20px;height:20px}
+.paas .empty .et{font-size:15px;line-height:20px;font-weight:600;letter-spacing:-.008em;color:hsl(var(--foreground))}
+.paas .empty .btn{margin-top:10px}
+.paas .card>.empty:only-child,.paas .list>.empty{padding:8px 0 4px;margin:0}.paas .list>.empty{padding:16px}
 .paas .skel{display:flex;flex-direction:column;gap:12px;margin-top:16px}
 .paas .skel i{display:block;border-radius:8px;background:linear-gradient(90deg,hsl(var(--muted)) 25%,hsl(var(--muted-foreground)/.18) 50%,hsl(var(--muted)) 75%);background-size:200% 100%;animation:paas-shimmer 1.4s linear infinite}
 .paas .skel .sk-card{border:1px solid hsl(var(--border));border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px;background:hsl(var(--card))}
@@ -85,12 +118,111 @@ const PAAS_CSS = `
 .paas .skel .sk-row{height:36px}.paas .skel .sk-head{height:14px;width:100%;opacity:.7}
 @keyframes paas-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
 .paas .confirm{border:1px solid hsl(var(--border));border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:hsl(var(--card))}
-.paas .confirm.danger{border-color:hsl(var(--destructive))}
+.paas .confirm.danger{border-color:var(--c-bad)}
 .paas .confirm label{display:flex;gap:8px;align-items:flex-start;font-size:13px}
 .paas .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .paas :focus-visible{outline:2px solid hsl(var(--ring));outline-offset:2px}
+.paas a:not(.btn){color:hsl(var(--primary));text-decoration:underline;text-decoration-color:hsl(var(--primary)/.35);text-underline-offset:2px}
+.paas a:not(.btn):hover{text-decoration-color:currentColor}
+.paas code,.paas kbd{font:500 .92em/1.4 var(--mono);background:hsl(var(--muted));border-radius:var(--r-sm);padding:1px 6px}
+.paas kbd{border:1px solid hsl(var(--border));border-bottom-width:2px}
+.paas pre,.paas .code{font:13px/1.55 var(--mono);background:hsl(var(--muted));border:1px solid hsl(var(--border));border-radius:var(--r);padding:var(--s3) var(--s4);margin:var(--s2) 0;overflow:auto;white-space:pre;max-height:420px}
+.paas pre code{background:none;padding:0}
+.paas .muted{color:hsl(var(--muted-foreground))}.paas .small{font-size:var(--fs-xs)}.paas .mono{font-family:var(--mono)}
+.paas .truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.paas .clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.paas .stack{display:flex;flex-direction:column;gap:var(--s3)}.paas .stack.tight{gap:var(--s2)}.paas .stack.loose{gap:var(--s4)}
+.paas .grow{flex:1 1 auto;min-width:0}
+.paas .card>h3:first-child,.paas .card>.card-head:first-child{margin-bottom:var(--s1)}
+.paas .card>h3+.sub{margin-bottom:var(--s3)}
+.paas .card-head{display:flex;gap:var(--s2) var(--s3);flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:var(--s3)}
+.paas .card-head>div:first-child{min-width:0;flex:1 1 240px}
+.paas .card-head .sub{margin-top:2px}
+.paas .card.flat{background:none}.paas .card.tight{padding:var(--s3) var(--s4)}
+.paas .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:var(--s3);margin-top:var(--s4)}
+.paas .cards>.card{margin-top:0;display:flex;flex-direction:column;gap:var(--s2);min-width:0}
+.paas .cards>.card .foot{margin-top:auto;padding-top:var(--s2);display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+.paas .toolbar{display:flex;gap:var(--s2) var(--s3);flex-wrap:wrap;align-items:center;margin:0 0 var(--s4)}
+.paas .toolbar .search{flex:1 1 260px}
+.paas .search{position:relative;display:block;min-width:0}
+.paas .search>.ico{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:hsl(var(--muted-foreground));pointer-events:none}
+.paas .search>input{width:100%;min-height:36px;padding:7px 12px 7px 36px;border:1px solid hsl(var(--input));border-radius:var(--r);background:hsl(var(--background));color:inherit;font:inherit}
+.paas .field input:focus-visible,.paas .field select:focus-visible,.paas .field textarea:focus-visible,.paas .search>input:focus-visible,.paas input.input:focus-visible,.paas select.input:focus-visible{outline:none;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.22)}
+.paas .field input::placeholder,.paas .field textarea::placeholder,.paas .search>input::placeholder{color:hsl(var(--muted-foreground)/.8)}
+.paas .field .req{color:hsl(var(--destructive));margin-left:2px}
+.paas .field>label .opt{font-weight:400;color:hsl(var(--muted-foreground));margin-left:4px}
+.paas .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:0 var(--s4)}
+.paas .form-actions{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin-top:var(--s2)}
+.paas .list{border:1px solid hsl(var(--border));border-radius:var(--r-lg);background:hsl(var(--card));box-shadow:var(--e1);margin-top:var(--s4);overflow:hidden}
+.paas .list>.li{display:flex;gap:var(--s2) var(--s4);flex-wrap:wrap;align-items:center;padding:var(--s3) var(--s4);border-bottom:1px solid hsl(var(--border))}
+.paas .list>.li:last-child{border-bottom:0}
+.paas .list>.li>.main{flex:1 1 240px;min-width:0}
+.paas .list>.li .t{font-weight:600;overflow-wrap:anywhere}
+.paas .list>.li .actions{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin-left:auto}
+.paas .kv{display:grid;grid-template-columns:max-content 1fr;gap:var(--s2) var(--s4);margin:0;font-size:var(--fs-sm)}
+.paas .kv dt{color:hsl(var(--muted-foreground))}.paas .kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.paas .callout{display:flex;gap:var(--s3);align-items:flex-start;border:1px solid hsl(var(--border));border-radius:var(--r);padding:var(--s3) var(--s4);margin-top:var(--s4);background:hsl(var(--card));font-size:var(--fs-sm)}
+.paas .callout>.ico{margin-top:2px}
+.paas .callout.info{border-color:color-mix(in srgb,var(--c-info) 30%,transparent);background:var(--t-info)}.paas .callout.info>.ico{color:var(--c-info)}
+.paas .callout.ok{border-color:color-mix(in srgb,var(--c-ok) 30%,transparent);background:var(--t-ok)}.paas .callout.ok>.ico{color:var(--c-ok)}
+.paas .callout.warn{border-color:color-mix(in srgb,var(--c-warn) 30%,transparent);background:var(--t-warn)}.paas .callout.warn>.ico{color:var(--c-warn)}
+.paas .callout.bad{border-color:color-mix(in srgb,var(--c-bad) 30%,transparent);background:var(--t-bad)}.paas .callout.bad>.ico{color:var(--c-bad)}
+.paas .switch{position:relative;flex:none;width:36px;height:20px;border-radius:var(--r-full);border:0;padding:0;background:hsl(var(--input));cursor:pointer;transition:background-color .15s}
+.paas .switch::after{content:'';position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:hsl(var(--background));box-shadow:var(--shadow-sm);transition:transform .15s var(--ease)}
+.paas .switch[aria-checked=true]{background:hsl(var(--primary))}.paas .switch::after{background:hsl(var(--card))}.dark .paas .switch[aria-checked=true]::after{background:hsl(var(--primary-foreground))}.paas .switch[aria-checked=true]::after{transform:translateX(16px)}
+.paas .switch:disabled{opacity:.5;cursor:not-allowed}
+.paas .chip{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 12px;border:1px solid hsl(var(--border));border-radius:var(--r-full);background:none;color:var(--tx2);transition:color .12s,background-color .12s,border-color .12s;font:500 var(--fs-sm)/1.4 var(--font);cursor:pointer;white-space:nowrap}
+.paas .chip:hover{color:hsl(var(--foreground));border-color:var(--border-strong)}
+.paas .chip[aria-pressed=true]{color:var(--tonal-fg);background:var(--tonal);border-color:transparent;font-weight:600}
+.paas .divider{height:1px;background:hsl(var(--border));border:0;margin:var(--s4) 0}
+.paas .count{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 6px;border-radius:var(--r-full);background:hsl(var(--accent));color:var(--tx2);font:600 12px/1 var(--font);font-variant-numeric:tabular-nums}
+.paas .icon-btn{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:var(--r-md);border:1px solid transparent;background:none;color:var(--tx2);cursor:pointer;transition:background-color .12s,color .12s}
+.paas .icon-btn:hover:not(:disabled){background:hsl(var(--accent));color:hsl(var(--foreground))}
+.paas .tiles:not(.strip)>.tile.ok{border-color:rgb(var(--ok)/.45)}.paas .tiles:not(.strip)>.tile.warn{border-color:rgb(var(--warn)/.5)}.paas .tiles:not(.strip)>.tile.fail{border-color:rgb(var(--bad)/.5)}
+.paas .gauge.warn i{background:var(--c-warn)}.paas .gauge.fail i{background:var(--c-bad)}
+.paas-modal{border:1px solid hsl(var(--border));border-radius:14px;padding:0;overflow:hidden;background:hsl(var(--popover));color:hsl(var(--popover-foreground,var(--foreground)));box-shadow:var(--e3);width:min(560px,calc(100vw - 32px));max-height:min(86vh,760px);font:14px/1.5 Inter,ui-sans-serif,system-ui,sans-serif}
+.paas-modal[open]{animation:paas-in .24s var(--ease)}
+.paas-modal::before{content:'';display:block;height:2px;background:var(--spectrum)}
+.paas-modal::backdrop{background:rgb(21 22 31/.32)}
+.dark .paas-modal::backdrop{background:rgb(5 6 12/.62)}
+.paas-modal .m-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px 14px 24px;border-bottom:1px solid hsl(var(--border))}
+.paas-modal .m-head h2{font-size:16px;line-height:22px;letter-spacing:-.008em;margin:0}
+.paas-modal .pm-x:hover{background:hsl(var(--accent))}
+.paas-modal .m-body{padding:20px 24px;overflow:auto;max-height:calc(min(86vh,760px) - 130px)}
+.paas-modal .m-foot{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:14px 24px;border-top:1px solid hsl(var(--border))}
+.paas-toasts{position:fixed;z-index:60;right:16px;bottom:16px;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none;max-width:min(420px,calc(100vw - 32px))}
+.paas-toasts .toast{pointer-events:auto;display:flex;gap:10px;align-items:center;min-height:44px;padding:10px 14px;border-radius:12px;border:1px solid hsl(var(--border));background:hsl(var(--popover));color:hsl(var(--popover-foreground,var(--foreground)));box-shadow:var(--e3);font:400 14px/20px Inter,ui-sans-serif,system-ui,sans-serif;animation:paas-in .18s var(--ease)}
+.paas-toasts .toast .tg{flex:none;font-size:11px;line-height:1;color:var(--c,hsl(var(--primary)))}
+.paas-toasts .toast.out{opacity:0;transform:translateY(4px);transition:opacity .12s,transform .12s}
+.paas-toasts .toast.ok{--c:rgb(var(--ok))}.paas-toasts .toast.bad{--c:rgb(var(--bad))}.paas-toasts .toast.warn{--c:rgb(var(--warn))}
+@keyframes paas-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (max-width:640px){.paas-toasts{right:16px;left:16px;bottom:16px;max-width:none;align-items:center}}
+@media (prefers-reduced-motion:reduce){.paas-modal,.paas-toasts .toast{animation:none!important;transition:none!important}}
+@media (max-width:640px){.paas table.rwd thead{display:none}.paas table.rwd tr{display:block;padding:var(--s3) 0;border-bottom:1px solid hsl(var(--border))}.paas table.rwd tr:last-child{border-bottom:0}
+.paas table.rwd td{display:flex;gap:var(--s3);justify-content:space-between;align-items:center;border:0;padding:4px 0;text-align:right}
+.paas table.rwd td::before{content:attr(data-label);color:hsl(var(--muted-foreground));font-size:var(--fs-xs);font-weight:600;letter-spacing:.01em;text-align:left}
+.paas table.rwd td:not([data-label])::before{display:none}.paas table.rwd td:not([data-label]){justify-content:flex-start}
+.paas .head .actions{flex:0 1 auto}.paas .kv{grid-template-columns:1fr;gap:2px}.paas .kv dd{margin-bottom:var(--s2)}
+.paas .toolbar>*{flex:1 1 100%}.paas .toolbar .seg{max-width:100%}}
+.paas [hidden]{display:none!important}
+.dark .paas input,.dark .paas select,.dark .paas textarea{color-scheme:dark}
+.paas input[type=checkbox],.paas input[type=radio]{accent-color:hsl(var(--primary));width:16px;height:16px;margin:0;flex:none}
+.paas .check{display:flex;gap:var(--s2);align-items:flex-start;font-size:var(--fs-sm);cursor:pointer}.paas .check input{margin-top:2px}
+.paas fieldset{border:0;padding:0;margin:0 0 var(--s3);min-width:0}.paas legend{font-weight:600;font-size:var(--fs-sm);padding:0;margin-bottom:var(--s1)}
+.paas mark{background:hsl(var(--primary)/.22);color:inherit;border-radius:3px;padding:0 1px}
+.paas .chip .count{height:18px;min-width:18px;font-size:11px}.paas .chip[aria-pressed=true] .count{background:hsl(var(--card));color:var(--tonal-fg)}
+.paas button.pill{border:0;cursor:pointer;white-space:nowrap;min-height:24px}.paas button.pill:hover{box-shadow:0 0 0 2px hsl(var(--ring)/.3)}
+.paas details.fold>summary{list-style:none;cursor:pointer;display:flex;gap:var(--s2);align-items:center;font-weight:600;padding:var(--s2) 0}
+.paas details.fold>summary::-webkit-details-marker{display:none}
+.paas details.fold>summary::before{content:'';width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s;margin:0 4px}
+.paas details.fold[open]>summary::before{transform:rotate(45deg)}
+.paas .sticky{position:sticky;bottom:0;z-index:2;background:hsl(var(--background));padding:var(--s3) 0;border-top:1px solid hsl(var(--border));display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}
+.paas .card .sticky{background:hsl(var(--card))}
+.paas .steps{list-style:none;padding:0;margin:var(--s3) 0;display:flex;flex-direction:column;gap:var(--s2)}.paas .steps>li{display:flex;gap:var(--s3);align-items:baseline}
+.paas .subtabs.more{mask-image:linear-gradient(90deg,#000 calc(100% - 40px),transparent)}
+.paas .list.rows>.li{flex-wrap:nowrap}.paas .list.rows>.li .pill{flex:none}
 @media (pointer:coarse){.paas .btn,.paas .btn.sm,.paas .seg button,.paas .subtabs button,.paas .field input,.paas .field select{min-height:44px}.paas .confirm input[type=checkbox]{width:24px;height:24px}}
-@media (max-width:640px){.paas{padding:16px 16px 32px}.paas .tiles{grid-template-columns:1fr 1fr;gap:10px}.paas .tile .v{font-size:24px}}
+@media (max-width:640px){.paas{padding:var(--s3) var(--s4) var(--s8)}.paas .tiles{grid-template-columns:1fr 1fr;gap:10px}.paas .tiles.strip{gap:0}.paas .tiles.strip>.tile{padding:14px 16px}.paas .tile .v{font-size:24px;line-height:28px}.paas h2{font-size:18px;line-height:24px}}
 @media (prefers-reduced-motion:reduce){.paas *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}`;
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -123,6 +255,11 @@ const ICONS = {
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0 1 14 0M16 4.5a3.5 3.5 0 0 1 0 7M22 20a7 7 0 0 0-4-6.3"/>',
   box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  link: '<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
 };
 // icon('trash') -> inline SVG markup, decorative (put the words next to it)
@@ -135,7 +272,7 @@ const header = (title, subtitle, actions) => `<div class="head"><div><h2>${esc(t
 function errorBlock(message, onRetry) {
   const b = el(`<div class="alert" role="alert"><span>The UI server did not answer (${esc(message)})</span></div>`);
   if (onRetry) {
-    const r = el(`<button type="button" class="btn ghost">${icon('refresh')}Try again</button>`);
+    const r = el(`<button type="button" class="btn tonal">${icon('refresh')}Try again</button>`);
     r.addEventListener('click', onRetry);
     b.append(r);
   }
@@ -161,7 +298,7 @@ const tags = (list, max = 2) => {
 function emptyBlock(text, actionLabel, onAction, o = {}) {
   const b = el(`<div class="empty"><span class="ei">${icon(o.icon || 'inbox')}</span>${o.title ? `<span class="et">${esc(o.title)}</span>` : ''}<span>${esc(text)}</span></div>`);
   if (actionLabel && onAction) {
-    const a = el(`<button type="button" class="btn ghost">${esc(actionLabel)}</button>`);
+    const a = el(`<button type="button" class="btn tonal">${esc(actionLabel)}</button>`);
     a.addEventListener('click', onAction);
     b.append(a);
   }
@@ -205,116 +342,274 @@ function busy(button, label) {
   if (label) button.textContent = label;
   return () => { button.disabled = false; button.removeAttribute('aria-busy'); button.innerHTML = html; };
 }
+// the modal and toast live on document.body, outside the tab: give them their styles once, in <head>, with low priority
+function paasGlobalCss() {
+  if (document.getElementById('paas-global-css')) return;
+  const st = document.createElement('style');
+  st.id = 'paas-global-css';
+  st.textContent = `@layer paas-global{${PAAS_CSS}}`;
+  document.head.append(st);
+}
+
+// modal({title, body: element|markup, actions: [{label, kind:'ghost'|'danger'|'', onClick(close)}], onClose}) -> {el, close}
+// a native <dialog>: Escape and the X close it, focus returns to whatever had it. Use for forms that would crowd the page.
+function modal(o = {}) {
+  const prev = document.activeElement;
+  const d = el(`<dialog class="paas-modal" aria-labelledby="pm-t"><div class="m-head"><h2 id="pm-t">${esc(o.title || '')}</h2>
+    <button type="button" class="pm-x" aria-label="Close" style="border:0;background:none;cursor:pointer;color:inherit;padding:6px;border-radius:8px;display:grid">${icon('x').replace('class="ico"', 'class="ico" style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2"')}</button></div>
+    <div class="m-body paas" style="padding:20px 24px;max-width:none"></div><div class="m-foot paas" style="padding:14px 24px;max-width:none;margin:0"></div></dialog>`);
+  const body = d.querySelector('.m-body');
+  if (typeof o.body === 'string') body.innerHTML = o.body; else if (o.body) body.append(o.body);
+  const foot = d.querySelector('.m-foot');
+  const close = () => { if (d.open) d.close(); };
+  d.addEventListener('close', () => { d.remove(); o.onClose?.(); prev?.focus?.(); });
+  d.querySelector('.pm-x').addEventListener('click', close);
+  (o.actions || [{ label: 'Close', kind: 'ghost' }]).forEach((a) => {
+    const b = el(`<button type="button" class="btn ${a.kind || ''}">${esc(a.label)}</button>`);
+    b.addEventListener('click', () => (a.onClick ? a.onClick(close, b) : close()));
+    foot.append(b);
+  });
+  if (!foot.children.length) foot.remove();
+  paasGlobalCss();
+  document.body.append(d);
+  d.showModal();
+  (body.querySelector('input,select,textarea,button') || foot.querySelector('button'))?.focus();
+  return { el: d, close };
+}
+
+// toast('Saved', 'ok'|'bad'|'warn'|'') -> a short note (bottom right; bottom centre on phones) with a status glyph; it goes
+// away by itself after ms, waits while the pointer is on it, and is read out by screen readers
+function toast(text, kind = '', ms = 4000) {
+  let box = document.querySelector('.paas-toasts');
+  if (!box) {
+    box = el('<div class="paas-toasts" role="status" aria-live="polite"></div>');
+    paasGlobalCss();
+    document.body.append(box);
+  }
+  const g = { ok: '\u25CF', warn: '\u25A0', bad: '\u25B2' }[kind] || '\u25CF';
+  const t = el(`<div class="toast ${kind}"><span class="tg" aria-hidden="true">${g}</span><span>${esc(text)}</span></div>`);
+  box.append(t);
+  let left = ms, from = 0, timer = 0;
+  const out = () => { t.classList.add('out'); setTimeout(() => t.remove(), 130); };
+  const run = () => { from = Date.now(); timer = setTimeout(out, left); };
+  t.addEventListener('mouseenter', () => { clearTimeout(timer); left = Math.max(800, left - (Date.now() - from)); });
+  t.addEventListener('mouseleave', run);
+  run();
+}
+
+// searchBox('Search skills', value) -> markup: an input with a search icon; put it in a .toolbar
+const searchBox = (label, value = '', cls = '') => `<label class="search ${cls}">${icon('search')}<span class="sr">${esc(label)}</span><input type="search" placeholder="${esc(label)}" value="${esc(value)}" autocomplete="off"></label>`;
+
+// switchEl(on, label) -> markup: <button role=switch>; toggle aria-checked yourself on click
+const switchEl = (on, label, attrs = '') => `<button type="button" class="switch" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(label)}" ${attrs}></button>`;
+
+// callout('info'|'ok'|'warn'|'bad', 'markup (trusted)') -> markup: a tinted note with an icon
+const callout = (kind, html) => `<div class="callout ${kind}">${icon(kind === 'ok' ? 'check' : kind === 'info' ? 'info' : 'warning')}<div>${html}</div></div>`;
+// sub-tab strips that scroll sideways on a phone fade at the right edge while more tabs are hidden (runs once per page)
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.__paasSubtabs) {
+  window.__paasSubtabs = true;
+  const mark = () => document.querySelectorAll('.paas .subtabs').forEach((t) => t.classList.toggle('more', t.scrollWidth - t.clientWidth - t.scrollLeft > 4));
+  let q = 0;
+  const soon = () => { if (!q) q = requestAnimationFrame(() => { q = 0; mark(); }); };
+  addEventListener('resize', soon);
+  document.addEventListener('scroll', soon, true);
+  new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
+}
 // <<< paas shared
 
 // Users tab (root only): the people on this VM, add / password / lock / remove (data: server.js -> paas-user), and the
 // model profiles (paas-model: Models subtab).
 
 const CSS = `
-.paas .us-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 12px;padding:14px 0}
-.paas .us-form .field{margin:0 0 8px}
-.paas .us-acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.paas .us-acts .danger{margin-left:8px}
-.paas .us-legend{padding:10px 0 4px}
-.paas .us-show{display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:8px}`;
+.paas .us-status{margin:0 0 var(--s3)}
+.paas .us-name{display:inline-flex;gap:var(--s2);align-items:center;white-space:nowrap}
+.paas .us-acts{display:flex;gap:var(--s1) var(--s2);flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.paas .us-acts .confirm{order:9;flex:1 1 100%;min-width:min(100%,280px);text-align:left}
+.paas .btn[hidden]{display:none}
+.paas .us-legend{margin-top:var(--s3)}
+.paas .us-show{display:inline-flex;align-items:center;gap:var(--s2);font-size:var(--fs-sm);margin:0 0 var(--s3);cursor:pointer}
+.paas .us-inline{display:flex;gap:var(--s2) var(--s3);flex-wrap:wrap;align-items:flex-end}
+.paas .us-inline .field{margin:0;flex:0 1 280px;min-width:0}
+.paas .us-inline .btn{flex:none}
+.paas .us-note{flex:1 1 220px;min-width:0;align-self:center}
+.paas .form-actions .error,.paas .us-err{font-size:var(--fs-sm);color:var(--c-bad)}
+.paas .us-url{font-family:var(--mono);font-size:var(--fs-xs);overflow-wrap:anywhere}
+.paas .mo-res>td{background:hsl(var(--muted)/.4)}
+.paas .mo-res .table-wrap{max-height:none}
+.paas .mo-meta{margin-top:var(--s2)}
+.paas .us-sep{width:1px;align-self:stretch;min-height:var(--s5);background:hsl(var(--border))}
+.paas .us-out pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.paas .us-out .callout{margin:0 0 var(--s3)}
+.paas .field textarea.vm-text{min-height:320px;font:var(--fs-sm)/1.55 var(--mono);tab-size:2}
+.paas .vm-file [hidden]{display:none}
+.paas .vm-probs .callout{margin:0 0 var(--s3)}
+.paas .vm-probs ul{margin:var(--s1) 0 0;padding-left:var(--s5)}
+.paas .vm-swcell{display:flex;gap:var(--s2);align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.paas .vm-swcell .confirm{flex:1 1 100%;text-align:left}
+.paas .vm-state{min-width:5.5em;text-align:right}
+.paas .vm-svc{font-family:var(--mono);font-size:var(--fs-sm)}
+@media (max-width:640px){
+.paas .us-sep{display:none}
+.paas .vm-state{min-width:0}
+.paas table.rwd td{min-width:0;overflow-wrap:anywhere}
+.paas table.rwd td>*{min-width:0}
+.paas table.rwd td.us-actcell{justify-content:flex-end}
+.paas table.rwd td.us-actcell:empty{display:none}
+.paas table.rwd tr.mo-res>td{display:block;text-align:left;padding:var(--s2)}
+.paas .us-inline .field,.paas .us-inline .btn{flex:1 1 100%}
+}`;
 
-const NAME_RULE = 'Lower-case letters, digits, . _ - ; up to 32 (a local account cannot start with a digit; an AD one may)';
+const NAME_RULE = 'Lower-case letters, digits, dot, dash or underscore, up to 32. A local account cannot start with a digit.';
 // one compatibility result (paas-model check --json) as table rows; the Status tab has the same renderer
 const ms = (n) => (n == null ? '' : n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${n} ms`);
 const checkRows = (r) => {
-  if (!r.plain) return `<div class="alert">${esc(r.error || r.out || 'Check failed')}</div>`;
-  const pl = (ok) => `<span class="pill ${ok ? 'ok' : 'fail'}">${ok ? 'OK' : 'Problem'}</span>`;
-  const row = (name, x, detail) => `<tr><td>${name}<div class="sub">${esc(x.ok ? detail : x.error || 'failed')}</div></td><td class="n">${ms(x.ms)}</td><td>${pl(x.ok)}</td></tr>`;
-  return `<div class="table-wrap"><table>
-    ${row('Tool call', r.plain, `tool_use came back${r.plain.input ? `: ${JSON.stringify(r.plain.input)}` : ''}${r.plain.model ? ` · model ${r.plain.model}` : ''}`)}
-    ${row('Streaming', r.stream, `SSE parsed, ${r.stream.events} events, tool input rebuilt${r.stream.first_byte_ms != null ? ` · first byte ${ms(r.stream.first_byte_ms)}` : ''}`)}
-    <tr><td>Engine<div class="sub">${esc(r.engine_version)}</div></td><td></td><td></td></tr></table></div>
-    <div class="sub" style="margin-top:6px">${esc(r.url)}${r.has_key ? '' : ' · no key set'} · checked ${new Date(r.at).toLocaleTimeString()}</div>`;
+  if (!r.plain) return callout('bad', `<b>The check did not finish.</b> ${esc(r.error || r.out || 'No answer from the model server.')}`);
+  const pl = (ok) => `<span class="pill ${ok ? 'ok' : 'bad'}">${ok ? 'Works' : 'Problem'}</span>`;
+  const row = (name, x, detail) => `<tr><td data-label="Check"><b>${name}</b><div class="sub">${esc(x.ok ? detail : x.error || 'Failed')}</div></td><td class="n" data-label="Time">${ms(x.ms)}</td><td data-label="Result">${pl(x.ok)}</td></tr>`;
+  return `<div class="table-wrap"><table class="rwd"><tbody>
+    ${row('Tool call', r.plain, `The model called a tool${r.plain.input ? `: ${JSON.stringify(r.plain.input)}` : ''}${r.plain.model ? ` · model ${r.plain.model}` : ''}`)}
+    ${row('Streaming', r.stream, `${r.stream.events} events streamed and the tool input rebuilt${r.stream.first_byte_ms != null ? ` · first byte after ${ms(r.stream.first_byte_ms)}` : ''}`)}
+    <tr><td data-label="Engine"><b>Engine</b><div class="sub">${esc(r.engine_version)}</div></td><td></td><td></td></tr></tbody></table></div>
+    <div class="sub mo-meta">${esc(r.url)}${r.has_key ? '' : ' · no key saved'} · checked ${new Date(r.at).toLocaleTimeString()}</div>`;
 };
-const STATE = { Locked: ['fail', 'Cannot sign in'], Active: ['ok', 'Their chat is running now'], Idle: ['warn', 'Idle; starts at their next sign-in'] };
+// person status: shape + colour (never colour alone), with the plain-words meaning as a tooltip
+const STATE = { Locked: ['warn', 'Cannot sign in until you unlock them'], Active: ['ok', 'Their chat is running now'], Idle: ['off', 'Starts at their next sign-in'] };
 
 export function mount(container, api) {
-  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Users', 'Each person signs in with their own VM account and gets their own chats, files and brains. You (root) can see everything.', '<span class="slot"></span>')}
-    <div class="subtabs" role="tablist"><button role="tab" aria-selected="true" data-pane="people">People</button><button role="tab" aria-selected="false" data-pane="models">Models</button></div>
-    <div class="pane-models" hidden><div class="mo-form"></div><div class="card"><div class="mo-list">${skeleton('table')}</div></div></div>
-    <div class="pane-people"><div class="form-slot"></div><div class="card"><div class="list">${skeleton('table')}</div></div>
-    <form class="card ctx" novalidate><h3>Chat context window</h3>
-      <p class="sub" style="margin:4px 0 12px">How many tokens a chat on the regular model (Opus) holds before Claude summarises it (auto-compact runs at about 80-85% of this). For everyone, web UI and terminal, from their next session. Opus (1M context) in the model picker keeps its 1M window. Set it no higher than the model behind your gateway really accepts.</p>
-      <div class="row" style="align-items:flex-end"><div class="field" style="margin:0;max-width:220px"><label for="f-ctx">Window (tokens)</label><input id="f-ctx" class="f-ctx" inputmode="numeric" placeholder="200000"></div>
-      <button type="submit" class="btn f-cs">Save</button><button type="button" class="btn ghost f-cd">Use default (200000)</button><span class="sub f-cst" role="status"></span></div></form></div></div>`;
-  const head = container.querySelector('.actions');
-  const addBtn = el('<button class="btn add">' + icon('plus') + ' Add person</button>');
+  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Users', 'Who can sign in to this VM and which models they use. Each person has their own chats and files; only you (root) see this tab.', '<span class="slot"></span>')}
+    <div class="subtabs" role="tablist" aria-label="Users sections"><button type="button" role="tab" id="us-t-people" aria-controls="us-p-people" aria-selected="true" tabindex="0" data-pane="people">People</button><button type="button" role="tab" id="us-t-models" aria-controls="us-p-models" aria-selected="false" tabindex="-1" data-pane="models">Models</button><button type="button" role="tab" id="us-t-vm" aria-controls="us-p-vm" aria-selected="false" tabindex="-1" data-pane="vm">This VM</button></div>
+    <div class="us-status"></div>
+    <div class="pane-vm" id="us-p-vm" role="tabpanel" aria-labelledby="us-t-vm" hidden></div>
+    <div class="pane-models" id="us-p-models" role="tabpanel" aria-labelledby="us-t-models" hidden><div class="mo-form"></div><div class="card"><div class="mo-list">${skeleton('table')}</div></div></div>
+    <div class="pane-people" id="us-p-people" role="tabpanel" aria-labelledby="us-t-people"><div class="form-slot"></div><div class="out-slot"></div><div class="card"><div class="us-list">${skeleton('table')}</div></div>
+    <form class="card ctx" novalidate><div class="card-head"><div><h3>Chat context window</h3>
+      <div class="sub">How many tokens a chat on the regular model holds before Claude summarises it (at about 80–85% of this). Applies to everyone, in the web UI and the terminal, from their next session. Set it no higher than the model behind your gateway accepts; the 1M option in the model picker keeps its own window.</div></div></div>
+      <div class="us-inline" style="margin-top:var(--s3)"><div class="field"><label for="f-ctx">Window (tokens)</label><input id="f-ctx" class="f-ctx" inputmode="numeric" placeholder="200000" aria-describedby="f-cst f-cer"></div>
+      <button type="submit" class="btn ghost f-cs">Save</button><button type="button" class="btn link f-cd">Use default (200,000)</button></div>
+      <div class="sub f-cst" id="f-cst" role="status" style="margin-top:var(--s2)"></div><div class="us-err f-cer" id="f-cer" role="alert"></div></form></div></div>`;
+  const head = container.querySelector('.head .actions');
+  const addBtn = el(`<button type="button" class="btn add">${icon('plus')}Add person</button>`);
   head.appendChild(addBtn);
-  const list = container.querySelector('.list');
+  const list = container.querySelector('.us-list');
   const slot = container.querySelector('.form-slot');
-  const status = statusLine(container.querySelector('.paas'));
+  const status = statusLine(container.querySelector('.us-status'));
   const say = (t) => status.say(t);
+  const done = (t) => { say(t); toast(t, 'ok'); };
   mountSettings(container, api, say, status);
 
   async function load() {
     const r = await api.rpc('GET', 'list').catch((e) => ({ out: String(e.message || e) }));
-    if (!r.ok) { list.replaceChildren(errorBlock(r.out, load)); return; }
+    if (!r.ok) { list.replaceChildren(errorBlock(r.out || 'no answer', load)); return; }
     const rows = r.users.map((u) => {
-      const [cls, tip] = STATE[u.locked ? 'Locked' : u.running ? 'Active' : 'Idle'];
       const label = u.locked ? 'Locked' : u.running ? 'Active' : 'Idle';
-      return `<tr data-n="${esc(u.name)}"><td><b>${esc(u.name)}</b></td><td class="sub">${esc(u.home)}</td>
-      <td><span class="pill ${cls}" title="${esc(tip)}">${label}</span></td>
-      <td class="us-set">${settingsPill(u.name)}</td>
-      <td>${u.name === 'root' ? '' : `<div class="us-acts"><button class="btn link sm" data-a="passwd">Password</button>
-        <button class="btn link sm" data-a="${u.locked ? 'unlock' : 'lock'}">${u.locked ? 'Unlock' : 'Lock'}</button>
-        <button class="btn danger sm" data-a="remove">Remove</button></div>`}</td></tr>`;
+      const [cls, tip] = STATE[label];
+      const me = u.name === 'root';
+      return `<tr data-n="${esc(u.name)}"><td data-label="Name"><span class="us-name"><b>${esc(u.name)}</b>${me ? '<span class="tag">You</span>' : ''}</span></td>
+      <td data-label="Home folder"><span class="mono small muted">${esc(u.home)}</span></td>
+      <td data-label="Status"><span class="pill ${cls}" title="${esc(tip)}">${label}</span></td>
+      <td data-label="Settings" class="us-set">${settingsPill(u.name)}</td>
+      <td class="us-actcell"><div class="us-acts"><button type="button" class="btn link sm" data-a="status" aria-label="Status of ${esc(u.name)}">Status</button>
+        <button type="button" class="btn link sm" data-a="logs" aria-label="Web UI log of ${esc(u.name)}">Logs</button>
+        <button type="button" class="btn link sm" data-a="restart" aria-label="Restart the web UI of ${esc(u.name)}">${icon('refresh')}Restart</button>
+        ${me ? '' : `<span class="us-sep" aria-hidden="true"></span><button type="button" class="btn link sm" data-a="passwd" aria-label="Change password for ${esc(u.name)}">${icon('key')}Password</button>
+        <button type="button" class="btn link sm" data-a="${u.locked ? 'unlock' : 'lock'}" aria-label="${u.locked ? 'Unlock' : 'Lock'} ${esc(u.name)}">${icon(u.locked ? 'unlock' : 'lock')}${u.locked ? 'Unlock' : 'Lock'}</button>
+        <button type="button" class="btn danger sm" data-a="remove" aria-label="Remove ${esc(u.name)}">Remove</button>`}</div></td></tr>`;
     }).join('');
-    list.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Home folder</th><th>Status</th><th>Settings</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
-      <div class="sub us-legend">Active = chat running now. Idle = starts at next sign-in. Locked = cannot sign in.</div>`;
+    list.innerHTML = `<div class="table-wrap"><table class="rwd"><thead><tr><th scope="col">Name</th><th scope="col">Home folder</th><th scope="col">Status</th><th scope="col">Settings</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="sub small us-legend">Active: their chat is running now. Idle: it starts at their next sign-in. Locked: they cannot sign in.</div>`;
     if (r.users.length <= 1) list.appendChild(emptyBlock('Add a person so they can sign in with their own chats and files.', 'Add person', () => addBtn.click(), { icon: 'users', title: 'Nobody else yet' }));
     list.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => act(b.closest('tr').dataset.n, b.dataset.a, b)));
   }
 
-  function passwordForm(title, name) {
+  // close a form and put focus back where it makes sense
+  const closeForm = (box, back) => { box.innerHTML = ''; (back && back.isConnected ? back : addBtn).focus(); };
+
+  function passwordForm(title, name, back) {
     const adding = !name;
-    slot.innerHTML = `<form class="card" novalidate><h3 style="margin:12px 0 0">${esc(title)}</h3><div class="us-form">
-      <div class="field"><label for="f-n">Name</label><input id="f-n" class="f-n" value="${esc(name || '')}" ${adding ? '' : 'readonly'} autocomplete="off">${adding ? `<span class="hint">${NAME_RULE}</span>` : ''}</div>
-      <div class="field"><label for="f-p">Password</label><input id="f-p" class="f-p" type="password" autocomplete="new-password"><span class="hint">At least 8 characters, no colons</span></div>
-      <div class="field"><label for="f-p2">Password again</label><input id="f-p2" class="f-p2" type="password" autocomplete="new-password"></div></div>
+    slot.innerHTML = `<form class="card" novalidate aria-labelledby="f-title"><h3 id="f-title">${esc(title)}</h3><div class="fields" style="margin-top:var(--s3)">
+      <div class="field"><label for="f-n">Name</label><input id="f-n" class="f-n" value="${esc(name || '')}" ${adding ? 'required' : 'readonly'} autocomplete="off" autocapitalize="none" spellcheck="false"${adding ? ' aria-describedby="f-n-h"' : ''}>${adding ? `<span class="hint" id="f-n-h">${NAME_RULE}</span>` : ''}</div>
+      <div class="field"><label for="f-p">Password</label><input id="f-p" class="f-p" type="password" required autocomplete="new-password" aria-describedby="f-p-h"><span class="hint" id="f-p-h">At least 8 characters, no colons</span></div>
+      <div class="field"><label for="f-p2">Repeat password</label><input id="f-p2" class="f-p2" type="password" required autocomplete="new-password"></div></div>
       <label class="us-show"><input type="checkbox" class="f-show"> Show passwords</label>
-      <div class="row" style="padding-bottom:14px;justify-content:flex-start"><button type="submit" class="btn f-s">Save</button><button type="button" class="btn ghost f-c">Cancel</button><span class="sub f-st" role="alert" style="color:hsl(var(--destructive))"></span></div></form>`;
+      <div class="form-actions"><button type="submit" class="btn f-s">${adding ? `${icon('plus')}Add person` : 'Save password'}</button><button type="button" class="btn ghost f-c">Cancel</button><span class="error f-st" role="alert"></span></div></form>`;
     const q = (s) => slot.querySelector(s);
-    const err = (t) => { q('.f-st').textContent = t; };
-    q('.f-c').addEventListener('click', () => { slot.innerHTML = ''; addBtn.focus(); });
+    const err = (t, field) => {
+      q('.f-st').textContent = t;
+      slot.querySelectorAll('.field').forEach((f) => f.classList.remove('invalid'));
+      if (field) { q(field).closest('.field').classList.add('invalid'); q(field).focus(); }
+    };
+    const cancel = () => closeForm(slot, back);
+    q('.f-c').addEventListener('click', cancel);
+    q('form').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } });
     q('.f-show').addEventListener('change', (e) => { q('.f-p').type = q('.f-p2').type = e.target.checked ? 'text' : 'password'; });
-    q('form').addEventListener('input', () => err(''));
+    q('form').addEventListener('input', () => { if (q('.f-st').textContent) err(''); });
     q('form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const n = q('.f-n').value.trim();
       const p = q('.f-p').value;
-      if (adding && !n) return err('Enter a name');
-      if (adding && !/^[a-z0-9_][a-z0-9_.-]{0,31}$/.test(n)) return err(`Name: ${NAME_RULE}`);
-      if (p.length < 8 || /[\r\n:]/.test(p)) return err('Password: at least 8 characters, no colons');
-      if (p !== q('.f-p2').value) return err('The two passwords differ');
-      const restore = busy(q('.f-s'), 'Saving…');
+      if (adding && !n) return err('Enter a name.', '.f-n');
+      if (adding && !/^[a-z0-9_][a-z0-9_.-]{0,31}$/.test(n)) return err(`Name: ${NAME_RULE}`, '.f-n');
+      if (p.length < 8 || /[\r\n:]/.test(p)) return err('The password needs at least 8 characters and no colons.', '.f-p');
+      if (p !== q('.f-p2').value) return err('The two passwords are different.', '.f-p2');
+      const restore = busy(q('.f-s'), adding ? 'Adding…' : 'Saving…');
       const r = await api.rpc('POST', adding ? 'add' : 'passwd', { name: n, password: p }).catch((x) => ({ out: String(x.message || x) }));
       restore();
-      if (!r.ok) return err(r.out);
+      if (!r.ok) return err(r.out || 'That did not work. Try again.');
       slot.innerHTML = '';
-      say(adding ? `Added ${n}` : `Password changed for ${n}`);
+      done(adding ? `Added ${n}. They can sign in now.` : `Password changed for ${n}.`);
+      addBtn.focus();
       load();
     });
+    slot.scrollIntoView?.({ block: 'nearest' });
     q(adding ? '.f-n' : '.f-p').focus();
+  }
+
+  // Status / Logs: the plain text in a card above the table; Close (or Escape) puts focus back on the row's button
+  const outSlot = container.querySelector('.out-slot');
+  function showOutput(title, sub, text, failed, back) {
+    outSlot.innerHTML = `<section class="card us-out" aria-labelledby="us-out-t"><div class="card-head"><div><h3 id="us-out-t">${esc(title)}</h3><div class="sub">${esc(sub)}</div></div>
+      <button type="button" class="icon-btn o-c" aria-label="Close ${esc(title)}">${icon('x')}</button></div>
+      ${failed ? callout('bad', '<b>The command reported a problem.</b> Its output is below.') : ''}<pre tabindex="0" aria-label="${esc(title)}"></pre></section>`;
+    const pre = outSlot.querySelector('pre');
+    pre.textContent = text || '(no output)';
+    const close = () => { outSlot.innerHTML = ''; if (back?.isConnected) back.focus(); };
+    outSlot.querySelector('.o-c').addEventListener('click', close);
+    outSlot.querySelector('.us-out').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
+    outSlot.scrollIntoView?.({ block: 'nearest' });
+    pre.scrollTop = pre.scrollHeight;
+    outSlot.querySelector('.o-c').focus();
   }
 
   async function act(n, a, btn) {
     say('');
-    if (a === 'passwd') return passwordForm(`New password for ${n}`, n);
+    if (a === 'passwd') return passwordForm(`New password for ${n}`, n, btn);
+    if (a === 'status' || a === 'logs') {
+      const restore = busy(btn, 'Loading…');
+      const r = await api.rpc('POST', a, { name: n, lines: 200 }).catch((x) => ({ out: String(x.message || x) }));
+      restore();
+      if (!r.ok && !r.out) return status.error(`Could not load the ${a === 'status' ? 'status' : 'log'} of ${n}. Try again.`);
+      // the row was redrawn while loading: put focus back on the same action in the new row
+      const back = btn.isConnected ? btn : [...list.querySelectorAll('tr[data-n]')].find((t) => t.dataset.n === n)?.querySelector(`[data-a="${a}"]`);
+      return showOutput(a === 'status' ? `Status of ${n}` : `Web UI log of ${n}`, a === 'status' ? 'Their web UI service and account' : 'The last 200 lines, newest at the bottom', r.out, !r.ok, back);
+    }
+    if (a === 'restart') {
+      const c = await confirmInline(btn, { title: `Restart ${n}'s web UI?`, text: n === 'root' ? 'Their open chats reconnect. This page reconnects too.' : 'Their open chats reconnect.', confirmLabel: 'Restart' });
+      if (!c.ok) return;
+    }
     let deleteHome = false;
     if (a === 'remove') {
-      const c = await confirmInline(btn, { title: `Remove ${n}?`, text: 'Their account and web UI are removed.', confirmLabel: 'Remove person', danger: true, checkbox: 'Also permanently delete their home folder (chats, files, notes). Cannot be undone.' });
+      const c = await confirmInline(btn, { title: `Remove ${n}?`, text: 'Their account and web UI are removed. They cannot sign in again.', confirmLabel: 'Remove person', danger: true, checkbox: 'Also delete their home folder (chats, files, notes). This cannot be undone.' });
       if (!c.ok) return;
       deleteHome = c.checked;
     }
-    const restore = busy(btn, a === 'remove' ? 'Removing…' : 'Working…');
+    if (a === 'lock') {
+      const c = await confirmInline(btn, { title: `Lock ${n}?`, text: 'They cannot sign in until you unlock them. Their files stay.', confirmLabel: 'Lock', danger: true });
+      if (!c.ok) return;
+    }
+    const restore = busy(btn, { remove: 'Removing…', lock: 'Locking…', unlock: 'Unlocking…', restart: 'Restarting…' }[a] || 'Working…');
     const r = await api.rpc('POST', a, { name: n, deleteHome }).catch((x) => ({ out: String(x.message || x) }));
     restore();
-    if (r.ok) say(`${n} ${{ lock: 'locked', unlock: 'unlocked', remove: 'removed' }[a]}`); else status.error(r.out);
+    if (r.ok) done(a === 'remove' ? (r.out || `${n} was removed.`) : `${n} ${{ lock: 'is locked', unlock: 'is unlocked', restart: 'web UI restarted; their chats reconnect' }[a]}.`); else status.error(r.out || 'That did not work. Try again.');
     load();
   }
 
@@ -322,22 +617,25 @@ export function mount(container, api) {
   const ctx = container.querySelector('.ctx');
   const cin = ctx.querySelector('.f-ctx');
   const cst = ctx.querySelector('.f-cst');
-  const showCtx = (r) => { cin.value = r.tokens || ''; cst.textContent = r.tokens ? `Now ${Number(r.tokens).toLocaleString()} tokens` : 'Now the default, 200,000 tokens'; cst.style.color = ''; };
-  const ctxErr = (t) => { cst.textContent = t; cst.style.color = 'hsl(var(--destructive))'; };
+  const cer = ctx.querySelector('.f-cer');
+  const ctxErr = (t) => { cer.textContent = t; cin.closest('.field').classList.toggle('invalid', !!t); };
+  const showCtx = (r) => { cin.value = r.tokens || ''; cst.textContent = r.tokens ? `Now ${Number(r.tokens).toLocaleString()} tokens.` : 'Now the default, 200,000 tokens.'; ctxErr(''); };
+  cin.addEventListener('input', () => ctxErr(''));
   async function saveCtx(tokens, btn) {
     const restore = busy(btn, 'Saving…');
     const r = await api.rpc('POST', 'context', { tokens }).catch((x) => ({ out: String(x.message || x) }));
     restore();
-    if (r.ok) { showCtx(r); say('Context window saved: new sessions use it'); } else ctxErr(r.out);
+    if (r.ok) { showCtx(r); done('Context window saved. New sessions use it.'); } else ctxErr(r.out || 'Could not save. Try again.');
   }
   ctx.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const n = parseInt(cin.value.replace(/[\s,_]/g, '').replace(/k$/i, '000'), 10);
-    if (!(n >= 100000 && n <= 1000000)) return ctxErr('Between 100,000 and 1,000,000 tokens');
+    if (!(n >= 100000 && n <= 1000000)) { ctxErr('Enter a number between 100,000 and 1,000,000.'); cin.focus(); return; }
     saveCtx(n, ctx.querySelector('.f-cs'));
   });
   ctx.querySelector('.f-cd').addEventListener('click', (e) => saveCtx(null, e.currentTarget));
-  api.rpc('GET', 'context').then((r) => (r.ok ? showCtx(r) : ctxErr(r.out || 'Could not read the setting'))).catch(() => {});
+  cst.textContent = 'Reading the current value…';
+  api.rpc('GET', 'context').then((r) => (r.ok ? showCtx(r) : (cst.textContent = '', ctxErr(r.out || 'Could not read the current value.')))).catch(() => { cst.textContent = ''; ctxErr('Could not read the current value.'); });
 
   addBtn.addEventListener('click', () => (container.querySelector('.pane-models').hidden ? passwordForm('Add a person', '') : modelForm(null)));
 
@@ -349,24 +647,24 @@ export function mount(container, api) {
   async function loadModels() {
     moLoaded = true;
     const r = await api.rpc('GET', 'models').catch((e) => ({ out: String(e.message || e) }));
-    if (!r.ok) { moList.replaceChildren(errorBlock(r.out, loadModels)); return; }
+    if (!r.ok) { moList.replaceChildren(errorBlock(r.out || 'no answer', loadModels)); return; }
     models = r;
-    const opts = `<option value=""${r.default ? '' : ' selected'}>None (the VM's own settings)</option>${r.profiles.map((p) => `<option value="${esc(p.name)}"${p.default ? ' selected' : ''}>${esc(p.label)} (${esc(p.name)})</option>`).join('')}`;
-    moList.innerHTML = `<div class="row mo-def" style="align-items:flex-end;flex-wrap:wrap;margin-bottom:10px"><div class="field" style="margin:0;min-width:260px"><label for="mo-d">VM default (people with no choice of their own)</label><select id="mo-d" class="mo-d">${opts}</select></div>
-      <button type="button" class="btn mo-ds">Set default</button><span class="sub">A person's own choice (Status tab) wins, then a team brain's, then this.</span></div>
-      ${r.profiles.length ? `<div class="table-wrap"><table><thead><tr><th>Profile</th><th>Model</th><th>Server</th><th>Engine</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${r.profiles.map((p) => `<tr data-n="${esc(p.name)}">
-        <td><b>${esc(p.label)}</b> <span class="sub">${esc(p.name)}</span>${p.default ? ' <span class="pill ok">VM default</span>' : ''}${p.has_key ? '' : ' <span class="pill warn" title="No API key saved">No key</span>'}</td>
-        <td>${esc(p.model)}${p.small_model && p.small_model !== p.model ? `<div class="sub">small: ${esc(p.small_model)}</div>` : ''}<div class="sub">${p.context ? `${Number(p.context).toLocaleString()} tokens` : 'default window'}${p.effort ? ` · effort ${esc(p.effort)}` : ''}${p.tool_search ? '' : ' · tool search off'}</div></td>
-        <td class="sub" style="overflow-wrap:anywhere">${esc(p.base_url)}</td><td>${esc(p.engine)}</td>
-        <td><div class="us-acts"><button class="btn link sm" data-m="check">Check</button><button class="btn link sm" data-m="edit">Edit</button><button class="btn danger sm" data-m="remove">Remove</button></div></td></tr>
-        <tr class="mo-res" data-for="${esc(p.name)}" hidden><td colspan="5"></td></tr>`).join('')}</tbody></table></div>`
+    const opts = `<option value=""${r.default ? '' : ' selected'}>None (this VM's own settings)</option>${r.profiles.map((p) => `<option value="${esc(p.name)}"${p.default ? ' selected' : ''}>${esc(p.label)} (${esc(p.name)})</option>`).join('')}`;
+    moList.innerHTML = `<div class="us-inline mo-def"><div class="field"><label for="mo-d">Default model for everyone</label><select id="mo-d" class="mo-d" aria-describedby="mo-d-h">${opts}</select></div>
+      <button type="button" class="btn ghost mo-ds">Set default</button><span class="sub us-note" id="mo-d-h">Used by people who have not picked a model. A person's own choice (Status tab) comes first, then their team brain's, then this.</span></div>
+      ${r.profiles.length ? `<div class="table-wrap" style="margin-top:var(--s4)"><table class="rwd"><thead><tr><th scope="col">Profile</th><th scope="col">Model</th><th scope="col">Server</th><th scope="col">Engine</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${r.profiles.map((p) => `<tr data-n="${esc(p.name)}">
+        <td data-label="Profile"><div><b>${esc(p.label)}</b> <span class="sub mono">${esc(p.name)}</span></div>${p.default || !p.has_key ? `<div class="tags" style="margin-top:var(--s1)">${p.default ? '<span class="pill info">Default</span>' : ''}${p.has_key ? '' : '<span class="pill warn" title="No API key saved: edit the profile to add one">No key</span>'}</div>` : ''}</td>
+        <td data-label="Model"><div>${esc(p.model)}${p.small_model && p.small_model !== p.model ? `<div class="sub">Small: ${esc(p.small_model)}</div>` : ''}<div class="sub">${p.context ? `${Number(p.context).toLocaleString()} tokens` : 'Default window'}${p.effort ? ` · effort ${esc(p.effort)}` : ''}${p.tool_search ? '' : ' · tool search off'}</div></div></td>
+        <td data-label="Server"><span class="us-url">${esc(p.base_url)}</span></td><td data-label="Engine">${esc(p.engine === 'omp' ? 'omp' : 'Claude Code')}</td>
+        <td class="us-actcell"><div class="us-acts"><button type="button" class="btn link sm" data-m="check" aria-label="Check ${esc(p.label)}">Check</button><button type="button" class="btn link sm" data-m="edit" aria-label="Edit ${esc(p.label)}">${icon('edit')}Edit</button><button type="button" class="btn danger sm" data-m="remove" aria-label="Remove ${esc(p.label)}">Remove</button></div></td></tr>
+        <tr class="mo-res" data-for="${esc(p.name)}" hidden><td colspan="5" aria-live="polite"></td></tr>`).join('')}</tbody></table></div>`
         : ''}`;
-    if (!r.profiles.length) moList.appendChild(emptyBlock('A profile points everyone\'s Claude Code (or the omp engine) at a model server, e.g. DeepSeek behind LiteLLM.', 'Add profile', () => modelForm(null), { icon: 'box', title: 'No model profiles yet' }));
+    if (!r.profiles.length) moList.appendChild(emptyBlock('A profile points everyone\'s Claude Code (or the omp engine) at a model server, for example DeepSeek behind LiteLLM.', 'Add profile', () => modelForm(null), { icon: 'box', title: 'No model profiles yet' }));
     moList.querySelector('.mo-ds').addEventListener('click', async (e) => {
       const restore = busy(e.currentTarget, 'Saving…');
       const x = await api.rpc('POST', 'model-default', { name: moList.querySelector('.mo-d').value || null }).catch((y) => ({ out: String(y.message || y) }));
       restore();
-      if (x.ok) { say(`${x.out}; applied for everyone, new chats use it`); loadModels(); } else status.error(x.out);
+      if (x.ok) { done(`${x.out}. Applied for everyone; new chats use it.`); loadModels(); } else status.error(x.out || 'Could not set the default. Try again.');
     });
     moList.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => modelAct(b.closest('tr').dataset.n, b.dataset.m, b)));
   }
@@ -374,79 +672,220 @@ export function mount(container, api) {
   async function modelAct(n, a, btn) {
     say('');
     const p = models.profiles.find((x) => x.name === n);
-    if (a === 'edit') return modelForm(p);
+    if (a === 'edit') return modelForm(p, btn);
     if (a === 'check') {
       const tr = [...moList.querySelectorAll('tr.mo-res')].find((x) => x.dataset.for === n);
+      tr.hidden = false;
+      tr.firstElementChild.innerHTML = `<span class="sub">Checking ${esc(p?.label || n)}: a tool call and a streamed reply. This can take up to a minute…</span>`;
       const restore = busy(btn, 'Checking…');
       const r = await api.rpc('POST', 'model-check', { name: n }).catch((x) => ({ out: String(x.message || x) }));
       restore();
-      tr.hidden = false;
       tr.firstElementChild.innerHTML = checkRows(r);
       return;
     }
-    const c = await confirmInline(btn, { title: `Remove ${n}?`, text: 'People using it fall back to their team brain\'s profile or the VM default.', confirmLabel: 'Remove profile', danger: true });
+    const c = await confirmInline(btn, { title: `Remove ${p?.label || n}?`, text: 'People using it move to their team brain\'s profile or the default.', confirmLabel: 'Remove profile', danger: true });
     if (!c.ok) return;
     const restore = busy(btn, 'Removing…');
     const r = await api.rpc('POST', 'model-remove', { name: n }).catch((x) => ({ out: String(x.message || x) }));
     restore();
-    if (r.ok) say(`${n} removed`); else status.error(r.out);
+    if (r.ok) done(`${p?.label || n} was removed.`); else status.error(r.out || 'Could not remove it. Try again.');
     loadModels();
   }
 
-  function modelForm(p) {
+  function modelForm(p, back) {
     const adding = !p;
     p = p || { engine: 'claude', tool_search: true };
-    const f = (id, label, v, hint, extra = '') => `<div class="field"><label for="mf-${id}">${label}</label><input id="mf-${id}" class="mf-${id}" value="${esc(v ?? '')}" autocomplete="off" ${extra}>${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
+    const opt = (o) => (o ? ' <span class="opt">optional</span>' : '');
+    const f = (id, label, v, hint, extra = '', o = false) => `<div class="field"><label for="mf-${id}">${label}${opt(o)}</label><input id="mf-${id}" class="mf-${id}" value="${esc(v ?? '')}" autocomplete="off" spellcheck="false" ${hint ? `aria-describedby="mf-${id}-h"` : ''} ${extra}>${hint ? `<span class="hint" id="mf-${id}-h">${hint}</span>` : ''}</div>`;
     const sel = (id, label, v, options, hint) => `<div class="field"><label for="mf-${id}">${label}</label><select id="mf-${id}" class="mf-${id}">${options.map(([k, t]) => `<option value="${k}"${String(v ?? '') === k ? ' selected' : ''}>${t}</option>`).join('')}</select>${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
-    moForm.innerHTML = `<form class="card" novalidate><h3 style="margin:12px 0 0">${adding ? 'Add a model profile' : `Edit ${esc(p.name)}`}</h3><div class="us-form">
-      ${f('name', 'Name', p.name, adding ? 'a-z 0-9 _ -, e.g. deepseek-flash' : '', adding ? '' : 'readonly')}
-      ${f('label', 'Label', p.label, 'What people see, e.g. DeepSeek V4.1 Flash')}
+    moForm.innerHTML = `<form class="card" novalidate aria-labelledby="mf-title"><h3 id="mf-title">${adding ? 'Add a model profile' : `Edit ${esc(p.label || p.name)}`}</h3><div class="fields" style="margin-top:var(--s3)">
+      ${f('name', 'Name', p.name, adding ? 'a-z, 0-9, _ and -, for example deepseek-flash' : 'The name cannot change', adding ? 'required autocapitalize="none"' : 'readonly')}
+      ${f('label', 'Label', p.label, 'What people see, for example DeepSeek V4.1 Flash')}
       ${sel('engine', 'Engine', p.engine, [['claude', 'Claude Code'], ['omp', 'omp']], 'Which agent runs chats with it')}
-      ${f('base_url', 'Server URL', p.base_url, 'LiteLLM (Anthropic /v1/messages), e.g. http://litellm:4000', 'inputmode="url"')}
-      ${f('model', 'Model', p.model, 'As LiteLLM names it; add [1m] for a 1M window in Claude Code')}
-      ${f('small_model', 'Small model', p.small_model, 'Quick tasks (titles, summaries); empty = Model')}
-      ${f('context', 'Context window (tokens)', p.context, 'Auto-compact window, e.g. 786432 for a 1M model', 'inputmode="numeric"')}
+      ${f('base_url', 'Server URL', p.base_url, 'A LiteLLM (Anthropic messages API) address, for example http://litellm:4000', 'inputmode="url" required')}
+      ${f('model', 'Model', p.model, 'As LiteLLM names it; add [1m] for a 1M window in Claude Code', 'required')}
+      ${f('small_model', 'Small model', p.small_model, 'For quick tasks (titles, summaries). Empty uses Model.', '', true)}
+      ${f('context', 'Context window (tokens)', p.context, 'When chats get summarised, for example 786432 for a 1M model', 'inputmode="numeric"', true)}
       ${sel('effort', 'Effort', p.effort, [['', 'Engine default'], ['low', 'Low'], ['high', 'High'], ['max', 'Max']])}
       ${sel('tool_search', 'Tool search', String(p.tool_search), [['true', 'On'], ['false', 'Off (server lacks tool_reference)']])}
-      ${f('extra_env', 'Extra environment', p.extra_env, 'Space-separated KEY=VALUE, e.g. API_TIMEOUT_MS=600000')}
-      <div class="field"><label for="mf-key">API key</label><input id="mf-key" class="mf-key" type="password" autocomplete="new-password" placeholder="${p.has_key ? 'saved; type to replace' : ''}"><span class="hint">Kept in /etc/paas/models/&lt;name&gt;.key, never shown again</span></div></div>
-      <div class="row" style="padding-bottom:14px;justify-content:flex-start"><button type="submit" class="btn mf-s">Save</button><button type="button" class="btn ghost mf-c">Cancel</button><span class="sub mf-st" role="alert" style="color:hsl(var(--destructive))"></span></div></form>`;
+      ${f('extra_env', 'Extra environment', p.extra_env, 'KEY=VALUE pairs separated by spaces, for example API_TIMEOUT_MS=600000', '', true)}
+      <div class="field"><label for="mf-key">API key${adding ? '' : opt(true)}</label><input id="mf-key" class="mf-key" type="password" autocomplete="new-password" aria-describedby="mf-key-h" placeholder="${p.has_key ? 'Saved. Type to replace it.' : ''}"><span class="hint" id="mf-key-h">Stored on the server and never shown again</span></div></div>
+      <div class="form-actions"><button type="submit" class="btn mf-s">${adding ? `${icon('plus')}Add profile` : 'Save changes'}</button><button type="button" class="btn ghost mf-c">Cancel</button><span class="error mf-st" role="alert"></span></div></form>`;
     const q = (x) => moForm.querySelector(x);
-    const err = (t) => { q('.mf-st').textContent = t; };
-    q('.mf-c').addEventListener('click', () => { moForm.innerHTML = ''; addBtn.focus(); });
-    q('form').addEventListener('input', () => err(''));
+    const err = (t, field) => {
+      q('.mf-st').textContent = t;
+      moForm.querySelectorAll('.field').forEach((x) => x.classList.remove('invalid'));
+      if (field) { q(field).closest('.field').classList.add('invalid'); q(field).focus(); }
+    };
+    const cancel = () => closeForm(moForm, back);
+    q('.mf-c').addEventListener('click', cancel);
+    q('form').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } });
+    q('form').addEventListener('input', () => { if (q('.mf-st').textContent) err(''); });
     q('form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const v = (k) => q(`.mf-${k}`).value.trim();
       const b = { adding, name: v('name'), key: q('.mf-key').value.trim() };
       for (const k of ['label', 'engine', 'base_url', 'model', 'small_model', 'context', 'effort', 'tool_search', 'extra_env']) b[k] = v(k);
-      if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(b.name) || b.name === 'default') return err('Name: a-z 0-9 _ -, up to 32, starts with a letter or digit');
-      if (!/^https?:\/\/\S+$/.test(b.base_url)) return err('Server URL: http:// or https://');
-      if (!b.model) return err('Enter the model name');
-      if (b.context && !/^\d+$/.test(b.context)) return err('Context window: a number of tokens');
-      if (adding && !b.key) return err('Enter the API key (LiteLLM virtual key or master key)');
+      if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(b.name) || b.name === 'default') return err('Name: a-z, 0-9, _ and -, up to 32, starting with a letter or digit.', '.mf-name');
+      if (!/^https?:\/\/\S+$/.test(b.base_url)) return err('The server URL starts with http:// or https://.', '.mf-base_url');
+      if (!b.model) return err('Enter the model name.', '.mf-model');
+      if (b.context && !/^\d+$/.test(b.context)) return err('The context window is a number of tokens.', '.mf-context');
+      if (adding && !b.key) return err('Enter the API key (a LiteLLM virtual key or the master key).', '.mf-key');
       const restore = busy(q('.mf-s'), 'Saving…');
       const r = await api.rpc('POST', 'model-save', b).catch((x) => ({ out: String(x.message || x) }));
       restore();
-      if (!r.ok) return err(r.out);
+      if (!r.ok) return err(r.out || 'Could not save. Try again.');
       moForm.innerHTML = '';
-      say(`${r.out}. New chats use it.`);
+      done(`${r.out}. New chats use it.`);
+      addBtn.focus();
       loadModels();
     });
+    moForm.scrollIntoView?.({ block: 'nearest' });
     q(adding ? '.mf-name' : '.mf-label').focus();
   }
 
-  container.querySelectorAll('.subtabs [data-pane]').forEach((t) => t.addEventListener('click', () => {
-    container.querySelectorAll('.subtabs [data-pane]').forEach((o) => o.setAttribute('aria-selected', String(o === t)));
+  // sub-sections: click, or arrow keys / Home / End move between the tabs (roving tabindex)
+  const tabs = [...container.querySelectorAll('.subtabs [data-pane]')];
+  const show = (t) => {
+    tabs.forEach((o) => { const on = o === t; o.setAttribute('aria-selected', String(on)); o.tabIndex = on ? 0 : -1; });
     container.querySelector('.pane-people').hidden = t.dataset.pane !== 'people';
     container.querySelector('.pane-models').hidden = t.dataset.pane !== 'models';
-    addBtn.innerHTML = icon('plus') + (t.dataset.pane === 'models' ? ' Add profile' : ' Add person');
+    container.querySelector('.pane-vm').hidden = t.dataset.pane !== 'vm';
+    addBtn.hidden = t.dataset.pane === 'vm';
+    addBtn.innerHTML = icon('plus') + (t.dataset.pane === 'models' ? 'Add profile' : 'Add person');
+    say('');
     if (t.dataset.pane === 'models' && !moLoaded) loadModels();
-  }));
+    if (t.dataset.pane === 'vm' && !vmLoaded) { vmLoaded = true; mountVm(container.querySelector('.pane-vm'), api, say, status); }
+  };
+  let vmLoaded = false;
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => show(t));
+    t.addEventListener('keydown', (e) => {
+      const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (j === undefined) return;
+      e.preventDefault();
+      const n = tabs[(j + tabs.length) % tabs.length];
+      n.focus(); show(n);
+    });
+  });
   load();
 }
 
 export function unmount(container) { container.innerHTML = ''; }
+
+// ---- This VM: paas doctor, the add-ons, and /etc/paas/paas.yaml itself (server/paas). Saving writes the file only
+// when it validates, then starts paas-apply.service (it never runs the installer, which would restart this UI) ----
+const ADDONS = [
+  ['headroom', 'Headroom', 'Smaller model input (lossless profile), in front of the model'],
+  ['rtk', 'rtk', 'Shorter shell output for Claude'],
+  ['schedule', 'Schedules', 'The Schedule tab\'s clock'],
+  ['sandbox', 'Sandbox', 'Claude\'s shell commands in bubblewrap', true],
+  ['login_banner', 'Login banner', 'A system card at SSH and console logins', true],
+  ['market_server', 'Marketplace on 3443', 'The old read-only Marketplace for other VMs', true],
+];
+const NEEDS_APPLY = '<span class="tag" title="Finish with paas apply in a terminal; it restarts everyone\'s web UI">Needs paas apply</span>';
+
+function mountVm(pane, api, say, status) {
+  pane.innerHTML = `<section class="card" aria-labelledby="vm-h-t"><div class="card-head"><div><h3 id="vm-h-t">Health</h3><div class="sub">What <span class="mono">paas doctor</span> reports for this VM</div></div>
+      <button type="button" class="btn ghost sm vm-re">${icon('refresh')}Check again</button></div><div class="vm-health" aria-live="polite">${skeleton('table')}</div></section>
+    <section class="card" aria-labelledby="vm-a-t"><div class="card-head"><div><h3 id="vm-a-t">Add-ons</h3><div class="sub">Saved in /etc/paas/paas.yaml and applied within a minute. Those that say <b>Needs paas apply</b> finish when you run <span class="mono">paas apply</span> in a terminal (it restarts everyone's web UI).</div></div></div>
+      <div class="vm-addons">${skeleton('list')}</div></section>
+    <form class="card vm-file" novalidate aria-labelledby="vm-f-t"><div class="card-head"><div><h3 id="vm-f-t">Settings file</h3><div class="sub"><span class="mono">/etc/paas/paas.yaml</span>: everything root sets on this VM (docs/ADMIN.md). Nothing is saved unless the whole file is valid.</div></div></div>
+      <p class="sub vm-off" hidden style="margin:0">Shown once this VM's state can be read.</p><div class="field"><label for="vm-text">paas.yaml</label><textarea id="vm-text" class="vm-text" spellcheck="false" autocapitalize="none" autocomplete="off" disabled aria-describedby="vm-st"></textarea></div>
+      <div class="vm-probs" role="alert"></div>
+      <div class="form-actions"><button type="submit" class="btn vm-save" disabled>Save and apply</button><button type="button" class="btn ghost vm-check" disabled>Check</button><span class="sub vm-st" id="vm-st" role="status"></span></div></form>`;
+  const q = (x) => pane.querySelector(x);
+  const txt = q('.vm-text');
+  const st = (html) => { q('.vm-st').innerHTML = html; };
+  const probs = (list) => {
+    q('.vm-probs').innerHTML = list && list.length ? callout('bad', `<b>${list.length} problem${list.length > 1 ? 's' : ''}, nothing saved</b><ul>${list.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`) : '';
+    txt.closest('.field').classList.toggle('invalid', !!(list && list.length));
+  };
+  // Check again (in the card head) is the retry
+  const failed = (out) => el(callout('bad', `<b>Could not read this VM's state.</b> ${esc(out || 'No answer from paas.')}`));
+  // the file editor only makes sense once the file was read
+  const fileShown = (on) => {
+    q('.vm-file .field').hidden = q('.vm-file .form-actions').hidden = !on;
+    q('.vm-off').hidden = on;
+  };
+  const stateWord = (v) => (v === true ? 'On' : v === false ? 'Off' : 'Not set');
+
+  function health(d) {
+    const rows = [['Settings file', d.config && d.config.length ? d.config.join('; ') : 'Valid', !(d.config && d.config.length)]];
+    for (const [u, s] of Object.entries(d.services || {})) rows.push([u, s, s === 'active', true]);
+    if (d.drift && typeof d.drift === 'object') {
+      const people = Object.entries(d.drift.people || {});
+      const clean = !d.drift.vm && !people.length;
+      rows.push(['People\'s settings', clean ? 'Everyone matches' : `${people.map(([u, n]) => `${u} ${n}`).join(', ')}${d.drift.vm ? `${people.length ? ' · ' : ''}VM ${d.drift.vm}` : ''} (fixed within 15 min)`, clean ? true : 'warn']);
+    }
+    const pill = (ok) => `<span class="pill ${ok === 'warn' ? 'warn' : ok ? 'ok' : 'bad'}">${ok === 'warn' ? 'Fixing' : ok ? 'OK' : 'Problem'}</span>`;
+    return `<div class="table-wrap"><table class="rwd"><thead><tr><th scope="col">Check</th><th scope="col">Detail</th><th scope="col"><span class="sr">Result</span></th></tr></thead><tbody>${rows.map(([a, b, ok, svc]) => `<tr><td data-label="Check"><b class="${svc ? 'vm-svc' : ''}">${esc(a)}</b></td><td data-label="Detail" class="sub">${esc(b)}</td><td data-label="Result">${pill(ok)}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+
+  function addons(ad) {
+    q('.vm-addons').innerHTML = `<div class="table-wrap"><table class="rwd"><tbody>${ADDONS.map(([k, label, sub, inst]) => `<tr><td><div><b>${esc(label)}</b>${inst ? ` ${NEEDS_APPLY}` : ''}<div class="sub">${esc(sub)}</div></div></td>
+      <td data-label="${esc(label)}"><div class="vm-swcell"><span class="sub vm-state" id="vm-s-${k}">${stateWord(ad[k])}</span>${switchEl(ad[k] === true, label, `data-k="${k}" aria-describedby="vm-s-${k}"`)}</div></td></tr>`).join('')}</tbody></table></div>`;
+    q('.vm-addons').querySelectorAll('[data-k]').forEach((b) => b.addEventListener('click', () => toggle(b, ADDONS.find((x) => x[0] === b.dataset.k))));
+  }
+
+  async function toggle(b, [k, label, , inst]) {
+    const on = b.getAttribute('aria-checked') !== 'true';
+    if (inst) {
+      const c = await confirmInline(b, { title: `Turn ${label} ${on ? 'on' : 'off'}?`, text: 'It is saved now and finishes when you run paas apply in a terminal, which restarts everyone\'s web UI.', confirmLabel: on ? 'Turn on' : 'Turn off' });
+      if (!c.ok) return;
+    }
+    const word = q(`#vm-s-${k}`);
+    const was = word.textContent;
+    b.setAttribute('aria-checked', String(on)); b.disabled = true; b.setAttribute('aria-busy', 'true'); word.textContent = 'Saving…';
+    const x = await api.rpc('POST', 'vm-addon', { name: k, on }).catch((e) => ({ out: String(e.message || e) }));
+    b.disabled = false; b.removeAttribute('aria-busy');
+    if (!x.ok) { b.setAttribute('aria-checked', String(!on)); word.textContent = was; status.error(x.out || `Could not turn ${label} ${on ? 'on' : 'off'}. Try again.`); return; }
+    word.textContent = stateWord(on);
+    say(x.out); toast(x.out || `${label} ${on ? 'on' : 'off'}`, 'ok');
+    load(true);
+  }
+
+  // quiet: a refresh after a change (keeps what is on screen until the answer comes)
+  async function load(quiet) {
+    if (!quiet) { q('.vm-health').innerHTML = skeleton('table'); }
+    const r = await api.rpc('GET', 'vm').catch((e) => ({ out: String(e.message || e) }));
+    if (!pane.isConnected) return;
+    if (!r.ok) {
+      if (quiet) return;
+      q('.vm-health').replaceChildren(failed(r.out));
+      q('.vm-addons').innerHTML = '<p class="sub" style="margin:0">Shown once the health check answers.</p>';
+      fileShown(false);
+      return;
+    }
+    fileShown(true);
+    q('.vm-health').innerHTML = health(r.doctor || {});
+    addons(r.addons || {});
+    if (!txt.dataset.dirty) txt.value = r.text || '';
+    [txt, q('.vm-check'), q('.vm-save')].forEach((x) => { x.disabled = false; });
+    if (!quiet && !txt.dataset.dirty) st('');
+  }
+
+  q('.vm-re').addEventListener('click', async (e) => { const restore = busy(e.currentTarget, 'Checking…'); await load(); restore(); });
+  txt.addEventListener('input', () => { txt.dataset.dirty = '1'; probs(null); st('Unsaved changes'); });
+  q('.vm-check').addEventListener('click', async (e) => {
+    const restore = busy(e.currentTarget, 'Checking…');
+    const r = await api.rpc('POST', 'vm-check', { text: txt.value }).catch((x) => ({ problems: [String(x.message || x)] }));
+    restore();
+    probs(r.problems);
+    st(r.ok ? `<span class="pill ok">Valid</span> ${txt.dataset.dirty ? 'Not saved yet' : ''}` : '');
+  });
+  q('.vm-file').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const restore = busy(q('.vm-save'), 'Saving…');
+    const r = await api.rpc('POST', 'vm-save', { text: txt.value }).catch((x) => ({ problems: [String(x.message || x)] }));
+    restore();
+    probs(r.problems);
+    if (r.ok) { delete txt.dataset.dirty; const m = r.out || 'Saved; applying now'; st(`<span class="pill ok">Saved</span>`); say(m); toast(m, 'ok'); setTimeout(() => load(true), 4000); }
+    else if (!(r.problems && r.problems.length)) { st(''); status.error(r.out || 'Could not save. Try again.'); }
+    else { st(''); txt.focus(); }
+  });
+  load();
+}
 
 // ---- Settings (paas-settings): drift per person against what root manages; status cached here so load() can show it
 let settingsStatus = null;
@@ -454,60 +893,69 @@ let settingsStatus = null;
 // the people table's Settings cell for one person (load() calls this; mountSettings refreshes the cells after a check/fix)
 function settingsPill(n) {
   const r = settingsStatus?.people?.[n];
-  if (!settingsStatus) return '';
-  if (!r) return n === 'root' ? '' : `<button type="button" class="pill us-sp" data-sp="${esc(n)}" title="No check has looked at this person yet">Not checked</button>`;
+  if (!settingsStatus) return '<span class="sub">…</span>';
+  if (!r) return n === 'root' ? '<span class="sub">Not needed</span>' : `<button type="button" class="pill off us-sp" data-sp="${esc(n)}" title="No check has looked at this person yet" aria-label="Settings for ${esc(n)}: not checked yet. Show details">Not checked</button>`;
   const its = r.items || [];
-  const [cls, label, tip] = r.error ? ['fail', 'Could not check', r.error]
+  const [cls, label, tip] = r.error ? ['bad', 'Could not check', r.error]
     : !its.length ? ['ok', 'In sync', 'Same as what root manages']
-    : its.some((i) => !i.fix) ? ['fail', 'Needs you', 'Something here cannot be fixed automatically']
+    : its.some((i) => !i.fix) ? ['bad', 'Needs you', 'Something here cannot be fixed automatically']
     : ['warn', `${its.length} to fix`, 'Fixed automatically within 15 minutes, or now with Fix'];
-  return `<button type="button" class="pill ${cls} us-sp" data-sp="${esc(n)}" title="${esc(tip)}">${esc(label)}</button>`;
+  return `<button type="button" class="pill ${cls} us-sp" data-sp="${esc(n)}" title="${esc(tip)}" aria-label="Settings for ${esc(n)}: ${esc(label)}. Show details">${esc(label)}</button>`;
 }
 
 const SETTINGS_CSS = `
-.paas button.pill{font-family:inherit;cursor:pointer;border:0}.paas button.pill.warn{border:1px dashed hsl(var(--muted-foreground))}
-.paas .st-items{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
-.paas .st-items li{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
-.paas .st-layer{margin-top:12px;padding-top:12px;border-top:1px solid hsl(var(--border))}
-.paas .st-vals{margin:6px 0 0;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}`;
+.paas button.pill{font-family:inherit;cursor:pointer;border:0;white-space:nowrap;min-height:24px}
+.paas button.pill:hover{box-shadow:0 0 0 1px currentColor}
+.paas .st-items{list-style:none;margin:var(--s2) 0 0;padding:0;display:flex;flex-direction:column;gap:var(--s2)}
+.paas .st-items li{display:flex;gap:var(--s2);align-items:baseline;flex-wrap:wrap}
+.paas .st-layer{margin-top:var(--s3);padding-top:var(--s3);border-top:1px solid hsl(var(--border))}
+.paas .st-vals{margin:var(--s2) 0 0;font:var(--fs-xs)/1.6 var(--mono);overflow-wrap:anywhere}
+.paas .st-sum{margin-top:var(--s3)}
+.paas .st-sum:empty{display:none}
+@media (max-width:640px){.paas .st .card-head .row{width:100%}.paas .st .card-head .row>.btn{flex:1 1 auto}}`;
 
 function mountSettings(container, api, say, status) {
   const LAYER = { vm: 'VM', brain: 'Team brain', model: 'Model', omp: 'omp' };
-  const card = el(`<div class="card st"><style>${SETTINGS_CSS}</style>
-    <div class="spread"><h3>Settings for everyone</h3><div class="row"><button type="button" class="btn ghost sm st-check">${icon('refresh')}Check now</button><button type="button" class="btn sm st-fixall">${icon('check')}Fix all</button></div></div>
-    <p class="sub" style="margin:4px 0 0">Settings stack in layers: the VM (managed by root), then the team brain, the model profile and the omp copies, then each person's own MCPs and skills. Anything from the first four that differs in a person's files is drift, fixed automatically every 15 minutes.</p>
-    <div class="sub st-at" style="margin-top:6px"></div><div class="st-vm"></div><div class="st-sum" style="margin-top:12px"></div><div class="st-det"></div></div>`);
-  container.querySelector('.list').closest('.card').after(card);
+  const card = el(`<section class="card st" aria-labelledby="st-title"><style>${SETTINGS_CSS}</style>
+    <div class="card-head"><div><h3 id="st-title">Settings for everyone</h3><div class="sub st-at" role="status"></div></div>
+      <div class="row"><button type="button" class="btn ghost sm st-check">${icon('refresh')}Check now</button><button type="button" class="btn ghost sm st-fixall" disabled>${icon('check')}Fix all</button></div></div>
+    <p class="sub" style="margin:0;max-width:var(--measure)">Settings stack in layers: this VM (managed by you), then the team brain, the model profile and the omp copies, then each person's own MCP servers and skills. When a person's files differ from the first four, that is drift; it is fixed automatically every 15 minutes.</p>
+    <div class="st-vm"></div><div class="st-sum"></div><div class="st-det"></div></section>`);
+  container.querySelector('.us-list').closest('.card').after(card);
   const q = (s) => card.querySelector(s);
-  const list = container.querySelector('.list');
+  const list = container.querySelector('.us-list');
   let open = null;
   const rpc = (m, p, b) => api.rpc(m, p, b).catch((e) => ({ ok: false, out: String(e.message || e) }));
-  const itemLine = (i) => `<li><span class="tag">${esc(LAYER[i.layer] || i.layer)}</span><span>${esc(i.what)}</span>${i.detail ? `<span class="sub">${esc(i.detail)}</span>` : ''}${i.fix ? '' : '<span class="pill fail">needs a person</span>'}</li>`;
+  const itemLine = (i) => `<li><span class="tag">${esc(LAYER[i.layer] || i.layer)}</span><span>${esc(i.what)}</span>${i.detail ? `<span class="sub">${esc(i.detail)}</span>` : ''}${i.fix ? '' : '<span class="pill bad">Needs a person</span>'}</li>`;
   const val = (v) => (Array.isArray(v) ? (v.length ? v.join(', ') : '-') : v && typeof v === 'object' ? (Object.keys(v).length ? JSON.stringify(v) : '-') : v == null || v === '' ? '-' : String(v));
 
   function render() {
     const st = settingsStatus;
     list.querySelectorAll('tr[data-n]').forEach((tr) => { const c = tr.querySelector('.us-set'); if (c) c.innerHTML = settingsPill(tr.dataset.n); });
     if (!st) return;
-    q('.st-at').textContent = st.at ? `Last check: ${fmtTime(st.at * 1000)}` : 'No check yet. Press Check now.';
+    q('.st-at').textContent = st.at ? `Last check ${fmtTime(st.at * 1000)}` : 'No check yet. Press Check now.';
     const vm = st.vm || [];
-    q('.st-vm').replaceChildren(...(vm.length ? [el(`<div class="alert" role="alert"><div><b>The VM itself differs from what it should be</b><ul class="st-items">${vm.map(itemLine).join('')}</ul></div></div>`)] : []));
+    q('.st-vm').replaceChildren(...(vm.length ? [el(callout('bad', `<b>This VM's own settings differ from what they should be</b><ul class="st-items">${vm.map(itemLine).join('')}</ul>`))] : []));
     const ppl = Object.entries(st.people || {});
     const off = ppl.filter(([, r]) => r.error || (r.items || []).length);
+    const fixable = vm.some((i) => i.fix) || off.some(([, r]) => (r.items || []).some((i) => i.fix));
+    const fa = q('.st-fixall');
+    if (!fa.hasAttribute('aria-busy')) fa.disabled = !fixable;
+    fa.title = fixable ? '' : 'Nothing to fix';
     q('.st-sum').innerHTML = !ppl.length ? '' : off.length
-      ? `<div class="row">${off.map(([n]) => `<span class="row" style="gap:6px"><b>${esc(n)}</b>${settingsPill(n)}</span>`).join('')}</div>`
+      ? `<div class="row">${off.map(([n]) => `<span class="row" style="gap:var(--s2)"><b>${esc(n)}</b>${settingsPill(n)}</span>`).join('')}</div>`
       : `<span class="pill ok">Everyone is in sync (${ppl.length})</span>`;
     if (open) details(open, false);
   }
 
-  async function refresh(method, path, b, btn, label, done) {
+  async function refresh(method, path, b, btn, label, doneText) {
     const restore = btn ? busy(btn, label) : () => {};
     const r = await rpc(method, path, b);
     restore();
-    if (!r.ok) { status.error(r.out || 'paas-settings did not answer'); return false; }
+    if (!r.ok) { status.error(r.out || 'The settings check did not answer. Try again.'); render(); return false; }
     if (r.people) settingsStatus = { at: r.at, vm: r.vm || [], people: { ...(b?.name ? settingsStatus?.people : {}), ...r.people } };
     render();
-    if (done) say(done);
+    if (doneText) { say(doneText); toast(doneText, 'ok'); }
     return true;
   }
 
@@ -516,33 +964,35 @@ function mountSettings(container, api, say, status) {
     const det = q('.st-det');
     const r = settingsStatus?.people?.[n] || { items: [] };
     const its = r.items || [];
-    det.innerHTML = `<div class="st-layer"><div class="spread"><div class="row"><h3>${esc(n)}</h3>${settingsPill(n)}</div>
-      <div class="row">${its.some((i) => i.fix) ? `<button type="button" class="btn sm st-fix1">${icon('check')}Fix ${esc(n)}</button>` : ''}<button type="button" class="btn link sm st-close">Close</button></div></div>
-      ${r.error ? `<p class="sub">Could not check: ${esc(r.error)}</p>` : its.length ? `<ul class="st-items">${its.map(itemLine).join('')}</ul>` : '<p class="sub" style="margin:6px 0 0">Nothing to fix.</p>'}
+    det.innerHTML = `<div class="st-layer" role="region" aria-label="Settings for ${esc(n)}"><div class="spread"><div class="row"><h3>${esc(n)}</h3>${settingsPill(n)}</div>
+      <div class="row">${its.some((i) => i.fix) ? `<button type="button" class="btn ghost sm st-fix1">${icon('check')}Fix ${esc(n)}</button>` : ''}<button type="button" class="icon-btn st-close" aria-label="Close details for ${esc(n)}">${icon('x')}</button></div></div>
+      ${r.error ? `<p class="sub">Could not check: ${esc(r.error)}</p>` : its.length ? `<ul class="st-items">${its.map(itemLine).join('')}</ul>` : '<p class="sub" style="margin:var(--s2) 0 0">Nothing to fix.</p>'}
       <div class="sec-label">Where their settings come from</div><div class="st-layers">${skeleton('list')}</div></div>`;
-    det.querySelector('.st-close').addEventListener('click', () => { open = null; det.innerHTML = ''; });
-    det.querySelector('.st-fix1')?.addEventListener('click', (e) => refresh('POST', 'settings-fix', { name: n }, e.currentTarget, 'Fixing…', `Fixed ${n}`));
-    if (focus) det.scrollIntoView?.({ block: 'nearest' });
+    const close = () => { open = null; det.innerHTML = ''; list.querySelector(`[data-sp="${n}"]`)?.focus(); };
+    det.querySelector('.st-close').addEventListener('click', close);
+    det.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open === n) { e.preventDefault(); close(); } });
+    det.querySelector('.st-fix1')?.addEventListener('click', (e) => refresh('POST', 'settings-fix', { name: n }, e.currentTarget, 'Fixing…', `Fixed ${n}.`));
+    if (focus) { det.scrollIntoView?.({ block: 'nearest' }); det.querySelector('.st-close').focus(); }
     const s = await rpc('POST', 'settings-show', { name: n });
     if (open !== n || !det.isConnected) return;
     const box = det.querySelector('.st-layers');
     if (!box) return;
-    if (!s.ok) { box.replaceChildren(errorBlock(s.out || 'paas-settings show failed', () => details(n, false))); return; }
+    if (!s.ok) { box.replaceChildren(errorBlock(s.out || 'no answer', () => details(n, false))); return; }
     box.innerHTML = (s.layers || []).map((L) => {
       const vals = Object.entries(L.values || {}).map(([k, v]) => `<div><b>${esc(k)}:</b> ${esc(val(v))}</div>`).join('');
       const copied = L.copied ? `<div><b>copied into their settings:</b> ${esc(val([...(L.copied.look || []), ...(L.copied.env || [])]))}</div>` : '';
-      return `<div class="st-layer"><div class="row"><b>${esc(L.layer === 'personal' ? 'Their own additions' : L.title)}</b>${L.layer === 'personal' ? '<span class="tag">never drift</span>' : ''}</div>
+      return `<div class="st-layer"><div class="row"><b>${esc(L.layer === 'personal' ? 'Their own additions' : L.title)}</b>${L.layer === 'personal' ? '<span class="tag">Never drift</span>' : ''}</div>
         <div class="sub">${(L.source || []).map(esc).join(', ')}</div><div class="st-vals">${vals || '-'}${copied}</div></div>`;
-    }).join('') || emptyBlock('No layers reported.').outerHTML;
+    }).join('') || emptyBlock('This person has no settings layers yet.', null, null, { icon: 'settings', title: 'No layers' }).outerHTML;
   }
 
   list.addEventListener('click', (e) => { const b = e.target.closest('[data-sp]'); if (b) details(b.dataset.sp); });
   q('.st-sum').addEventListener('click', (e) => { const b = e.target.closest('[data-sp]'); if (b) details(b.dataset.sp); });
-  q('.st-check').addEventListener('click', (e) => refresh('POST', 'settings-check', null, e.currentTarget, 'Checking…', 'Check done'));
+  q('.st-check').addEventListener('click', (e) => refresh('POST', 'settings-check', null, e.currentTarget, 'Checking…', 'Check done.'));
   q('.st-fixall').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
-    const c = await confirmInline(btn, { title: 'Fix everyone now?', text: 'Re-applies the VM, brain, model and omp layers for each person who drifted. Can take a few minutes.', confirmLabel: 'Fix all' });
-    if (c.ok) refresh('POST', 'settings-fix', { all: true }, btn, 'Fixing…', 'Fix done');
+    const c = await confirmInline(btn, { title: 'Fix everyone now?', text: 'Re-applies the VM, brain, model and omp layers for each person who drifted. This can take a few minutes.', confirmLabel: 'Fix all' });
+    if (c.ok) refresh('POST', 'settings-fix', { all: true }, btn, 'Fixing…', 'Everyone is fixed.');
   });
   q('.st-at').textContent = 'Reading the last check…';
   refresh('GET', 'settings').then((ok) => { if (!ok) q('.st-at').textContent = 'Could not read the last check.'; });

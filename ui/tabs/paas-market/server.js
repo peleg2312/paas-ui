@@ -5,11 +5,42 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
 
+// >>> paas server shared (ui/tabs/shared-server.js; edit there, then python3 ui/tabs/sync-shared.py)
+// A failed command's output as one plain sentence with a next step, instead of a traceback or git's own words.
+// The full output goes to the log (journalctl -u paas-ui@<user>); the page gets {error, detail} and, for the front
+// ends that show `out`, the sentence first and the last lines after "Details:". Output no rule knows stays as it was.
+const cap = (t) => t.replace(/^the /, 'The ');   // 'the Marketplace' starts a sentence; a command name stays as it is
+const FAILURES = [
+  [/could not read Username|could not read Password|Authentication failed|terminal prompts disabled|\b403\b|Permission denied \(publickey/i,
+    (tool, git) => `${cap(git)} refused the sign-in. Ask your admin to check the git token.`],
+  [/Could not resolve host|Connection refused|Connection timed out|timed out|Network is unreachable|Failed to connect/i,
+    (tool, git) => `Could not reach ${git}. Try again later, or ask your admin.`],
+  [/Repository not found|does not appear to be a git repository|\b404\b/i,
+    () => 'That git repository was not found. Check the url, or ask your admin for access.'],
+  [/Traceback \(most recent call last\)/, (tool) => `Something went wrong in ${tool}. Ask your admin; details are in the log.`],
+  [/Permission denied|EACCES|Operation not permitted/i, (tool) => `${cap(tool)} was not allowed to do that (permission denied). Ask your admin.`],
+];
+function explainFailure(err, stdout, stderr, tool = 'the tool', git = "the brain's git server") {
+  const out = `${stdout || ''}${stderr || ''}`.trim();
+  if (!err) return { ok: true, out };
+  const lines = out.split('\n').map((l) => l.trim()).filter(Boolean);
+  let error = null;
+  if (err.code === 'ENOENT') error = `${cap(tool)} is not installed on this VM. Ask your admin to run the installer again.`;
+  else if (err.killed || err.signal) error = `${cap(tool)} took too long and was stopped. Try again; if it keeps happening, ask your admin.`;
+  else for (const [re, say] of FAILURES) if (re.test(out)) { error = say(tool, git); break; }
+  if (!error) return { ok: false, out };
+  console.error(`[${tool}] failed (${err.code ?? err.signal ?? 'error'}):\n${out || err.message}`);
+  // a traceback's last line names the error; otherwise the last 3 lines
+  const detail = (error.startsWith('Something went wrong') ? lines.slice(-1) : lines.slice(-3)).join(' / ');
+  return { ok: false, error, detail, out: detail ? `${error}\nDetails: ${detail}` : error };
+}
+// <<< paas server shared
+
 const BIN = process.env.PAAS_MARKET_BIN || ['/opt/paas/bin/paas-market', '/usr/local/bin/paas-market'].find((p) => fs.existsSync(p)) || 'paas-market';
 const ID = /^(skill|agent|mcp|plugin)\/[a-z0-9][a-z0-9_.-]{0,60}(@[a-z0-9][a-z0-9_.-]{0,40})?$/;   // @<source>: another marketplace
 const market = (args, input) => new Promise((resolve) => {
   const p = execFile('python3', [BIN, ...args], { timeout: 120000, cwd: os.homedir(), maxBuffer: 8 << 20, env: { ...process.env, PATH: `${process.env.HOME}/.local/bin:/usr/local/bin:${process.env.PATH}` } },
-    (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout}${stderr}`.trim() }));
+    (err, stdout, stderr) => resolve(explainFailure(err, stdout, stderr, 'the Marketplace', "the Marketplace's git server")));
   p.stdin.end(input || '');
 });
 const CONN = /^(user|plugin):[A-Za-z0-9_.@:-]{1,200}$/;   // a row id of paas-market connections
@@ -92,12 +123,31 @@ const routes = {
   },
 };
 
+// a GET runs paas-market (python, about 0.4 s for list): calls at the same time share one run, and the answer is
+// kept for a few seconds (tab switches, Browse + Publish on open); any POST (add, remove, share...) drops it
+const GET_TTL = 4000;
+const getCache = new Map();   // route -> {at, p: Promise<string>}
+function cachedGet(key, fn) {
+  const hit = getCache.get(key);
+  if (hit && (hit.pending || Date.now() - hit.at < GET_TTL)) return hit.p;
+  const e = { at: 0, pending: true };
+  e.p = Promise.resolve().then(() => fn({})).then((v) => JSON.stringify(v));
+  e.p.then((v) => { e.pending = false; e.at = Date.now(); if (!JSON.parse(v).ok && getCache.get(key) === e) getCache.delete(key); },
+    () => { if (getCache.get(key) === e) getCache.delete(key); });
+  getCache.set(key, e);
+  return e.p;
+}
+
 const server = http.createServer(async (req, res) => {
   // only this user's UI may call (it sends the key it gave this process; other users on the VM cannot read it)
   if (process.env.PAAS_PLUGIN_KEY && req.headers['x-paas-key'] !== process.env.PAAS_PLUGIN_KEY) { res.writeHead(403); res.end('{"error":"forbidden"}'); return; }
   res.setHeader('Content-Type', 'application/json');
-  const fn = routes[`${req.method} ${new URL(req.url, 'http://x').pathname}`];
+  const key = `${req.method} ${new URL(req.url, 'http://x').pathname}`;
+  const fn = routes[key];
   if (!fn) { res.writeHead(404); res.end('{"error":"not found"}'); return; }
-  try { res.end(JSON.stringify(await fn(req.method === 'POST' ? await body(req) : {}))); } catch (e) { res.writeHead(500); res.end(JSON.stringify({ error: String(e.message || e) })); }
+  try {
+    if (req.method !== 'GET') { getCache.clear(); res.end(JSON.stringify(await fn(await body(req)))); getCache.clear(); return; }
+    res.end(await cachedGet(key, fn));
+  } catch (e) { res.writeHead(500); res.end(JSON.stringify({ error: String(e.message || e) })); }
 });
 server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ ready: true, port: server.address().port })));

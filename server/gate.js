@@ -9,6 +9,8 @@ const fs = require('fs');
 // the product name on the sign-in page: ui/branding.json, copied beside the gate by install-gate.sh
 let BRAND = 'PaaS web UI';
 try { BRAND = JSON.parse(fs.readFileSync(require('path').join(__dirname, 'branding.json'), 'utf8')).name || BRAND; } catch { /* default */ }
+let TAGLINE = ''; // and its short tagline under the name, when branding.json has one
+try { TAGLINE = String(JSON.parse(fs.readFileSync(require('path').join(__dirname, 'branding.json'), 'utf8')).tagline || '').slice(0, 120); } catch { /* none */ }
 const http = require('http');
 const https = require('https');
 const net = require('net');
@@ -75,6 +77,35 @@ function tokenMatches(token, tokenHash) {
   return crypto.timingSafeEqual(crypto.createHash('sha256').update(token).digest(), Buffer.from(tokenHash, 'hex'));
 }
 
+/** Who listens where a connection to 127.0.0.1:<port> lands (/proc/net/tcp and tcp6 text): 'none', 'ok' (every such
+ * listener belongs to uid) or 'foreign'. Another account could bind a stopped instance's port and catch its password. */
+const LOOPBACK = new Set(['0100007F', '00000000', '00000000000000000000000000000000', '0000000000000000FFFF00000100007F']);
+function listenerState(texts, port, uid) {
+  let seen = false;
+  for (const text of texts) {
+    for (const line of String(text || '').split('\n').slice(1)) {
+      const c = line.trim().split(/\s+/);
+      if (c[3] !== '0A' || !c[1]) continue; // 0A = LISTEN
+      const [addr, hex] = c[1].split(':');
+      if (parseInt(hex, 16) !== port || !LOOPBACK.has(addr.toUpperCase())) continue;
+      if (Number(c[7]) !== uid) return 'foreign';
+      seen = true;
+    }
+  }
+  return seen ? 'ok' : 'none';
+}
+
+/** A sign-in POST sent by another site's page (login CSRF). Clients that send neither header (curl) pass. */
+function foreignPost(headers) {
+  const site = headers['sec-fetch-site'];
+  if (site && site !== 'same-origin' && site !== 'none') return true;
+  if (!headers.origin) return false;
+  try {
+    const o = new URL(headers.origin);
+    return o.protocol !== 'https:' || o.host !== String(headers.host || '').toLowerCase().replace(/:443$/, '');
+  } catch { return true; } // "null" (a sandboxed page) and anything unreadable
+}
+
 if (process.argv.includes('--self-test')) {
   const assert = require('assert');
   const M = 60000;
@@ -109,6 +140,21 @@ if (process.argv.includes('--self-test')) {
   const tok = 'ab'.repeat(32);
   const th = crypto.createHash('sha256').update(tok).digest('hex');
   assert.ok(tokenMatches(tok, th) && !tokenMatches(`${tok}x`, th) && !tokenMatches('', th) && !tokenMatches(tok, 'nothex') && !tokenMatches(tok, undefined));
+  const head = '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n';
+  const row = (addr, port, st, uid) => `   0: ${addr}:${port.toString(16).toUpperCase().padStart(4, '0')} 00000000:0000 ${st} 00000000:00000000 00:00000000 00000000  ${uid}        0 1 1 0000000000000000 100 0 0 10 0\n`;
+  assert.strictEqual(listenerState([head + row('0100007F', 41001, '0A', 1000)], 41001, 1000), 'ok');
+  assert.strictEqual(listenerState([head + row('0100007F', 41001, '0A', 1001)], 41001, 1000), 'foreign');
+  assert.strictEqual(listenerState([head + row('00000000', 41001, '0A', 1001), head], 41001, 1000), 'foreign');
+  assert.strictEqual(listenerState([head, head + row('00000000000000000000000000000000', 41001, '0A', 1001)], 41001, 1000), 'foreign');
+  assert.strictEqual(listenerState([head + row('0100007F', 41001, '01', 1001) + row('0A00020F', 41001, '0A', 1001)], 41001, 1000), 'none');
+  assert.strictEqual(listenerState([head + row('0100007F', 41002, '0A', 1001)], 41001, 1000), 'none');
+  assert.strictEqual(listenerState(['', undefined], 41001, 0), 'none');
+  const H = { host: 'vm:3001' };
+  assert.ok(!foreignPost(H) && !foreignPost({ ...H, origin: 'https://vm:3001', 'sec-fetch-site': 'same-origin' }));
+  assert.ok(!foreignPost({ ...H, 'sec-fetch-site': 'none' }) && !foreignPost({ host: 'vm', origin: 'https://vm' }));
+  assert.ok(foreignPost({ ...H, origin: 'https://evil.example' }) && foreignPost({ ...H, origin: 'null' }));
+  assert.ok(foreignPost({ ...H, origin: 'http://vm:3001' }) && foreignPost({ ...H, 'sec-fetch-site': 'cross-site' }));
+  assert.ok(foreignPost({ ...H, 'sec-fetch-site': 'same-site', origin: 'https://vm:3001' }));
   console.log('gate self-test ok');
   process.exit(0);
 }
@@ -120,6 +166,8 @@ const IDLE_MS = Math.max(0, Number(process.env.GATE_IDLE_MINUTES || 60) || 0) * 
 const COOKIE = 'paas_gate';
 const SESSION_S = 12 * 3600;
 const USER_RE = /^[a-z0-9_][a-z0-9_.-]{0,63}$/; // AD names (a digit may come first: 897xxx); lower-cased before the check
+const LIVE_ID_RE = /^[A-Za-z0-9_-]{32}$/; // a live share's id (24 random bytes, base64url)
+const SESSION_ID_RE = /^[A-Za-z0-9_.:-]{1,200}$/;
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_FAILURES = 5;
 const MAX_IP_FAILURES = 30; // all names from one address (NAT users share it, so generous)
@@ -270,6 +318,34 @@ const healthy = (port) => new Promise((resolve) => {
   req.on('error', () => resolve(false)).on('timeout', () => req.destroy());
 });
 
+/** The account's uid (cached: it does not change while the gate runs). */
+const uids = new Map();
+async function uidOf(user) {
+  if (!uids.has(user)) {
+    const out = await run('id', ['-u', '--', user]);
+    if (!out || !/^\d+$/.test(out.trim())) return null;
+    uids.set(user, Number(out.trim()));
+  }
+  return uids.get(user);
+}
+
+/** Is the socket listening on the user's port the user's own? 'ok', 'none' or 'foreign' (logged). One read of /proc
+ * per check; an 'ok' is trusted for 1 s so a page's burst of requests reads /proc once. */
+const owned = new Map(); // user -> { port, t }
+async function portOwner(user, port) {
+  const c = owned.get(user);
+  if (c && c.port === port && Date.now() - c.t < 1000) return 'ok';
+  const uid = await uidOf(user);
+  let texts;
+  try {
+    texts = [await fs.promises.readFile('/proc/net/tcp', 'utf8'), await fs.promises.readFile('/proc/net/tcp6', 'utf8').catch(() => '')];
+  } catch (e) { log(`cannot read /proc/net/tcp (${e.code}): not using paas-ui@${user}`); return 'foreign'; }
+  const state = uid === null ? 'foreign' : listenerState(texts, port, uid);
+  if (state === 'ok') owned.set(user, { port, t: Date.now() }); else owned.delete(user);
+  if (state === 'foreign') log(`port ${port} of paas-ui@${user} is held by another account (or the uid is unknown): not using it`);
+  return state;
+}
+
 /** First sign-in, or a home never provisioned: paas-user provision (never fatal; one run per user at a time). */
 const provisioning = new Map();
 function provisionUser(user) {
@@ -299,11 +375,17 @@ function ensureInstance(user) {
     starting.set(user, (async () => {
       await createEnv(user);
       const port = instancePort(user);
-      if (await healthy(port)) return port;
+      if (!port) return null;
+      let own = await portOwner(user, port);
+      if (own === 'foreign') return null;
+      if (own === 'ok' && await healthy(port)) return port;
       log(`starting paas-ui@${user}`);
+      await run('systemctl', ['reset-failed', `paas-ui@${user}`]); // a person asking: past the unit's crash-loop limit too
       await run('systemctl', ['start', `paas-ui@${user}`], 30000);
       for (const end = Date.now() + 60000; Date.now() < end; await sleep(100)) { // ~0.4 s to boot: answer as soon as it is up
-        if (await healthy(port)) return port;
+        own = await portOwner(user, port);
+        if (own === 'foreign') return null;
+        if (own === 'ok' && await healthy(port)) return port;
       }
       log(`paas-ui@${user} did not answer /health within 60 s`);
       return null;
@@ -312,8 +394,9 @@ function ensureInstance(user) {
   return starting.get(user);
 }
 
-/** The instance checks the password again, as its own user, and hands out the browser's token. */
-const instanceLogin = (port, username, password) => new Promise((resolve) => {
+/** The instance checks the password again, as its own user, and hands out the browser's token. The password goes only
+ * to a port the user's own account listens on. */
+const instanceLogin = async (port, username, password) => ((await portOwner(username, port)) !== 'ok' ? { status: 502, token: null } : new Promise((resolve) => {
   const body = JSON.stringify({ username, password });
   const req = http.request({
     host: '127.0.0.1', port, path: '/api/auth/login', method: 'POST', timeout: 30000,
@@ -330,12 +413,13 @@ const instanceLogin = (port, username, password) => new Promise((resolve) => {
   });
   req.on('error', () => resolve({ status: 502, token: null })).on('timeout', () => req.destroy());
   req.end(body);
-});
+}));
 
 /** A socket to the user's instance if it is running now, else null (never starts it). */
-function reachUpstream(user) {
+async function reachUpstream(user) {
   const port = instancePort(user);
-  if (!port) return Promise.resolve(null);
+  if (!port) return null;
+  if ((await portOwner(user, port)) !== 'ok') return null; // never another account's listener
   return new Promise((resolve) => {
     const s = net.connect(port, '127.0.0.1');
     s.once('connect', () => resolve(s.setNoDelay(true).on('error', () => {}))).once('error', () => resolve(null));
@@ -347,13 +431,46 @@ async function connectUpstream(user) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const port = attempt ? await ensureInstance(user) : instancePort(user);
     if (!port) return null;
+    const own = await portOwner(user, port); // never send the cookie, token or a request to another account's listener
+    if (own === 'foreign') return null;
+    if (own === 'none') continue;
     const sock = await new Promise((resolve) => {
       const s = net.connect(port, '127.0.0.1');
       s.once('connect', () => resolve(s)).once('error', () => resolve(null));
     });
     if (sock) return sock.setNoDelay(true).on('error', () => { /* the request or pipe using it reports it */ }); // streamed tokens go out at once
+    owned.delete(user);
   }
   return null;
+}
+
+// ---- a hung instance: no answer to a request within UPSTREAM_WAIT_MS and /health fails twice -> restart it ----------
+
+const UPSTREAM_WAIT_MS = Math.max(10, Number(process.env.GATE_UPSTREAM_WAIT_SECONDS || 60) || 60) * 1000;
+const hungChecks = new Map(); // user -> promise: true when the instance was restarted (one check per user at a time)
+function instanceHung(user) {
+  if (!hungChecks.has(user)) {
+    hungChecks.set(user, (async () => {
+      const port = instancePort(user);
+      for (let i = 0; i < 2; i++) {
+        if (port && await healthy(port)) return false; // only slow: keep waiting
+        if (!i) await sleep(5000);
+      }
+      log(`paas-ui@${user} answered nothing for ${UPSTREAM_WAIT_MS / 1000} s and failed /health twice: restarting it`);
+      owned.delete(user);
+      await run('systemctl', ['reset-failed', `paas-ui@${user}`]);
+      await run('systemctl', ['restart', `paas-ui@${user}`], 60000);
+      return true;
+    })().finally(() => hungChecks.delete(user)));
+  }
+  return hungChecks.get(user);
+}
+const HUNG = 'Your workspace stopped answering, so it is being restarted. Wait a moment, then reload the page.';
+function sendHung(req, res) {
+  if (/text\/html/.test(req.headers.accept || '')) {
+    send(res, 503, 'text/html; charset=utf-8', `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Restarting - ${esc(BRAND)}</title><p style="font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 16px">${HUNG}</p>`);
+  } else sendJson(res, 503, { error: HUNG });
 }
 
 // ---- idle stop: an instance nobody uses gives its RAM back; the next request starts it again (connectUpstream) ----
@@ -390,6 +507,7 @@ async function idleSweep() {
       log(`stopping idle paas-ui@${u}`);
       lastSeen.delete(u);
       await run('systemctl', ['stop', `paas-ui@${u}`], 30000);
+      owned.delete(u); // after the stop: a request during it must not leave a stale "ok" behind
     }
   } finally { sweeping = false; }
 }
@@ -428,44 +546,74 @@ function sessionUser(req) {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const signInPage = (error, username = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
 <title>Sign in - ${esc(BRAND)}</title><style>
-:root{--g:linear-gradient(120deg,#a78bfa 0%,#818cf8 30%,#60a5fa 55%,#22d3ee 80%,#34d399 100%);--bg:#0d0f1a;--card:#141725;
---fg:#eceff8;--muted:#9aa1b8;--line:#23273a;--input:#0f1120;--inline:#2c3148;--errfg:#fca5a5;--errbg:rgba(248,113,113,.12);
---foot:#9aa1b8;--warn:#fbbf24;--ring:#c4b5fd;--btnfg:#0b0d1a}
-@media(prefers-color-scheme:light){:root{--g:linear-gradient(120deg,#6d28d9,#4f46e5 30%,#1d4ed8 55%,#0e7490 80%,#047857);--bg:#f6f7fb;--card:#fff;
---fg:#14172a;--muted:#555c74;--line:#d9dcea;--input:#fff;--inline:#9aa1b8;--errfg:#b42318;--errbg:rgba(180,35,24,.08);--foot:#555c74;
---warn:#92400e;--ring:#6d28d9;--btnfg:#fff}}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
-padding:16px;font:15px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;color:var(--fg);background:var(--bg);
-background-image:radial-gradient(40rem 28rem at 50% -8rem,rgba(167,139,250,.22),transparent 70%),
-radial-gradient(30rem 22rem at 100% 110%,rgba(34,211,238,.14),transparent 70%),
-radial-gradient(26rem 20rem at 0% 100%,rgba(52,211,153,.10),transparent 70%)}
-.card{width:100%;max-width:400px;padding:32px;border-radius:16px;background:var(--card);border:1px solid var(--line);
-box-shadow:0 20px 60px -20px rgba(0,0,0,.35)}.logo{display:flex;justify-content:center}.logo svg{width:64px;height:64px}
-h1{margin:16px 0 4px;text-align:center;font-size:26px;background:var(--g);-webkit-background-clip:text;
-background-clip:text;color:transparent}p.sub{margin:0 0 24px;text-align:center;color:var(--muted)}
-label{display:block;margin:14px 0 6px;font-weight:600;font-size:14px}input{width:100%;padding:10px 12px;
-border-radius:10px;border:1px solid var(--inline);background:var(--input);color:inherit;font:inherit;font-size:16px}
-input:focus{border-color:#a78bfa}input:focus-visible,button:focus-visible{outline:3px solid var(--ring);outline-offset:2px}
-.pw{position:relative}.pw input{padding-right:72px}
-button{width:100%;margin-top:22px;padding:11px;min-height:44px;border:0;border-radius:10px;touch-action:manipulation;
-background:var(--g);color:var(--btnfg);font-family:inherit;font-weight:600;font-size:16px;line-height:1.2;cursor:pointer}
-button:hover{filter:brightness(1.08)}button:disabled{opacity:.7;cursor:wait;filter:none}
-button.eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:auto;margin:0;padding:4px 10px;min-height:36px;
-background:none;color:var(--muted);font-size:13px}button.eye:hover{filter:none;color:var(--fg)}
-small{display:block;margin-top:6px;color:var(--warn);font-size:13px}
-.err{margin:0 0 8px;padding:10px 12px;border-radius:10px;background:var(--errbg);color:var(--errfg);font-size:14px}
-.slow{margin:12px 0 0;text-align:center;color:var(--muted);font-size:13px}
-.foot{margin-top:22px;text-align:center;color:var(--foot);font-size:13px}
+/* "Prism Console" (DESIGN-DIRECTION.md), the same tokens as the app shell: ink-tinted L0 floor with faint grain, one L2 card
+   with the 2px spectrum hairline on its top edge, inputs in a well, one gradient button. Light first, dark by the OS. */
+:root{--g:linear-gradient(120deg,#a78bfa 0%,#818cf8 30%,#60a5fa 55%,#22d3ee 80%,#34d399 100%);
+--l0:#ececf1;--card:#fff;--well:#fff;--line:#dcdce4;--edge:#80849a;--t1:#15161f;--t2:#454859;--t3:#5f6275;
+--pri:#5b3fd6;--acc:#e7e7ee;--bad:185 28 28;--warn:154 74 7;--tint:.08;--grain:.025;--ease:cubic-bezier(.2,.7,.3,1);
+--e2:0 1px 2px rgb(30 27 75/.06),0 8px 24px -10px rgb(30 27 75/.18);--btn-sh:inset 0 1px 0 rgb(255 255 255/.35),0 6px 16px -8px rgb(129 140 248/.55)}
+@media(prefers-color-scheme:dark){:root{--l0:#0b0c14;--card:#161926;--well:#0b0c14;--line:#272b3d;--edge:#626a8c;
+--t1:#e9ebf5;--t2:#a9aec6;--t3:#8c92ae;--pri:#b4a5ff;--acc:#23283a;--bad:248 113 113;--warn:251 191 36;--tint:.12;--grain:.035;
+--e2:inset 0 1px 0 rgb(255 255 255/.05),0 10px 30px -12px rgb(0 0 0/.6);--btn-sh:inset 0 1px 0 rgb(255 255 255/.35)}}
+*{box-sizing:border-box}
+html{background:var(--l0)}
+body{margin:0;min-height:100vh;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px 16px;
+font:14px/20px Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:-.003em;color:var(--t1);
+-webkit-font-smoothing:antialiased;background:var(--l0)}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:calc(var(--grain)/.035);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .035 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+main{position:relative;width:100%;max-width:416px}
+.card{position:relative;overflow:hidden;margin:0;padding:28px 28px 22px;border-radius:14px;background:var(--card);
+border:1px solid var(--line);box-shadow:var(--e2)}
+.card::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--g)}
+.head{display:flex;align-items:center;gap:12px;margin-bottom:20px}
+.logo{flex:none;width:40px;height:40px;border-radius:10px;overflow:hidden}.logo svg{display:block;width:40px;height:40px}
+.name{min-width:0}
+h1{margin:0;font-size:17px;line-height:22px;font-weight:600;letter-spacing:-.012em;color:var(--t1)}
+p.tag{margin:2px 0 0;font-size:13px;line-height:18px;color:var(--t2)}
+p.sub{margin:0 0 16px;padding-top:16px;border-top:1px solid var(--line);font-size:13px;line-height:18px;color:var(--t2)}
+label{display:block;margin:14px 0 6px;font-size:13px;line-height:18px;font-weight:500;color:var(--t1)}
+label:first-of-type{margin-top:0}
+input{display:block;width:100%;height:42px;padding:0 12px;border-radius:10px;border:1px solid var(--edge);background:var(--well);
+color:var(--t1);font:inherit;font-size:16px;letter-spacing:0;outline:none;transition:border-color .12s var(--ease),box-shadow .12s var(--ease)}
+input:hover{border-color:var(--t2)}
+input:focus,input:focus-visible{border-color:var(--pri);box-shadow:0 0 0 3px color-mix(in srgb,var(--pri) 24%,transparent);outline:none}
+input[aria-invalid="true"]{border-color:rgb(var(--bad))}
+input[aria-invalid="true"]:focus{box-shadow:0 0 0 3px rgb(var(--bad)/.22)}
+.pw{position:relative}.pw input{padding-right:68px}
+button{font-family:inherit;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+button.eye{position:absolute;right:5px;top:5px;height:32px;min-width:52px;padding:0 10px;border:0;border-radius:8px;background:none;
+color:var(--t2);font-size:12.5px;font-weight:600;letter-spacing:.01em;transition:background-color .12s var(--ease),color .12s var(--ease)}
+button.eye:hover{background:var(--acc);color:var(--t1)}
+button.eye:focus-visible{outline-offset:0}
+small{display:flex;align-items:center;gap:6px;margin-top:6px;color:rgb(var(--warn));font-size:12px;line-height:16px;font-weight:500}
+small[hidden]{display:none}
+.err{display:flex;gap:8px;align-items:flex-start;margin:0 0 16px;padding:10px 12px;border-radius:10px;
+background:rgb(var(--bad)/var(--tint));border:1px solid rgb(var(--bad)/.28);color:rgb(var(--bad));font-size:13px;line-height:18px;font-weight:500}
+.err.lock{background:rgb(var(--warn)/var(--tint));border-color:rgb(var(--warn)/.3);color:rgb(var(--warn))}
+.g{flex:none;font-size:11px;line-height:18px}
+button#go{display:block;width:100%;height:42px;margin-top:22px;padding:0 16px;border:0;border-radius:10px;background:var(--g);
+color:#0b0d1a;font-weight:600;font-size:15px;line-height:1.2;box-shadow:var(--btn-sh);
+transition:filter .12s var(--ease),transform .08s var(--ease)}
+button#go:hover{filter:brightness(1.06)}button#go:active{transform:scale(.98)}
+button#go:disabled{cursor:progress;filter:saturate(.7);opacity:.85;transform:none}
+.slow{margin:12px 0 0;color:var(--t2);font-size:13px;line-height:18px}
+.foot{margin:18px -28px 0;padding:14px 28px 0;border-top:1px solid var(--line);color:var(--t3);font-size:12px;line-height:16px;
+display:flex;align-items:center;gap:8px}
+.foot::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--pri)}
+@media(max-width:440px){body{align-items:flex-start;padding-top:max(40px,8vh)}.card{padding:24px 20px 18px}.foot{margin:18px -20px 0;padding:14px 20px 0}}
+@media(pointer:coarse){input,button#go{height:44px}button.eye{top:6px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}</style></head><body><main>
-<form class="card" method="post" action="/paas-gate/login" aria-labelledby="t"><div class="logo" aria-hidden="true">${LOGO}</div><h1 id="t">${esc(BRAND)}</h1>
-<p class="sub">Sign in with this VM's account</p>${error ? `<p class="err" id="err" role="alert">${esc(error)}</p>` : ''}
-<label for="u">Username</label><input id="u" name="username" value="${esc(username)}" autocomplete="username" autocapitalize="none" required ${username ? '' : 'autofocus'} ${error ? 'aria-describedby="err"' : ''}>
-<label for="p">Password</label><div class="pw"><input id="p" name="password" type="password" autocomplete="current-password" required ${username ? 'autofocus' : ''} ${error ? 'aria-describedby="err"' : ''}>
+<form class="card" method="post" action="/paas-gate/login" aria-labelledby="t"><div class="head"><div class="logo" aria-hidden="true">${LOGO}</div>
+<div class="name"><h1 id="t">${esc(BRAND)}</h1>${TAGLINE ? `<p class="tag">${esc(TAGLINE)}</p>` : ''}</div></div>
+<p class="sub">Sign in with this VM's account</p>${error ? `<p class="err${/^Too many/.test(error) ? ' lock' : ''}" id="err" role="alert" aria-live="assertive"><span class="g" aria-hidden="true">${/^Too many/.test(error) ? '&#9632;' : '&#9650;'}</span><span>${esc(error)}</span></p>` : ''}
+<label for="u">Username</label><input id="u" name="username" value="${esc(username)}" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required ${username ? '' : 'autofocus'} ${error ? 'aria-describedby="err"' : ''}>
+<label for="p">Password</label><div class="pw"><input id="p" name="password" type="password" autocomplete="current-password" required ${username ? 'autofocus' : ''} ${error ? `aria-describedby="err"${/^Too many/.test(error) ? '' : ' aria-invalid="true"'}` : ''}>
 <button type="button" class="eye" id="eye" aria-label="Show password" aria-pressed="false">Show</button></div>
-<small id="caps" role="status" hidden>Caps Lock is on</small>
-<button type="submit" id="go">Sign In</button><p class="slow" id="slow" role="status" hidden>Still working. A first sign-in can take up to a minute while your workspace starts.</p>
+<small id="caps" role="status" hidden><span aria-hidden="true">&#9632;</span>Caps Lock is on</small>
+<button type="submit" id="go">Sign in</button><p class="slow" id="slow" role="status" hidden>Still working. A first sign-in can take up to a minute while your workspace starts.</p>
 <div class="foot">Runs on this VM</div></form></main>
 <noscript><style>.pw button,#caps{display:none}</style></noscript>
 <script>try{localStorage.removeItem('auth-token')}catch(e){}
@@ -473,7 +621,7 @@ var f=document.querySelector('form'),b=document.getElementById('go'),p=document.
 c=document.getElementById('caps'),w=document.getElementById('slow'),t;
 f.addEventListener('submit',function(){p.type='password';b.disabled=true;b.textContent='Signing in…';b.setAttribute('aria-busy','true');
 t=setTimeout(function(){w.hidden=false},4000)});
-addEventListener('pageshow',function(v){if(v.persisted){clearTimeout(t);b.disabled=false;b.textContent='Sign In';b.removeAttribute('aria-busy');w.hidden=true}});
+addEventListener('pageshow',function(v){if(v.persisted){clearTimeout(t);b.disabled=false;b.textContent='Sign in';b.removeAttribute('aria-busy');w.hidden=true}});
 e.onclick=function(){var s=p.type==='password';p.type=s?'text':'password';e.textContent=s?'Hide':'Show';e.setAttribute('aria-pressed',s);
 e.setAttribute('aria-label',(s?'Hide':'Show')+' password')};
 /* Caps Lock warning only when two signals agree: the browser's Caps Lock state and the case of the letter typed
@@ -487,7 +635,7 @@ p.onkeyup=function(k){if(k.key==='CapsLock'&&mod(k)===false)c.hidden=true};p.onb
 </script></body></html>`;
 
 const signedInPage = (token) => '<!doctype html><meta charset="utf-8"><title>Signing in - ' + esc(BRAND) + '</title><script>'
-  + `localStorage.setItem('auth-token', ${JSON.stringify(token).replace(/</g, '\\u003c')});location.replace('/'+(/^#[A-Za-z0-9_=.-]{1,200}$/.test(location.hash)?location.hash:''));</script>`
+  + `localStorage.setItem('auth-token', ${JSON.stringify(token).replace(/</g, '\\u003c')});var L=/^#paas-live=([A-Za-z0-9_-]{32})$/.exec(location.hash);location.replace('/'+(L?'paas-gate/live/'+L[1]:/^#[A-Za-z0-9_=.-]{1,200}$/.test(location.hash)?location.hash:''));</script>`
   + '<noscript><meta http-equiv="refresh" content="0;url=/"></noscript><p style="font:16px system-ui;padding:24px">Signing you in\u2026</p>';
 
 function send(res, status, type, body) {
@@ -615,7 +763,10 @@ async function proxy(req, res, user) {
   res.on('close', () => touch(user)); // a long download or chat stream counts until it ends
   const sock = await connectUpstream(user);
   if (!sock) return sendJson(res, 502, { error: 'Your workspace did not start. Try again in a minute.' });
+  let waiting = null;
+  let gaveUp = false;
   const up = http.request({ method: req.method, path: req.url, headers: forwardHeaders(req), createConnection: () => sock }, (ur) => {
+    clearTimeout(waiting); // headers came: a stream may now run as long as it likes
     const h = { ...ur.headers };
     delete h.connection;
     delete h['keep-alive'];
@@ -639,15 +790,31 @@ async function proxy(req, res, user) {
     res.writeHead(ur.statusCode, h);
     ur.pipe(z).pipe(res);
   });
+  // the clock starts once the whole request is sent (a long upload is not a hang); a slow but healthy instance is waited for
+  const wait = () => {
+    waiting = setTimeout(async () => {
+      if (res.headersSent || res.destroyed) return;
+      if (!(await instanceHung(user))) { if (!res.headersSent && !res.destroyed) wait(); return; }
+      if (res.headersSent || res.destroyed) return;
+      gaveUp = true;
+      sendHung(req, res);
+      up.destroy();
+    }, UPSTREAM_WAIT_MS);
+  };
+  up.on('finish', wait);
   up.on('error', () => {
+    clearTimeout(waiting);
+    if (gaveUp) return;
     if (!res.headersSent) sendJson(res, 502, { error: 'Your workspace stopped answering' }); else res.destroy();
   });
-  res.on('close', () => { if (!res.writableFinished) up.destroy(); });
+  res.on('close', () => { clearTimeout(waiting); if (!res.writableFinished) up.destroy(); });
   req.pipe(up); // streamed: uploads
 }
 
 function upgrade(req, socket, head) {
   socket.on('error', () => socket.destroy());
+  const live = /^\/paas-gate\/live\/([A-Za-z0-9_-]{32})\/ws$/.exec(req.url.split('?')[0]);
+  if (live) return liveUpgrade(req, socket, head, live[1]);
   const user = sessionUser(req);
   if (!user) return socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
   touch(user);
@@ -683,6 +850,205 @@ function upgrade(req, socket, head) {
     };
     up.on('close', close);
     socket.on('close', close);
+    up.pipe(socket).pipe(up);
+  });
+}
+
+// ---- live shared chats (docs/LIVE-SHARE.md) ------------------------------------------------------------------------
+// The owner of a chat names colleagues who may watch it (or also send into it) while it runs. The gate keeps the
+// shares (/etc/paas/live/<id>.json, root only), checks each colleague's cookie against them, and pipes their socket to
+// the one WebSocket of the owner's instance that serves one session (/paas-live). Revoke or expiry closes it at once.
+const LIVE_DIR = process.env.PAAS_LIVE_DIR || `${ETC}/live`;
+const VIEWER = process.env.PAAS_LIVE_VIEWER || `${__dirname}/live-viewer.html`;
+const liveConns = new Map(); // share id -> Set of { viewer, role, since, close }
+
+function readShare(id) {
+  if (!LIVE_ID_RE.test(id || '')) return null;
+  let s;
+  try {
+    const fd = fs.openSync(`${LIVE_DIR}/${id}.json`, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try { s = JSON.parse(fs.readFileSync(fd, 'utf8')); } finally { fs.closeSync(fd); }
+  } catch { return null; }
+  if (!s || s.id !== id || !USER_RE.test(s.owner || '')) return null;
+  if (typeof s.expires === 'number' && !(s.expires > Date.now() / 1000)) { removeShare(id); return null; } // older shares had an expiry; new ones last until revoked
+  return s;
+}
+function writeShare(s) {
+  fs.mkdirSync(LIVE_DIR, { recursive: true, mode: 0o700 });
+  const tmp = `${LIVE_DIR}/.${s.id}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 });
+  fs.renameSync(tmp, `${LIVE_DIR}/${s.id}.json`);
+}
+function removeShare(id) {
+  try { fs.unlinkSync(`${LIVE_DIR}/${id}.json`); } catch { /* gone already */ }
+  closeLive(id);
+}
+function ownerShares(owner) {
+  let names = [];
+  try { names = fs.readdirSync(LIVE_DIR); } catch { return []; }
+  return names.filter((f) => f.endsWith('.json')).map((f) => readShare(f.slice(0, -5))).filter((s) => s && s.owner === owner);
+}
+/** Close the sockets of a share: everyone (name undefined) or one person. */
+function closeLive(id, name) {
+  for (const c of liveConns.get(id) || []) if (name === undefined || c.viewer === name) c.close();
+}
+const online = (id) => [...(liveConns.get(id) || [])].map((c) => ({ name: c.viewer, role: c.role, since: c.since }));
+const shareView = (s) => ({ ...s, url: `/paas-gate/live/${s.id}`, online: online(s.id) });
+
+/** The owner's instance secret (JWT_SECRET in /etc/paas/users/<owner>.env): the /paas-live handshake is signed with it. */
+function instanceSecret(owner) {
+  try { return (/^JWT_SECRET=(\S+)$/m.exec(fs.readFileSync(envPath(owner), 'utf8')) || [])[1] || null; } catch { return null; }
+}
+
+// every 15 s: sockets whose share expired, was removed, or no longer names that person are closed
+setInterval(() => {
+  for (const [id, set] of liveConns) {
+    const s = readShare(id);
+    for (const c of set) if (!s || (c.viewer !== s.owner && s.people[c.viewer] !== c.role)) c.close();
+  }
+}, 15000).unref();
+
+/** People who share a group with this person: their groups minus the sign-in groups (everyone is in those) and any
+ * group of more than 200 members (Domain Users and the like). Cached 60 s per person. */
+const mateCache = new Map(); // user -> { t, set }
+async function teammates(user) {
+  const c = mateCache.get(user);
+  if (c && Date.now() - c.t < 60000) return c.set;
+  const set = new Set();
+  const signIn = new Set(allowedGroups());
+  const groups = ((await run('id', ['-Gn', user])) || '').trim().split(/\s+/).filter((g) => g && g !== user && !signIn.has(g.toLowerCase()));
+  for (const g of groups.slice(0, 30)) {
+    const members = (((await run('getent', ['group', g])) || '').trim().split(':')[3] || '').split(',').filter(Boolean);
+    if (members.length > 200) continue;
+    for (const m of members) if (m.toLowerCase() !== user) set.add(m.toLowerCase());
+  }
+  mateCache.set(user, { t: Date.now(), set });
+  return set;
+}
+const wantsJson = (req) => /application\/json/.test(req.headers['content-type'] || '');
+
+async function liveApi(req, res, user, path) {
+  const post = req.method === 'POST';
+  if (!post && path === '/paas-gate/live-people') {
+    // everyone who has signed in here before (not locked, not me); teammates (people in a group of mine that is not a
+    // sign-in group and not huge) first. Any other sign-in name can still be typed in the Share menu.
+    let names = [];
+    try { names = fs.readdirSync(`${ETC}/users`); } catch { /* none */ }
+    const mates = await teammates(user);
+    const people = names.filter((f) => f.endsWith('.env')).map((f) => f.slice(0, -4))
+      .filter((n) => n !== user && USER_RE.test(n) && !fs.existsSync(`${ETC}/users/${n}.locked`))
+      .map((name) => ({ name, team: mates.has(name) }))
+      .sort((a, b) => (b.team - a.team) || a.name.localeCompare(b.name));
+    return sendJson(res, 200, { people });
+  }
+  if (!post && path === '/paas-gate/live') {
+    const q = new URL(req.url, 'http://x').searchParams.get('session');
+    return sendJson(res, 200, { shares: ownerShares(user).filter((s) => !q || s.sessionId === q).map(shareView) });
+  }
+  if (post && path === '/paas-gate/live') {
+    if (!wantsJson(req)) return sendJson(res, 415, { error: 'JSON only' });
+    let b;
+    try { b = JSON.parse(await readBody(req, 64 * 1024) || 'null'); } catch { b = null; }
+    if (!b || typeof b.sessionId !== 'string' || !SESSION_ID_RE.test(b.sessionId)) return sendJson(res, 400, { error: 'sessionId missing or invalid' });
+    const people = {};
+    for (const [name, role] of Object.entries(b.people && typeof b.people === 'object' ? b.people : {})) {
+      const n = String(name).toLowerCase();
+      if (!USER_RE.test(n) || n === user) return sendJson(res, 400, { error: `not a person: ${name}` });
+      if (role !== 'watch' && role !== 'send') return sendJson(res, 400, { error: `role must be watch or send: ${name}` });
+      people[n] = role;
+    }
+    if (Object.keys(people).length > 50) return sendJson(res, 400, { error: 'at most 50 people' });
+    const now = Math.floor(Date.now() / 1000);
+    const old = ownerShares(user).find((s) => s.sessionId === b.sessionId);
+    const s = old || { id: crypto.randomBytes(24).toString('base64url'), owner: user, sessionId: b.sessionId, created: now };
+    s.title = String(b.title || s.title || '').slice(0, 200);
+    s.people = people; // the list sent is the whole list: people left out lose access now
+    s.expires = null; // a share lasts until the owner revokes it or stops sharing (the user's choice, 2026-12-14)
+    writeShare(s);
+    for (const c of liveConns.get(s.id) || []) if (c.viewer !== user && people[c.viewer] !== c.role) c.close();
+    log(`live share ${s.id.slice(0, 6)} owner=${user} session=${s.sessionId} people=${Object.entries(people).map(([n, r]) => `${n}:${r}`).join(',') || '-'}`);
+    return sendJson(res, 200, { share: shareView(s) });
+  }
+  const m = /^\/paas-gate\/live\/([A-Za-z0-9_-]{32})(\/info|\/revoke)?$/.exec(path);
+  if (!m) return sendJson(res, 404, { error: 'not found' });
+  const s = readShare(m[1]);
+  if (post && m[2] === '/revoke') {
+    if (!wantsJson(req)) return sendJson(res, 415, { error: 'JSON only' });
+    if (!s || s.owner !== user) return sendJson(res, 404, { error: 'no such share' });
+    let b;
+    try { b = JSON.parse(await readBody(req, 4096) || '{}'); } catch { b = {}; }
+    if (b && typeof b.name === 'string' && b.name) {
+      delete s.people[b.name];
+      writeShare(s);
+      closeLive(s.id, b.name);
+    } else removeShare(s.id);
+    log(`live share ${s.id.slice(0, 6)} owner=${user} revoked ${b && b.name ? b.name : 'all'}`);
+    return sendJson(res, 200, { ok: true });
+  }
+  if (post) return sendJson(res, 405, { error: 'method' });
+  const role = s && (s.owner === user ? 'send' : s.people[user]);
+  if (!role) {
+    if (m[2]) return sendJson(res, s ? 403 : 404, { error: 'This live chat is not shared with you.' });
+    return send(res, s ? 403 : 404, 'text/html; charset=utf-8', livePage('This live chat is not shared with you, or the share ended.'));
+  }
+  if (m[2] === '/info') return sendJson(res, 200, { id: s.id, owner: s.owner, title: s.title, sessionId: s.sessionId, role, me: user, expires: s.expires });
+  let html;
+  try { html = fs.readFileSync(VIEWER, 'utf8'); } catch { return send(res, 500, 'text/html; charset=utf-8', livePage('The live viewer is not installed.')); }
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY',
+    'content-security-policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+    'referrer-policy': 'no-referrer' });
+  return res.end(html);
+}
+
+const livePage = (msg) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(BRAND)}</title><body style="font:16px system-ui;display:grid;place-items:center;min-height:90vh;color-scheme:light dark">
+<main style="max-width:28rem;text-align:center"><p>${esc(msg)}</p><p><a href="/">Open ${esc(BRAND)}</a></p></main>`;
+
+/** WS /paas-gate/live/<id>/ws: piped to the owner's /paas-live with a signed handshake; nothing else of the instance. */
+function liveUpgrade(req, socket, head, id) {
+  const deny = (code, text) => socket.end(`HTTP/1.1 ${code} ${text}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+  const user = sessionUser(req);
+  if (!user) return deny(401, 'Unauthorized');
+  const origin = req.headers.origin;
+  if (origin && origin !== `https://${req.headers.host}`) return deny(403, 'Forbidden');
+  const s = readShare(id);
+  const role = s && (s.owner === user ? 'send' : s.people[user]);
+  if (!role) return deny(403, 'Forbidden');
+  const secret = instanceSecret(s.owner);
+  if (!secret) return deny(502, 'Bad Gateway');
+  touch(s.owner);
+  connectUpstream(s.owner).then((up) => {
+    if (!up) return deny(502, 'Bad Gateway');
+    if (socket.destroyed) return up.destroy();
+    const exp = Math.floor(Date.now() / 1000) + 60;
+    const fields = [s.owner, s.sessionId, user, role, exp].join('|');
+    const sig = crypto.createHmac('sha256', secret).update(fields).digest('hex');
+    const h = { host: `127.0.0.1`, connection: 'Upgrade', upgrade: 'websocket', 'x-paas-live': `${fields}|${sig}` };
+    for (const k of ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-extensions']) if (req.headers[k]) h[k] = req.headers[k];
+    let raw = 'GET /paas-live HTTP/1.1\r\n';
+    for (const [k, v] of Object.entries(h)) raw += `${k}: ${String(v).replace(/[\r\n]/g, '')}\r\n`;
+    up.write(`${raw}\r\n`);
+    if (head.length) up.write(head);
+    sockets.set(s.owner, (sockets.get(s.owner) || 0) + 1); // a watched chat keeps the owner's instance running
+    const conn = { viewer: user, role, since: Date.now(), close: null };
+    let open = true;
+    conn.close = () => {
+      if (open) {
+        open = false;
+        sockets.set(s.owner, Math.max(0, (sockets.get(s.owner) || 1) - 1));
+        touch(s.owner);
+        const set = liveConns.get(s.id);
+        if (set) { set.delete(conn); if (!set.size) liveConns.delete(s.id); }
+        log(`live ${s.id.slice(0, 6)} ${user} left`);
+      }
+      up.destroy();
+      socket.destroy();
+    };
+    if (!liveConns.has(s.id)) liveConns.set(s.id, new Set());
+    liveConns.get(s.id).add(conn);
+    log(`live ${s.id.slice(0, 6)} ${user} joined (${role}) owner=${s.owner}`);
+    up.on('close', conn.close);
+    socket.on('close', conn.close);
     up.pipe(socket).pipe(up);
   });
 }
@@ -785,7 +1151,14 @@ async function handle(req, res) {
   const hookTarget = post && path.startsWith('/paas-gate/hook/') ? hookPath(path) : null;
   if (hookTarget) return hook(req, res, hookTarget);
   if (post && path.startsWith('/paas-gate/hook/')) return sendJson(res, 404, { error: 'not found' });
-  if (post && (path === '/paas-gate/login' || path === '/api/auth/login')) return login(req, res, path === '/api/auth/login');
+  if (post && (path === '/paas-gate/login' || path === '/api/auth/login')) {
+    if (foreignPost(req.headers)) { // another site's page posting a sign-in (login CSRF): the person must sign in here
+      log(`sign-in refused: posted from another site (origin=${String(req.headers.origin || '-').slice(0, 100)} ip=${clientIp(req)})`);
+      req.resume();
+      return path === '/api/auth/login' ? sendJson(res, 403, { error: 'Sign in from this page' }) : sendPage(res, 403, 'Sign in on this page, not from another site.');
+    }
+    return login(req, res, path === '/api/auth/login');
+  }
   const user = sessionUser(req);
   if ((post && path === '/api/auth/logout') || (req.method === 'GET' && path === '/paas-gate/logout')) {
     res.setHeader('set-cookie', CLEAR);
@@ -793,6 +1166,12 @@ async function handle(req, res) {
     if (user && post) return proxy(req, res, user); // the instance's own sign-out answer; the UI then shows sign-in
     return sendPage(res, 200);
   }
+  const liveLink = /^\/paas-gate\/live\/([A-Za-z0-9_-]{32})$/.exec(path);
+  if (!user && liveLink && req.method === 'GET') { // sign in first, then come back to the live chat
+    res.writeHead(302, { location: `/#paas-live=${liveLink[1]}`, 'cache-control': 'no-store' });
+    return res.end();
+  }
+  if (user && (path === '/paas-gate/live' || path === '/paas-gate/live-people' || path.startsWith('/paas-gate/live/'))) return liveApi(req, res, user, path);
   if (!user) {
     if (req.method === 'GET' && (path === '/' || /text\/html/.test(req.headers.accept || ''))) return sendPage(res, 200);
     return sendJson(res, 401, { error: 'Sign in' });

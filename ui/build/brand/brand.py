@@ -228,12 +228,11 @@ edit("src/modules/chat/transcript/Markdown.tsx",
       "            </>\n          );\n        }\n"),
      ("    [openFileInEditor, openDirectory, onQuoteClick],\n", "    [openFileInEditor, openDirectory, onQuoteClick, paasProjectId],\n"))
 # the read-only guard's "ask" (cluster changes, database writes) must reach the user, except in bypass (the user
-# approved every change on the server; the guard's blocks on storage stay): the allowed-tools shortcut must not
-# answer it. Bypass is emulated in canUseTool for every account (Claude Code refuses bypass as root, and its own
-# bypass would also approve the guard's CRITICAL questions without showing them): Claude runs in default mode, every
-# approval comes here and is allowed, except the guard's "Read-only guard: CRITICAL:" ones (cluster sign-in, delete,
-# reboot...), which reach the user in every mode. Auto runs as itself. install-ui.sh applies the same two edits to an
-# installed bundle built before this rule.
+# approved every change on the server; the guard's blocks (deny) on storage stay): the allowed-tools shortcut must not
+# answer it. Bypass is emulated in canUseTool for every account (Claude Code refuses bypass as root): Claude runs in
+# default mode, every approval comes here and is allowed, the guard's asks included (CRITICAL too: bypass never
+# prompts, the person's rule). Auto runs as itself. install-ui.sh applies the same two edits to an installed bundle
+# built before this rule.
 P = "server/modules/providers/list/claude/claude-runtime.provider.ts"
 edit(P,
      ("export function mapCliOptionsToSDK(options: AnyRecord = {}) {",
@@ -252,7 +251,7 @@ edit(P,
       "        if (sdkOptions.permissionMode === 'bypassPermissions') {",
       "      const guardAsk = /^Read-only guard:/.test(String(context?.decisionReason || ''));\n"
       "      const bypass = PAAS_BYPASS.has(sdkOptions) || sdkOptions.permissionMode === 'bypassPermissions';\n"
-      "      const requiresInteraction = TOOLS_REQUIRING_INTERACTION.has(toolName) || (guardAsk && (!bypass || /^Read-only guard: CRITICAL/.test(String(context?.decisionReason || ''))));\n\n"
+      "      const requiresInteraction = TOOLS_REQUIRING_INTERACTION.has(toolName) || (guardAsk && !bypass);\n\n"
       "      if (!requiresInteraction) {\n"
       "        if (PAAS_BYPASS.has(sdkOptions)) {"))
 # prompt bar like Claude desktop: a clear "/" commands button instead of a speech bubble with a count badge
@@ -654,12 +653,21 @@ strings("chat.json", misc__modalMeta__costEyebrow="Chat memory", misc__modalMeta
         misc__modalMeta__costSubtitle="What Claude keeps in mind for this conversation, and what to do when it fills up.",
         misc__showTokenUsage="Show chat memory")
 exec(open(os.path.join(HERE, "chat.py"), encoding="utf-8").read())    # chat fixes, same edit()
+exec(open(os.path.join(HERE, "live.py"), encoding="utf-8").read())    # live shared chats (docs/LIVE-SHARE.md)
 # a shared-chat link (https://<host>/#share=<id>, the Chats tab) opens that tab: the app otherwise starts on the last tab and
 # its router drops the fragment, so the id is also kept in sessionStorage ('paas-share') for the tab to read
 edit("src/modules/project-workspace/hooks/useProjectsState.ts",
      ("const readPersistedTab = (): AppTab => {\n  try {\n",
       "const readPersistedTab = (): AppTab => {\n  try {\n    if (/^#share=[\\w.-]{1,120}$/.test(window.location.hash)) {\n      sessionStorage.setItem('paas-share', window.location.hash.slice(7));\n      return 'plugin:paas-chats' as AppTab;\n    }\n"))
-# chat core (docs/CHAT-CORE.md): reconnects in ~1 s and checks the socket after sleep (nothing typed is lost), one
+# omp (Oh My Pi) as a second engine next to Claude: the provider's new files are in overlay/ (server/modules/providers/
+# list/omp, src/shared/ui/OmpLogo.tsx); the edits to upstream files (registry, routes, provider lists, labels) are one
+# patch against the branded tree, applied last so it sees every edit above. A failing patch stops the build.
+import subprocess  # noqa: E402
+_r = subprocess.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "omp-provider.patch")], cwd=SRC,
+                    capture_output=True, text=True)
+if _r.returncode:
+    sys.exit(f"brand: omp-provider.patch does not apply (upstream or brand.py changed: rebuild the patch)\n{_r.stderr}")
+# chat core (docs/CHAT-CORE.md), after omp's patch: reconnects in ~1 s and checks the socket after sleep (nothing typed is lost), one
 # stream buffer per chat, code highlighted by CSS class and once per block. One patch against the branded files, applied last.
 import subprocess as _sp  # noqa: E402
 _cc = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "chatcore.patch")], cwd=SRC, capture_output=True, text=True)

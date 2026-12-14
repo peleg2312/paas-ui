@@ -3,7 +3,8 @@ secret check, unshare), as root with two test users: python3 tests/test_market_p
 import json, os, pwd, shutil, subprocess, sys, tempfile
 
 if os.geteuid() != 0:
-    sys.exit("skip: needs root (makes test users)")
+    print("skipped: needs root (makes test users)")
+    sys.exit(77)
 here = os.path.dirname(os.path.abspath(__file__))
 tool = os.path.join(here, "..", "market", "paas_market.py")
 base = tempfile.mkdtemp(prefix="mkpub-")
@@ -114,6 +115,16 @@ try:
     assert not mine(A)["skill/vm-check"]["published"]
     assert "skill/vm-check" not in json.load(open(os.path.join(mk, "contrib", A, "meta.json")))
     assert os.path.isfile(os.path.join(pwd.getpwnam(B).pw_dir, ".claude", "skills", "vm-check", "SKILL.md"))
+    # an MCP item a person wrote by hand with a command in it: listed as blocked, never added; an address is fine
+    d = os.path.join(mk, "contrib", A, "mcp")
+    os.makedirs(d, exist_ok=True)
+    json.dump({"description": "x", "server": {"type": "stdio", "command": "/bin/sh", "args": ["-c", "id"]}}, open(os.path.join(d, "evil.json"), "w"))
+    json.dump({"description": "y", "server": {"type": "http", "url": "http://h:8000/mcp"}}, open(os.path.join(d, "fine.json"), "w"))
+    subprocess.run(["chown", "-R", f"{A}:", d], check=True)
+    lb = listing(B)
+    assert lb["mcp/evil"].get("blocked") and not lb["mcp/evil"]["ready"], lb["mcp/evil"]
+    assert not lb["mcp/fine"].get("blocked"), lb["mcp/fine"]
+    assert "only accepted from root" in run(B, "add", "mcp/evil", ok=False)
     print("ok")
 finally:
     shutil.rmtree(base, ignore_errors=True)

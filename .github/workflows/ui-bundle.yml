@@ -1,0 +1,69 @@
+# The built web UI (ui/bundle) is made here and only here, and only when asked: not after every merge.
+#  - Run it by hand (Actions -> UI bundle -> Run workflow). With a "release" tag such as v1.4.0 it builds from main,
+#    commits the bundle to main and then tags that commit, so a release always carries a bundle built from its own
+#    ui/build. Without a tag it only refreshes the bundle on main.
+#  - On a pull request: fail when the PR itself changes ui/bundle/ (drop it: git checkout origin/main -- ui/bundle).
+# ui/bundle/SOURCE holds the ui/build tree it was built from; `make ui-status` says whether main's bundle is current.
+# docs/CONTRIBUTING.md has the rule.
+name: UI bundle
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Release tag to create on the commit with the new bundle (e.g. v1.4.0); empty = just refresh main'
+        required: false
+        default: ''
+  pull_request:
+    paths: ['ui/bundle/**', '!ui/bundle/SOURCE']
+concurrency:
+  group: ui-bundle-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  no-bundle-in-prs:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "This pull request changes ui/bundle/. The bundle is built only by the UI bundle workflow (by hand or"
+          echo "for a release), never in a pull request. Drop it from the branch:"
+          echo "  git checkout origin/main -- ui/bundle && git commit -m 'Leave the UI bundle to main' && git push"
+          exit 1
+  build:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the bundle (skipped when ui/build is unchanged since the last one)
+        run: |
+          src=$(git rev-parse HEAD:ui/build)
+          if [ "$(cat ui/bundle/SOURCE 2>/dev/null)" = "$src" ]; then echo "bundle already built from $src"; exit 0; fi
+          sh ui/build/build-bundle.sh
+          echo "$src" > ui/bundle/SOURCE
+      - name: Commit it to main, then tag
+        env:
+          RELEASE: ${{ github.event.inputs.release }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A ui/bundle
+          if ! git diff --cached --quiet; then
+            git commit -q -m "Rebuild the UI bundle from ui/build at ${GITHUB_SHA::7} [skip ci]"
+            ok=""
+            for i in 1 2 3 4; do
+              if git pull -q --rebase origin main && git push -q origin HEAD:main; then ok=1; break; fi
+              sleep $((i * 10))
+            done
+            [ -n "$ok" ] || exit 1
+          fi
+          if [ -n "$RELEASE" ]; then
+            git tag -a "$RELEASE" -m "paas-ui $RELEASE" && git push -q origin "$RELEASE"
+            echo "tagged $RELEASE at $(git rev-parse --short HEAD)"
+          fi

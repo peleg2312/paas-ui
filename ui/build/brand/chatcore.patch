@@ -1,5 +1,5 @@
 diff --git a/server/index.ts b/server/index.ts
-index 3fbd0e2e..c7ceb007 100644
+index c3c1ca12..f80fcf4a 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -18,7 +18,9 @@ import {
@@ -12,7 +12,7 @@ index 3fbd0e2e..c7ceb007 100644
  import { chatRunRegistry, createWebSocketServer } from '@/modules/websocket/index.js';
  
  import { getConnectableHost } from '../shared/networkHosts.js';
-@@ -111,6 +113,9 @@ const agentRoutes = createAgentModule({
+@@ -113,6 +115,9 @@ const agentRoutes = createAgentModule({
  // A completed run stays subscribable while its session's background work
  // (agents, workflows, backgrounded commands) is still reporting through it.
  chatRunRegistry.setRetentionGuard((sessionId) => providerRuntimeService.hasBackgroundWork(sessionId));
@@ -22,7 +22,7 @@ index 3fbd0e2e..c7ceb007 100644
  
  createWebSocketServer(server, {
      verifyClient: {
-@@ -119,6 +124,7 @@ createWebSocketServer(server, {
+@@ -121,6 +126,7 @@ createWebSocketServer(server, {
      },
      chat: {
          runtime: providerRuntimeService,
@@ -30,7 +30,7 @@ index 3fbd0e2e..c7ceb007 100644
      },
      shell: {
          resolveProviderSessionId: (sessionId, provider) => {
-@@ -376,6 +382,12 @@ async function startServer() {
+@@ -378,6 +384,12 @@ async function startServer() {
          // Configure Web Push (VAPID keys)
          configureWebPush();
  
@@ -235,7 +235,7 @@ index 00000000..bae27cd4
 +  };
 +}
 diff --git a/server/modules/providers/list/claude/claude-runtime.provider.ts b/server/modules/providers/list/claude/claude-runtime.provider.ts
-index 0546e223..3d2985c9 100644
+index 716fa8cd..57e3f853 100644
 --- a/server/modules/providers/list/claude/claude-runtime.provider.ts
 +++ b/server/modules/providers/list/claude/claude-runtime.provider.ts
 @@ -30,6 +30,7 @@ import {
@@ -2017,7 +2017,7 @@ index 00000000..5858acd1
 +  assert.equal(path.dirname(file), '/runs');
 +});
 diff --git a/server/modules/websocket/services/chat-run-registry.service.ts b/server/modules/websocket/services/chat-run-registry.service.ts
-index 48f8a3c5..86516942 100644
+index e98af614..61ad40de 100644
 --- a/server/modules/websocket/services/chat-run-registry.service.ts
 +++ b/server/modules/websocket/services/chat-run-registry.service.ts
 @@ -1,3 +1,5 @@
@@ -2057,17 +2057,20 @@ index 48f8a3c5..86516942 100644
  
    const outbound: NormalizedMessage = {
      ...message,
-@@ -134,8 +150,7 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
+@@ -134,10 +150,9 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
      notifyRunSettled(run.appSessionId);
    }
  
 -  if (message.kind === 'stream_end') run.events = run.events.filter((event) => event.kind !== 'stream_delta');
+-  // A row re-sent as it grows replaces its earlier copies: a replay needs only the newest one.
++  // A row re-sent as it grows (omp's live rows) replaces its earlier copies: a replay needs only the newest one.
+   if (message.upsert === true) run.events = run.events.filter((event) => event.id !== message.id);
 -  run.events.push(outbound);
 +  bufferLiveEvent(run, outbound);
    if (run.events.length > MAX_BUFFERED_EVENTS_PER_RUN) {
      run.events.splice(0, run.events.length - MAX_BUFFERED_EVENTS_PER_RUN);
    }
-@@ -143,6 +158,63 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
+@@ -145,6 +160,63 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
    return outbound;
  }
  
@@ -2131,7 +2134,7 @@ index 48f8a3c5..86516942 100644
  /**
   * Fired when a run reaches its terminal `complete` and the session goes idle.
   *
-@@ -217,6 +289,55 @@ function recordProviderSessionId(run: ChatRun, providerSessionId: string): void
+@@ -219,6 +291,55 @@ function recordProviderSessionId(run: ChatRun, providerSessionId: string): void
    }
  }
  
@@ -2187,7 +2190,7 @@ index 48f8a3c5..86516942 100644
  /**
   * Registry of live provider runs keyed by the stable app session id.
   *
-@@ -253,30 +374,55 @@ export const chatRunRegistry = {
+@@ -255,30 +376,55 @@ export const chatRunRegistry = {
        return null;
      }
  
@@ -2262,7 +2265,7 @@ index 48f8a3c5..86516942 100644
      return run;
    },
 diff --git a/server/modules/websocket/services/chat-session-writer.service.ts b/server/modules/websocket/services/chat-session-writer.service.ts
-index 0719bde8..7cccaf0c 100644
+index c66e6ac1..75342250 100644
 --- a/server/modules/websocket/services/chat-session-writer.service.ts
 +++ b/server/modules/websocket/services/chat-session-writer.service.ts
 @@ -3,6 +3,7 @@ import type {
@@ -2331,9 +2334,9 @@ index 0719bde8..7cccaf0c 100644
 +  }
 +
    private forward(message: NormalizedMessage): void {
+     (globalThis as { __paasLiveTap?: (m: NormalizedMessage) => void }).__paasLiveTap?.(message);
      const payload = JSON.stringify(message);
- 
-@@ -166,7 +206,7 @@ export class ChatSessionWriter {
+@@ -167,7 +207,7 @@ export class ChatSessionWriter {
      // for a Set — the removed entry is simply not revisited.
      for (const connection of this.connections) {
        if (connection.readyState === WS_OPEN_STATE) {
@@ -2343,7 +2346,7 @@ index 0719bde8..7cccaf0c 100644
          this.connections.delete(connection);
        }
 diff --git a/server/modules/websocket/services/chat-websocket.service.ts b/server/modules/websocket/services/chat-websocket.service.ts
-index e2cf812a..1d2f7178 100644
+index 58d90c98..334abc46 100644
 --- a/server/modules/websocket/services/chat-websocket.service.ts
 +++ b/server/modules/websocket/services/chat-websocket.service.ts
 @@ -95,6 +95,12 @@ export type ProviderRuntimeGateway = SideQuestionRuntime & {
@@ -2359,7 +2362,7 @@ index e2cf812a..1d2f7178 100644
  };
  
  /**
-@@ -807,10 +813,8 @@ function handleChatSubscribe(
+@@ -809,10 +815,8 @@ function handleChatSubscribe(
      // are fully persisted to the provider transcript and served over REST —
      // replaying them (e.g. after a page reload where the client's lastSeq is
      // 0) would duplicate messages the history fetch already returned.
@@ -2372,7 +2375,7 @@ index e2cf812a..1d2f7178 100644
      }
    }
  }
-@@ -922,6 +926,7 @@ export function handleChatConnection(
+@@ -924,6 +928,7 @@ export function handleChatConnection(
  ): void {
    console.log('[INFO] Chat WebSocket connected');
    connectedClients.add(ws);
@@ -2380,7 +2383,7 @@ index e2cf812a..1d2f7178 100644
  
    const userId = readRequestUserId(request);
  
-@@ -936,6 +941,10 @@ export function handleChatConnection(
+@@ -938,6 +943,10 @@ export function handleChatConnection(
        const messageType = typeof data.type === 'string' ? data.type : '';
  
        switch (messageType) {
@@ -2528,7 +2531,7 @@ index 00000000..d8baa23e
 +  process.exit(1);
 +});
 diff --git a/server/shared/types.ts b/server/shared/types.ts
-index f6c79b17..6649fcdb 100644
+index 57539ffb..f3e5d0b8 100644
 --- a/server/shared/types.ts
 +++ b/server/shared/types.ts
 @@ -310,6 +310,8 @@ export type MessageKind =
@@ -2556,7 +2559,7 @@ index f6c79b17..6649fcdb 100644
    role?: 'user' | 'assistant';
    content?: string;
    /**
-@@ -1941,3 +1952,71 @@ export type CliApplication = {
+@@ -1950,3 +1961,71 @@ export type CliApplication = {
  export type SandboxCommandService = {
    execute(argumentsList: string[]): Promise<number>;
  };
@@ -2697,7 +2700,7 @@ index 648bfb3e..b935a66d 100644
 +.paas-reasoning-body .paas-msg.prose, .paas-reasoning-body .paas-msg.prose :where(p, li, td, th, blockquote, div) { font-size: 14px; line-height: 1.65; }
 +.paas-reasoning-body .prose { --tw-prose-body: hsl(var(--muted-foreground)); color: hsl(var(--muted-foreground)); }
 diff --git a/src/modules/chat/ChatInterface.tsx b/src/modules/chat/ChatInterface.tsx
-index 60ac154e..2eacaea4 100644
+index 79a01146..c62a734f 100644
 --- a/src/modules/chat/ChatInterface.tsx
 +++ b/src/modules/chat/ChatInterface.tsx
 @@ -1,6 +1,5 @@
@@ -2727,7 +2730,7 @@ index 60ac154e..2eacaea4 100644
  
    // A composer pick becomes the default for new chats and, when a session is
    // open, is recorded against that session so reopening it restores this model.
-@@ -678,19 +681,12 @@ function ChatInterface({
+@@ -680,19 +683,12 @@ function ChatInterface({
          </MarkdownWorkspaceContext.Provider>
  
          <div className="relative flex-shrink-0">
@@ -2752,7 +2755,7 @@ index 60ac154e..2eacaea4 100644
 +          />
  
            <ChatComposer
-           pendingPermissionRequests={pendingPermissionRequests}
+           paasLiveSessionId={boundScheduleSessionId}
 diff --git a/src/modules/chat/context/TranscriptSessionContext.ts b/src/modules/chat/context/TranscriptSessionContext.ts
 index 2fa56398..d9a06333 100644
 --- a/src/modules/chat/context/TranscriptSessionContext.ts
@@ -2778,7 +2781,7 @@ index 2fa56398..d9a06333 100644
 +  return Boolean(useContext(TranscriptSessionContext).isProcessing);
 +}
 diff --git a/src/modules/chat/hooks/useChatMessages.ts b/src/modules/chat/hooks/useChatMessages.ts
-index 3b43bfdf..7762dc42 100644
+index 6d0587ed..f6338ded 100644
 --- a/src/modules/chat/hooks/useChatMessages.ts
 +++ b/src/modules/chat/hooks/useChatMessages.ts
 @@ -466,6 +466,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
@@ -2799,26 +2802,28 @@ index 3b43bfdf..7762dc42 100644
              }
            : null;
  
-@@ -525,12 +529,16 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
+@@ -525,14 +529,16 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
        }
  
        case 'thinking':
 -        if (msg.content?.trim()) {
 +        // A live reasoning row shows ("Thinking…") before its first words arrive.
-+        if (msg.content?.trim() || msg.streaming) {
++        if (msg.content?.trim() || msg.streaming || msg.isStreaming === true) {
            converted.push({
              type: 'assistant',
 -            content: msg.content,
 +            content: msg.content || '',
              timestamp: msg.timestamp,
              isThinking: true,
-+            isStreaming: Boolean(msg.streaming),
+-            // A live reasoning row that is still growing (omp streams it as it comes)
+-            isStreaming: msg.isStreaming === true ? true : undefined,
++            isStreaming: Boolean(msg.streaming) || msg.isStreaming === true,
 +            // Live part and the final message that replaced it share one key.
 +            ...(msg.partKey ? { id: msg.partKey } : {}),
              ...sharedMetadata,
            });
          }
-@@ -563,6 +571,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
+@@ -565,6 +571,7 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
              content: msg.content,
              timestamp: msg.timestamp,
              isStreaming: true,
@@ -3013,7 +3018,7 @@ index 9021e787..b910fef8 100644
            // `complete` is the unified terminal event — every provider run ends
            // with exactly one, regardless of success, failure, or abort. The
 diff --git a/src/modules/chat/hooks/useSessionStore.ts b/src/modules/chat/hooks/useSessionStore.ts
-index ae515da6..a1367947 100644
+index b29db694..d68bd861 100644
 --- a/src/modules/chat/hooks/useSessionStore.ts
 +++ b/src/modules/chat/hooks/useSessionStore.ts
 @@ -10,7 +10,8 @@
@@ -3026,10 +3031,10 @@ index ae515da6..a1367947 100644
  import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
  import { removeOptimisticUserEchoes } from '@/modules/chat/utils/sessionMessageReconciliation';
  import {
-@@ -762,7 +763,9 @@ export function useSessionStore() {
-       msg.sessionId === sessionId
-         ? msg
-         : { ...msg, sessionId };
+@@ -809,7 +810,9 @@ export function useSessionStore() {
+         return;
+       }
+     }
 -    let updated = [...slot.realtimeMessages, normalizedMessage];
 +    // A part's final message takes its live row's place (paas chat core: live parts).
 +    const replaced = replaceLiveRowWithFinal(slot.realtimeMessages, sessionId, normalizedMessage);
@@ -3037,7 +3042,7 @@ index ae515da6..a1367947 100644
      if (updated.length > MAX_REALTIME_MESSAGES) {
        updated = updated.slice(-MAX_REALTIME_MESSAGES);
      }
-@@ -837,6 +840,31 @@ export function useSessionStore() {
+@@ -884,6 +887,31 @@ export function useSessionStore() {
      notify(sessionId);
    }, [getSlot, notify]);
  
@@ -3069,7 +3074,7 @@ index ae515da6..a1367947 100644
    /**
     * Finalize streaming: convert the streaming message to a regular text message.
     * The well-known streaming ID is replaced with a unique text message ID.
-@@ -854,6 +882,7 @@ export function useSessionStore() {
+@@ -901,6 +929,7 @@ export function useSessionStore() {
          id: `text_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
          kind: 'text',
          role: 'assistant',
@@ -3077,7 +3082,7 @@ index ae515da6..a1367947 100644
        };
        recomputeMergedIfNeeded(slot);
        notify(sessionId);
-@@ -884,11 +913,13 @@ export function useSessionStore() {
+@@ -931,11 +960,13 @@ export function useSessionStore() {
      isStale,
      updateStreaming,
      finalizeStreaming,
@@ -3567,10 +3572,10 @@ index 00000000..cf03d875
 +  assert.match(steps[1].textContent || '', /Error: 2 tests failed/, 'a failed command says why under its row');
 +});
 diff --git a/src/modules/chat/tools/BashCommandDisplay.tsx b/src/modules/chat/tools/BashCommandDisplay.tsx
-index d3ce9199..5084bd87 100644
+index 2835ac36..5084bd87 100644
 --- a/src/modules/chat/tools/BashCommandDisplay.tsx
 +++ b/src/modules/chat/tools/BashCommandDisplay.tsx
-@@ -1,12 +1,16 @@
+@@ -1,14 +1,15 @@
 -import React, { useEffect, useRef, useState } from 'react';
 +import React, { useEffect, useMemo, useRef, useState } from 'react';
  import { useTranslation } from 'react-i18next';
@@ -3585,13 +3590,14 @@ index d3ce9199..5084bd87 100644
 +import { stripAnsi, summarizeError, summarizeTool } from '@/modules/chat/utils/toolPresentation';
  import type { ToolStatus } from '@/shared/types';
  
+-/** How many of a running command's newest output lines show under its collapsed row. */
+-const LIVE_TAIL_LINES = 8;
 +/** Output lines shown before "Show all": enough for a short result, small enough to keep the turn scannable. */
 +const COLLAPSED_OUTPUT_LINES = 12;
-+
+ 
  type BashCommandDisplayProps = {
    command: string;
-   description?: string;
-@@ -15,14 +19,16 @@ type BashCommandDisplayProps = {
+@@ -18,14 +19,16 @@ type BashCommandDisplayProps = {
    isError?: boolean;
    status?: ToolStatus;
    defaultOpen?: boolean;
@@ -3613,7 +3619,7 @@ index d3ce9199..5084bd87 100644
   *
   * Rendered by chat's ToolRenderer for shell tools (Bash and friends).
   */
-@@ -33,24 +39,28 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
+@@ -36,24 +39,28 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
    isError = false,
    status,
    defaultOpen = false,
@@ -3653,7 +3659,7 @@ index d3ce9199..5084bd87 100644
    const autoAppliedRef = useRef(false);
    useEffect(() => {
      if (!autoAppliedRef.current && hasOutput && defaultOpen) {
-@@ -59,12 +69,6 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
+@@ -62,12 +69,6 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
      }
    }, [hasOutput, defaultOpen]);
  
@@ -3666,7 +3672,7 @@ index d3ce9199..5084bd87 100644
    const handleCopy = async (event: React.MouseEvent) => {
      event.stopPropagation();
      const didCopy = await copyTextToClipboard(command);
-@@ -73,97 +77,84 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
+@@ -76,104 +77,84 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
      setTimeout(() => setCopied(false), 2000);
    };
  
@@ -3772,6 +3778,13 @@ index d3ce9199..5084bd87 100644
 -        <div className="truncate px-2.5 pb-1.5 pl-[2.4rem] text-[11px] italic text-muted-foreground/70">
 -          {description}
 -        </div>
+-      )}
+-
+-      {/* A running command's newest output lines, for providers that stream it (omp, Codex) */}
+-      {isRunning && hasOutput && !open && (
+-        <pre className="max-h-40 overflow-hidden whitespace-pre-wrap break-all border-t border-border/50 bg-background/50 px-3 py-1.5 font-mono text-[11px] leading-relaxed text-muted-foreground">
+-          {trimmedOutput.split('\n').slice(-LIVE_TAIL_LINES).join('\n')}
+-        </pre>
        )}
 -
 -      {/* Expanded output */}
@@ -4138,7 +4151,7 @@ index 1ff854b4..24b2d02f 100644
        )}
      >
 diff --git a/src/modules/chat/tools/ToolRenderer.tsx b/src/modules/chat/tools/ToolRenderer.tsx
-index b60682c4..0021331d 100644
+index b3c21861..0aea179a 100644
 --- a/src/modules/chat/tools/ToolRenderer.tsx
 +++ b/src/modules/chat/tools/ToolRenderer.tsx
 @@ -1,6 +1,6 @@
@@ -4280,7 +4293,7 @@ index b60682c4..0021331d 100644
  function getToolCategory(toolName: string): string {
    if (['Edit', 'Write', 'ApplyPatch'].includes(toolName)) return 'edit';
    if (['Grep', 'Glob'].includes(toolName)) return 'search';
-@@ -60,6 +172,8 @@ function deriveToolStatus(toolResult: any, reportedStatus?: string): ToolStatus
+@@ -62,6 +174,8 @@ function deriveToolStatus(toolResult: any, reportedStatus?: string): ToolStatus
    // Codex reports a command's lifecycle directly, so a row can show as running
    // while its output is still streaming in rather than only once it finishes.
    if (reportedStatus === 'in_progress') return 'running';
@@ -4289,7 +4302,7 @@ index b60682c4..0021331d 100644
    if (reportedStatus === 'failed') return 'error';
    if (!toolResult) return 'running';
    if (toolResult.isError) {
-@@ -92,6 +206,7 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
+@@ -94,6 +208,7 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
    rawToolInput,
    toolStatus: reportedStatus,
    disablePluginRenderer = false,
@@ -4297,7 +4310,7 @@ index b60682c4..0021331d 100644
  }) => {
    const config = getToolConfig(toolName);
    const displayConfig: any = mode === 'input' ? config.input : config.result;
-@@ -123,6 +238,13 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
+@@ -125,6 +240,13 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
      }
    }, [displayConfig, parsedData, onFileOpen]);
  
@@ -4311,7 +4324,7 @@ index b60682c4..0021331d 100644
    // A plugin that claims this tool draws one row covering both the call and its result.
    if (rendererPlugin) {
      if (mode === 'result') return null;
-@@ -137,7 +259,8 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
+@@ -139,7 +261,8 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
          toolId={toolId}
          toolInput={parseToolPayload(toolInput)}
          toolResult={toolResult}
@@ -4321,7 +4334,7 @@ index b60682c4..0021331d 100644
          selectedProject={selectedProject}
          fallback={(
            <>
-@@ -159,7 +282,10 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
+@@ -161,7 +284,10 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
    if (toolName === 'Bash' && mode === 'input') {
      const command = typeof parsedData === 'object' && parsedData !== null && 'command' in parsedData
        ? String(parsedData.command || '')
@@ -4333,7 +4346,7 @@ index b60682c4..0021331d 100644
          ? toolInput
          : typeof rawToolInput === 'string'
            ? rawToolInput
-@@ -179,10 +305,12 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
+@@ -181,10 +307,12 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
            description={description}
            output={output}
            isError={Boolean(toolResult?.isError)}
@@ -4349,7 +4362,7 @@ index b60682c4..0021331d 100644
          />
          <BashEditDiff
            toolUseResult={toolResult?.toolUseResult}
-@@ -197,6 +325,27 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
+@@ -199,6 +327,27 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
      const value = displayConfig.getValue?.(parsedData) || '';
      const secondary = displayConfig.getSecondary?.(parsedData);
  
@@ -4377,7 +4390,7 @@ index b60682c4..0021331d 100644
      return (
        <OneLineDisplay
          toolName={displayName}
-@@ -268,6 +417,8 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
+@@ -270,6 +419,8 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
            contentComponent = (
              <ToolDiffViewer
                {...contentProps}
@@ -4386,7 +4399,7 @@ index b60682c4..0021331d 100644
                createDiff={createDiff}
                onFileClick={() => onFileOpen?.(contentProps.filePath)}
              />
-@@ -353,6 +504,29 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
+@@ -355,6 +506,29 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
        ? summarizeDiff(createDiff(contentProps.oldContent, contentProps.newContent))
        : null;
  
@@ -5045,7 +5058,7 @@ index bb921418..9fa9210b 100644
    children?: React.ReactNode;
    align?: 'left' | 'center' | 'right';
 diff --git a/src/modules/chat/transcript/MessageComponent.tsx b/src/modules/chat/transcript/MessageComponent.tsx
-index 98d262dd..c3e17546 100644
+index f2a9f1c6..baf34365 100644
 --- a/src/modules/chat/transcript/MessageComponent.tsx
 +++ b/src/modules/chat/transcript/MessageComponent.tsx
 @@ -70,6 +70,9 @@ function SideQuestionDismissButton({ label, onDismiss }: { label: string; onDism
@@ -5103,7 +5116,7 @@ index 98d262dd..c3e17546 100644
                    {onEditMessage && message.transcriptAnchorId && (
                      <button
                        type="button"
-@@ -401,6 +410,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+@@ -403,6 +412,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                        showRawParameters={showRawParameters}
                        rawToolInput={typeof message.toolInput === 'string' ? message.toolInput : undefined}
                        toolStatus={message.toolStatus}
@@ -5111,20 +5124,23 @@ index 98d262dd..c3e17546 100644
                      />
                    </div>
                  )}
-@@ -434,13 +444,20 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+@@ -435,18 +445,21 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+                 )}
                </>
              ) : message.isThinking ? (
-               /* Thinking messages — Reasoning component (ai-elements pattern) */
--              <Reasoning defaultOpen={false}>
--                <ReasoningTrigger />
-+              <Reasoning
+-              /* Thinking messages — Reasoning component (ai-elements pattern). Reasoning that is still
+-                 streaming in opens while it grows and folds away once it is done. */
++              /* Thinking messages — Reasoning component (ai-elements pattern) */
+               <Reasoning
+-                defaultOpen={message.isStreaming ? undefined : false}
 +                defaultOpen={false}
-+                isStreaming={Boolean(message.isStreaming)}
+                 isStreaming={Boolean(message.isStreaming)}
 +                startedAt={message.isStreaming ? new Date(message.timestamp).getTime() : undefined}
 +                // Keyed by the thought's text: the live row and the stored message that later
 +                // replaces it (with another id) are the same thought.
 +                durationKey={message.isStreaming ? undefined : thinkingDurationKey(String(message.content || ''))}
-+              >
+               >
+-                <ReasoningTrigger />
 +                <ReasoningTrigger preview={String(message.content || '')} />
                  <ReasoningContent>
                    <Markdown className="prose prose-sm prose-gray max-w-none paas-msg dark:prose-invert">
@@ -5135,7 +5151,7 @@ index 98d262dd..c3e17546 100644
                      <div className="mt-3 flex items-center text-[11px]">
                        <MessageCopyControl content={String(message.content || '')} messageType="assistant" />
                      </div>
-@@ -452,7 +469,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+@@ -458,7 +471,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                  {/* Reasoning accordion */}
                  {showThinking && message.reasoning && (
                    <Reasoning className="mb-3" defaultOpen={false}>
@@ -5144,7 +5160,7 @@ index 98d262dd..c3e17546 100644
                      <ReasoningContent>
                        <div className="whitespace-pre-wrap">
                          {message.reasoning}
-@@ -501,7 +518,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+@@ -507,7 +520,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                      <StreamingMarkdown
                        content={content}
                        isStreaming={Boolean(message.isStreaming)}
@@ -5153,7 +5169,7 @@ index 98d262dd..c3e17546 100644
                      />
                    ) : (
                      <div className="whitespace-pre-wrap">
-@@ -522,8 +539,8 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+@@ -528,8 +541,8 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                <MemoryCitations citations={message.memoryCitations} />
              )}
  
@@ -5164,7 +5180,7 @@ index 98d262dd..c3e17546 100644
                  {shouldShowAssistantCopyControl && (
                    <MessageCopyControl content={assistantCopyContent} messageType="assistant" />
                  )}
-@@ -535,7 +552,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+@@ -541,7 +554,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
                      copy and speak it is not gated on the copy control, and an
                      exported transcript keeps it wherever the footer renders. */}
                  <MessageModelLabel model={message.model} />
@@ -5174,7 +5190,7 @@ index 98d262dd..c3e17546 100644
              )}
            </div>
 diff --git a/src/modules/chat/transcript/Reasoning.tsx b/src/modules/chat/transcript/Reasoning.tsx
-index ebf761b7..4ad3ef3e 100644
+index 17452fed..4ad3ef3e 100644
 --- a/src/modules/chat/transcript/Reasoning.tsx
 +++ b/src/modules/chat/transcript/Reasoning.tsx
 @@ -11,6 +11,8 @@ type ReasoningContextValue = {
@@ -5322,7 +5338,7 @@ index ebf761b7..4ad3ef3e 100644
 -    return <p>Thought for a few seconds</p>;
 +    return <span className="font-medium">Thought</span>;
    }
--  return <p>Thought for {duration} seconds</p>;
+-  return <p>Thought for {duration} {duration === 1 ? 'second' : 'seconds'}</p>;
 +  return <span className="font-medium">Thought for {duration} s</span>;
  };
  
@@ -6273,10 +6289,10 @@ index 00000000..de648328
 +  return result;
 +}
 diff --git a/src/modules/i18n/locales/en/chat.json b/src/modules/i18n/locales/en/chat.json
-index c22c1497..86877ee9 100644
+index 53cab2f3..f1e8a079 100644
 --- a/src/modules/i18n/locales/en/chat.json
 +++ b/src/modules/i18n/locales/en/chat.json
-@@ -515,5 +515,18 @@
+@@ -517,5 +517,18 @@
      "bedrockRefresh": "Refresh",
      "bedrockRefreshFailed": "Unable to refresh the model list.",
      "bedrockModelsHint": "Listed from Amazon Bedrock and read-only"
@@ -6580,7 +6596,7 @@ index 83a8ee8d..3291cde2 100644
    const subscribe = useCallback((listener: ServerEventListener) => {
      listenersRef.current.add(listener);
 diff --git a/src/shared/types.ts b/src/shared/types.ts
-index 56c84650..41da8deb 100644
+index 867a538d..83e97f2d 100644
 --- a/src/shared/types.ts
 +++ b/src/shared/types.ts
 @@ -600,6 +600,25 @@ export type NormalizedMessage = {
@@ -6609,7 +6625,7 @@ index 56c84650..41da8deb 100644
    // kind-specific fields (flat for simplicity)
    role?: 'user' | 'assistant';
    content?: string;
-@@ -750,6 +769,24 @@ export type WorkflowAgentProgress = {
+@@ -759,6 +778,24 @@ export type WorkflowAgentProgress = {
    resultPreview?: string;
  };
  
@@ -6634,7 +6650,7 @@ index 56c84650..41da8deb 100644
  /** Discriminator on NormalizedMessage naming which kind of transcript event it carries — plain text, tool use or result, thinking, stream delta or end, error, completion, status, permission request/resolution/cancellation, session creation, interactive prompt, or task notification. */
  type MessageKind =
    | 'text'
-@@ -757,6 +794,8 @@ type MessageKind =
+@@ -766,6 +803,8 @@ type MessageKind =
    | 'tool_result'
    | 'thinking'
    | 'stream_delta'
@@ -6643,7 +6659,7 @@ index 56c84650..41da8deb 100644
    | 'stream_end'
    | 'error'
    | 'complete'
-@@ -962,6 +1001,25 @@ export type ToolGroupItem = {
+@@ -971,6 +1010,25 @@ export type ToolGroupItem = {
    preview: string;
  };
  
@@ -6669,7 +6685,7 @@ index 56c84650..41da8deb 100644
  /** One line of a rendered file diff, marked 'added' or 'removed', with its text and line number. */
  export type DiffLine = {
    type: 'added' | 'removed';
-@@ -995,7 +1053,7 @@ export type TodoItem = {
+@@ -1004,7 +1062,7 @@ export type TodoItem = {
  };
  
  /** Display state of a tool call — 'running', 'completed', 'error' or 'denied' — used to choose the status badge and styling shown beside it in the transcript. */

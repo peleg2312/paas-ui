@@ -1,0 +1,14 @@
+[Unit]
+Description=PaaS: nightly backup (paas backup --homes) into /var/backups/paas, the last 7 kept
+After=network.target
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStartPre=/usr/bin/install -d -m 700 /var/backups/paas
+# %% is a literal % for systemd; the date names the file
+ExecStart=/bin/sh -c 'exec /opt/paas/bin/paas backup --homes "/var/backups/paas/paas-backup-$(date +%%Y%%m%%d-%%H%%M%%S).tar.gz"'
+ExecStartPost=/bin/sh -c 'ls -1t /var/backups/paas/paas-backup-*.tar.gz | tail -n +8 | xargs -r rm -f --; rm -f /var/backups/paas/*.part'
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=3h

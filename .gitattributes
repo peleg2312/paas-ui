@@ -1,0 +1,4 @@
+# The built web UI is generated on main by .github/workflows/ui-bundle.yml: binary, no diffs, and in a local merge the
+# side being merged in (main's) wins, so it never stops a merge. Enable that once per clone:
+#   git config merge.theirs.driver 'cp -f %B %A'
+ui/bundle/** binary linguist-generated=true merge=theirs

@@ -29,7 +29,7 @@ case "$(basename "$0") $1 $2" in
   "paas-settings check --all") echo '{{"vm":[],"people":{{"bob":{{"items":[1]}}}}}}' ;;
   "paas-user list --json") echo '[{{"name":"bob","home":"/nonexistent"}}]' ;;
   "paas-model key"*) cat > "{log}.key" ;;
-  "systemctl is-active"*) echo active ;;
+  "systemctl is-active"*) [ -e "{log}.down" ] && echo failed || echo active ;;
   "installer "*) cp "{etc}/install.conf" "{log}.conf" ;;
 esac
 exit 0
@@ -241,6 +241,154 @@ class Paas(unittest.TestCase):
         names = tarfile.open(dest).getnames()
         self.assertIn(self.etc.lstrip("/") + "/paas.yaml", names)
         self.assertIn(self.etc.lstrip("/") + "/secrets/k", names)
+
+    def test_backup_homes_adds_brains_without_links(self):
+        b = os.path.join(self.opt, "brains", "nas")
+        os.makedirs(b)
+        open(os.path.join(b, "README.md"), "w").write("x")
+        os.symlink("/etc/passwd", os.path.join(b, "link"))
+        dest = os.path.join(self.t, "h.tgz")
+        self.assertNotIn("brains", " ".join(tarfile.open(self.paas_backup(dest)).getnames()))
+        names = tarfile.open(self.paas_backup(dest, "--homes")).getnames()
+        self.assertIn(b.lstrip("/") + "/README.md", names)
+        self.assertNotIn(b.lstrip("/") + "/link", names)    # paas restore refuses links
+        self.assertFalse(os.path.exists(dest + ".part"))
+
+    def paas_backup(self, dest, *a):
+        self.paas("backup", *a, dest)
+        return dest
+
+    def test_timer_never_runs_the_installer(self):
+        self.write("site: {people_at_once: 3}\n")
+        self.paas("apply")
+        open(self.log, "w").close()
+        self.paas("apply", "--timer")                       # nothing changed: only the settings fix
+        self.assertEqual(self.calls(), ["paas-settings fix --all --quiet"])
+        self.write("site: {people_at_once: 5}\naddons: {headroom: on}\n")
+        out = self.paas("apply", "--timer").stdout
+        self.assertIn("run `paas apply`", out)
+        calls = self.calls()
+        self.assertFalse([x for x in calls if x.startswith("installer")], "the timer never runs the installer")
+        self.assertIn("paas-kit headroom on", calls)       # the rest of a changed file is applied
+        self.assertEqual(self.conf()["PEOPLE"], "3")
+        open(self.log, "w").close()
+        self.paas("apply")                                 # root's own apply runs the installer it held back
+        self.assertTrue([x for x in self.calls() if x.startswith("installer")])
+        self.assertEqual(self.conf()["PEOPLE"], "5")
+        self.write("site: {people_at_once: nope}\n")
+        open(self.log, "w").close()
+        out = self.paas("apply", "--timer").stdout
+        self.assertIn("not applied", out)
+        self.assertEqual(self.calls(), ["paas-settings fix --all --quiet"])
+
+    def test_marketplace_in_git_turns_the_3443_server_off(self):
+        self.write("marketplace: {git: https://g/m.git}\n")
+        self.paas("apply")
+        self.assertEqual(self.conf()["MARKET_SERVE"], "0")
+        self.write("marketplace: {git: https://g/m.git}\naddons: {market_server: on}\n")
+        self.paas("apply")
+        self.assertEqual(self.conf()["MARKET_SERVE"], "1")
+
+    def test_config_set_get_unset_and_write(self):
+        self.write("site: {people_at_once: 3}\n")
+        self.paas("config", "set", "addons.headroom", "on")
+        self.paas("config", "set", "sign_in.groups", "[paas-users, eng]")
+        self.assertEqual(self.paas("config", "get", "addons.headroom").stdout.strip(), "true")
+        self.assertEqual(json.loads(self.paas("config", "get", "sign_in.groups").stdout), ["paas-users", "eng"])
+        r = self.paas("config", "set", "addons.headroom", "maybe", ok=False)
+        self.assertIn("addons.headroom: should be on or off", r.stderr)
+        self.assertEqual(self.paas("config", "get", "addons.headroom").stdout.strip(), "true", "a bad value is not saved")
+        self.paas("config", "unset", "addons.headroom")
+        self.assertEqual(self.paas("config", "get", "addons.headroom").stdout.strip(), "null")
+        bad = self.paas("config", "check", "-", stdin="site: {people_at_once: x}\n", ok=False)
+        self.assertEqual(json.loads(bad.stdout)["ok"], False)
+        self.assertEqual(json.loads(self.paas("config", "check", "-", stdin="site: {}\n").stdout)["ok"], True)
+        self.paas("config", "write", "-", stdin="# mine\nsite: {people_at_once: [}\n", ok=False)
+        self.paas("config", "write", "-", stdin="# my comment stays\nsite: {people_at_once: 8}\n")
+        self.assertIn("# my comment stays", open(os.path.join(self.etc, "paas.yaml")).read())
+
+    def test_model_is_reapplied_only_when_its_section_changed(self):
+        self.write("model: {base_url: https://m, name: a}\naddons: {headroom: on}\n")
+        self.paas("apply")
+        open(self.log, "w").close()
+        self.paas("apply")
+        calls = self.calls()
+        self.assertFalse([x for x in calls if x.startswith("paas-model add")], "a Users tab edit is not overwritten")
+        self.assertNotIn("paas-kit headroom on", calls)
+        self.write("model: {base_url: https://m, name: b}\naddons: {headroom: on}\n")
+        self.paas("apply")
+        self.assertTrue([x for x in self.calls() if "--model b" in x])
+
+    def make_source(self):
+        src = os.path.join(self.t, "src")
+        os.makedirs(os.path.join(src, "server"))
+        for f, body in (("install.sh", "# installer\n"), ("a.txt", "old a\n"), ("old.txt", "going\n")):
+            with open(os.path.join(src, f), "w") as fh:
+                fh.write(body)
+        self.env["PAAS_SOURCE"] = src
+        return src
+
+    def make_pack(self, damage=False):
+        import hashlib
+        w = os.path.join(self.t, "w", "update-aaa-bbb")
+        os.makedirs(os.path.join(w, "files"))
+        for f, body in (("a.txt", "new a\n"), ("new.txt", "added\n")):
+            with open(os.path.join(w, "files", f), "w") as fh:
+                fh.write(body)
+        with open(os.path.join(w, "REMOVED.txt"), "w") as fh:
+            fh.write("old.txt\n")
+        with open(os.path.join(w, "SHA256SUMS"), "w") as fh:
+            for f in ("a.txt", "new.txt"):
+                h = hashlib.sha256(open(os.path.join(w, "files", f), "rb").read()).hexdigest()
+                fh.write(f"{'0' * 64 if damage and f == 'a.txt' else h}  {f}\n")
+        with open(os.path.join(w, "CHANGES.txt"), "w") as fh:
+            fh.write("paas-ui update pack: aaa -> bbb\n")
+        with open(os.path.join(w, "apply-update.sh"), "w") as fh:
+            fh.write('H=$(cd "$(dirname "$0")" && pwd); cp -R "$H/files/." "$1/"; '
+                     'while read -r f; do rm -f "$1/$f"; done < "$H/REMOVED.txt"; head -n1 "$H/CHANGES.txt" > "$1/UPDATE-LEVEL"\n')
+        pack = os.path.join(self.t, "paas-ui-update-aaa-bbb.tar.gz")
+        with tarfile.open(pack, "w:gz") as t:
+            t.add(w, arcname="update-aaa-bbb")
+        return pack
+
+    def read(self, *p):
+        try:
+            with open(os.path.join(*p)) as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def test_upgrade_with_a_pack_and_rollback(self):
+        src = self.make_source()
+        self.write("site: {people_at_once: 3}\n")
+        self.paas("apply")
+        open(self.log, "w").close()
+        out = self.paas("upgrade", self.make_pack()).stdout
+        self.assertIn("upgraded", out)
+        self.assertEqual((self.read(src, "a.txt"), self.read(src, "new.txt"), self.read(src, "old.txt")),
+                         ("new a\n", "added\n", None))
+        self.assertTrue([x for x in self.calls() if x.startswith("installer")], "upgrade runs the installer")
+        snaps = os.listdir(os.path.join(self.opt, "rollback"))
+        self.assertTrue(os.path.exists(os.path.join(self.opt, "rollback", snaps[0], "backup.tar.gz")))
+        self.paas("rollback")
+        self.assertEqual((self.read(src, "a.txt"), self.read(src, "new.txt"), self.read(src, "old.txt"),
+                          self.read(src, "UPDATE-LEVEL")), ("old a\n", None, "going\n", None))
+        self.paas("rollback", ok=False)                      # only once
+
+    def test_upgrade_refuses_a_damaged_pack(self):
+        src = self.make_source()
+        self.write("site: {people_at_once: 3}\n")
+        r = self.paas("upgrade", self.make_pack(damage=True), ok=False)
+        self.assertIn("damaged", r.stderr)
+        self.assertEqual(self.read(src, "a.txt"), "old a\n")
+
+    def test_upgrade_undoes_itself_when_the_gate_is_down(self):
+        src = self.make_source()
+        self.write("site: {people_at_once: 3}\n")
+        open(self.log + ".down", "w").close()
+        r = self.paas("upgrade", self.make_pack(), ok=False)
+        self.assertIn("undone", r.stderr)
+        self.assertEqual((self.read(src, "a.txt"), self.read(src, "old.txt")), ("old a\n", "going\n"))
 
     def test_tool_verbs_pass_through(self):
         self.paas("user", "list", "--json")

@@ -35,7 +35,7 @@ install.sh            one installer, as root, idempotent; flags remembered in /e
                       --api-key-file  --git-host/--git-token-file  --library <dir with docs-library parts>  --dry-run
 server/               gate.js (sign-in on :3001, provisioning via systemd-run), install-gate.sh, paas-gate.service,
                       paas-ui@.service, paas-user (people), paas-brain (brains), paas-open, paas-git-credential,
-                      managed_settings.py (API key helper, model, status line/theme/tips, deny /etc/paas),
+                      managed_settings.py (API key helper, model, status line/theme/tips, bypass answers allow),
                       paas-settings + .service/.timer (settings drift check and fix every 15 min, docs/SETTINGS.md),
                       paas-market-serve.py/.service (Marketplace for other VMs on :3443)
 ui/bundle             CloudCLI 1.37.13-paas (upstream 5223ff3), brand sources ported from 1.37.5
@@ -61,7 +61,7 @@ addons/paas-kit/      rtk + Headroom + ast-grep: fresh-main's paas-kit code (c02
 brains/example/       a minimal brain to copy
 scripts/              run_tests.sh (quick tests), update-pack.sh (update for a VM without git), make-paas-kit.sh,
                       make-plugin-kit.sh (from storage-mcp-servers/scripts, paths adapted)
-docs/                 BRAINS.md, ARCHITECTURE.md, BUILD.md, GATE-SPEC.md, MIGRATING.md, HANDOFF.md (this file)
+docs/                 BRAINS.md, ARCHITECTURE.md, BUILD.md, GATE-SPEC.md, LIVE-SHARE.md (live shared chats), MIGRATING.md, HANDOFF.md (this file)
 tests/                test-install.sh (53 checks, Rocky 9 container), test-gate.sh (16 gate checks + extras),
                       test_deck/report/git_credential/ui_patches/db_mcp.py (from storage-mcp-servers/brain)
 ```
@@ -143,7 +143,8 @@ Docker works (start `dockerd` if it is not running). EL9 package mirrors are blo
 `geerlingguy/docker-rockylinux9-ansible` (Rocky 9 + systemd, no git), Claude Code from npm
 (`npm install --prefix <dir> @anthropic-ai/claude-code`, pass `CLAUDE_PKG=<dir>`) and git from conda-forge via
 micromamba (pass `GIT_PREFIX=<env dir>`):
-`GIT_PREFIX=... PY312_PREFIX=/opt/py312 sh tests/test-install.sh` (CLAUDE_PKG optional now) and `sh tests/test-gate.sh`
+`GIT_PREFIX=... PY312_PREFIX=/opt/py312 sh tests/test-install.sh` (CLAUDE_PKG optional now), `sh tests/test-gate.sh`
+and `GIT_PREFIX=... OLD_REV=<older commit> sh tests/test-upgrade.sh` (install the older code, add a person and state, upgrade)
 (python 3.12 for paas-kit: `micromamba create -p /opt/py312 -c conda-forge python=3.12`, same path on host and container).
 Rebuilding the UI bundle: `WORK=<scratch> sh ui/build/build-bundle.sh` (docs/BUILD.md).
 Commit rule: no Co-Authored-By line (the user's earlier CLAUDE.md rule).
