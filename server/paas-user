@@ -1,0 +1,315 @@
+#!/bin/sh
+# Manage the people who use the web UI on this VM (root only). Each person is a Linux account in the group paas-users
+# with their own home, sessions and brains (paas-brain), and their own web UI service
+# (paas-ui@<name>, 127.0.0.1, port in /etc/paas/users/<name>.env) that the sign-in gate on :3001 forwards them to.
+#
+#   paas-user add <name> [--brain <brain>]...   create the account (password read from stdin, or asked; an AD account is
+#                                 kept as it is), set it up, start its UI, and switch on the brains given
+#   paas-user brain <name> [on|off <brain>]   the brains of <name> (paas-brain as that person)
+#   paas-user env <name>          the UI instance file (port, secret) if missing; the gate calls it at a first sign-in
+#   paas-user passwd <name>       new password (stdin, or asked)
+#   paas-user lock|unlock <name>  block / allow signing in (lock also ends their UI, sessions and processes)
+#   paas-user remove <name> [--delete-home]   remove the account and its UI (home kept unless --delete-home)
+#   paas-user provision <name>|--all          re-apply the UI tabs and the person's brains (after updates)
+#   paas-user git-token <host>[/<group>/<project>.git] [<user>]   store a GitLab token (stdin, or asked): for the whole
+#                                 host (a group token) or for one repository (a project token); every account's git and
+#                                 paas-brain pull with it (https urls)
+#   paas-user list [--json]       everyone, with port, locked and running
+#   paas-user context [<tokens>|default] [--json]   the context window Claude Code gives the regular model (plain opus on
+#                                 the gateway's model name; auto-compaction runs at about 80-85% of it), for everyone, terminal
+#                                 and web UI: 100000-1000000 (300k works too), or default (200000 assumed); no value prints it.
+#                                 The 1M model (opus[1m]) keeps its 1M window. New sessions get it; a running chat at its next start
+set -eu
+export PATH="/usr/local/sbin:/usr/sbin:/sbin:$PATH"     # useradd / usermod / chpasswd live in sbin; the UI calls this with a short PATH
+[ "$(id -u)" = 0 ] || { echo "paas-user: run as root"; exit 1; }
+P=/opt/paas
+ETC=/etc/paas/users
+BASE_PORT=41000
+die() { echo "paas-user: $*" >&2; exit 1; }
+valid() { echo "$1" | grep -Eq '^[a-z0-9_][a-z0-9_.-]{0,63}$' || die "'$1' is not a valid user name"; }
+valid_brain() { echo "$1" | grep -Eq '^[a-z][a-z0-9_-]{0,31}$' || die "'$1' is not a valid brain name"; }
+home_of() { getent passwd "$1" | cut -d: -f6; }
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+ensure_home() {     # an AD account (sssd) has no home until someone makes it
+  h=$(home_of "$1"); [ -n "$h" ] || return 0
+  [ -d "$h" ] && return 0
+  if command -v mkhomedir_helper >/dev/null 2>&1; then mkhomedir_helper "$1" 0077 >/dev/null 2>&1 || echo "note: mkhomedir_helper $1 failed"; fi
+  [ -d "$h" ] || install -d -o "$1" -g "$(id -g "$1")" -m 700 "$h"
+}
+
+as_user() {         # run a paas tool as the account, from its own home (root's checkout under /root is closed to others)
+  u=$1; shift
+  runuser -u "$u" -- sh -c 'cd "$HOME" 2>/dev/null || cd /; exec "$@"' sh "$@"
+}
+
+git_token_acl() {   # a token file: root writes it; group paas-users and the allowed directory groups read it
+  chown root:paas-users "$1"; chmod 640 "$1"
+  command -v setfacl >/dev/null 2>&1 || return 0
+    [ -f /etc/paas/allowed-groups ] || return 0
+  grep -v '^#' /etc/paas/allowed-groups | sed 's/[[:blank:]]*$//; s/^[[:blank:]]*//' | grep -v '^$' | grep -vx paas-users | while read -r grp; do
+    getent group "$grp" >/dev/null 2>&1 && setfacl -m "g:$grp:r" "$1" 2>/dev/null || true
+  done
+}
+
+ask_password() {    # into $a: one line from stdin when it is not a terminal; else asked twice. Checked before any account is made
+  if [ -t 0 ]; then
+    stty -echo; trap 'stty echo 2>/dev/null' EXIT; trap 'exit 130' INT     # echo comes back on Ctrl-C too
+    printf 'password for %s: ' "$1" >&2; IFS= read -r a; printf '\nagain: ' >&2; IFS= read -r b; stty echo; trap - EXIT INT; echo >&2
+    [ "$a" = "$b" ] || die "the two passwords differ"
+  else
+    IFS= read -r a || true
+  fi
+  [ ${#a} -ge 8 ] || die "password: at least 8 characters"
+}
+
+read_password() { ask_password "$1"; printf '%s:%s\n' "$1" "$a" | chpasswd; }
+
+next_port() {       # root: 41000; others: one above the highest port in use
+  [ "$1" = root ] && { echo $BASE_PORT; return; }
+  max=$BASE_PORT
+  for f in "$ETC"/*.env; do
+    [ -f "$f" ] || continue
+    p=$(sed -n 's/^SERVER_PORT=//p' "$f"); [ "${p:-0}" -gt "$max" ] && max=$p
+  done
+  echo $((max + 1))
+}
+
+write_env() {       # the UI service settings of <name>: made once, port and secret kept afterwards; one writer at a time
+  f="$ETC/$1.env"
+  [ -f "$f" ] && return
+  mkdir -p /run/paas
+  (
+    flock 9 || exit 1                                          # two first sign-ins at once would pick the same port
+    [ -f "$f" ] && exit 0
+    umask 077
+    cat > "$f" <<EOF
+SERVER_PORT=$(next_port "$1")
+JWT_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+PAAS_LOGIN_USERS=$1
+CLAUDE_CLI_PATH=$(command -v claude || echo /usr/local/bin/claude)
+PATH=$P/ui/node/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
+EOF
+  ) 9>/run/paas/user-env.lock
+}
+
+unit_user() {       # an all-digit name in User=%i is read by systemd as a numeric UID: give that instance the account's real UID
+  case "$1" in *[!0-9]*) return 0 ;; esac
+  uid=$(id -u "$1" 2>/dev/null) || return 0; gid=$(id -g "$1")
+  d=/etc/systemd/system/paas-ui@$1.service.d; want=$(printf '[Service]\nUser=%s\nGroup=%s\n' "$uid" "$gid")
+  [ "$(cat "$d/user.conf" 2>/dev/null)" = "$want" ] && return 0
+  mkdir -p "$d" && printf '%s\n' "$want" > "$d/user.conf" && systemctl daemon-reload 2>/dev/null || true
+}
+
+provision() {       # UI tabs, first-run settings, git credentials, then the person's brains (paas-brain sync)
+  u=$1; h=$(home_of "$u"); [ -n "$h" ] || die "no account $u"
+  unit_user "$u"
+  ensure_home "$u"
+  # root's own settings.json "env" (proxy, CA file, model, ...; not keys or tokens): handed over in the environment, not on a command line
+  PAAS_ROOT_ENV=$(python3 -c 'import json,re,sys
+try: print(json.dumps({k: v for k, v in json.load(open(sys.argv[1])).get("env", {}).items() if not re.search("KEY|TOKEN|SECRET|PASSWORD|PROXY|HEADERS|AUTH", k, re.I)}))
+except Exception: print("{}")' "$(home_of root)/.claude/settings.json") \
+  runuser -u "$u" -- sh -s "$P" "$u" <<'EOS'
+set -eu
+cd "$HOME" 2>/dev/null || cd /
+P=$1; C=$HOME/.claude
+mkdir -p "$C" "$HOME/reports" "$HOME/chats" "$HOME/.claude-code-ui/plugins"
+# no first-run questions in `claude` (~/.claude.json), and the look of the managed settings in their own settings.json
+# (theme, status line, notifications); root's env for the keys they did not set themselves. Keys they set win.
+[ "$2" = root ] || python3 - "$HOME/.claude.json" "$C/settings.json" /etc/claude-code/managed-settings.json <<'EOP'
+import json, os, sys
+def load(p):                                              # {} when missing, None when unreadable
+    if not os.path.exists(p):
+        return {}
+    try:
+        s = json.load(open(p))
+        return s if isinstance(s, dict) else None
+    except (OSError, ValueError):
+        return None
+managed = load(sys.argv[3]) or {}
+root_env = json.loads(os.environ.get("PAAS_ROOT_ENV") or "{}")
+for p, seed in ((sys.argv[1], {"hasCompletedOnboarding": True}),
+                (sys.argv[2], {k: managed[k] for k in ("theme", "statusLine", "spinnerVerbs", "spinnerTipsOverride",
+                                                       "preferredNotifChannel") if k in managed})):
+    s = load(p)
+    if s is None:                                         # an unreadable file is left alone
+        continue
+    new = {**seed, **s}
+    if p == sys.argv[2] and root_env:
+        new["env"] = {**root_env, **s.get("env", {})}
+    if new != s:
+        json.dump(new, open(p, "w"), indent=2)
+EOP
+# web UI chats made before the UI said "paas-ui": Claude Code hides sdk-* chats from `claude --resume`.
+# Only files idle for 10 minutes (none being written), replaced whole, dates kept. Once per account.
+[ -e "$C/.paas-entrypoint-migrated" ] || { python3 - "$C/projects" <<'EOP'
+import os, sys, time
+for root, _, files in os.walk(sys.argv[1]):
+    for f in files:
+        p = os.path.join(root, f)
+        try:
+            st = os.stat(p)
+            if not f.endswith(".jsonl") or time.time() - st.st_mtime < 600:
+                continue
+            s = open(p, encoding="utf-8").read()
+            t = s.replace('"entrypoint":"sdk-ts"', '"entrypoint":"paas-ui"').replace('"entrypoint":"sdk-cli"', '"entrypoint":"paas-ui"')
+            if t != s:
+                open(p + ".paas", "w", encoding="utf-8").write(t)
+                os.utime(p + ".paas", (st.st_atime, st.st_mtime))
+                os.replace(p + ".paas", p)
+        except (OSError, UnicodeDecodeError):
+            pass
+EOP
+touch "$C/.paas-entrypoint-migrated"; }
+# the platform's UI tabs (replaced on every run; tabs a brain brought are its own, paas-brain sync handles them)
+for p in "$P"/ui-tabs/*/; do
+  n=$(basename "$p")
+  [ "$n" = paas-users ] && [ "$2" != root ] && continue   # managing users: root only
+  rm -rf "$HOME/.claude-code-ui/plugins/$n"; cp -R "$p" "$HOME/.claude-code-ui/plugins/$n"
+done
+# git: the token root stored (paas-user git-token) answers for its hosts through this helper, after any helper of their own
+if command -v git >/dev/null 2>&1 && [ -x "$P/bin/paas-git-credential" ]; then
+  git config --global --get-all credential.helper 2>/dev/null | grep -qxF "$P/bin/paas-git-credential" || git config --global --add credential.helper "$P/bin/paas-git-credential"
+  for tf in /etc/paas/git/*.token; do        # a token per repository needs the path: git hands it over for these hosts
+    [ -f "$tf" ] || continue; h=$(basename "$tf" .token); h=${h%%__*}
+    git config --global "credential.https://$h.useHttpPath" true 2>/dev/null || true
+  done
+fi
+touch "$C/.paas-provisioned"
+EOS
+  # the brains: required ones for everyone, default ones at a person's first provision, and updates of those they have on
+  CLAUDE_CLI_PATH=$(sed -n 's/^CLAUDE_CLI_PATH=//p' "$ETC/$u.env" 2>/dev/null | head -1) as_user "$u" "$P/bin/paas-brain" sync >/dev/null \
+    || echo "note: paas-brain sync failed for $u (run: runuser -u $u -- $P/bin/paas-brain sync)" >&2
+  return 0
+}
+
+kill_user() { loginctl terminate-user "$1" >/dev/null 2>&1 || true; pkill -KILL -u "$1" 2>/dev/null || true; sleep 1; }   # their claude / shells too
+
+start_ui() { systemctl enable --now "paas-ui@$1" >/dev/null 2>&1 || echo "note: could not start paas-ui@$1 (systemctl status paas-ui@$1)"; }
+
+cmd=${1:-}; [ $# -eq 0 ] || shift
+if [ $# -gt 0 ]; then first=$(lower "$1"); shift; set -- "$first" "$@"; fi     # AD names are lower case
+case "$cmd" in
+  add)
+    u=${1:-}; valid "$u"; shift; brains=
+    while [ $# -gt 0 ]; do
+      case "$1" in --brain) valid_brain "${2:-}"; brains="$brains $2"; shift 2 ;; *) die "unknown option '$1'" ;; esac
+    done
+    if [ "$u" != root ]; then
+      if id "$u" >/dev/null 2>&1; then   # an existing account keeps its password; AD accounts cannot join a local group
+        usermod -aG paas-users "$u" 2>/dev/null || echo "note: $u not added to paas-users (directory account?); /etc/paas/allowed-groups decides who may sign in"
+      else ask_password "$u"; useradd -m -G paas-users "$u"; printf '%s:%s\n' "$u" "$a" | chpasswd; fi   # a bad password leaves no half-made account
+    fi
+    write_env "$u"; provision "$u"
+    for b in $brains; do as_user "$u" "$P/bin/paas-brain" on "$b" || echo "note: brain $b not switched on for $u"; done
+    start_ui "$u"
+    echo "added $u (UI port $(sed -n 's/^SERVER_PORT=//p' "$ETC/$u.env"))" ;;
+  env)
+    u=${1:-}; valid "$u"; id "$u" >/dev/null 2>&1 || die "no account $u"; write_env "$u"; unit_user "$u"; echo "$ETC/$u.env" ;;
+  brain)
+    u=${1:-}; valid "$u"; id "$u" >/dev/null 2>&1 || die "no account $u"
+    case "${2:-}" in
+      on|off) valid_brain "${3:-}"; as_user "$u" "$P/bin/paas-brain" "$2" "$3" ;;
+      '') as_user "$u" "$P/bin/paas-brain" list ;;
+      *) die "usage: paas-user brain <name> [on|off <brain>]" ;;
+    esac ;;
+  passwd)
+    u=${1:-}; valid "$u"; id "$u" >/dev/null 2>&1 || die "no account $u"; read_password "$u"; echo "password changed for $u" ;;
+  lock)
+    u=${1:-}; valid "$u"; [ "$u" != root ] || die "root cannot be locked here"
+    usermod -L "$u" 2>/dev/null || echo "note: $u is a directory account: the gate's marker locks them here, the directory account itself stays as it is"
+    touch "$ETC/$u.locked"                                     # the gate drops a live cookie of a locked user
+    systemctl stop "paas-ui@$u" 2>/dev/null || true; kill_user "$u"; echo "locked $u" ;;
+  unlock)
+    u=${1:-}; valid "$u"; usermod -U "$u" 2>/dev/null || true; rm -f "$ETC/$u.locked"; start_ui "$u"; echo "unlocked $u" ;;
+  remove)
+    u=${1:-}; valid "$u"; [ "$u" != root ] || die "root cannot be removed"
+    systemctl disable --now "paas-ui@$u" >/dev/null 2>&1 || true
+    kill_user "$u"
+    { if [ "${2:-}" = --delete-home ]; then userdel -r "$u"; else userdel "$u"; fi; } || ! id "$u" >/dev/null 2>&1 \
+      || die "could not remove $u (processes still running?)"
+    rm -f "$ETC/$u.env" "$ETC/$u.locked"
+    echo "removed $u${2:+ (home deleted)}" ;;
+  git-token)
+    where=${1:-}; where=${where#https://}; where=${where#http://}
+    host=${where%%/*}; rpath=${where#"$host"}; rpath=${rpath#/}
+    echo "$host" | grep -Eq '^[a-z0-9][a-z0-9.:_-]*$' || die "usage: paas-user git-token <gitlab host[:port]>[/<group>/<project>.git] [<user name>]   (the token on stdin, or asked)"
+    [ -z "$rpath" ] || echo "$rpath" | grep -Eq '^[A-Za-z0-9._/-]+$' || die "the repository path may hold letters, digits, . _ - and /"
+    user=${2:-paas}
+    if [ -n "$rpath" ]; then f="/etc/paas/git/${host}__$(printf '%s' "$rpath" | tr '/' '_' | sed 's/_/__/g').token"; what="$host/$rpath"; else f="/etc/paas/git/$host.token"; what="every repository on $host"; fi
+    if [ -t 0 ]; then
+      printf 'GitLab token for %s (not shown): ' "$what"; stty -echo 2>/dev/null || true; IFS= read -r tok; stty echo 2>/dev/null || true; echo
+    else IFS= read -r tok; fi
+    tok=$(printf '%s' "$tok" | tr -d '[:space:]'); [ -n "$tok" ] || die "no token given"
+    mkdir -p /etc/paas/git; chmod 755 /etc/paas/git
+    ( umask 077; printf '%s:%s\n' "$user" "$tok" > "$f" )
+    git_token_acl "$f"
+    git config --global "credential.https://$host.useHttpPath" true 2>/dev/null || true   # root now; every account at provision
+    echo "GitLab token for $what stored ($f): every account and paas-brain pull with it (https urls)" ;;
+  provision)
+    if [ "${1:-}" = --all ]; then     # one account that is gone (left AD, sssd offline) is skipped, the others still get the update
+      for f in "$ETC"/*.env; do [ -f "$f" ] || continue; n=$(basename "$f" .env)
+        ( provision "$n" ) || echo "note: $n skipped (account not found or provisioning failed); the others continue" >&2
+      done
+    else valid "${1:-}"; provision "$1"; fi
+    echo "provisioned" ;;
+  list)
+    json=0; [ "${1:-}" = --json ] && json=1
+    if [ $json = 1 ]; then printf '['; fi
+    first=1
+    for f in "$ETC"/*.env; do
+      [ -f "$f" ] || continue
+      u=$(basename "$f" .env); port=$(sed -n 's/^SERVER_PORT=//p' "$f" | head -n1); echo "$port" | grep -Eq '^[0-9]+$' || port=null   # valid JSON even for an odd file
+      locked=false; { [ -f "$ETC/$u.locked" ] || passwd -S "$u" 2>/dev/null | grep -q ' L\| LK'; } && locked=true
+      running=false; systemctl is-active --quiet "paas-ui@$u" 2>/dev/null && running=true
+      if [ $json = 1 ]; then
+        [ $first = 1 ] || printf ','; first=0
+        printf '{"name":"%s","port":%s,"locked":%s,"running":%s,"home":"%s"}' "$u" "$port" $locked $running "$(home_of "$u")"
+      else
+        printf '%-20s port %-6s %s %s\n' "$u" "$port" "$([ $locked = true ] && echo locked || echo active)" "$([ $running = true ] && echo running || echo stopped)"
+      fi
+    done
+    if [ $json = 1 ]; then printf ']\n'; fi ;;
+  context)
+    # CLAUDE_CODE_MAX_CONTEXT_TOKENS in the managed settings: it applies to a model name Claude Code does not recognise (the
+    # gateway's) without [1m], so opus[1m] stays at 1M; CLAUDE_CODE_AUTO_COMPACT_WINDOW is removed, since it shrinks every model
+    v=; json=0
+    for x in "$@"; do case "$x" in --json) json=1 ;; *) v=$x ;; esac; done
+    n=$(python3 - "$v" "$json" <<'EOP'
+import json, os, re, sys
+v, js = sys.argv[1], sys.argv[2] == "1"
+p = "/etc/claude-code/managed-settings.json"
+s = json.load(open(p)) if os.path.exists(p) else {}
+env = s.setdefault("env", {})
+cur = str(env.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS", ""))
+if not v:
+    t = int(cur) if cur.isdigit() else None
+    print(json.dumps({"ok": True, "tokens": t, "default": 200000}) if js else f"regular model window: {t or '200000 (default)'} tokens")
+    sys.exit(0)
+if v == "default":
+    env.pop("CLAUDE_CODE_MAX_CONTEXT_TOKENS", None)
+    n = 0
+else:
+    m = re.fullmatch(r"(\d+)(k?)", v.replace("_", "").replace(",", ""))
+    n = int(m.group(1)) * (1000 if m.group(2) else 1) if m else -1
+    if not 100000 <= n <= 1000000:
+        sys.exit("paas-user: the window is 100000 to 1000000 tokens (or 300k), or default")
+    env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = str(n)
+env.pop("CLAUDE_CODE_AUTO_COMPACT_WINDOW", None)
+tmp = p + ".new"
+os.makedirs(os.path.dirname(p), exist_ok=True)
+with open(tmp, "w") as f:
+    json.dump(s, f, indent=2)
+os.chmod(tmp, 0o644)
+os.replace(tmp, p)
+print(n)
+EOP
+) || exit 1
+    [ -n "$v" ] || { echo "$n"; exit 0; }
+    D=/etc/systemd/system/paas-ui@.service.d
+    if [ "$n" = 0 ]; then rm -f "$D/context.conf"; else mkdir -p "$D"; printf '[Service]\n# the web UI context counter: the same window as paas-user context\nEnvironment=CONTEXT_WINDOW=%s\n' "$n" > "$D/context.conf"; fi
+    systemctl daemon-reload 2>/dev/null || true
+    if [ $json = 1 ]; then printf '{"ok":true,"tokens":%s}\n' "$([ "$n" = 0 ] && echo null || echo "$n")"
+    else echo "regular model window: $([ "$n" = 0 ] && echo '200000 (default)' || echo "$n") tokens, for new sessions (terminal and web UI); opus[1m] keeps 1M"; fi ;;
+  *) sed -n '2,/^set -eu/{/^set -eu/!p;}' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

@@ -1,0 +1,698 @@
+#!/usr/bin/env python3
+"""Brains for the PaaS web UI: any number of them, none built in.
+
+A brain is a git repository with Claude Code content: a plugin marketplace, a single plugin, a folder with
+skills/ agents/ commands/ (and hooks/, .mcp.json), or a project-style .claude/ folder. Root adds it to the VM once; each
+person switches the brains they want on or off (in the Brain tab or here). Switching on installs its plugins into that
+person's Claude Code, imports its CLAUDE.md rules, sets the settings root gave it and adds the UI tabs it carries.
+Nothing in a brain's repository is ever written except untracked, git-excluded files that describe its shape.
+
+Root (the VM):
+  paas-brain add <name> <git url | directory> [--default] [--required]
+                                  clone it into /opt/paas/brains/<name>; --default: on for new people;
+                                  --required: on for everyone and cannot be switched off (a guard, the house rules)
+  paas-brain set <name> [--default|--no-default] [--required|--no-required]
+  paas-brain update [<name> ...]  pull every brain (or the named ones); people get it at their next sign-in / provision
+  paas-brain remove <name>        off for everyone, then deleted from the VM
+  paas-brain env <name> [KEY=VALUE ...] [KEY=]   settings the brain's plugins read (server addresses, tokens), put into
+                                  each person's settings.json "env" while the brain is on; no pairs: the names set
+Everyone:
+  paas-brain list [--json]        the brains on this VM, which are on for you
+  paas-brain show <name> [--json] what a brain holds: plugins, skills, agents, commands, MCP servers, rules, tabs
+  paas-brain on <name> | off <name>
+  paas-brain sync                 re-apply the brains you have on (after an update); people new to the VM get the defaults
+
+A brain may describe itself in paas-brain.json at its root (all optional):
+  {"title": "...", "description": "...", "rules": "CLAUDE.md", "tabs": "paas/tabs", "plugin": "."}
+Root may override any of these, without touching the repository, in /etc/paas/brains/<name>.json.
+Python 3.9 standard library.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+BRAINS = os.environ.get("PAAS_BRAINS", "/opt/paas/brains")
+ETC = os.environ.get("PAAS_BRAINS_ETC", "/etc/paas/brains")
+REGISTRY = os.path.join(ETC, "brains.json")
+MANAGED = os.environ.get("PAAS_MANAGED_SETTINGS", "/etc/claude-code/managed-settings.json")
+CRED = "/opt/paas/bin/paas-git-credential"
+HOME = os.path.expanduser("~")
+CLAUDE = os.environ.get("CLAUDE_HOME") or os.path.join(HOME, ".claude")
+STATE = os.path.join(CLAUDE, "paas-brains.json")
+UI_PLUGINS = os.path.join(HOME, ".claude-code-ui", "plugins")
+NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+ENVKEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def die(msg, code=1):
+    print(f"paas-brain: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def is_root():
+    return os.geteuid() == 0
+
+
+def load(path, default=None):
+    try:
+        with open(path) as f:
+            v = json.load(f)
+        return v if isinstance(v, type(default if default is not None else {})) else (default if default is not None else {})
+    except (OSError, ValueError):
+        return default if default is not None else {}
+
+
+def save(path, data, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    text = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    try:
+        if open(path).read() == text:                          # unchanged: not rewritten (a folder brain's version is
+            return                                             # a fingerprint of its files' times)
+    except OSError:
+        pass
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def touch(p):
+    if not os.path.exists(p):
+        open(p, "w").close()
+
+
+def git(*args, cwd=None, check=True):
+    cmd = ["git", "-c", f"credential.helper={CRED}", "-c", "credential.useHttpPath=true"] if os.path.exists(CRED) else ["git"]
+    r = subprocess.run(cmd + list(args), cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    if check and r.returncode:
+        die(f"git {' '.join(args[:2])}: {(r.stderr or r.stdout).strip().splitlines()[-1:] or ['failed']}")
+    return r
+
+
+def check_name(n):
+    if not n or not NAME.match(n):
+        die(f"'{n}' is not a valid brain name (lower-case letters, digits, - and _, starting with a letter)")
+    return n
+
+
+def brain_dir(n):
+    return os.path.join(BRAINS, n)
+
+
+def registry():
+    return load(REGISTRY, {})
+
+
+def names():
+    reg = registry()
+    found = sorted(d for d in (os.listdir(BRAINS) if os.path.isdir(BRAINS) else [])
+                   if NAME.match(d) and os.path.isdir(os.path.join(BRAINS, d)))
+    return [n for n in found if n in reg] + [n for n in found if n not in reg]
+
+
+# ---------------------------------------------------------------- what a brain holds
+
+def meta(n):
+    d = brain_dir(n)
+    m = load(os.path.join(d, "paas-brain.json"), {})
+    m.update(load(os.path.join(ETC, f"{n}.json"), {}))      # root's word wins, the repository stays as it is
+    return m
+
+
+def frontmatter(path):
+    out = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            s = f.read(4000)
+    except OSError:
+        return out
+    m = re.match(r"^---\s*\n(.*?)\n---", s, re.S)
+    for line in (m.group(1).splitlines() if m else []):
+        k, _, v = line.partition(":")
+        if k.strip() in ("name", "description") and v.strip():
+            out[k.strip()] = v.strip().strip('"\'')
+    return out
+
+
+def items(root, kind):
+    base = os.path.join(root, kind)
+    if not os.path.isdir(base):
+        return []
+    res = []
+    for e in sorted(os.listdir(base)):
+        p = os.path.join(base, e)
+        if kind == "skills" and os.path.isfile(os.path.join(p, "SKILL.md")):
+            fm = frontmatter(os.path.join(p, "SKILL.md"))
+        elif kind != "skills" and e.endswith(".md") and os.path.isfile(p):
+            fm = frontmatter(p)
+        else:
+            continue
+        res.append({"name": fm.get("name") or e.rsplit(".md", 1)[0], "description": fm.get("description", "")[:300]})
+    return res
+
+
+def mcp_servers(root, pj):
+    s = pj.get("mcpServers")
+    if isinstance(s, str):
+        s = load(os.path.join(root, s), {}).get("mcpServers", {})
+    if not isinstance(s, dict):
+        s = load(os.path.join(root, ".mcp.json"), {}).get("mcpServers", {})
+    return sorted(s) if isinstance(s, dict) else []
+
+
+def has_content(p):
+    return any(os.path.exists(os.path.join(p, x)) for x in ("skills", "agents", "commands", "hooks", ".mcp.json"))
+
+
+def exclude(d, rel):
+    """Keep a file we wrote into a brain's clone out of its git status."""
+    ex = os.path.join(d, ".git", "info", "exclude")
+    if not os.path.isdir(os.path.dirname(ex)):
+        return
+    lines = open(ex).read().splitlines() if os.path.exists(ex) else []
+    if "/" + rel not in lines:
+        with open(ex, "a") as f:
+            f.write("/" + rel + "\n")
+
+
+def normalize(n):
+    """Make sure the clone is a plugin marketplace Claude Code can add; returns (marketplace name, [plugin dict])."""
+    d = brain_dir(n)
+    m = meta(n)
+    mp = os.path.join(d, ".claude-plugin", "marketplace.json")
+    own = os.path.join(d, ".claude-plugin", ".paas-generated")
+    if os.path.isfile(mp) and (not os.path.exists(own) or not is_root()):   # only root re-derives the shape
+        j = load(mp, {})
+        return j.get("name") or n, [p for p in j.get("plugins", []) if isinstance(p, dict) and p.get("name")]
+    # one plugin: given by paas-brain.json "plugin", the repository root, a .claude/ folder, or plain content folders
+    cand = [m["plugin"]] if m.get("plugin") else [".", ".claude"]
+    root = None
+    for c in cand:
+        p = os.path.normpath(os.path.join(d, c))
+        if not p.startswith(d):
+            continue
+        if os.path.isfile(os.path.join(p, ".claude-plugin", "plugin.json")) or has_content(p):
+            root = p
+            break
+    if root is None:
+        root = d                       # rules only (a CLAUDE.md): an empty plugin keeps on / off the same for every shape
+    pj_path = os.path.join(root, ".claude-plugin", "plugin.json")
+    if not os.path.isfile(pj_path):
+        save(pj_path, {"name": f"brain-{n}", "description": m.get("description") or f"The {n} brain",
+                       "version": "0.0.0"})
+        touch(os.path.join(root, ".claude-plugin", ".paas-generated"))
+        exclude(d, os.path.relpath(os.path.join(root, ".claude-plugin"), d))
+    pj = load(pj_path, {})
+    rel = os.path.relpath(root, d)
+    plugin = {"name": pj.get("name") or f"brain-{n}", "source": "./" if rel == "." else "./" + rel,
+              "description": pj.get("description", "")}
+    mkt = f"paas-{n}"
+    save(mp, {"name": mkt, "owner": {"name": "paas"}, "plugins": [plugin]})
+    touch(own)
+    exclude(d, ".claude-plugin")
+    return mkt, [plugin]
+
+
+def describe(n):
+    d = brain_dir(n)
+    if not os.path.isdir(d):
+        die(f"no brain '{n}' on this VM (paas-brain list)")
+    m, reg = meta(n), registry().get(n, {})
+    mkt, plugins = normalize(n)
+    out = []
+    for p in plugins:
+        src = p.get("source")
+        root = os.path.normpath(os.path.join(d, src)) if isinstance(src, str) else None
+        if not root or not root.startswith(d):
+            out.append({"name": p["name"], "description": p.get("description", ""), "remote": True})
+            continue
+        pj = load(os.path.join(root, ".claude-plugin", "plugin.json"), {})
+        out.append({"name": p["name"], "description": p.get("description") or pj.get("description", ""),
+                    "skills": items(root, "skills"), "agents": items(root, "agents"), "commands": items(root, "commands"),
+                    "mcp": mcp_servers(root, pj), "hooks": os.path.exists(os.path.join(root, "hooks"))})
+    head = version(d)[:7]
+    readme = ""
+    for r in ("README.md", "readme.md"):
+        if os.path.isfile(os.path.join(d, r)):
+            readme = open(os.path.join(d, r), encoding="utf-8", errors="replace").read(1200)
+            break
+    desc = m.get("description") or next((p["description"] for p in out if p.get("description")), "") or \
+        next((ln.strip() for ln in readme.splitlines() if ln.strip() and not ln.startswith("#")), "")
+    return {"name": n, "title": m.get("title") or n, "description": desc[:400], "url": reg.get("url", ""),
+            "version": head, "marketplace": mkt, "plugins": out, "rules": rules_file(n) is not None,
+            "tabs": [t for t, _ in tabs_of(n)], "default": bool(reg.get("default")), "required": bool(reg.get("required")),
+            "env": sorted(load_env(n))}
+
+
+def rules_file(n):
+    d = brain_dir(n)
+    r = meta(n).get("rules")
+    for c in ([r] if r else ["CLAUDE.md", ".claude/CLAUDE.md"]):
+        p = os.path.normpath(os.path.join(d, c))
+        if p.startswith(d) and os.path.isfile(p):
+            return p
+    return None
+
+
+def tabs_of(n):
+    d = brain_dir(n)
+    base = os.path.normpath(os.path.join(d, meta(n).get("tabs") or "paas/tabs"))
+    if not base.startswith(d) or not os.path.isdir(base):
+        return []
+    return [(t, os.path.join(base, t)) for t in sorted(os.listdir(base))
+            if NAME.match(t) and os.path.isfile(os.path.join(base, t, "manifest.json"))]
+
+
+def env_path(n):
+    return os.path.join(ETC, f"{n}.env")
+
+
+def load_env(n):
+    env = {}
+    try:
+        for line in open(env_path(n)):
+            k, sep, v = line.rstrip("\n").partition("=")
+            if sep and ENVKEY.match(k):
+                env[k] = v
+    except OSError:
+        pass
+    return env
+
+
+# ---------------------------------------------------------------- root: the VM's brains
+
+def acl(path):
+    """The brains are read by everyone who may sign in: group paas-users and the directory groups in allowed-groups."""
+    subprocess.run(["chgrp", "-R", "paas-users", path], capture_output=True)
+    subprocess.run(["chmod", "-R", "u+rwX,g+rX,o-rwx", path], capture_output=True)
+    subprocess.run(["chmod", "755", BRAINS], capture_output=True)
+    try:
+        groups = [g.strip() for g in open("/etc/paas/allowed-groups") if g.strip() and not g.startswith("#")]
+    except OSError:
+        groups = []
+    for g in groups:
+        if g != "paas-users" and shutil.which("setfacl"):
+            subprocess.run(["setfacl", "-R", "-m", f"g:{g}:rX", "-m", f"d:g:{g}:rX", path], capture_output=True)
+
+
+def need_root():
+    if not is_root():
+        die("only root manages the VM's brains")
+
+
+def flags(args, reg):
+    for a in args:
+        if a in ("--default", "--no-default"):
+            reg["default"] = a == "--default"
+        elif a in ("--required", "--no-required"):
+            reg["required"] = a == "--required"
+        else:
+            die(f"unknown option {a}")
+
+
+def write_managed():
+    """Required brains go into the managed settings: Claude Code keeps their plugins on, whatever a person does. What was
+    written last time is remembered beside the registry, so keys root put there by hand are never touched."""
+    s = load(MANAGED, {})
+    mine = os.path.join(ETC, "managed.json")
+    last = load(mine, {})
+    known, enabled = s.get("extraKnownMarketplaces", {}), s.get("enabledPlugins", {})
+    for k in last.get("marketplaces", []):
+        known.pop(k, None)
+    for p in last.get("plugins", []):
+        enabled.pop(p, None)
+    now = {"marketplaces": [], "plugins": []}
+    for n, r in registry().items():
+        if r.get("required") and os.path.isdir(brain_dir(n)):
+            mkt, plugins = normalize(n)
+            known[mkt] = {"source": {"source": "directory", "path": brain_dir(n)}}
+            now["marketplaces"].append(mkt)
+            for p in plugins:
+                enabled[f"{p['name']}@{mkt}"] = True
+                now["plugins"].append(f"{p['name']}@{mkt}")
+    for key, val in (("extraKnownMarketplaces", known), ("enabledPlugins", enabled)):
+        if val:
+            s[key] = val
+        else:
+            s.pop(key, None)
+    if os.path.isdir(os.path.dirname(MANAGED)):
+        save(MANAGED, s)
+        save(mine, now)
+
+
+def fetch(n, src, d):
+    """A git url or clone: cloned. A plain folder: copied (again at every update)."""
+    if os.path.isdir(src) and not os.path.isdir(os.path.join(src, ".git")):
+        tmp = d + ".new"
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.copytree(src, tmp, symlinks=True)
+        if os.path.isdir(d):
+            shutil.rmtree(d)
+        os.replace(tmp, d)
+    else:
+        git("clone", "-q", "--", src, d)
+
+
+def version(d):
+    """The brain's version: its git commit, or for a copied folder a fingerprint of its files."""
+    head = git("rev-parse", "HEAD", cwd=d, check=False).stdout.strip() if os.path.isdir(os.path.join(d, ".git")) else ""
+    if head:
+        return head
+    h = hashlib.sha1()
+    for root, dirs, files in os.walk(d):
+        dirs.sort()
+        for f in sorted(files):
+            p = os.path.join(root, f)
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            h.update(f"{os.path.relpath(p, d)}:{st.st_size}:{int(st.st_mtime)}\n".encode())
+    return h.hexdigest()
+
+
+def cmd_add(a):
+    need_root()
+    if len(a) < 2:
+        die("usage: paas-brain add <name> <git url | directory> [--default] [--required]")
+    n, src = check_name(a[0]), a[1]
+    reg = registry()
+    d = brain_dir(n)
+    if os.path.exists(d):
+        die(f"'{n}' is already on this VM (paas-brain update {n}, or remove it first)")
+    os.makedirs(BRAINS, exist_ok=True)
+    fetch(n, src, d)
+    reg[n] = {"url": src if not os.path.isdir(src) else os.path.abspath(src)}
+    flags(a[2:], reg[n])
+    save(REGISTRY, reg)
+    normalize(n)
+    acl(d)
+    write_managed()
+    i = describe(n)
+    print(f"brain {n} added: {len(i['plugins'])} plugin(s), "
+          f"{sum(len(p.get('skills', [])) for p in i['plugins'])} skills, {sum(len(p.get('agents', [])) for p in i['plugins'])} agents"
+          f"{', rules' if i['rules'] else ''}{', tabs ' + ' '.join(i['tabs']) if i['tabs'] else ''}"
+          f"{' (default for new people)' if i['default'] else ''}{' (required for everyone)' if i['required'] else ''}")
+    print("people switch it on in the Brain tab (or: paas-brain on " + n + "); paas-user provision --all applies defaults")
+
+
+def cmd_set(a):
+    need_root()
+    if not a:
+        die("usage: paas-brain set <name> [--default|--no-default] [--required|--no-required]")
+    n = check_name(a[0])
+    reg = registry()
+    if n not in reg and not os.path.isdir(brain_dir(n)):
+        die(f"no brain '{n}'")
+    reg.setdefault(n, {})
+    flags(a[1:], reg[n])
+    save(REGISTRY, reg)
+    write_managed()
+    print(f"{n}: default {'yes' if reg[n].get('default') else 'no'}, required {'yes' if reg[n].get('required') else 'no'}")
+
+
+def cmd_update(a):
+    need_root()
+    todo = [check_name(x) for x in a] or names()
+    for n in todo:
+        d = brain_dir(n)
+        src = registry().get(n, {}).get("url", "")
+        if not os.path.isdir(os.path.join(d, ".git")):
+            if src and os.path.isdir(src):
+                before = version(d)
+                fetch(n, src, d)
+                normalize(n)
+                acl(d)
+                print(f"{n}: {'copied again from ' + src if version(d) != before else 'up to date'}")
+            else:
+                print(f"{n}: not a git clone and its folder is gone, skipped")
+            continue
+        before = git("rev-parse", "HEAD", cwd=d, check=False).stdout.strip()
+        r = git("pull", "-q", "--ff-only", cwd=d, check=False)
+        after = git("rev-parse", "HEAD", cwd=d, check=False).stdout.strip()
+        if r.returncode:
+            print(f"{n}: pull failed: {(r.stderr or r.stdout).strip().splitlines()[-1:]}")
+        else:
+            print(f"{n}: {'updated ' + before[:7] + ' -> ' + after[:7] if before != after else 'up to date'}")
+        normalize(n)
+        acl(d)
+    write_managed()
+
+
+def cmd_remove(a):
+    need_root()
+    n = check_name(a[0] if a else "")
+    reg = registry()
+    reg.pop(n, None)
+    save(REGISTRY, reg)
+    write_managed()
+    if os.path.isdir(brain_dir(n)):
+        shutil.rmtree(brain_dir(n))
+    for f in (env_path(n), os.path.join(ETC, f"{n}.json")):
+        if os.path.exists(f):
+            os.remove(f)
+    print(f"brain {n} removed (people who had it on lose it at their next sync / sign-in)")
+
+
+def cmd_env(a):
+    n = check_name(a[0] if a else "")
+    env = load_env(n)
+    if len(a) == 1:
+        print("\n".join(sorted(env)) or f"no settings for {n}")
+        return
+    need_root()
+    for kv in a[1:]:
+        k, sep, v = kv.partition("=")
+        if not sep or not ENVKEY.match(k):
+            die(f"'{kv}' is not KEY=VALUE")
+        if v:
+            env[k] = v
+        else:
+            env.pop(k, None)
+    os.makedirs(ETC, exist_ok=True)
+    with open(env_path(n) + ".new", "w") as f:
+        f.writelines(f"{k}={v}\n" for k, v in sorted(env.items()))
+    os.chmod(env_path(n) + ".new", 0o640)
+    subprocess.run(["chgrp", "paas-users", env_path(n) + ".new"], capture_output=True)
+    os.replace(env_path(n) + ".new", env_path(n))
+    print(f"{n}: {', '.join(sorted(env)) or 'no settings'} (people get them at their next sync / sign-in)")
+
+
+# ---------------------------------------------------------------- everyone: my brains
+
+def claude_bin():
+    return os.environ.get("CLAUDE_CLI_PATH") if os.environ.get("CLAUDE_CLI_PATH", "").startswith("/") and \
+        os.path.exists(os.environ["CLAUDE_CLI_PATH"]) else shutil.which("claude")
+
+
+def claude(*args):
+    c = claude_bin()
+    if not c:
+        return None
+    r = subprocess.run([c, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=180, cwd=HOME)
+    return r
+
+
+def state():
+    return load(STATE, {"on": {}})
+
+
+def settings_edit(fn):
+    p = os.path.join(CLAUDE, "settings.json")
+    s = load(p, None) if os.path.exists(p) else {}
+    if s is None:
+        print(f"note: {p} is not valid JSON; left as it is")
+        return
+    fn(s)
+    save(p, s, 0o600)
+
+
+def set_rules(n, path):
+    p = os.path.join(CLAUDE, "CLAUDE.md")
+    s = open(p).read() if os.path.exists(p) else ""
+    s = re.sub(rf"\n?# >>> brain {re.escape(n)}\n.*?# <<< brain {re.escape(n)}\n", "", s, flags=re.S)
+    if path:
+        s = s.rstrip("\n") + ("\n\n" if s.strip() else "") + f"# >>> brain {n}\n@{path}\n# <<< brain {n}\n"
+    if s or os.path.exists(p):
+        os.makedirs(CLAUDE, exist_ok=True)
+        with open(p, "w") as f:
+            f.write(s)
+
+
+def apply_on(n, st):
+    """Install the brain's plugins for this person (again when it changed), its rules, settings and tabs."""
+    d = brain_dir(n)
+    mkt, plugins = normalize(n)
+    head = version(d)
+    prev = st["on"].get(n, {})
+    ids = [f"{p['name']}@{mkt}" for p in plugins]
+    notes = []
+    if prev.get("head") != head or prev.get("plugins") != ids:
+        if claude_bin():
+            # a directory marketplace is read live: a known one is only refreshed (plugins keep their saved data);
+            # plugins that came or went with the update are installed / uninstalled
+            known = prev.get("marketplace") == mkt
+            r = claude("plugin", "marketplace", "update", mkt) if known else None
+            if not known or (r and r.returncode):
+                r = claude("plugin", "marketplace", "add", d)
+                if r and r.returncode and "already" not in (r.stdout + r.stderr).lower():
+                    notes.append(f"marketplace add: {(r.stderr or r.stdout).strip()[-300:]}")
+            for i in prev.get("plugins", []):
+                if i not in ids:
+                    claude("plugin", "uninstall", i)
+            for i in ids:
+                if known and i in prev.get("plugins", []):
+                    continue
+                r = claude("plugin", "install", i, "--scope", "user")
+                if r and r.returncode:
+                    notes.append(f"install {i}: {(r.stderr or r.stdout).strip()[-300:]}")
+        else:
+            notes.append("claude is not installed here: the plugins are switched on in settings.json and load when it is")
+    env = load_env(n)
+
+    def edit(s):
+        known = s.setdefault("extraKnownMarketplaces", {})
+        known[mkt] = {"source": {"source": "directory", "path": d}}
+        en = s.setdefault("enabledPlugins", {})
+        for i in prev.get("plugins", []):
+            if i not in ids:
+                en.pop(i, None)
+        for i in ids:
+            en[i] = True
+        e = s.setdefault("env", {})
+        for k in prev.get("env", []):
+            if k not in env:
+                e.pop(k, None)
+        e.update(env)
+        if not e:
+            s.pop("env", None)
+    settings_edit(edit)
+    set_rules(n, rules_file(n))
+    tabs = []
+    for t, src in tabs_of(n):
+        dst = os.path.join(UI_PLUGINS, f"brain-{n}-{t}")
+        shutil.rmtree(dst, ignore_errors=True)
+        shutil.copytree(src, dst)
+        tabs.append(f"brain-{n}-{t}")
+    for t in prev.get("tabs", []):
+        if t not in tabs:
+            shutil.rmtree(os.path.join(UI_PLUGINS, t), ignore_errors=True)
+    st["on"][n] = {"head": head, "plugins": ids, "marketplace": mkt, "env": sorted(env), "tabs": tabs}
+    return notes
+
+
+def apply_off(n, st):
+    prev = st["on"].pop(n, {})
+    mkt = prev.get("marketplace") or f"paas-{n}"
+    if claude_bin():
+        claude("plugin", "marketplace", "remove", mkt)          # uninstalls its plugins too
+        for i in prev.get("plugins", []):
+            claude("plugin", "uninstall", i)                     # in case the marketplace was gone already
+
+    def edit(s):
+        s.get("extraKnownMarketplaces", {}).pop(mkt, None)
+        for i in prev.get("plugins", []):
+            s.get("enabledPlugins", {}).pop(i, None)
+        for k in prev.get("env", []):
+            s.get("env", {}).pop(k, None)
+        for k in ("extraKnownMarketplaces", "enabledPlugins", "env"):
+            if k in s and not s[k]:
+                s.pop(k)
+    settings_edit(edit)
+    set_rules(n, None)
+    for t in prev.get("tabs", []):
+        shutil.rmtree(os.path.join(UI_PLUGINS, t), ignore_errors=True)
+
+
+def cmd_on(a):
+    n = check_name(a[0] if a else "")
+    if not os.path.isdir(brain_dir(n)):
+        die(f"no brain '{n}' on this VM (paas-brain list)")
+    st = state()
+    st["on"].pop(n, None) if "--force" in a else None
+    notes = apply_on(n, st)
+    save(STATE, st, 0o600)
+    print(f"{n}: on (start a new chat to use it)")
+    for x in notes:
+        print("note: " + x)
+
+
+def cmd_off(a):
+    n = check_name(a[0] if a else "")
+    if registry().get(n, {}).get("required") and not is_root():
+        die(f"{n} is required on this VM: only root can change that (paas-brain set {n} --no-required)")
+    st = state()
+    if n not in st["on"]:
+        print(f"{n}: already off")
+        return
+    apply_off(n, st)
+    save(STATE, st, 0o600)
+    print(f"{n}: off (start a new chat)")
+
+
+def cmd_sync(a):
+    st = state()
+    reg = registry()
+    first = "seeded" not in st
+    for n in list(st["on"]):
+        if not os.path.isdir(brain_dir(n)):
+            apply_off(n, st)
+            print(f"{n}: removed from the VM, switched off")
+    for n in names():
+        r = reg.get(n, {})
+        if n in st["on"] or r.get("required") or (first and r.get("default")):
+            for x in apply_on(n, st):
+                print(f"{n}: note: {x}")
+    st["seeded"] = True
+    save(STATE, st, 0o600)
+    print("brains on: " + (", ".join(sorted(st["on"])) or "none"))
+
+
+def cmd_list(a):
+    st, reg = state(), registry()
+    rows = []
+    for n in names():
+        m = meta(n)
+        rows.append({"name": n, "title": m.get("title") or n, "on": n in st["on"], "default": bool(reg.get(n, {}).get("default")),
+                     "required": bool(reg.get(n, {}).get("required")), "url": reg.get(n, {}).get("url", "")})
+    if "--json" in a:
+        print(json.dumps({"ok": True, "root": is_root(), "brains": rows}))
+        return
+    if not rows:
+        print("no brains on this VM yet (root: paas-brain add <name> <git url>)")
+    for r in rows:
+        print(f"{'on ' if r['on'] else 'off'}  {r['name']:<20} {'required ' if r['required'] else ''}{'default ' if r['default'] else ''}{r['url']}")
+
+
+def cmd_show(a):
+    n = check_name(a[0] if a else "")
+    i = describe(n)
+    i["on"] = n in state()["on"]
+    if "--json" in a:
+        print(json.dumps({"ok": True, **i}))
+        return
+    print(f"{i['title']} ({n}) {'on' if i['on'] else 'off'} {i['version']}\n{i['description']}")
+    for p in i["plugins"]:
+        print(f"  plugin {p['name']}: " + ", ".join(f"{len(p.get(k, []))} {k}" for k in ("skills", "agents", "commands", "mcp")))
+    print(f"  rules: {'yes' if i['rules'] else 'no'}  tabs: {' '.join(i['tabs']) or 'none'}  settings: {' '.join(i['env']) or 'none'}")
+
+
+def main():
+    cmds = {"add": cmd_add, "set": cmd_set, "update": cmd_update, "remove": cmd_remove, "env": cmd_env,
+            "managed": lambda a: (need_root(), write_managed()),          # the installer: required brains into managed settings
+
+            "list": cmd_list, "show": cmd_show, "on": cmd_on, "off": cmd_off, "sync": cmd_sync}
+    if len(sys.argv) < 2 or sys.argv[1] not in cmds:
+        print(__doc__.strip())
+        sys.exit(0 if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help") else 1)
+    cmds[sys.argv[1]](sys.argv[2:])
+
+
+if __name__ == "__main__":
+    main()

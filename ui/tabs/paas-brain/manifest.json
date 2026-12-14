@@ -1,0 +1,13 @@
+{
+  "name": "paas-brain",
+  "displayName": "Brain",
+  "version": "2.0.0",
+  "description": "The brains on this VM: switch on the ones you want (skills, agents, rules, MCP servers). Root adds brains from git.",
+  "author": "PaaS web UI",
+  "icon": "icon.svg",
+  "type": "module",
+  "slot": "tab",
+  "entry": "index.js",
+  "server": "server.js",
+  "permissions": []
+}

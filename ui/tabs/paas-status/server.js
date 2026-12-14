@@ -1,0 +1,192 @@
+// Status backend: health checks that need no model (machine, Claude Code, brains), and Claude Code usage (tokens, estimated
+// cost). Read-only and local: files under ~/.claude, `claude mcp list`, and the machine's disk / memory / load.
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile, spawnSync } from 'node:child_process';
+
+const HOME = os.homedir();
+const CL = path.join(HOME, '.claude');
+const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
+const gb = (n) => `${(n / 1073741824).toFixed(1)} GB`;
+
+function machine() {
+  const disk = (p) => {
+    try { const s = fs.statfsSync(p); return { path: p, total: s.blocks * s.bsize, free: s.bavail * s.bsize }; } catch { return null; }
+  };
+  return { host: os.hostname(), os: `${os.type()} ${os.release()}`, uptime: os.uptime(), load: os.loadavg(),
+    cpus: os.cpus().length, mem: { total: os.totalmem(), free: os.freemem() }, disks: [disk('/'), fs.statSync(HOME).dev !== fs.statSync('/').dev && disk(HOME)].filter(Boolean) };
+}
+
+function brain() {
+  const out = [];
+  const add = (group, name, status, detail, fix, cmd) => out.push({ group, name, status, detail, ...(status !== 'ok' && fix ? { fix, cmd } : {}) });
+  const ADMIN = 'Ask your admin to run the installer again (sh install.sh in the paas-ui repository).';
+  for (const d of machine().disks) {
+    const pct = 100 - (d.free / d.total) * 100;
+    add('Machine', `Disk ${d.path}`, pct > 95 ? 'fail' : pct > 85 ? 'warn' : 'ok', `${gb(d.free)} free of ${gb(d.total)} (${pct.toFixed(0)}% used)`, 'Free up space on this disk: delete old files, or ask your admin to add disk.');
+  }
+  const claude = process.env.CLAUDE_CLI_PATH && fs.existsSync(process.env.CLAUDE_CLI_PATH);
+  add('Claude Code', 'Installed', claude ? 'ok' : 'fail', claude ? process.env.CLAUDE_CLI_PATH : 'claude not found', ADMIN);
+  const key = read('/etc/paas/api-key');
+  add('Claude Code', 'API key', key && key.trim() ? 'ok' : 'fail', key && key.trim() ? 'set by your admin' : (key === null ? 'cannot read /etc/paas/api-key' : 'empty'), 'Ask your admin to put the API key into /etc/paas/api-key.');
+  let settings = {};
+  try { settings = JSON.parse(read(path.join(CL, 'settings.json')) || '{}'); add('Settings', 'settings.json', 'ok', 'valid'); } catch { add('Settings', 'settings.json', 'fail', 'not valid JSON', 'Repair ~/.claude/settings.json (or move it away and sign in again).'); }
+  let st = {};
+  try { st = JSON.parse(read(path.join(CL, 'paas-brains.json')) || '{}'); } catch { /* none yet */ }
+  const on = Object.keys(st.on || {});
+  add('Brains', 'On', on.length ? 'ok' : 'warn', on.length ? on.join(', ') : 'none', 'Switch on a brain in the Brain tab.');
+  for (const n of on) {
+    const gone = !fs.existsSync(path.join('/opt/paas/brains', n));
+    const ids = st.on[n].plugins || [];
+    const off = ids.filter((i) => settings.enabledPlugins?.[i] !== true);
+    add('Brains', n, gone ? 'fail' : off.length ? 'warn' : 'ok', gone ? 'removed from this VM' : off.length ? `not enabled: ${off.join(', ')}` : `${ids.length} plugin(s) enabled`,
+      'Switch it off and on again in the Brain tab.');
+  }
+  const ui = read('/opt/paas/ui/VERSION')?.trim();
+  if (ui) add('Web UI', 'Version', 'ok', ui);
+  return out;
+}
+
+// ---- usage: tokens and estimated cost from Claude Code's own session logs (~/.claude/projects/**/*.jsonl),
+// per-file cache keyed by mtime so a refresh only re-reads what changed
+const ROOT = path.join(CL, 'projects');
+// API list prices, $ per million tokens: [input, output, cache read]. Cache writes: 1.25x input (5 min), 2x (1 hour).
+const PRICES = [
+  [/fable|mythos/, [10, 50, 0.25]], [/opus-5-5/, [4, 20, 0.2]], [/opus/, [5, 25, 0.5]],
+  [/sonnet-5/, [2, 10, 0.2]], [/sonnet/, [3, 15, 0.3]], [/haiku-5/, [0.1, 0.5, 0.01]], [/haiku/, [1, 5, 0.1]],
+];
+const price = (model) => (PRICES.find(([re]) => re.test(model || '')) || [null, [4, 20, 0.2]])[1];
+const cache = new Map();   // file -> {size, mtime, offset, rows: Map}
+
+// Incremental: a grown file is read from the last complete line on, in chunks (never the whole file as one string).
+function rowsOf(file) {
+  const st = fs.statSync(file);
+  let hit = cache.get(file);
+  if (hit && hit.size === st.size && hit.mtime === st.mtimeMs) return hit.list;
+  if (!hit || st.size < hit.offset) hit = { offset: 0, rows: new Map() };   // new or truncated: from the start
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(8 << 20);
+    let rest = Buffer.alloc(0);
+    for (let pos = hit.offset; pos < st.size;) {
+      const n = fs.readSync(fd, buf, 0, Math.min(buf.length, st.size - pos), pos);
+      if (!n) break;
+      pos += n;
+      rest = Buffer.concat([rest, buf.subarray(0, n)]);
+      const end = rest.lastIndexOf(10) + 1;   // keep a half-written last line for the next read
+      if (!end) continue;
+      for (const line of rest.subarray(0, end).toString('utf8').split('\n')) addLine(hit.rows, line, file);
+      hit.offset += end;
+      rest = rest.subarray(end);
+    }
+  } finally { fs.closeSync(fd); }
+  hit.list = [...hit.rows.values()];
+  hit.size = st.size; hit.mtime = st.mtimeMs;
+  cache.set(file, hit);
+  return hit.list;
+}
+
+function addLine(rows, line, file) {   // message id -> row (streamed messages repeat their usage)
+  if (!line.includes('"usage"')) return;
+  let d;
+  try { d = JSON.parse(line); } catch { return; }
+  const m = d.message;
+  if (d.type !== 'assistant' || !m?.usage || m.model === '<synthetic>') return;
+  const u = m.usage;
+  const c1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
+  const c5m = (u.cache_creation_input_tokens ?? 0) - c1h;
+  const [pin, pout, pread] = price(m.model);
+  rows.set(m.id || `${d.uuid}`, {
+    id: m.id || d.uuid, day: (d.timestamp || '').slice(0, 10), model: m.model, project: d.cwd || path.basename(path.dirname(file)),
+    session: d.sessionId, input: u.input_tokens ?? 0, output: u.output_tokens ?? 0,
+    cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0,
+    cost: ((u.input_tokens ?? 0) * pin + (u.output_tokens ?? 0) * pout + (u.cache_read_input_tokens ?? 0) * pread
+      + c5m * pin * 1.25 + c1h * pin * 2) / 1e6,
+  });
+}
+
+function files(dir, out = []) {
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of entries) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) files(p, out);
+    else if (e.name.endsWith('.jsonl')) out.push(p);
+  }
+  return out;
+}
+
+function summary(days) {
+  const since = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
+  const add = (map, key, r) => {
+    const a = map.get(key) || { key, tokens: 0, output: 0, cost: 0, messages: 0 };
+    a.tokens += r.input + r.output + r.cacheRead + r.cacheWrite; a.output += r.output; a.cost += r.cost; a.messages += 1;
+    map.set(key, a);
+  };
+  const byDay = new Map(), byModel = new Map(), byProject = new Map(), bySession = new Map();
+  const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, messages: 0 };
+  const seen = new Set();   // one API response is logged once per content block and can appear in several files
+  for (const f of files(ROOT)) {
+    for (const r of rowsOf(f)) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      if (r.day < since) continue;
+      for (const k of ['input', 'output', 'cacheRead', 'cacheWrite', 'cost']) total[k] += r[k];
+      total.messages += 1;
+      add(byDay, r.day, r); add(byModel, r.model, r); add(byProject, r.project, r);
+      add(bySession, `${r.session}|${r.project}`, r);
+    }
+  }
+  const top = (m, n) => [...m.values()].sort((a, b) => b.cost - a.cost).slice(0, n);
+  const daysList = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10);
+    daysList.push(byDay.get(d) || { key: d, tokens: 0, output: 0, cost: 0, messages: 0 });
+  }
+  return { days: daysList, total, sessions: bySession.size, models: top(byModel, 8), projects: top(byProject, 10),
+    topSessions: top(bySession, 10).map((s) => ({ ...s, session: s.key.split('|')[0], project: s.key.split('|')[1] })) };
+}
+
+// `claude mcp list` starts every server to check it (10-60 s): cached for two minutes, one run at a time
+let mcpCache = null;
+let mcpRun = null;
+const claudeBin = () => process.env.CLAUDE_CLI_PATH || [path.join(HOME, '.local', 'bin', 'claude'), '/usr/local/bin/claude'].find((p) => fs.existsSync(p)) || 'claude';
+function mcp(fresh) {
+  if (!fresh && mcpCache && Date.now() - mcpCache.at < 120000) return Promise.resolve(mcpCache);
+  mcpRun ??= new Promise((resolve) => {
+    execFile(claudeBin(), ['mcp', 'list'], { timeout: 120000, cwd: HOME, maxBuffer: 1 << 20 }, (err, stdout) => {
+      const servers = [];
+      for (const line of String(stdout || '').split('\n')) {
+        const m = line.match(/^([\w.@/-]+): .* - (.+)$/);
+        if (!m) continue;
+        const s = m[2];
+        servers.push({ name: m[1], status: /failed to connect|✗|✘/i.test(s) ? 'fail' : /auth|fail/i.test(s) || !/connected/i.test(s) ? 'warn' : 'ok', detail: s.replace(/^[✓✔✗✘!]\s*/, '') });
+      }
+      mcpCache = { at: Date.now(), servers, error: servers.length ? null : (err ? String(err.message).split('\n')[0] : 'no MCP servers configured') };
+      mcpRun = null;
+      resolve(mcpCache);
+    });
+  });
+  return mcpRun;
+}
+
+const server = http.createServer(async (req, res) => {
+  // only this user's UI may call (it sends the key it gave this process; other users on the VM cannot read it)
+  if (process.env.PAAS_PLUGIN_KEY && req.headers['x-paas-key'] !== process.env.PAAS_PLUGIN_KEY) { res.writeHead(403); res.end('{"error":"forbidden"}'); return; }
+  res.setHeader('Content-Type', 'application/json');
+  const url = new URL(req.url, 'http://x');
+  try {
+    if (req.method === 'GET' && url.pathname === '/status') return res.end(JSON.stringify({ machine: machine(), checks: brain() }));
+    if (req.method === 'GET' && url.pathname === '/summary') {
+      const days = Math.min(Math.max(parseInt(url.searchParams.get('days') || '30', 10) || 30, 1), 365);
+      return res.end(JSON.stringify(summary(days)));
+    }
+    if (req.method === 'GET' && url.pathname === '/mcp') return res.end(JSON.stringify(await mcp(url.searchParams.get('fresh') === '1')));
+  } catch (e) {
+    res.writeHead(500); return res.end(JSON.stringify({ error: String(e) }));
+  }
+  res.writeHead(404); res.end('{"error":"not found"}');
+});
+server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ ready: true, port: server.address().port })));

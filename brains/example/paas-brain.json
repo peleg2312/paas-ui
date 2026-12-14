@@ -1,0 +1,4 @@
+{
+  "title": "Example brain",
+  "description": "A minimal brain: one skill, one agent and one rule. Copy this folder into its own git repository to start a brain."
+}
