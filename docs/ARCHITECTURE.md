@@ -42,6 +42,7 @@ The full contract and its 16 acceptance checks: [GATE-SPEC.md](GATE-SPEC.md).
   brains/         brains.json (default / required), <name>.env (settings), <name>.json (shape overrides)
   git/            tokens for private repositories
 /etc/claude-code/managed-settings.json   API key helper, default model, required brains (people cannot override)
+/etc/claude-code/managed-settings.d/     root's own additions; every settings layer and its drift check: SETTINGS.md
 ~person/.claude/paas-brains.json         the brains this person has on, and what switching them on did
 ```
 
