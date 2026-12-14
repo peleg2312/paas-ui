@@ -62,6 +62,10 @@ check "3  similar time (${t2} ms / ${t3} ms)" "$(( (t2 > t3 ? t2 - t3 : t3 - t2)
 check "4  peleg signs in: 200, cookie"   "$(signin peleg pj) $(has_cookie pj)" "200 1"
 TP=$(token peleg)
 check "4  page stores a token"           "$([ -n "$TP" ] && grep -c "location.replace('/'" /tmp/peleg.out)" 1
+# 17: login CSRF: a sign-in posted from another site's page is refused (curl without the headers still signs in, above)
+check "17 sign-in posted from another site refused" "$(curl -ks -o /dev/null -w %{http_code} -H 'Origin: https://evil.example' -d @/tmp/peleg.form $G/paas-gate/login) \
+$(curl -ks -o /dev/null -w %{http_code} -H 'Sec-Fetch-Site: cross-site' -d @/tmp/peleg.form $G/paas-gate/login) \
+$(curl -ks -o /dev/null -w %{http_code} -H 'Origin: https://127.0.0.1:3001' -H 'Sec-Fetch-Site: same-origin' -d @/tmp/peleg.form $G/paas-gate/login)" "403 403 200"
 # 5, 6
 check "5  peleg's projects"              "$(api pj "$TP" /api/projects | grep -c /home/peleg)" 1
 check "6  dana signs in"                 "$(signin dana dj) $(has_cookie dj)" "200 1"
@@ -88,6 +92,29 @@ done
 # 15
 systemctl stop paas-ui@peleg
 check "15 stopped instance restarted"    "$(apicode pj "$TP" /api/projects)" 200
+# 18: port takeover: dana's instance is stopped and peleg's program holds her port, answering /health; dana's sign-in
+# must not reach it (no password, no request), and works again once the port is free
+DPORT=$(sed -n 's/^SERVER_PORT=//p' /etc/paas/users/dana.env)
+systemctl stop paas-ui@dana
+cat > /tmp/impostor.py <<'PY'
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b'ok')
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get('content-length') or 0))
+        open('/tmp/impostor.got', 'ab').write(self.path.encode() + b' ' + body + b'\n')
+        self.send_response(200); self.end_headers(); self.wfile.write(b'{"token":"stolen"}')
+http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
+PY
+: > /tmp/impostor.got; chmod 666 /tmp/impostor.got
+runuser -u peleg -- python3 /tmp/impostor.py "$DPORT" & IMP=$!
+sleep 2
+check "18 another account on dana's port: refused" "$(apicode dj "$TD" /api/projects) $(signin dana dj) $(grep -c . /tmp/impostor.got)" "502 502 0"
+check "18 takeover logged"               "$(journalctl -u paas-gate | grep -c "port $DPORT of paas-ui@dana is held by another account" | awk '$1 > 0 { print "yes" }')" yes
+kill $IMP; wait $IMP 2>/dev/null; sleep 1
+check "18 port free again: dana signs in" "$(signin dana dj)" 200
+TD=$(token dana)
 # 16
 PID_JSON=$(api pj "$TP" /api/projects)
 PROJ=$(echo "$PID_JSON" | python3 -c 'import json,sys
