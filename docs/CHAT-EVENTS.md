@@ -1,0 +1,74 @@
+# Live parts: the event contract (paas chat core)
+
+An assistant turn streams as **parts**, the way assistant-ui and the Vercel AI SDK split a reply: text, reasoning
+and tool calls, each growing live and then replaced by its final message. Any engine (claude via the Agent SDK,
+omp) emits these `NormalizedMessage` events through its run writer. The registry adds `seq` and remaps `sessionId`.
+
+## Kinds
+
+| kind | fields (besides `id`, `sessionId`, `provider`, `timestamp`) | meaning |
+|---|---|---|
+| `stream_delta` | `content`, `partId`, `offset` | a piece of reply text |
+| `thinking_delta` | `content`, `partId`, `offset` | a piece of reasoning |
+| `tool_input_delta` | `content` (a piece of the JSON input text), `partId`, `offset`, `toolId`, `toolName` | a piece of a tool call's input |
+| `stream_end` | `partId`, `partKind` (`text` \| `thinking` \| `tool_use`), `toolId` for tool parts | the part is complete |
+
+The final messages are the ones every engine already sends: `text` (`role: 'assistant'`), `thinking`, and
+`tool_use` (`toolId`, `toolName`, `toolInput`). Then `tool_result` and `complete` as before.
+
+- `partId`: a string unique within the session for this part (claude uses `<message id>~<n>:<block index>`).
+  All deltas and the `stream_end` of one part carry the same value.
+- `offset`: where this delta's `content` starts within the part's text, counted in UTF-16 code units (JS
+  `string.length`). The first delta has 0, and each next one is the previous offset plus the previous length.
+- Opening event: send a `thinking_delta` or `tool_input_delta` with empty `content` and `offset: 0` when the part
+  starts. The client then shows "Thinking…" or the tool card right away. Text needs no opening event.
+
+## Ordering a provider must keep
+
+1. A part's deltas are sent in order (offsets ascending and contiguous).
+2. The part's **final message** comes after its last delta. It may come before or after its `stream_end`; claude
+   sends the final message first. A `tool_use` final carries the same `toolId` as its deltas.
+3. Top-level parts don't interleave: one part ends (final message, or `stream_end`) before the next one starts.
+   Parts of subagents are **not** streamed; their final messages carry `parentToolUseId` as before.
+4. `complete` ends the run. Any part still open is settled by the client: text is kept, reasoning is kept and stops
+   streaming, and an unfinished tool call is dropped, because no tool ran for it.
+
+## What the server does with them (chat-run-registry)
+
+- Live: every event goes to every attached socket unchanged.
+- Replay buffer: consecutive deltas of one part are merged into one buffered event. Its `content` is joined, it
+  keeps the first `offset`, `id` and `timestamp`, takes the newest `seq`, and moves to the end, so the buffer stays
+  in `seq` order. An open part therefore costs one buffered event.
+- A part's deltas leave the buffer when its final message passes (`text` drops `stream_delta`, `thinking` drops
+  `thinking_delta`, `tool_use` drops the `tool_input_delta`s with its `toolId`) or when its `stream_end` passes.
+  A reconnecting client gets the final message instead of the pieces.
+
+## What the client does (useChatRealtimeHandlers + useSessionStore)
+
+- One buffer per session collects deltas of all three kinds and writes them to the store at most every 100 ms in
+  one update. An opening (empty) event is written at once.
+- Each part has one live row. A delta is appended at its `offset`, so overlap from a replay is trimmed and never
+  doubled. A sequenced delta with `seq <= lastSeq` is skipped.
+- A final message takes the live row's place and inherits its render key. The row is not remounted and doesn't
+  flash or duplicate. Pending buffered pieces of that part are discarded. Deltas that arrive late for a finished
+  part are ignored.
+- Tool input is read with a best-effort partial-JSON parser. The card shows status `preparing` with the input as
+  far as it has arrived, then turns `running` when the `tool_use` arrives.
+
+## For omp
+
+Emit the three delta kinds with `partId` and `offset`, plus `stream_end`, around the final messages you already
+send. If omp cannot stream a kind, skip its deltas: the final message alone still renders exactly as today.
+Events without `partId`/`offset` (older engines) still work for text. They are appended in arrival order and
+dropped from the buffer at `stream_end` or at the final `text`.
+
+## Not streamed, and why
+
+Shell output while a command runs: Claude Code 2.1.346 and Agent SDK 0.3.311 expose no live output for a Bash
+call, foreground or background, before it ends. The SDK's `tool_progress` (`SDKToolProgressMessage`) carries only
+`elapsed_time_seconds`. For a foreground Bash, the CLI sends just a heartbeat every 30 s, with
+`tool_use_id: "<id>-heartbeat-0"` and `parent_tool_use_id: <id>`. `task_started` (`local_bash`, about 3 s in)
+carries no output path, and `task_notification` ends with `output_file: ""`. Hooks (PostToolUse) fire only after
+the command ends. Output arrives only in the `tool_result`. The client therefore shows a running state with a live
+elapsed timer on the card, timed from the `tool_use` message's timestamp, so it survives a reload. The timer runs
+only while the session is processing.
