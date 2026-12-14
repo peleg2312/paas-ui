@@ -268,7 +268,7 @@ def describe(n):
     head = version(d)[:7]
     readme = ""
     for r in ("README.md", "readme.md"):
-        if os.path.isfile(os.path.join(d, r)):
+        if os.path.isfile(os.path.join(d, r)) and not os.path.islink(os.path.join(d, r)):   # a link is never followed
             readme = open(os.path.join(d, r), encoding="utf-8", errors="replace").read(1200)
             break
     desc = m.get("description") or next((p["description"] for p in out if p.get("description")), "") or \
@@ -729,7 +729,9 @@ def apply_on(n, st):
     for t, src in tabs_of(n):
         dst = os.path.join(UI_PLUGINS, f"brain-{n}-{t}")
         shutil.rmtree(dst, ignore_errors=True)
-        shutil.copytree(src, dst)
+        if os.path.islink(src):                                 # a brain repository's links are never followed
+            continue
+        shutil.copytree(src, dst, symlinks=True, ignore=lambda dd, names: {x for x in names if os.path.islink(os.path.join(dd, x))})
         tabs.append(f"brain-{n}-{t}")
     for t in prev.get("tabs", []):
         if t not in tabs:
