@@ -22,6 +22,8 @@ if [ "$(cat "$B/SHA256SUMS")" != "$(cat "$DST/.bundle-sum" 2>/dev/null || true)"
   find "$TMP/paas-ui" -name '._*' -type f -delete
   rm -rf "$DST"; mkdir -p "$(dirname "$DST")"; mv "$TMP/paas-ui" "$DST"; rm -rf "$TMP"
   cp "$B/SHA256SUMS" "$DST/.bundle-sum"
+  # compiled code kept for the old files (NODE_COMPILE_CACHE in paas-ui@.service): never read again, so dropped
+  find /var/cache/paas-ui -mindepth 2 -delete 2>/dev/null || true
   # unpacked under /tmp and moved: the files keep /tmp's SELinux label, which systemd may not execute (RHEL 9 enforcing)
   command -v restorecon >/dev/null 2>&1 && restorecon -R "$DST" 2>/dev/null || true
   chmod -R a+rx "$DST/node/bin" 2>/dev/null || true   # every file there is a program
