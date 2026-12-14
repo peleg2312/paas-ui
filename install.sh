@@ -18,7 +18,8 @@
 #   /opt/paas/library       the docs library searched by docs-local (empty unless --library, or filled by root / brains)
 #   /opt/paas/brains/<name> the brains root added (any git repository with Claude Code content)
 #   /etc/paas               settings and secrets: api-key, allowed-groups, users/, tls/, brains/, git/, install.conf
-#   /etc/claude-code/managed-settings.json   API key helper, default model, required brains
+#   /etc/claude-code/managed-settings.json   API key helper, default model, required brains (the platform writes it;
+#                           root's own additions: /etc/claude-code/managed-settings.d/*.json; see docs/SETTINGS.md)
 #
 # --brain NAME=URL     add a brain (cloned once; later runs pull it). Repeat for as many as you want.
 # --default-brain NAME on for people who sign in for the first time.   --required-brain NAME  on for everyone, always.
@@ -267,6 +268,11 @@ if [ "$SANDBOX" = on ]; then
   else SB=on; note "Bash sandbox: on (bwrap $(bwrap --version 2>/dev/null | awk '{print $2}'))"; fi
 fi
 PAAS_SANDBOX=$SB PAAS_SANDBOX_HOSTS="$GIT_HOST" python3 "$HERE/server/managed_settings.py" /etc/claude-code/managed-settings.json "$P"
+# settings drift: paas-settings checks every person against the layers (VM, team brain, model, omp) and re-applies;
+# it re-runs the platform's managed-settings writer on a copy to find VM pieces that went missing (docs/SETTINGS.md)
+install -m 755 "$HERE/server/managed_settings.py" "$P/bin/paas-managed-settings"
+install -m 755 "$HERE/server/paas-settings" "$P/bin/paas-settings"; ln -sfn "$P/bin/paas-settings" /usr/local/bin/paas-settings
+mkdir -p /etc/claude-code/managed-settings.d; chmod 755 /etc/claude-code/managed-settings.d   # root's own managed additions
 
 say "[7/11] git access for private brains"
 if [ -n "$GIT_HOST" ] && [ -n "$GIT_TOKEN_FILE" ]; then
@@ -344,6 +350,10 @@ command -v restorecon >/dev/null 2>&1 && restorecon -R "$P" "$ETC" 2>/dev/null |
 chmod -R a+rx "$P/bin" "$P/ui/node/bin" 2>/dev/null || true
 "$P/bin/paas-user" add root >/dev/null && note "root: its UI behind the gate"
 "$P/bin/paas-user" provision --all >/dev/null && note "every account re-provisioned (tabs, brains)"
+install -m 644 "$HERE/server/paas-settings.service" "$HERE/server/paas-settings.timer" /etc/systemd/system/
+systemctl daemon-reload; systemctl enable -q --now paas-settings.timer 2>/dev/null || todo "systemctl enable --now paas-settings.timer"
+SD=$("$P/bin/paas-settings" check --all --json 2>/dev/null | python3 -c 'import json,sys; r=json.load(sys.stdin); print(sum(1 for p in r["people"].values() if p["items"]) + (1 if r["vm"] else 0))' 2>/dev/null || echo "?")
+note "settings: ${SD} with differences from what root manages (paas-settings check --all; fixed every 15 min)"
 systemctl try-restart 'paas-ui@*' 2>/dev/null || true
 
 GP=$(sed -n 's/^GATE_PORT=//p' "$ETC/gate.env" 2>/dev/null | head -1); GP=${GP:-3001}
