@@ -422,9 +422,39 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.
 
 const CSS = `
 .paas [hidden]{display:none!important}
-.paas .counts{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin:0 0 var(--s4)}
-.paas .counts .tile{padding:var(--s3) var(--s4);display:flex;align-items:baseline;flex-wrap:wrap;gap:0 var(--s2)}
-.paas .counts .tile .k{flex:1 1 100%}.paas .counts .tile .v{font-size:var(--fs-xl);margin:0}
+.paas .head .sub{font-variant-numeric:tabular-nums}
+.paas .cap-seg{margin:0 0 var(--s4)}
+.paas .list>.li.cap-row{flex-wrap:nowrap;align-items:center;transition:background-color .12s}
+.paas .list>.li.cap-row:hover{background:hsl(var(--accent)/.5)}
+.paas .cap-row .t.mono{font:500 13px/20px var(--mono)}
+.paas .cap-row .actions{flex:none;flex-wrap:nowrap}.paas .list>.li.cap-row:has(.confirm){flex-wrap:wrap}.paas .cap-row:has(.confirm) .actions{flex:1 1 100%;flex-wrap:wrap}
+@media (hover:hover) and (pointer:fine){.paas .cap-row .actions>.btn{opacity:0;transition:opacity .12s}.paas .cap-row:hover .actions>.btn,.paas .cap-row:focus-within .actions>.btn{opacity:1}}
+@media (max-width:640px){.paas .list>.li.cap-row{flex-wrap:wrap}.paas .cap-row .actions{margin-left:0}}
+.paas .cap-seg .count{margin-left:6px;height:18px;min-width:18px;font-size:11px}
+.paas .dq{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;margin:0 0 var(--s4)}
+.paas .dq .search{flex:1 1 320px}.paas .dq .search>input{min-height:40px;background:var(--well)}
+.paas .dq .vend{flex:0 1 180px;min-height:40px;padding:0 12px;border:1px solid hsl(var(--input));border-radius:var(--r);background:var(--well);color:inherit;font:inherit}
+.paas .dq .vend:focus-visible{outline:none;border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.22)}
+.paas .dq-hint{font-size:var(--fs-xs);color:hsl(var(--muted-foreground));margin:0 0 var(--s4)}
+.paas .dq-hint kbd{font-size:11px}
+.paas .d-out{position:relative;margin:0 0 var(--s6)}
+.paas .d-out:empty{display:none}
+.paas .d-res .li{display:block}
+.paas .d-res .t a{color:hsl(var(--foreground));text-decoration:none}.paas .d-res .t a:hover{color:hsl(var(--primary));text-decoration:underline;text-underline-offset:2px}
+.paas .d-res .meta{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:2px;font-size:var(--fs-xs);color:hsl(var(--muted-foreground))}
+.paas .d-res mark,.paas .d-res .snip b{background:var(--tonal);color:var(--tonal-fg);border-radius:3px;padding:0 2px;font-weight:500}
+.paas .d-res .snip{font-size:var(--fs-sm);color:var(--tx2);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.paas .d-nores{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center;padding:var(--s5) var(--s4);border:1px dashed hsl(var(--border));border-radius:var(--r-lg);font-size:var(--fs-sm);color:var(--tx2)}
+.paas .d-prog{position:absolute;left:0;right:0;top:-1px;height:2px;overflow:hidden;border-radius:1px;z-index:2}
+.paas .d-prog::after{content:'';position:absolute;inset:0;width:40%;background:var(--spectrum);animation:bq-prog 1s cubic-bezier(.4,0,.2,1) infinite}
+@keyframes bq-prog{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+.paas .d-mine.over{border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring)/.18)}
+.paas .d-mine .card-head{margin-bottom:var(--s3)}
+.paas .d-mine .card-head .actions,.paas .card-head .acts{display:flex;gap:var(--s2);flex-wrap:wrap}
+.paas .drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--s2)}
+@media (hover:none){.paas .d-drophint{display:none!important}}
+.paas .d-drophint{display:flex;gap:var(--s2);align-items:center;margin-top:var(--s3);font-size:var(--fs-xs);color:hsl(var(--muted-foreground))}
+@media (prefers-reduced-motion:reduce){.paas .d-prog::after{animation:none;width:100%;opacity:.6}}
 .paas details.fold>summary{cursor:pointer;list-style:none;display:flex;gap:var(--s2);align-items:center;min-height:32px}
 .paas details.fold>summary::-webkit-details-marker{display:none}
 .paas details.fold>summary::before{content:'';flex:none;width:7px;height:7px;margin:0 var(--s1);border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s var(--ease)}
@@ -459,6 +489,10 @@ const CSS = `
 @media (max-width:640px){.paas .ted td input.m-url{min-width:0}.paas pre{max-height:none}}`;
 
 const TABS = [['docs', 'Docs library'], ['team', 'Team'], ['brains', 'Brains'], ['skills', 'Skills'], ['agents', 'Agents'], ['mcp', 'MCP & hooks'], ['memory', 'Memory']];
+// Skills, Agents and MCP & hooks share one sub-tab, "Capabilities", with a switch on top (their deep links still work)
+const CAPS = ['skills', 'agents', 'mcp'];
+const SHOWN = [['docs', 'Docs library'], ['brains', 'Brains'], ['caps', 'Capabilities'], ['memory', 'Memory'], ['team', 'Team']];
+const shownKey = (k) => (CAPS.includes(k) ? 'caps' : k);
 const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 // a labelled field: the label points at the first input/textarea/select in `input` (an id is added when it has none); hint under it
 let fieldSeq = 0;
@@ -472,6 +506,7 @@ const field = (label, input, hint) => {
 
 export function mount(container, api) {
   let data = null;
+  let onSlashRef = null;
   let dirty = false;
   const keys = TABS.map((t) => t[0]);
   // deep links: #brain-brains (what this tab writes) or the short #brains
@@ -487,10 +522,9 @@ export function mount(container, api) {
   if (!linked && !firstRunSeen) brainsFirst = api.rpc('GET', 'brains-list').catch((e) => ({ ok: false, out: String(e.message || e) }));
   const noBrainInUse = (r) => !!(r && r.ok && Array.isArray(r.brains) && !r.brains.some((b) => b.on && !b.required));
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Brain', 'Loading…')}
-    <div class="tiles strip counts" hidden></div>
-    <div class="subtabs tabs" role="tablist" aria-label="Brain sections">${TABS.map(([k, l]) =>
-      `<button type="button" role="tab" id="brain-tab-${k}" aria-controls="brain-pane" data-k="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${l}</button>`).join('')}</div>
-    <div class="guard"></div><div class="pane" id="brain-pane" role="tabpanel" aria-labelledby="brain-tab-${tab}">${skeleton('cards')}</div></div>`;
+    <div class="subtabs tabs" role="tablist" aria-label="Brain sections">${SHOWN.map(([k, l]) =>
+      `<button type="button" role="tab" id="brain-tab-${k}" aria-controls="brain-pane" data-k="${k}" aria-selected="${k === shownKey(tab)}" tabindex="${k === shownKey(tab) ? 0 : -1}">${l}</button>`).join('')}</div>
+    <div class="guard"></div><div class="pane" id="brain-pane" role="tabpanel" aria-labelledby="brain-tab-${shownKey(tab)}">${skeleton('cards')}</div></div>`;
   const pane = container.querySelector('.pane');
   const tabBtns = [...container.querySelectorAll('.tabs button')];
   const sub = container.querySelector('.head .sub');
@@ -498,7 +532,9 @@ export function mount(container, api) {
   // page-level messages (share, delete, hooks) as a toast, so they show wherever the page is scrolled
   const say = (ok, t) => toast(t, ok ? 'ok' : 'bad', ok ? 3600 : 7000);
 
+  let lastCap = CAPS.includes(tab) ? tab : 'skills';
   async function setTab(k, focus) {
+    if (k === 'caps') k = lastCap;
     if (k === tab) return;
     if (dirty) {
       const g = container.querySelector('.guard');
@@ -513,20 +549,23 @@ export function mount(container, api) {
   }
   function select(k, focus) {
     tab = k; dirty = false; teamSynced = false;
-    tabBtns.forEach((x) => { const on = x.dataset.k === k; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; if (on && focus) x.focus(); });
-    pane.setAttribute('aria-labelledby', `brain-tab-${k}`);
+    if (CAPS.includes(k)) lastCap = k;
+    const sk = shownKey(k);
+    tabBtns.forEach((x) => { const on = x.dataset.k === sk; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; if (on && focus) x.focus(); });
+    pane.setAttribute('aria-labelledby', `brain-tab-${sk}`);
     try { history.replaceState(null, '', `#brain-${k}`); sessionStorage.setItem('paas-brain-tab', k); } catch { /* storage or history blocked */ }
   }
   tabBtns.forEach((b) => b.addEventListener('click', () => setTab(b.dataset.k)));
   container.querySelector('.tabs').addEventListener('keydown', (e) => {
-    const i = keys.indexOf(tab);
-    const j = { ArrowRight: (i + 1) % keys.length, ArrowLeft: (i + keys.length - 1) % keys.length, Home: 0, End: keys.length - 1 }[e.key];
+    const ks = SHOWN.map((x) => x[0]);
+    const i = ks.indexOf(shownKey(tab));
+    const j = { ArrowRight: (i + 1) % ks.length, ArrowLeft: (i + ks.length - 1) % ks.length, Home: 0, End: ks.length - 1 }[e.key];
     if (j === undefined) return;
-    e.preventDefault(); setTab(keys[j], true);
+    e.preventDefault(); setTab(ks[j], true);
   });
   const onHash = () => { const k = fromHash(); if (k) setTab(k, false); };
   window.addEventListener('hashchange', onHash);
-  container._brainCleanup = () => window.removeEventListener('hashchange', onHash);
+  container._brainCleanup = () => { window.removeEventListener('hashchange', onHash); document.removeEventListener('keydown', onSlashRef); };
   pane.addEventListener('input', (e) => { if (e.target.matches('.mt,.f-name,.f-desc,.f-when,.f-body')) dirty = true; });
 
   // stale-while-revalidate: the host mounts the tab afresh on every visit, so the last overview (kept on the page for
@@ -549,12 +588,16 @@ export function mount(container, api) {
   }
   async function paint() {
     const docs = ((data.library.sources || '').split('\n')[0].match(/([\d,]+) documents/) || [])[1];
-    const cnt = container.querySelector('.counts');
-    cnt.innerHTML = [['Skills', data.skills.length, `incl. ${data.skills.filter((x) => x.mine).length} yours`], ['Agents', data.agents.length, ''], ['MCP servers', data.mcp.length, ''], ['Hooks', data.hooks.length, `${data.hooks.filter((h) => h.on).length} on`]]
-      .map(([k, v, u]) => `<div class="tile"><div class="k">${k}</div><div class="v">${esc(v)}</div>${u ? `<div class="u">${u}</div>` : ''}</div>`).join('');
-    cnt.hidden = false;
-    sub.textContent = data.library.team ? (data.library.built ? `Team library ${data.library.team}${docs ? ` · ${docs} documents` : ''} (not the general library)` : `Team library ${data.library.team} is not built yet`)
-      : data.library.version ? `Library ${data.library.version}${docs ? ` · ${docs} documents` : ''}` : 'Docs library not installed on this VM';
+    // one quiet line of facts instead of a strip of tiles: only what is there (no zeros)
+    const nn = (k, w, pl) => (k ? `${k.toLocaleString()} ${k === 1 ? w : pl || `${w}s`}` : '');
+    const ndocs = Number(String(docs || '').replace(/,/g, '')) || 0;
+    const lib = data.library.team ? (data.library.built ? `Team library ${data.library.team}` : `Team library ${data.library.team} not built yet`)
+      : data.library.version ? '' : 'No docs library on this VM';
+    const hooksOn = data.hooks.filter((h) => h.on).length;
+    const facts = [lib, nn(ndocs, 'document'), nn(data.skills.length, 'skill'), nn(data.agents.length, 'agent'), nn(data.mcp.length, 'MCP server'), hooksOn ? `${hooksOn} hook${hooksOn === 1 ? '' : 's'} on` : ''].filter(Boolean);
+    sub.textContent = facts.join(' · ') || SUB;
+    sub.title = data.library.version ? `Docs library ${data.library.version}` : '';
+    capCounts = { skills: data.skills.length, agents: data.agents.length, mcp: data.mcp.length + data.hooks.length };
     if (brainsFirst && !firstRunSeen) {
       firstRunSeen = true;
       const r = await brainsFirst;
@@ -567,9 +610,20 @@ export function mount(container, api) {
     render();
   }
 
+  let capCounts = {};
+  // the switch on top of Capabilities: Skills · Agents · MCP & hooks, each with its count (hidden when 0)
+  function capSeg() {
+    const b = el(`<div class="seg cap-seg" role="group" aria-label="Capabilities">${CAPS.map((k) => `<button type="button" data-cap="${k}" aria-pressed="${k === tab}">${TABS.find((t) => t[0] === k)[1]}${capCounts[k] ? `<span class="count">${capCounts[k]}</span>` : ''}</button>`).join('')}</div>`);
+    b.querySelectorAll('button').forEach((x) => x.addEventListener('click', () => setTab(x.dataset.cap)));
+    return b;
+  }
   function render() {
     if (!data) return;
     dirty = false;
+    renderInner();
+  }
+  const addSeg = () => { if (CAPS.includes(tab) && !pane.querySelector(':scope > .cap-seg')) pane.prepend(capSeg()); };
+  function renderInner() {
     if (tab === 'docs') return renderDocs();
     if (tab === 'team') return renderTeamTab();
     if (tab === 'brains') return renderBrains();
@@ -615,6 +669,7 @@ export function mount(container, api) {
       pre.textContent = r.out || 'No answer from the check.'; done();
     });
     pane.prepend(marketPicker(['mcp'], 'MCP servers'));
+    addSeg();
   }
 
 
@@ -641,7 +696,7 @@ export function mount(container, api) {
     pane.append(el(`<div class="card"><h3>${none ? 'Pick your brain' : 'Your brain'}</h3>
         ${none ? '' : '<div class="sub lead">A brain is a team\'s know-how for Claude: its skills, helper agents, rules and MCP servers. You use one brain at a time: picking another one replaces it. Your chats, files and notes stay as they are.</div>'}
         <div>${using.length ? `Now using <b class="bx-now">${esc(using.map((b) => b.title).join(', '))}</b>` : '<span class="muted">No brain in use yet.</span>'}</div>
-        <ol class="steps"><li><span class="count">1</span><span><b>Pick</b> the brain for your work.</span></li><li><span class="count">2</span><span><b>Start a new chat</b>: it has that brain's skills and agents.</span></li><li><span class="count">3</span><span><b>Switch</b> any time.</span></li></ol>
+        ${none ? `<ol class="steps"><li><span class="count">1</span><span><b>Pick</b> the brain for your work.</span></li><li><span class="count">2</span><span><b>Start a new chat</b>: it has that brain's skills and agents.</span></li><li><span class="count">3</span><span><b>Switch</b> any time.</span></li></ol>` : ''}
         ${always.length ? `<div class="sub gap-t">Always on for everyone on this VM: ${always.map((b) => `<b>${esc(b.title)}</b>`).join(', ')}.</div>` : ''}</div>`));
     const st = statusLine(pane);
     // the server's answer in plain words: its last line or two, short
@@ -652,7 +707,7 @@ export function mount(container, api) {
     const list = (title, xs) => (xs && xs.length ? `<div><b>${esc(title)}</b><ul>${xs.map((x) =>
       `<li><code>${esc(x.name || x)}</code>${x.description ? ` <span class="sub">${esc(x.description)}</span>` : ''}</li>`).join('')}</ul></div>` : '');
     const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
-    const grid = el('<div class="cards"></div>');
+    const grid = el('<div class="cards" role="group" aria-label="Brains: you use one at a time"></div>');
     pane.append(grid);
     const brains = [...r.brains].sort((x, y) => (y.on - x.on) || (x.required - y.required) || String(x.title).localeCompare(y.title));
     const titleOf = (o) => (o ? o.title || o.name : '');
@@ -687,7 +742,7 @@ export function mount(container, api) {
     };
     for (const b of brains) {
       const act = b.required ? '<span class="tag" title="On for everyone on this VM">Always on</span>'
-        : b.on ? '<span class="pill ok">In use</span>' : `<button type="button" class="btn sm use${none ? '' : ' ghost'}">Use this brain</button>`;
+        : b.on ? '<span class="pill ok">In use</span>' : `<button type="button" class="btn sm tonal use" aria-label="${none ? `Use ${esc(b.title)}` : `Switch to ${esc(b.title)} (replaces the brain you use now)`}">${none ? 'Use this brain' : 'Switch to this'}</button>`;
       const c = el(`<div class="card ${b.on ? 'on' : ''}" data-brain="${esc(b.name)}">
         <div class="card-head nowrap"><div class="bx-name"><h3>${esc(b.title)}</h3>${b.title === b.name ? '' : `<code class="small">${esc(b.name)}</code>`}</div>${act}</div>
         ${b.default ? '<div class="tags"><span class="tag" title="New people start with it">Default for new people</span></div>' : ''}
@@ -1310,14 +1365,14 @@ export function mount(container, api) {
       ${field('Trigger phrases <span class="opt">optional</span>', `<input class="f-when" placeholder="&quot;patch the vms&quot;, &quot;monthly patching&quot;" value="${esc(editing.when || '')}">`, 'phrases that should bring this skill in')}
       ${field('Instructions', `<textarea class="f-body mono" rows="10" placeholder="## Steps&#10;1. ...">${esc(editing.body || '')}</textarea>`, 'Markdown: steps, commands, checks, what to report')}
       <div class="form-actions sticky"><button type="button" class="btn f-save">Save skill</button><button type="button" class="btn ghost f-cancel">Cancel</button><span class="f-stbox"></span></div></div>` : '';
-    const card = (x) => `<div class="card"><div class="row"><h3>/${esc(x.name)}</h3>${srcTag(x)}</div>
-      <div class="sub clamp2" title="${esc(x.description)}">${esc(x.description)}</div><div class="foot">${actions('skill', x.dir, x)}</div></div>`;
+    const card = (x) => `<div class="li cap-row" role="listitem"><div class="main"><div class="row"><span class="t mono">/${esc(x.name)}</span>${srcTag(x)}</div>
+      <div class="sub clamp2" title="${esc(x.description)}">${esc(x.description)}</div></div><div class="actions">${actions('skill', x.dir, x)}</div></div>`;
     const others = data.skills.filter((x) => !x.mine);
-    pane.innerHTML = `<div class="spread"><div><div><b>${data.skills.length}</b> skill${data.skills.length === 1 ? '' : 's'} <span class="sub">· ${mine.length} of them yours</span></div>
+    pane.innerHTML = `<div class="spread"><div><div><b>${data.skills.length}</b> skill${data.skills.length === 1 ? '' : 's'}${mine.length ? ` <span class="sub">· ${mine.length} of them yours</span>` : ''}</div>
       <div class="sub">Team skills come and go with the team; your own and Marketplace skills stay.${data.pluginName ? ` In Claude they are called /${esc(data.pluginName)}:&lt;skill&gt;.` : ''}</div></div>
       ${editing ? '' : `<button type="button" class="btn new">${icon('plus')}New skill</button>`}</div>${form}<div class="mk-slot"></div>
-      ${mine.length ? `<div class="sec-label">Your skills</div><div class="cards">${mine.map(card).join('')}</div>` : ''}
-      ${others.length ? `<div class="sec-label">${data.pluginTeam ? `From your team (${esc(data.pluginTeam.toUpperCase())})` : mine.length ? 'Built in' : 'Skills'}</div><div class="cards">${others.map(card).join('')}</div>` : ''}
+      ${mine.length ? `<div class="sec-label">Your skills</div><div class="list flush" role="list">${mine.map(card).join('')}</div>` : ''}
+      ${others.length ? `<div class="sec-label">${data.pluginTeam ? `From your team (${esc(data.pluginTeam.toUpperCase())})` : mine.length ? 'Built in' : 'Skills'}</div><div class="list flush" role="list">${others.map(card).join('')}</div>` : ''}
       ${data.skills.length ? '' : emptyBlock('Write one with New skill, or add one from the Marketplace above.', '', null, { icon: 'file', title: 'No skills yet' }).outerHTML}`;
     if (!editing) pane.querySelector('.mk-slot').replaceWith(marketPicker(['skill', 'plugin'], 'skills and plugins'));
     pane.querySelector('.new')?.addEventListener('click', () => renderSkills({}));
@@ -1333,22 +1388,24 @@ export function mount(container, api) {
     pane.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => editFile('skill', b.dataset.edit, false, renderSkills)));
     wireShare(renderSkills);
     wireDelete('skill', 'skill-delete', renderSkills);
+    addSeg();
   }
 
   // Agents: the brain's own and yours; edit any of them, add and delete yours
   function renderAgents() {
     dirty = false;
-    const card = (a) => `<div class="card"><div class="row"><h3>${esc(a.name)}</h3>${srcTag(a)}</div><div class="sub clamp2" title="${esc(a.description)}">${esc(a.description)}</div>
-      ${tags([a.tools, a.model], 2)}
-      <div class="foot">${actions('agent', a.file, a)}</div></div>`;
+    const card = (a) => `<div class="li cap-row" role="listitem"><div class="main"><div class="row"><span class="t">${esc(a.name)}</span>${srcTag(a)}${a.model ? `<span class="tag">${esc(a.model)}</span>` : ''}</div><div class="sub clamp2" title="${esc(a.description)}">${esc(a.description)}</div>
+      ${a.tools ? `<div class="sub truncate small" title="${esc(a.tools)}">Tools: ${esc(a.tools)}</div>` : ''}</div>
+      <div class="actions">${actions('agent', a.file, a)}</div></div>`;
     pane.innerHTML = `<div class="spread"><div><div><b>${data.agents.length}</b> agent${data.agents.length === 1 ? '' : 's'}</div><div class="sub">Helpers Claude hands a task to; they run with their own instructions and tools.</div></div>
-      <button type="button" class="btn new">${icon('plus')}New agent</button></div><div class="mk-slot"></div>${data.agents.length ? `<div class="cards">${data.agents.map(card).join('')}</div>`
+      <button type="button" class="btn new">${icon('plus')}New agent</button></div><div class="mk-slot"></div>${data.agents.length ? `<div class="list flush" role="list">${data.agents.map(card).join('')}</div>`
       : emptyBlock('Add a helper Claude can hand a task to with New agent, or from the Marketplace above.', '', null, { icon: 'box', title: 'No agents yet' }).outerHTML}`;
     pane.querySelector('.mk-slot').replaceWith(marketPicker(['agent'], 'agents'));
     pane.querySelector('.new').addEventListener('click', () => editFile('agent', '', true, renderAgents));
     pane.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => editFile('agent', b.dataset.edit, false, renderAgents)));
     wireShare(renderAgents);
     wireDelete('agent', 'agent-delete', renderAgents);
+    addSeg();
   }
 
   // asks for a short description inline (no browser prompt); resolves to the text or null when cancelled
@@ -1416,95 +1473,132 @@ export function mount(container, api) {
     });
   }
 
+  // Docs library: search on top (live, as you type), then your own documents with the one main action, Upload;
+  // "Add from URL" and the upload itself open in a dialog, and files dropped on the documents card upload too
+  let docsQ = ''; let docsV = '';
   function renderDocs() {
-    const inbox = data.inbox.length ? `<div class="table-wrap"><table class="rwd"><thead><tr><th>File</th><th class="n">Size</th><th class="n">Added</th></tr></thead><tbody>${data.inbox.map((f) => `<tr><td data-label="File"><code>${esc(f.path)}</code></td><td class="n" data-label="Size">${kb(f.size)}</td><td class="n" data-label="Added">${new Date(f.mtime).toLocaleDateString()}</td></tr>`).join('')}</tbody></table></div>`
-      : emptyBlock('Documents you add by web address or upload show up here.', '', null, { icon: 'file', title: 'No documents added yet' }).outerHTML;
+    const canAdd = data.canAddDocs !== false;
+    const inbox = data.inbox.length ? `<div class="table-wrap"><table class="rwd"><thead><tr><th>File</th><th class="n">Size</th><th class="n">Added</th></tr></thead><tbody>${data.inbox.map((f) => `<tr><td data-label="File"><code>${esc(f.path)}</code></td><td class="n" data-label="Size">${kb(f.size)}</td><td class="n" data-label="Added"><time title="${esc(new Date(f.mtime).toLocaleString())}">${new Date(f.mtime).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}</time></td></tr>`).join('')}</tbody></table></div>`
+      : emptyBlock(canAdd ? 'Upload runbooks, PDFs or notes, or add pages by web address. Claude searches them with the rest of the library.' : '', '', null, { icon: 'file', title: 'No documents of yours yet' }).outerHTML;
     pane.innerHTML = `
-      <form class="card dq" role="search"><div class="row qrow">${field('Search the docs', '<input id="bq" class="q" type="search" placeholder="An error, an event, an API, a task…" autocomplete="off">').replace('class="field"', 'class="field grow"')}
-        ${field('Vendor <span class="opt">optional</span>', '<input id="bv" class="v" placeholder="any" autocomplete="off" spellcheck="false">')}
-        <button type="submit" class="btn s">${icon('search')}Search</button></div><div class="out" aria-live="polite"></div></form>
-      ${data.canAddDocs === false ? `<div class="card"><h3>Add documents</h3><div class="sub">${data.library.team ? `Your team searches its own library, <b>${esc(data.library.team)}</b>, plus the team's knowledge pages. Root adds documents to it with <code>paas-library add ${esc(data.library.team)} &lt;files&gt; --to &lt;vendor&gt;/&lt;product&gt;</code>.` : 'The docs library is shared by everyone on this VM: root adds documents to it (root\'s Brain tab).'}</div></div>` : `<div class="cards">
-        <div class="card"><h3>Add pages or PDFs by web address</h3><div class="sub lead">Any address this VM can reach. Claude can do it too: “add this to your docs: …”</div>
-          ${field('Web addresses', '<textarea class="urls" rows="3" placeholder="https://wiki.example.com/team/runbook" spellcheck="false"></textarea>', 'one per line')}
-          ${field('Put it under', '<input class="to" placeholder="handbook/onboarding" spellcheck="false">', 'vendor/product')}
-          <div class="form-actions"><button type="button" class="btn tonal add">${icon('plus')}Add pages</button></div><pre class="addout log" role="status" hidden></pre></div>
-        <div class="card"><h3>Upload files</h3><div class="sub lead">PDF, HTML, Markdown or text, up to 35 MB each</div>
-          <div class="drop" tabindex="0" role="button" aria-label="Choose files to upload">${icon('download')} Drop files here or click to choose<input type="file" multiple hidden accept=".pdf,.html,.htm,.md,.markdown,.txt,.adoc,.rst"></div>
-          <div class="gap-t">${field('Put it under', '<input class="to2" placeholder="local/uploads" spellcheck="false">', 'vendor/product; empty: local/uploads')}</div>
-          <pre class="upout log" role="status" hidden></pre></div>
-      </div>
-      <div class="card"><h3>Your added documents</h3>${inbox}</div>`}`;
-    const q = pane.querySelector('.q');
-    const out = pane.querySelector('.out');
-    const sb = pane.querySelector('.s');
+      <form class="dq" role="search">${searchBox('Search the docs', docsQ)}<label class="sr" for="bv">Vendor</label><input id="bv" class="v vend" placeholder="Any vendor" value="${esc(docsV)}" autocomplete="off" spellcheck="false" title="Only one vendor's documents (optional)"></form>
+      <div class="d-out" aria-live="polite"></div>
+      ${canAdd ? `<section class="card d-mine" aria-label="Your added documents"><div class="card-head"><div><h3>Your documents</h3><div class="sub">PDF, HTML, Markdown or text, up to 35&nbsp;MB each. Claude can add pages too: “add this to your docs: …”</div></div>
+          <div class="acts"><button type="button" class="btn tonal add">${icon('link')}Add from URL</button><button type="button" class="btn up">${icon('plus')}Upload files</button></div></div>
+          ${inbox}<div class="d-drophint">${icon('download')}<span>Drop files anywhere on this card to upload them.</span></div></section>`
+        : `<div class="card"><h3>Add documents</h3><div class="sub">${data.library.team ? `Your team searches its own library, <b>${esc(data.library.team)}</b>, plus the team's knowledge pages. Root adds documents to it with <code>paas-library add ${esc(data.library.team)} &lt;files&gt; --to &lt;vendor&gt;/&lt;product&gt;</code>.` : 'The docs library is shared by everyone on this VM: root adds documents to it (root\'s Brain tab).'}</div></div>`}`;
+    const q = pane.querySelector('.dq .search input'); q.id = 'bq'; q.classList.add('q');
+    q.placeholder = 'Search the docs: an error, an event, an API, a task…'; q.title = 'Results appear as you type. Press / to come back here.'; q.setAttribute('aria-keyshortcuts', '/');
+    const vin = pane.querySelector('.v');
+    const out = pane.querySelector('.d-out');
+    let gen = 0; let timer = 0;
     const search = async () => {
-      const term = q.value.trim();
-      if (!term || sb.disabled) return;
-      const done = busy(sb, 'Searching…');
-      out.innerHTML = skeleton('list');
-      const v = pane.querySelector('.v').value.trim();
-      const r = await api.rpc('GET', `search?q=${encodeURIComponent(term)}${v ? `&vendor=${encodeURIComponent(v)}` : ''}`).catch((e) => ({ error: String(e) }));
-      done();
-      if (r.error) { out.innerHTML = callout('bad', `The search did not work: ${esc(r.error)}`); return; }
+      const term = q.value.trim(); docsQ = q.value; docsV = vin.value;
+      const my = ++gen;
+      if (!term) { out.innerHTML = ''; return; }
+      const had = !!out.querySelector('.d-res, .d-nores');
+      let skel = 0;
+      if (had) out.insertAdjacentHTML('afterbegin', '<div class="d-prog"></div>');
+      else skel = setTimeout(() => { if (my === gen) out.innerHTML = skeleton('list'); }, 200);
+      const v = vin.value.trim();
+      const r = await api.rpc('GET', `search?q=${encodeURIComponent(term)}${v ? `&vendor=${encodeURIComponent(v)}` : ''}`).catch((e) => ({ error: String(e.message || e) }));
+      clearTimeout(skel);
+      if (my !== gen) return;
+      if (r.error) {
+        out.innerHTML = '';
+        const eb = errorBlock(r.error, () => search());
+        eb.querySelector('span').textContent = `The search did not work: ${r.error}`;
+        out.append(eb); return;
+      }
       const res = r.results || [];
-      out.innerHTML = res.length ? `<div class="sub gap-t">${res.length} result${res.length === 1 ? '' : 's'} for "${esc(term)}"</div><div class="list flush">${res.map((x) => `<div class="li"><div class="main">
+      const hi = (t) => esc(t).replace(/«(.*?)»/g, '<mark>$1</mark>');
+      out.innerHTML = res.length ? `<div class="list flush d-res" role="list" aria-label="${res.length} results">${res.map((x) => `<div class="li" role="listitem">
         <div class="t">${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}</div>
-        <div class="row"><span class="tag">${esc(x.vendor)}/${esc(x.product)}</span>${x.section ? `<span class="sub">${esc(x.section)}</span>` : ''}</div>
-        <div class="sub snip">${esc((x.snippet || '').slice(0, 420)).replace(/«(.*?)»/g, '<b>$1</b>')}</div></div></div>`).join('')}</div>`
-        : `<div class="sub gap-t">Nothing found for "${esc(term)}". Try fewer words or a product name${data.canAddDocs === false ? '' : ', or add the document below'}.</div>`;
+        <div class="meta"><span class="tag">${esc(x.vendor)}/${esc(x.product)}</span>${x.section ? `<span class="truncate">${esc(x.section)}</span>` : ''}</div>
+        ${x.snippet ? `<div class="snip gap-t">${hi((x.snippet || '').slice(0, 420))}</div>` : ''}</div>`).join('')}</div>`
+        : `<div class="d-nores" role="status">No documents match “${esc(term)}”${v ? ` from ${esc(v)}` : ''}. ${v ? '<button type="button" class="btn link sm d-anyv">Search every vendor</button>' : `<span class="muted">Try fewer words or a product name${canAdd ? ', or upload the document below' : ''}.</span>`}</div>`;
+      out.querySelector('.d-anyv')?.addEventListener('click', () => { vin.value = ''; search(); q.focus(); });
     };
-    pane.querySelector('.dq').addEventListener('submit', (e) => { e.preventDefault(); search(); });
-    if (data.canAddDocs === false) return;
+    const later = () => { clearTimeout(timer); timer = setTimeout(search, 300); };
+    q.addEventListener('input', later); vin.addEventListener('input', later);
+    q.addEventListener('keydown', (e) => { if (e.key === 'Escape' && q.value) { e.preventDefault(); q.value = ''; search(); } });
+    pane.querySelector('.dq').addEventListener('submit', (e) => { e.preventDefault(); clearTimeout(timer); search(); });
+    if (docsQ.trim()) search();
+    if (!canAdd) return;
 
-    pane.querySelector('.add').addEventListener('click', async (e) => {
-      const pre = pane.querySelector('.addout'); const done = busy(e.currentTarget, 'Adding…');
-      pre.hidden = false; pre.classList.remove('err'); pre.textContent = 'Fetching and indexing…';
-      const r = await api.rpc('POST', 'add-url', { urls: pane.querySelector('.urls').value, to: pane.querySelector('.to').value.trim() }).catch((x) => ({ out: String(x) }));
-      pre.textContent = r.ok ? r.out : `Not added: check that this VM can reach the address.\n${r.out || ''}`;
-      if (!r.ok) pre.classList.add('err');
-      done(); if (r.ok) refreshInbox();
+    // Add from URL: a dialog with the addresses and where to put them
+    pane.querySelector('.add').addEventListener('click', () => {
+      const m = modal({ title: 'Add pages by web address', body: `<div class="sub lead">Any address this VM can reach: wiki pages, docs sites, PDFs.</div>
+          ${field('Web addresses', '<textarea class="urls" rows="4" placeholder="https://wiki.example.com/team/runbook" spellcheck="false"></textarea>', 'one per line')}
+          ${field('Put it under <span class="opt">optional</span>', '<input class="to" placeholder="handbook/onboarding" spellcheck="false">', 'vendor/product')}
+          <pre class="addout log" role="status" hidden></pre>`,
+      actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Add pages', kind: '', onClick: async (close, btn) => {
+        const box = m.el; const pre = box.querySelector('.addout'); const urls = box.querySelector('.urls').value;
+        if (!urls.trim()) { box.querySelector('.urls').focus(); return; }
+        const done = busy(btn, 'Adding…');
+        pre.hidden = false; pre.classList.remove('err'); pre.textContent = 'Fetching and indexing…';
+        const r = await api.rpc('POST', 'add-url', { urls, to: box.querySelector('.to').value.trim() }).catch((x) => ({ out: String(x) }));
+        done();
+        if (r.ok) { close(); toast('Pages added to your documents.', 'ok'); refreshInbox(); return; }
+        pre.textContent = `Not added: check that this VM can reach the address.\n${r.out || ''}`; pre.classList.add('err');
+      } }] });
     });
 
-    const drop = pane.querySelector('.drop');
-    const input = drop.querySelector('input');
+    // Upload: a dialog with the drop zone, where to put the files, and the progress of each file
     let working = false;
-    const upload = async (files) => {
-      if (working || !files.length) return;
-      working = true; drop.setAttribute('aria-disabled', 'true');
-      const pre = pane.querySelector('.upout');
-      pre.hidden = false; pre.textContent = '';
-      let ok = 0; let fail = 0;
-      try {
-        for (const [i, f] of files.entries()) {
-          const tag = `(${i + 1}/${files.length}) ${f.name}`;
-          if (f.size > 35 * 1048576) { pre.textContent += `${tag}: too large (35 MB max)\n`; fail++; continue; }
-          pre.textContent += `${tag}: uploading…\n`;
-          const b64 = await new Promise((res) => { const rd = new FileReader(); rd.onload = () => res(String(rd.result).split(',')[1] || ''); rd.readAsDataURL(f); });
-          const r = await api.rpc('POST', 'upload', { name: f.name, to: pane.querySelector('.to2').value.trim(), data: b64 }).catch((x) => ({ out: String(x) }));
-          if (r.ok) ok++; else fail++;
-          pre.textContent += r.ok ? `${tag}: saved ${r.saved}\n` : `${tag}: ${r.out}\n`;
-        }
-        pre.textContent += 'Indexing…\n';
-        const r = await api.rpc('POST', 'index').catch((x) => ({ out: String(x) }));
-        pre.textContent += `${ok} saved, ${fail} failed. ${r.out || ''}\n`;
-      } finally { working = false; drop.removeAttribute('aria-disabled'); }
-      refreshInbox();
+    const uploadDialog = (files) => {
+      const m = modal({ title: 'Upload files', body: `<div class="drop" tabindex="0" role="button" aria-label="Choose files to upload">${icon('download')} Drop files here or click to choose<input type="file" multiple hidden accept=".pdf,.html,.htm,.md,.markdown,.txt,.adoc,.rst"></div>
+          <div class="sub gap-t">PDF, HTML, Markdown or text, up to 35&nbsp;MB each.</div>
+          <div class="gap-t">${field('Put it under <span class="opt">optional</span>', '<input class="to2" placeholder="local/uploads" spellcheck="false">', 'vendor/product; empty: local/uploads')}</div>
+          <pre class="upout log" role="status" hidden></pre>`, actions: [{ label: 'Done', kind: 'ghost' }] });
+      const box = m.el; const drop = box.querySelector('.drop'); const input = drop.querySelector('input');
+      const upload = async (fs) => {
+        if (working || !fs.length) return;
+        working = true; drop.setAttribute('aria-disabled', 'true');
+        const pre = box.querySelector('.upout');
+        pre.hidden = false; pre.textContent = '';
+        let ok = 0; let fail = 0;
+        try {
+          for (const [i, f] of fs.entries()) {
+            const tag = `(${i + 1}/${fs.length}) ${f.name}`;
+            if (f.size > 35 * 1048576) { pre.textContent += `${tag}: too large (35 MB max)\n`; fail++; continue; }
+            pre.textContent += `${tag}: uploading…\n`;
+            const b64 = await new Promise((res) => { const rd = new FileReader(); rd.onload = () => res(String(rd.result).split(',')[1] || ''); rd.readAsDataURL(f); });
+            const r = await api.rpc('POST', 'upload', { name: f.name, to: box.querySelector('.to2').value.trim(), data: b64 }).catch((x) => ({ out: String(x) }));
+            if (r.ok) ok++; else fail++;
+            pre.textContent += r.ok ? `${tag}: saved ${r.saved}\n` : `${tag}: ${r.out}\n`;
+          }
+          pre.textContent += 'Indexing…\n';
+          const r = await api.rpc('POST', 'index').catch((x) => ({ out: String(x) }));
+          pre.textContent += `${ok} saved, ${fail} failed. ${r.out || ''}\n`;
+        } finally { working = false; drop.removeAttribute('aria-disabled'); }
+        if (ok) toast(`${ok} file${ok === 1 ? '' : 's'} added to your documents.`, fail ? 'warn' : 'ok');
+        refreshInbox();
+      };
+      drop.addEventListener('click', () => { if (!working) input.click(); });
+      drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); drop.click(); } });
+      input.addEventListener('change', () => upload([...input.files]));
+      drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+      drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+      drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); upload([...e.dataTransfer.files]); });
+      if (files && files.length) upload(files);
     };
-    drop.addEventListener('click', () => { if (!working) input.click(); });
-    drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); drop.click(); } });
-    input.addEventListener('change', () => upload([...input.files]));
-    drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
-    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-    drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); upload([...e.dataTransfer.files]); });
+    pane.querySelector('.up').addEventListener('click', () => uploadDialog());
+    const mine = pane.querySelector('.d-mine');
+    mine.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); mine.classList.add('over'); } });
+    mine.addEventListener('dragleave', (e) => { if (!mine.contains(e.relatedTarget)) mine.classList.remove('over'); });
+    mine.addEventListener('drop', (e) => { e.preventDefault(); mine.classList.remove('over'); uploadDialog([...e.dataTransfer.files]); });
   }
+  // "/" jumps to the docs search (outside fields)
+  const onSlash = (e) => {
+    if (e.key !== '/' || tab !== 'docs' || !container.isConnected || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable || document.querySelector('dialog[open]')) return;
+    const q = pane.querySelector('#bq'); if (q) { e.preventDefault(); q.focus(); q.select(); }
+  };
+  document.addEventListener('keydown', onSlash);
+  onSlashRef = onSlash;
 
-  async function refreshInbox() {
-    const keep = pane.querySelector('.out')?.innerHTML;
-    const up = pane.querySelector('.upout')?.textContent;
-    await refresh();
-    if (keep && pane.querySelector('.out')) pane.querySelector('.out').innerHTML = keep;
-    if (up && pane.querySelector('.upout')) { const p = pane.querySelector('.upout'); p.hidden = false; p.textContent = up; }
-  }
+  async function refreshInbox() { await refresh(); }
   refresh();
 }
 

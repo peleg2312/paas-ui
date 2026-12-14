@@ -443,17 +443,55 @@ const ROLE = { user: 'You', assistant: 'Claude', tool: 'Tool step' };
 const CSS = `
 .pc [hidden]{display:none!important}
 .dark .pc input,.dark .pc select{color-scheme:dark}
-.pc .filters{display:flex;gap:0 var(--s3);flex-wrap:wrap;align-items:flex-end;margin:0 0 var(--s2)}
-.pc .filters .field{margin:0 0 var(--s2)}.pc .filters .f{flex:1 1 220px}.pc .filters .d{flex:1 1 150px;max-width:190px}
-.pc .filters .field input,.pc .filters .field select{height:36px}
 .pc .chk{display:inline-flex;gap:var(--s2);align-items:center;font-size:var(--fs-sm);min-height:36px;cursor:pointer}
 .pc .chk input{width:16px;height:16px;margin:0;accent-color:hsl(var(--primary))}
-.pc .filters .chk{margin:0 0 var(--s2)}
-.pc .res .meta{margin-top:var(--s1)}
-.pc .res .snip{font-size:var(--fs-sm);color:hsl(var(--muted-foreground));margin-top:var(--s2);overflow-wrap:anywhere}
+.pc .pc-bar{margin:0 0 var(--s2)}
+.pc .pc-bar .search>input{min-height:40px;background:var(--well)}
+.pc .pc-chips{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin:0 0 var(--s3)}
+.pc .pc-pw{position:relative}
+.pc .chip .ico{width:14px;height:14px;transform:rotate(90deg);opacity:.7}
+.pc .chip[aria-expanded=true]{color:hsl(var(--foreground));border-color:var(--border-strong)}
+.pc .pc-st{margin-left:auto;font-size:var(--fs-xs);color:hsl(var(--muted-foreground));font-variant-numeric:tabular-nums}
+.pc .pc-st .live{min-height:0;font-size:inherit}
+.pc .pc-pop{position:absolute;top:calc(100% + 6px);left:0;z-index:30;width:max-content;min-width:220px;max-width:min(340px,calc(100vw - 32px));max-height:360px;overflow:auto;padding:4px;background:hsl(var(--popover));color:hsl(var(--popover-foreground,var(--foreground)));border:1px solid hsl(var(--border));border-radius:12px;box-shadow:var(--e3);transform-origin:top left;animation:pc-pop .18s cubic-bezier(.23,1,.32,1)}
+@keyframes pc-pop{from{opacity:0;transform:scale(.97) translateY(-4px)}}
+.pc .pc-opt{display:flex;width:100%;align-items:center;gap:var(--s2);min-height:34px;padding:0 10px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-size:var(--fs-sm);text-align:left;cursor:pointer;transition:background-color .12s}
+.pc .pc-opt:hover,.pc .pc-opt:focus-visible{background:hsl(var(--accent));outline:none}
+.pc .pc-opt .ico{width:14px;height:14px;flex:none;color:hsl(var(--primary));visibility:hidden}
+.pc .pc-opt[aria-checked=true]{font-weight:600}.pc .pc-opt[aria-checked=true] .ico{visibility:visible}
+.pc .pc-opt .count{margin-left:auto}
+.pc .pc-pf{padding:4px 4px 6px}.pc .pc-pf .search>input{min-height:32px}
+.pc .pc-none{padding:8px 10px;font-size:var(--fs-sm);color:hsl(var(--muted-foreground))}
+.pc .pc-custom{border-top:1px solid hsl(var(--border));margin-top:4px;padding:8px 10px 6px}
+.pc .pc-cl{font:600 12px/16px var(--font);color:hsl(var(--muted-foreground));margin-bottom:6px}.pc .pc-cl.on{color:hsl(var(--primary))}
+.pc .pc-dates{display:flex;gap:var(--s2)}
+.pc .pc-dates label{display:flex;flex-direction:column;gap:2px;font-size:var(--fs-xs);color:var(--tx2);flex:1 1 0}
+.pc .pc-dates input{min-height:32px;padding:0 8px;border:1px solid hsl(var(--input));border-radius:var(--r-md);background:var(--well);color:inherit;font:inherit;font-size:var(--fs-sm);font-variant-numeric:tabular-nums}
+.pc .pc-res{position:relative}
+.pc .pc-prog{position:absolute;left:0;right:0;top:-1px;height:2px;border-radius:1px;overflow:hidden;z-index:2}
+.pc .pc-prog::after{content:'';position:absolute;inset:0;width:40%;background:var(--spectrum);animation:pc-prog 1s cubic-bezier(.4,0,.2,1) infinite}
+@keyframes pc-prog{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+.pc [aria-busy=true] .pc-list{opacity:.6;transition:opacity .12s}
+.pc .pc-list{margin-top:0}
+.pc .pc-g{padding:14px var(--s4) 6px;font:600 12px/16px var(--font);color:hsl(var(--muted-foreground));border-bottom:1px solid hsl(var(--border));background:hsl(var(--card))}
+.pc .pc-list>.pc-g:first-child{padding-top:10px}
+.pc .pc-list>.li.res{flex-wrap:nowrap;align-items:center;min-height:56px;padding:var(--s2) var(--s4);cursor:pointer;transition:background-color .12s;animation:pc-in .16s cubic-bezier(.23,1,.32,1) both}
+@keyframes pc-in{from{opacity:0;transform:translateY(4px)}}
+.pc .pc-list>.li.res:hover{background:hsl(var(--accent)/.6)}
+.pc .pc-list>.li.res:focus-within{background:hsl(var(--accent)/.6)}
+.pc .res .main{flex:1 1 auto;min-width:0}
+.pc .res .meta{display:flex;gap:6px;align-items:center;margin-top:2px;font-size:var(--fs-xs);color:hsl(var(--muted-foreground));font-variant-numeric:tabular-nums;min-width:0}
+.pc .res .meta>.truncate{max-width:40ch}
+.pc .res .actions{flex:none;flex-wrap:nowrap}
+@media (hover:hover) and (pointer:fine){.pc .res .actions{opacity:0;transition:opacity .12s}.pc .res:hover .actions,.pc .res:focus-within .actions{opacity:1}}
+.pc .res.stub .t{color:var(--tx2)}
+.pc .res .snip{font-size:var(--fs-sm);color:var(--tx2);margin-top:var(--s1);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .pc .res .snip b{font-weight:600;color:hsl(var(--foreground));margin-right:var(--s2)}
-.pc mark{background:hsl(var(--primary)/.22);color:inherit;border-radius:3px;padding:0 1px}
-.pc .li .btn.link.t{padding:0;min-height:0;font-size:var(--fs-md);font-weight:600;text-align:left;white-space:normal;color:hsl(var(--foreground))}.pc .li .btn.link.t:hover{background:none;text-decoration:underline}
+.pc mark{background:var(--tonal);color:var(--tonal-fg);border-radius:3px;padding:0 2px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.pc .pc-nores{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;padding:var(--s5) var(--s4);border:1px dashed hsl(var(--border));border-radius:var(--r-lg);font-size:var(--fs-sm);color:var(--tx2)}
+.pc .li .btn.link.t{display:block;max-width:100%;padding:0;min-height:0;font-size:var(--fs-md);font-weight:500;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:hsl(var(--foreground));text-decoration:none}.pc .li .btn.link.t:hover{background:none;text-decoration:none}
+.pc .li .btn.link.t:focus-visible{outline:2px solid hsl(var(--ring));outline-offset:2px;border-radius:4px}
+@media (prefers-reduced-motion:reduce){.pc .pc-pop,.pc .pc-list>.li.res{animation:none}.pc .pc-prog::after{animation:none;width:100%;opacity:.6}}
 .pc .li .confirm{flex:1 1 100%}
 .pc .card>.card-head:first-child{margin-bottom:var(--s4)}
 .pc .more{display:flex;justify-content:center;margin-top:var(--s4)}
@@ -473,7 +511,7 @@ const CSS = `
 .pc details.tool{margin-top:var(--s2);font-size:var(--fs-sm)}.pc details.tool summary{cursor:pointer;color:hsl(var(--muted-foreground))}
 .pc details.tool pre{white-space:pre-wrap;word-break:break-word;font-size:var(--fs-xs);max-height:320px}
 .pc .note{font-size:var(--fs-xs);color:hsl(var(--muted-foreground));font-style:italic;margin-top:var(--s1)}
-@media (max-width:640px){.pc .filters .d{max-width:none}.pc .link .btn{flex:1 1 100%}.pc .open-row .btn{flex:1 1 100%}}`;
+@media (max-width:640px){.pc .link .btn{flex:1 1 100%}.pc .open-row .btn{flex:1 1 100%}.pc .pc-st{flex:1 1 100%;margin-left:0}.pc .res .actions .btn.sm{padding:0 10px}.pc .res .meta>.truncate{max-width:18ch}}`;
 
 export function mount(container, api) {
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas pc">${header('Chats', 'Search everything you asked and Claude answered, and share a chat with colleagues.')}
@@ -490,6 +528,10 @@ export function mount(container, api) {
   // chats.py errors come back as {error}: the host drops the body of a failed answer, so the server answers 200
   const call = async (method, p, b) => { const r = await api.rpc(method, p, b); if (r && r.error) throw new Error(r.error); return r; };
   const state = { q: '', folder: '', from: '', to: '', tools: false, folders: null, view: 'search' };
+  const cleanups = [];
+  let offDoc = null;
+  cleanups.push(() => offDoc?.());
+  container._pcCleanup = () => cleanups.splice(0).forEach((f) => f());
   let gen = 0;
 
   function mark(v) {
@@ -517,48 +559,118 @@ export function mount(container, api) {
   });
 
   // ---------------------------------------------------------------- search and the chat list
+  // one toolbar: the search box, then filter chips (Folder, Date, Tool steps) that open a small menu; the list below
+  // shows the recent chats until something is typed, then the matches with the words highlighted
+  const DATES = [['', 'Any time'], ['0', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days']];
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const ago = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return ymd(d); };
+  const preset = () => DATES.find(([n]) => n && state.from === ago(Number(n)) && !state.to);
+  const dateLabel = () => {
+    if (!state.from && !state.to) return '';
+    const p = preset(); if (p) return p[1];
+    const f = (v) => new Date(`${v}T00:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return state.from && state.to ? `${f(state.from)} – ${f(state.to)}` : state.from ? `From ${f(state.from)}` : `Until ${f(state.to)}`;
+  };
+  const filtered = () => !!(state.folder || state.from || state.to || state.tools);
+
   function renderSearch() {
-    body.innerHTML = `<form class="toolbar" role="search" style="margin-bottom:var(--s3)">${searchBox('Search your chats', state.q)}</form>
-      <div class="filters">
-        <div class="field f"><label for="pc-f">Folder</label><select id="pc-f"><option value="">All folders</option></select></div>
-        <div class="field d"><label for="pc-from">From</label><input id="pc-from" type="date"></div>
-        <div class="field d"><label for="pc-to">To</label><input id="pc-to" type="date"></div>
-        <label class="chk"><input type="checkbox" id="pc-tools"> Search tool steps too</label>
-        <button type="button" class="btn link sm" data-clear hidden style="margin-bottom:var(--s2)">${icon('x')} Clear filters</button></div>
-      <div data-st></div><div data-list></div>`;
-    const q = body.querySelector('.search input'); q.id = 'pc-q'; q.placeholder = 'Search chats: words or "a phrase"';
-    const f = body.querySelector('#pc-f');
-    const from = body.querySelector('#pc-from'); const to = body.querySelector('#pc-to'); const tools = body.querySelector('#pc-tools');
+    body.innerHTML = `<form class="pc-bar" role="search">${searchBox('Search your chats', state.q)}</form>
+      <div class="pc-chips" role="group" aria-label="Filters">
+        <div class="pc-pw"><button type="button" class="chip" data-fc="folder" aria-haspopup="true" aria-expanded="false"></button></div>
+        <div class="pc-pw"><button type="button" class="chip" data-fc="date" aria-haspopup="true" aria-expanded="false"></button></div>
+        <button type="button" class="chip" data-fc="tools" aria-pressed="false" title="Also search the commands Claude ran and their short outputs">Tool steps</button>
+        <button type="button" class="btn link sm" data-clear hidden>Clear filters</button>
+        <span class="pc-st" data-st></span></div>
+      <div class="pc-res"><div class="pc-prog" hidden></div><div data-list></div></div>`;
+    const q = body.querySelector('.search input'); q.id = 'pc-q'; q.placeholder = 'Search chats: words or “a phrase”';
+    q.setAttribute('aria-keyshortcuts', '/');
+    const fc = (k) => body.querySelector(`[data-fc=${k}]`);
     const clear = body.querySelector('[data-clear]');
     statusIn(body.querySelector('[data-st]'));
-    from.value = state.from; to.value = state.to; tools.checked = state.tools;
     const sync = () => {
-      clear.hidden = !(state.folder || state.from || state.to || state.tools);
-      to.min = state.from; from.max = state.to;
+      const fo = state.folder ? short(state.folder).replace(/^~\//, '') : '';
+      fc('folder').innerHTML = `${esc(fo ? `Folder: ${fo}` : 'Folder')}${icon('chevron')}`;
+      fc('folder').setAttribute('aria-pressed', String(!!fo)); fc('folder').title = fo ? state.folder : 'Only chats from one folder';
+      const dl = dateLabel();
+      fc('date').innerHTML = `${esc(dl || 'Date')}${icon('chevron')}`;
+      fc('date').setAttribute('aria-pressed', String(!!dl));
+      fc('tools').setAttribute('aria-pressed', String(state.tools));
+      clear.hidden = !filtered();
     };
-    const fillFolders = () => {
-      f.innerHTML = '<option value="">All folders</option>' + (state.folders || []).map((x) => `<option value="${esc(x.folder)}">${esc(short(x.folder))} (${x.chats})</option>`).join('');
-      f.value = state.folder;
+    // a small menu under its chip: Escape or a click outside closes it, focus goes back to the chip
+    let open = null;
+    const close = (focus) => { if (!open) return; const { pop, chip } = open; open = null; pop.remove(); chip.setAttribute('aria-expanded', 'false'); if (focus) chip.focus(); };
+    const popOpen = (chip, html, wire) => {
+      const was = open && open.chip === chip; close(false); if (was) return;
+      const pop = el(`<div class="pc-pop" role="dialog" aria-label="${esc(chip.textContent)}">${html}</div>`);
+      chip.after(pop); chip.setAttribute('aria-expanded', 'true'); open = { pop, chip };
+      pop.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); return; }
+        const opts = [...pop.querySelectorAll('.pc-opt')]; const i = opts.indexOf(document.activeElement);
+        if (i >= 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); opts[(i + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length].focus(); }
+      });
+      wire(pop);
+      (pop.querySelector('[aria-checked=true]') || pop.querySelector('input,button'))?.focus();
     };
-    if (state.folders) fillFolders();
-    else call('GET', 'folders').then((r) => { state.folders = r.folders; fillFolders(); }).catch(() => {});
+    const onDoc = (e) => { if (open && !open.pop.contains(e.target) && e.target !== open.chip && !open.chip.contains(e.target)) close(false); };
+    offDoc?.();
+    document.addEventListener('pointerdown', onDoc, true);
+    offDoc = () => document.removeEventListener('pointerdown', onDoc, true);
+    const opt = (v, label, on, extra = '') => `<button type="button" class="pc-opt" role="menuitemradio" aria-checked="${on}" data-val="${esc(v)}">${icon('check')}<span class="truncate">${esc(label)}</span>${extra}</button>`;
+    fc('folder').addEventListener('click', () => {
+      const fs = state.folders || [];
+      popOpen(fc('folder'), `${fs.length > 8 ? `<div class="pc-pf">${searchBox('Find a folder')}</div>` : ''}<div class="pc-opts" role="menu">${opt('', 'All folders', !state.folder)}
+        ${fs.map((x) => opt(x.folder, short(x.folder), state.folder === x.folder, `<span class="count">${x.chats}</span>`)).join('')}
+        ${state.folders ? '' : '<div class="pc-none">Loading folders…</div>'}</div>`, (pop) => {
+        pop.querySelectorAll('.pc-opt').forEach((b) => b.addEventListener('click', () => { state.folder = b.dataset.val; sync(); close(true); run(); }));
+        const fi = pop.querySelector('.pc-pf input');
+        fi?.addEventListener('input', () => { const t = fi.value.trim().toLowerCase(); pop.querySelectorAll('.pc-opt').forEach((b) => { b.hidden = !!t && !!b.dataset.val && !b.dataset.val.toLowerCase().includes(t); }); });
+      });
+    });
+    fc('date').addEventListener('click', () => {
+      const p = preset(); const custom = !!(state.from || state.to) && !p;
+      popOpen(fc('date'), `<div class="pc-opts" role="menu">${DATES.map(([n, l]) => opt(n, l, n ? p?.[0] === n : !state.from && !state.to)).join('')}</div>
+        <div class="pc-custom"><div class="pc-cl${custom ? ' on' : ''}">Custom range</div><div class="pc-dates">
+        <label><span>From</span><input type="date" class="input" id="pc-from" value="${esc(state.from)}"></label>
+        <label><span>To</span><input type="date" class="input" id="pc-to" value="${esc(state.to)}"></label></div></div>`, (pop) => {
+        pop.querySelectorAll('.pc-opt').forEach((b) => b.addEventListener('click', () => {
+          state.from = b.dataset.val ? ago(Number(b.dataset.val)) : ''; state.to = ''; sync(); close(true); run();
+        }));
+        const from = pop.querySelector('#pc-from'); const to = pop.querySelector('#pc-to');
+        const lim = () => { to.min = from.value; from.max = to.value; };
+        lim();
+        from.addEventListener('change', () => { state.from = from.value; lim(); sync(); run(); });
+        to.addEventListener('change', () => { state.to = to.value; lim(); sync(); run(); });
+      });
+    });
+    fc('tools').addEventListener('click', () => { state.tools = !state.tools; sync(); if (state.q.trim()) run(); });
+    clear.addEventListener('click', () => { Object.assign(state, { folder: '', from: '', to: '', tools: false }); close(false); sync(); run(); q.focus(); });
+    if (!state.folders) call('GET', 'folders').then((r) => { state.folders = r.folders || []; }).catch(() => { state.folders = []; });
     let timer;
-    const go = () => { clearTimeout(timer); timer = setTimeout(run, 250); };
+    const go = () => { clearTimeout(timer); timer = setTimeout(run, 200); };
     q.addEventListener('input', () => { state.q = q.value; go(); });
-    q.addEventListener('keydown', (e) => { if (e.key === 'Escape' && q.value) { e.preventDefault(); q.value = ''; state.q = ''; run(); } });
-    f.addEventListener('change', () => { state.folder = f.value; sync(); run(); });
-    from.addEventListener('change', () => { state.from = from.value; sync(); run(); });
-    to.addEventListener('change', () => { state.to = to.value; sync(); run(); });
-    tools.addEventListener('change', () => { state.tools = tools.checked; sync(); if (state.q.trim()) run(); });
-    clear.addEventListener('click', () => {
-      Object.assign(state, { folder: '', from: '', to: '', tools: false });
-      f.value = ''; from.value = ''; to.value = ''; tools.checked = false; sync(); run(); q.focus();
+    q.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && q.value) { e.preventDefault(); q.value = ''; state.q = ''; clearTimeout(timer); run(); }
+      if (e.key === 'ArrowDown') { const t = body.querySelector('.res .t'); if (t) { e.preventDefault(); t.focus(); } }
     });
     body.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); clearTimeout(timer); run(); });
     sync();
     run();
     q.focus();
   }
+  // "/" jumps to the search box (outside fields), arrows move between results, as in a mail list
+  const onKey = (e) => {
+    if (state.view !== 'search' || !container.isConnected) return;
+    const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
+    if (e.key === '/' && !inField && !e.metaKey && !e.ctrlKey && !e.altKey) { const q = body.querySelector('#pc-q'); if (q) { e.preventDefault(); q.focus(); q.select(); } return; }
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.target.matches?.('.res .t')) {
+      const ts = [...body.querySelectorAll('.res .t')]; const i = ts.indexOf(e.target);
+      e.preventDefault();
+      if (e.key === 'ArrowUp' && i === 0) body.querySelector('#pc-q')?.focus(); else ts[Math.max(0, Math.min(ts.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))].focus();
+    }
+  };
+  document.addEventListener('keydown', onKey);
+  cleanups.push(() => document.removeEventListener('keydown', onKey));
 
   function params(extra = {}) {
     const p = new URLSearchParams();
@@ -571,6 +683,18 @@ export function mount(container, api) {
     return p.toString();
   }
 
+  // the words of the query (a "phrase" counts as one), to mark them in titles
+  const words = () => (state.q.match(/"[^"]+"|\S+/g) || []).map((w) => w.replace(/^"|"$/g, '').replace(/[*^]/g, '')).filter((w) => w.length > 1);
+  const hl = (text, ws) => {
+    if (!ws.length) return esc(text);
+    const re = new RegExp(`(${ws.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+    return String(text).split(re).map((part, i) => (i % 2 ? `<mark>${esc(part)}</mark>` : esc(part))).join('');
+  };
+  const group = (ms) => {
+    const t0 = new Date(); t0.setHours(0, 0, 0, 0); const t = t0.getTime();
+    return !ms ? 'Earlier' : ms >= t ? 'Today' : ms >= t - DAY ? 'Yesterday' : ms >= t - 6 * DAY ? 'Previous 7 days' : ms >= t - 29 * DAY ? 'Previous 30 days' : 'Earlier';
+  };
+
   async function run(more) {
     const list = body.querySelector('[data-list]');
     if (!list) return;
@@ -579,35 +703,70 @@ export function mount(container, api) {
     const shown = more ? list.querySelectorAll('.res').length : 0;
     const moreBtn = list.querySelector('[data-more] button');
     const restore = more && moreBtn ? busy(moreBtn, 'Loading…') : null;
-    if (!more) { list.innerHTML = skeleton('list'); st.say(''); }
+    // known content stays while the next answer comes (a thin line shows work); a skeleton only on a first, slow load
+    const prog = body.querySelector('.pc-prog');
+    const had = !!list.querySelector('.res, .pc-nores');
+    let skel = null;
+    if (!more) {
+      if (had) { prog.hidden = false; list.setAttribute('aria-busy', 'true'); } else if (!list.querySelector('.skel')) skel = setTimeout(() => { if (my === gen) list.innerHTML = skeleton('list'); }, 200);
+    }
+    const doneLoading = () => { clearTimeout(skel); prog.hidden = true; list.removeAttribute('aria-busy'); };
     let r;
     try {
-      r = searching ? await call('GET', `search?${params()}`) : await call('GET', `chats?${params({ offset: shown, limit: 50 })}`);
+      if (searching) {
+        // chats the index has not reached yet (or whose file is gone) can still match by their title
+        const [hits, titled] = await Promise.all([call('GET', `search?${params()}`), call('GET', `chats?${params({ title: state.q.trim(), limit: 20 })}`).catch(() => null)]);
+        r = hits;
+        const have = new Set((r.results || []).map((x) => x.id));
+        const extra = ((titled && titled.chats) || []).filter((x) => x.unindexed && !have.has(x.id));
+        if (extra.length) r = { ...r, results: [...(r.results || []), ...extra] };
+      } else r = await call('GET', `chats?${params({ offset: shown, limit: 50 })}`);
     } catch (e) {
       if (my !== gen) return;
+      doneLoading();
       if (restore) { restore(); st.error(`Could not load more chats: ${e.message || e}`); return; }
-      list.innerHTML = ''; list.append(errorBlock(e.message || e, () => run()));
+      list.innerHTML = ''; list.append(errorBlock(e.message || e, () => { list.innerHTML = ''; run(); }));
       return;
     }
     if (my !== gen) return;
+    doneLoading();
     const items = (searching ? r.results : r.chats) || [];
-    const filtered = !!(state.folder || state.from || state.to);
     if (!more) list.innerHTML = '';
     list.querySelector('[data-more]')?.remove();
     if (!items.length && !more) {
       st.say('');
-      list.append(searching || filtered
-        ? emptyBlock(filtered ? 'Try fewer words, or clear the folder and dates.' : 'Try fewer or shorter words.', filtered ? 'Clear filters' : '', filtered ? () => body.querySelector('[data-clear]')?.click() : null, { icon: 'search', title: searching ? 'No chat matches' : 'No chats in this folder or date range' })
-        : emptyBlock(r.complete === false ? 'Your chats are being indexed. They show up here in a moment.' : 'Start a chat in the Chat tab. It shows up here within a minute.', 'Refresh', () => run(), { icon: 'inbox', title: 'No chats yet' }));
+      if (searching || filtered()) {
+        // no results: one line in the list area, the toolbar stays as it is
+        const nr = el(`<div class="pc-nores" role="status"><span>${searching ? `No chats match “${esc(state.q.trim())}”${filtered() ? ' with these filters' : ''}.` : 'No chats in this folder or date range.'}</span>
+          ${filtered() ? '<button type="button" class="btn link sm">Clear filters</button>' : searching ? '<span class="muted">Try fewer or shorter words.</span>' : ''}</div>`);
+        nr.querySelector('button')?.addEventListener('click', () => body.querySelector('[data-clear]')?.click());
+        list.append(nr);
+      } else if (r.complete === false) {
+        list.append(emptyBlock('Building the search index. Your chats show up here in a moment.', '', null, { icon: 'clock', title: 'Getting your chats ready' }));
+      } else {
+        list.append(emptyBlock('Everything you ask Claude in the Chat tab shows up here, ready to search and share.', 'Start a chat', () => { try { localStorage.setItem('activeTab', 'chat'); } catch { /* blocked */ } window.location.assign(`${appBase()}/`); }, { icon: 'inbox', title: 'No chats yet' }));
+      }
       if (r.complete === false) setTimeout(() => { if (my === gen && state.view === 'search') run(); }, 3000);   // look again while the index fills
       return;
     }
     let ul = list.querySelector('.list');
-    if (!ul) { ul = el('<div class="list" role="list" aria-label="Chats"></div>'); list.append(ul); }
-    for (const c of items) ul.append(card(c, searching));
+    if (!ul) { ul = el(`<div class="list pc-list" role="list" aria-label="${searching ? 'Matching chats' : 'Recent chats'}"></div>`); list.append(ul); }
+    const ws = searching ? words() : [];
+    let last = ul.dataset.g || '';
+    items.forEach((c, i) => {
+      if (!searching) {
+        const g = group(c.last);
+        if (g !== last) { ul.append(el(`<div class="pc-g" role="presentation">${g}</div>`)); last = g; }
+      }
+      const row = card(c, searching, ws);
+      if (!more && !had && i < 6) row.style.animationDelay = `${i * 30}ms`;
+      ul.append(row);
+    });
+    ul.dataset.g = last;
     const n = ul.querySelectorAll('.res').length;
-    st.say(searching ? `${plural(items.length, 'chat')} found${r.mode === 'scan' ? ' (slow search: this server cannot index)' : ''}${r.complete === false ? '. Still indexing older chats.' : ''}`
-      : `Showing ${n} of ${plural(r.total, 'chat')}, newest first${r.complete === false ? '. Still indexing.' : ''}`);
+    const stubs = ul.querySelectorAll('.res.stub').length;
+    st.say(searching ? `${plural(items.length, 'chat')}${r.mode === 'scan' ? ' (slow search: this server cannot index)' : ''}${r.complete === false ? ' · still indexing' : ''}`
+      : `${n < r.total ? `${n} of ` : ''}${plural(r.total, 'chat')}${r.complete === false ? ' · still indexing' : ''}${stubs ? ` · ${stubs} not searchable yet` : ''}`);
     if (!searching && n < r.total) {
       const b = el(`<div data-more class="more"><button type="button" class="btn ghost">Show ${Math.min(50, r.total - n)} more</button></div>`);
       b.querySelector('button').addEventListener('click', () => run(true));
@@ -615,14 +774,36 @@ export function mount(container, api) {
     }
   }
 
-  function card(c, searching) {
-    const snips = (c.snippets || []).map((s) => `<div class="snip"><b>${esc(ROLE[s.role] || s.role)}</b>${marked(s.text)}</div>`).join('');
-    const d = el(`<article class="li res" role="listitem"><div class="main"><div class="t">${esc(c.title)}</div>
-      <div class="meta">${tags([[short(c.folder), c.folder], day(c.last), searching ? `${c.hits} match${c.hits === 1 ? '' : 'es'}` : plural(c.messages, 'message')], 3)}</div>
-      ${snips}</div><div class="actions"><button type="button" class="btn ghost sm" data-o>${icon('external')}Open in Chat</button>
-      <button type="button" class="btn ghost sm" data-s>${icon('share')}Share</button></div></article>`);
+  // relative time, short (2h, Yesterday, Dec 3); the full time in the tooltip
+  const rel = (ms) => {
+    if (!ms) return '';
+    const d = Date.now() - ms;
+    if (d < 60000) return 'Just now';
+    if (d < 3600000) return `${Math.floor(d / 60000)}m`;
+    const g = group(ms);
+    if (g === 'Today') return `${Math.floor(d / 3600000)}h`;
+    if (g === 'Yesterday') return 'Yesterday';
+    const dt = new Date(ms);
+    return dt.toLocaleDateString([], dt.getFullYear() === new Date().getFullYear() ? { month: 'short', day: 'numeric' } : { dateStyle: 'medium' });
+  };
+
+  function card(c, searching, ws = []) {
+    const snips = (c.snippets || []).slice(0, 2).map((s) => `<div class="snip"><b>${esc(ROLE[s.role] || s.role)}</b>${marked(s.text)}</div>`).join('');
+    const folder = c.folder ? short(c.folder) : '';
+    const meta = [folder && `<span class="truncate" title="${esc(c.folder)}">${esc(folder)}</span>`,
+      c.last && `<time datetime="${esc(new Date(c.last).toISOString())}" title="${esc(fmtTime(c.last))}">${esc(rel(c.last))}</time>`,
+      searching ? (c.unindexed ? '<span>Title match</span>' : `<span>${c.hits} match${c.hits === 1 ? '' : 'es'}</span>`) : c.messages ? `<span>${plural(c.messages, 'message')}</span>` : '',
+].filter(Boolean).join('<span aria-hidden="true">·</span>');
+    const d = el(`<article class="li res${c.unindexed ? ' stub' : ''}" role="listitem"${c.unindexed ? ' title="Not in the search index yet: search does not find its words"' : ''}><div class="main">
+      <button type="button" class="btn link t" data-o title="Open in Chat">${hl(c.title, ws)}</button>
+      <div class="meta">${meta}</div>${snips}</div>
+      <div class="actions">${c.unindexed ? '' : `<button type="button" class="btn ghost sm" data-s aria-label="Share ${esc(c.title)}">${icon('share')}Share</button>`}
+      <button type="button" class="icon-btn" data-o2 aria-label="Open ${esc(c.title)} in Chat" title="Open in Chat">${icon('external')}</button></div></article>`);
     d.querySelector('[data-o]').addEventListener('click', () => openChat(c.id));
-    d.querySelector('[data-s]').addEventListener('click', () => renderShare(c));
+    d.querySelector('[data-o2]').addEventListener('click', () => openChat(c.id));
+    d.querySelector('[data-s]')?.addEventListener('click', () => renderShare(c));
+    // a click on the row's empty space opens it too (not when selecting text)
+    d.addEventListener('click', (e) => { if (e.target.closest('button, a, details') || String(window.getSelection?.() || '')) return; openChat(c.id); });
     return d;
   }
 
@@ -831,7 +1012,7 @@ export function mount(container, api) {
   const fromHash = () => (location.hash.match(/share=([0-9a-f]{32})/) || [])[1] || fromStore();
   const onHash = () => { const id = fromHash(); if (id) renderShared(id); return id; };
   window.addEventListener('hashchange', onHash);
-  container._pcOff = () => window.removeEventListener('hashchange', onHash);
+  container._pcOff = () => { window.removeEventListener('hashchange', onHash); container._pcCleanup(); };
   if (!onHash()) select('search');
 }
 
