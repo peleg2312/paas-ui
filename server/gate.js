@@ -120,6 +120,8 @@ const IDLE_MS = Math.max(0, Number(process.env.GATE_IDLE_MINUTES || 60) || 0) * 
 const COOKIE = 'paas_gate';
 const SESSION_S = 12 * 3600;
 const USER_RE = /^[a-z0-9_][a-z0-9_.-]{0,63}$/; // AD names (a digit may come first: 897xxx); lower-cased before the check
+const LIVE_ID_RE = /^[A-Za-z0-9_-]{32}$/; // a live share's id (24 random bytes, base64url)
+const SESSION_ID_RE = /^[A-Za-z0-9_.:-]{1,200}$/;
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_FAILURES = 5;
 const MAX_IP_FAILURES = 30; // all names from one address (NAT users share it, so generous)
@@ -472,7 +474,7 @@ p.onkeyup=function(k){if(k.key==='CapsLock'&&mod(k)===false)c.hidden=true};p.onb
 </script></body></html>`;
 
 const signedInPage = (token) => '<!doctype html><meta charset="utf-8"><title>Signing in - ' + esc(BRAND) + '</title><script>'
-  + `localStorage.setItem('auth-token', ${JSON.stringify(token).replace(/</g, '\\u003c')});location.replace('/'+(/^#[A-Za-z0-9_=.-]{1,200}$/.test(location.hash)?location.hash:''));</script>`
+  + `localStorage.setItem('auth-token', ${JSON.stringify(token).replace(/</g, '\\u003c')});var L=/^#paas-live=([A-Za-z0-9_-]{32})$/.exec(location.hash);location.replace('/'+(L?'paas-gate/live/'+L[1]:/^#[A-Za-z0-9_=.-]{1,200}$/.test(location.hash)?location.hash:''));</script>`
   + '<noscript><meta http-equiv="refresh" content="0;url=/"></noscript><p style="font:16px system-ui;padding:24px">Signing you in\u2026</p>';
 
 function send(res, status, type, body) {
@@ -633,6 +635,8 @@ async function proxy(req, res, user) {
 
 function upgrade(req, socket, head) {
   socket.on('error', () => socket.destroy());
+  const live = /^\/paas-gate\/live\/([A-Za-z0-9_-]{32})\/ws$/.exec(req.url.split('?')[0]);
+  if (live) return liveUpgrade(req, socket, head, live[1]);
   const user = sessionUser(req);
   if (!user) return socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
   touch(user);
@@ -653,6 +657,206 @@ function upgrade(req, socket, head) {
     };
     up.on('close', close);
     socket.on('close', close);
+    up.pipe(socket).pipe(up);
+  });
+}
+
+// ---- live shared chats (docs/LIVE-SHARE.md) ------------------------------------------------------------------------
+// The owner of a chat names colleagues who may watch it (or also send into it) while it runs. The gate keeps the
+// shares (/etc/paas/live/<id>.json, root only), checks each colleague's cookie against them, and pipes their socket to
+// the one WebSocket of the owner's instance that serves one session (/paas-live). Revoke or expiry closes it at once.
+const LIVE_DIR = process.env.PAAS_LIVE_DIR || `${ETC}/live`;
+const VIEWER = process.env.PAAS_LIVE_VIEWER || `${__dirname}/live-viewer.html`;
+const liveConns = new Map(); // share id -> Set of { viewer, role, since, close }
+
+function readShare(id) {
+  if (!LIVE_ID_RE.test(id || '')) return null;
+  let s;
+  try {
+    const fd = fs.openSync(`${LIVE_DIR}/${id}.json`, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try { s = JSON.parse(fs.readFileSync(fd, 'utf8')); } finally { fs.closeSync(fd); }
+  } catch { return null; }
+  if (!s || s.id !== id || !USER_RE.test(s.owner || '')) return null;
+  if (!(s.expires > Date.now() / 1000)) { removeShare(id); return null; }
+  return s;
+}
+function writeShare(s) {
+  fs.mkdirSync(LIVE_DIR, { recursive: true, mode: 0o700 });
+  const tmp = `${LIVE_DIR}/.${s.id}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 });
+  fs.renameSync(tmp, `${LIVE_DIR}/${s.id}.json`);
+}
+function removeShare(id) {
+  try { fs.unlinkSync(`${LIVE_DIR}/${id}.json`); } catch { /* gone already */ }
+  closeLive(id);
+}
+function ownerShares(owner) {
+  let names = [];
+  try { names = fs.readdirSync(LIVE_DIR); } catch { return []; }
+  return names.filter((f) => f.endsWith('.json')).map((f) => readShare(f.slice(0, -5))).filter((s) => s && s.owner === owner);
+}
+/** Close the sockets of a share: everyone (name undefined) or one person. */
+function closeLive(id, name) {
+  for (const c of liveConns.get(id) || []) if (name === undefined || c.viewer === name) c.close();
+}
+const online = (id) => [...(liveConns.get(id) || [])].map((c) => ({ name: c.viewer, role: c.role, since: c.since }));
+const shareView = (s) => ({ ...s, url: `/paas-gate/live/${s.id}`, online: online(s.id) });
+
+/** The owner's instance secret (JWT_SECRET in /etc/paas/users/<owner>.env): the /paas-live handshake is signed with it. */
+function instanceSecret(owner) {
+  try { return (/^JWT_SECRET=(\S+)$/m.exec(fs.readFileSync(envPath(owner), 'utf8')) || [])[1] || null; } catch { return null; }
+}
+
+// every 15 s: sockets whose share expired, was removed, or no longer names that person are closed
+setInterval(() => {
+  for (const [id, set] of liveConns) {
+    const s = readShare(id);
+    for (const c of set) if (!s || (c.viewer !== s.owner && s.people[c.viewer] !== c.role)) c.close();
+  }
+}, 15000).unref();
+
+/** People who share a group with this person: their groups minus the sign-in groups (everyone is in those) and any
+ * group of more than 200 members (Domain Users and the like). Cached 60 s per person. */
+const mateCache = new Map(); // user -> { t, set }
+async function teammates(user) {
+  const c = mateCache.get(user);
+  if (c && Date.now() - c.t < 60000) return c.set;
+  const set = new Set();
+  const signIn = new Set(allowedGroups());
+  const groups = ((await run('id', ['-Gn', user])) || '').trim().split(/\s+/).filter((g) => g && g !== user && !signIn.has(g.toLowerCase()));
+  for (const g of groups.slice(0, 30)) {
+    const members = (((await run('getent', ['group', g])) || '').trim().split(':')[3] || '').split(',').filter(Boolean);
+    if (members.length > 200) continue;
+    for (const m of members) if (m.toLowerCase() !== user) set.add(m.toLowerCase());
+  }
+  mateCache.set(user, { t: Date.now(), set });
+  return set;
+}
+const wantsJson = (req) => /application\/json/.test(req.headers['content-type'] || '');
+
+async function liveApi(req, res, user, path) {
+  const post = req.method === 'POST';
+  if (!post && path === '/paas-gate/live-people') {
+    // everyone who has signed in here before (not locked, not me); teammates (people in a group of mine that is not a
+    // sign-in group and not huge) first. Any other sign-in name can still be typed in the Share menu.
+    let names = [];
+    try { names = fs.readdirSync(`${ETC}/users`); } catch { /* none */ }
+    const mates = await teammates(user);
+    const people = names.filter((f) => f.endsWith('.env')).map((f) => f.slice(0, -4))
+      .filter((n) => n !== user && USER_RE.test(n) && !fs.existsSync(`${ETC}/users/${n}.locked`))
+      .map((name) => ({ name, team: mates.has(name) }))
+      .sort((a, b) => (b.team - a.team) || a.name.localeCompare(b.name));
+    return sendJson(res, 200, { people });
+  }
+  if (!post && path === '/paas-gate/live') {
+    const q = new URL(req.url, 'http://x').searchParams.get('session');
+    return sendJson(res, 200, { shares: ownerShares(user).filter((s) => !q || s.sessionId === q).map(shareView) });
+  }
+  if (post && path === '/paas-gate/live') {
+    if (!wantsJson(req)) return sendJson(res, 415, { error: 'JSON only' });
+    let b;
+    try { b = JSON.parse(await readBody(req, 64 * 1024) || 'null'); } catch { b = null; }
+    if (!b || typeof b.sessionId !== 'string' || !SESSION_ID_RE.test(b.sessionId)) return sendJson(res, 400, { error: 'sessionId missing or invalid' });
+    const people = {};
+    for (const [name, role] of Object.entries(b.people && typeof b.people === 'object' ? b.people : {})) {
+      const n = String(name).toLowerCase();
+      if (!USER_RE.test(n) || n === user) return sendJson(res, 400, { error: `not a person: ${name}` });
+      if (role !== 'watch' && role !== 'send') return sendJson(res, 400, { error: `role must be watch or send: ${name}` });
+      people[n] = role;
+    }
+    if (Object.keys(people).length > 50) return sendJson(res, 400, { error: 'at most 50 people' });
+    const hours = Math.min(24, Math.max(1, Number(b.hours) || 8));
+    const now = Math.floor(Date.now() / 1000);
+    const old = ownerShares(user).find((s) => s.sessionId === b.sessionId);
+    const s = old || { id: crypto.randomBytes(24).toString('base64url'), owner: user, sessionId: b.sessionId, created: now };
+    s.title = String(b.title || s.title || '').slice(0, 200);
+    s.people = people; // the list sent is the whole list: people left out lose access now
+    s.expires = now + hours * 3600;
+    writeShare(s);
+    for (const c of liveConns.get(s.id) || []) if (c.viewer !== user && people[c.viewer] !== c.role) c.close();
+    log(`live share ${s.id.slice(0, 6)} owner=${user} session=${s.sessionId} people=${Object.entries(people).map(([n, r]) => `${n}:${r}`).join(',') || '-'} hours=${hours}`);
+    return sendJson(res, 200, { share: shareView(s) });
+  }
+  const m = /^\/paas-gate\/live\/([A-Za-z0-9_-]{32})(\/info|\/revoke)?$/.exec(path);
+  if (!m) return sendJson(res, 404, { error: 'not found' });
+  const s = readShare(m[1]);
+  if (post && m[2] === '/revoke') {
+    if (!wantsJson(req)) return sendJson(res, 415, { error: 'JSON only' });
+    if (!s || s.owner !== user) return sendJson(res, 404, { error: 'no such share' });
+    let b;
+    try { b = JSON.parse(await readBody(req, 4096) || '{}'); } catch { b = {}; }
+    if (b && typeof b.name === 'string' && b.name) {
+      delete s.people[b.name];
+      writeShare(s);
+      closeLive(s.id, b.name);
+    } else removeShare(s.id);
+    log(`live share ${s.id.slice(0, 6)} owner=${user} revoked ${b && b.name ? b.name : 'all'}`);
+    return sendJson(res, 200, { ok: true });
+  }
+  if (post) return sendJson(res, 405, { error: 'method' });
+  const role = s && (s.owner === user ? 'send' : s.people[user]);
+  if (!role) {
+    if (m[2]) return sendJson(res, s ? 403 : 404, { error: 'This live chat is not shared with you.' });
+    return send(res, s ? 403 : 404, 'text/html; charset=utf-8', livePage('This live chat is not shared with you, or the share ended.'));
+  }
+  if (m[2] === '/info') return sendJson(res, 200, { id: s.id, owner: s.owner, title: s.title, sessionId: s.sessionId, role, me: user, expires: s.expires });
+  let html;
+  try { html = fs.readFileSync(VIEWER, 'utf8'); } catch { return send(res, 500, 'text/html; charset=utf-8', livePage('The live viewer is not installed.')); }
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY',
+    'content-security-policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+    'referrer-policy': 'no-referrer' });
+  return res.end(html);
+}
+
+const livePage = (msg) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(BRAND)}</title><body style="font:16px system-ui;display:grid;place-items:center;min-height:90vh;color-scheme:light dark">
+<main style="max-width:28rem;text-align:center"><p>${esc(msg)}</p><p><a href="/">Open ${esc(BRAND)}</a></p></main>`;
+
+/** WS /paas-gate/live/<id>/ws: piped to the owner's /paas-live with a signed handshake; nothing else of the instance. */
+function liveUpgrade(req, socket, head, id) {
+  const deny = (code, text) => socket.end(`HTTP/1.1 ${code} ${text}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+  const user = sessionUser(req);
+  if (!user) return deny(401, 'Unauthorized');
+  const origin = req.headers.origin;
+  if (origin && origin !== `https://${req.headers.host}`) return deny(403, 'Forbidden');
+  const s = readShare(id);
+  const role = s && (s.owner === user ? 'send' : s.people[user]);
+  if (!role) return deny(403, 'Forbidden');
+  const secret = instanceSecret(s.owner);
+  if (!secret) return deny(502, 'Bad Gateway');
+  touch(s.owner);
+  connectUpstream(s.owner).then((up) => {
+    if (!up) return deny(502, 'Bad Gateway');
+    if (socket.destroyed) return up.destroy();
+    const exp = Math.floor(Date.now() / 1000) + 60;
+    const fields = [s.owner, s.sessionId, user, role, exp].join('|');
+    const sig = crypto.createHmac('sha256', secret).update(fields).digest('hex');
+    const h = { host: `127.0.0.1`, connection: 'Upgrade', upgrade: 'websocket', 'x-paas-live': `${fields}|${sig}` };
+    for (const k of ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-extensions']) if (req.headers[k]) h[k] = req.headers[k];
+    let raw = 'GET /paas-live HTTP/1.1\r\n';
+    for (const [k, v] of Object.entries(h)) raw += `${k}: ${String(v).replace(/[\r\n]/g, '')}\r\n`;
+    up.write(`${raw}\r\n`);
+    if (head.length) up.write(head);
+    sockets.set(s.owner, (sockets.get(s.owner) || 0) + 1); // a watched chat keeps the owner's instance running
+    const conn = { viewer: user, role, since: Date.now(), close: null };
+    let open = true;
+    conn.close = () => {
+      if (open) {
+        open = false;
+        sockets.set(s.owner, Math.max(0, (sockets.get(s.owner) || 1) - 1));
+        touch(s.owner);
+        const set = liveConns.get(s.id);
+        if (set) { set.delete(conn); if (!set.size) liveConns.delete(s.id); }
+        log(`live ${s.id.slice(0, 6)} ${user} left`);
+      }
+      up.destroy();
+      socket.destroy();
+    };
+    if (!liveConns.has(s.id)) liveConns.set(s.id, new Set());
+    liveConns.get(s.id).add(conn);
+    log(`live ${s.id.slice(0, 6)} ${user} joined (${role}) owner=${s.owner}`);
+    up.on('close', conn.close);
+    socket.on('close', conn.close);
     up.pipe(socket).pipe(up);
   });
 }
@@ -763,6 +967,12 @@ async function handle(req, res) {
     if (user && post) return proxy(req, res, user); // the instance's own sign-out answer; the UI then shows sign-in
     return sendPage(res, 200);
   }
+  const liveLink = /^\/paas-gate\/live\/([A-Za-z0-9_-]{32})$/.exec(path);
+  if (!user && liveLink && req.method === 'GET') { // sign in first, then come back to the live chat
+    res.writeHead(302, { location: `/#paas-live=${liveLink[1]}`, 'cache-control': 'no-store' });
+    return res.end();
+  }
+  if (user && (path === '/paas-gate/live' || path === '/paas-gate/live-people' || path.startsWith('/paas-gate/live/'))) return liveApi(req, res, user, path);
   if (!user) {
     if (req.method === 'GET' && (path === '/' || /text\/html/.test(req.headers.accept || ''))) return sendPage(res, 200);
     return sendJson(res, 401, { error: 'Sign in' });
