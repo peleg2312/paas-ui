@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import { findOmpSessionFile } from '@/modules/providers/list/omp/omp-paths.js';
-import { mapOmpToolCall, readOmpContentText, refineOmpToolInput } from '@/modules/providers/list/omp/omp-tool-mapping.js';
+import { mapOmpToolCall, ompPartId, readOmpContentText, refineOmpToolInput } from '@/modules/providers/list/omp/omp-tool-mapping.js';
 import { parseFilesInputTag, parseImagesInputTag } from '@/shared/image-attachments.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type {
@@ -206,6 +206,8 @@ export class OmpSessionsProvider implements IProviderSessions {
       if (message?.role === 'assistant' && message.stopReason === 'error') {
         return [createNormalizedMessage({
           ...base,
+          // the transcript's id for this error, so the live card and the stored one are one row
+          ...(typeof message.timestamp === 'number' ? { id: ompPartId(message.timestamp, 'error') } : {}),
           kind: 'error',
           content: readOptionalString(message.errorMessage) ?? 'omp reported an error',
         })];
@@ -262,7 +264,12 @@ export class OmpSessionsProvider implements IProviderSessions {
         continue;
       }
       const entryId = String(entry.id);
-      const timestamp = normalizeProviderTimestamp(entry.timestamp ?? message.timestamp);
+      // When the message began (what the live stream dates its rows by), not when omp wrote it down: an aborted
+      // reply is written at the stop, after the chat's "Stopped" marker
+      const timestamp = normalizeProviderTimestamp(typeof message.timestamp === 'number' ? message.timestamp : entry.timestamp);
+      // The ids the live stream gives the same rows (omp-live-stream.ts), so a refresh replaces them in place
+      const messageKey = typeof message.timestamp === 'number' ? message.timestamp : null;
+      const rowId = (index: number | string) => (messageKey !== null ? ompPartId(messageKey, index) : `${entryId}_${index}`);
       const role = readOptionalString(message.role);
       const base = { sessionId, timestamp, provider: PROVIDER } as const;
 
@@ -284,11 +291,16 @@ export class OmpSessionsProvider implements IProviderSessions {
       }
 
       if (role === 'assistant') {
+        // A failed attempt omp retried: the turn went on (or failed later, with its own error), so no card for it
+        const retried = readObjectRecord(message.retryRecovery)?.kind === 'auto-retry';
+        if (retried && message.stopReason === 'error') {
+          continue;
+        }
         const model = readOptionalString(message.model);
         const parts = Array.isArray(message.content) ? message.content : [];
         parts.forEach((rawPart, index) => {
           const part = readObjectRecord(rawPart);
-          const id = `${entryId}_${index}`;
+          const id = rowId(index);
           if (part?.type === 'thinking' && typeof part.thinking === 'string' && part.thinking.trim()) {
             normalized.push(createNormalizedMessage({ ...base, id, kind: 'thinking', content: part.thinking }));
           } else if (part?.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
@@ -306,7 +318,7 @@ export class OmpSessionsProvider implements IProviderSessions {
             const { toolName, toolInput } = mapOmpToolCall(ompName, part.arguments);
             const toolUse = createNormalizedMessage({
               ...base,
-              id,
+              id: readOptionalString(part.id) ? `omp_tool_${toolId}` : id,
               kind: 'tool_use',
               toolName,
               toolInput,
@@ -321,9 +333,18 @@ export class OmpSessionsProvider implements IProviderSessions {
         if (message.stopReason === 'error') {
           normalized.push(createNormalizedMessage({
             ...base,
-            id: `${entryId}_error`,
+            id: rowId('error'),
             kind: 'error',
             content: readOptionalString(message.errorMessage) ?? 'omp reported an error',
+          }));
+        } else if (message.stopReason === 'aborted') {
+          // Stopped by the person: the same "Stopped" marker the live chat shows, dated at the stop
+          normalized.push(createNormalizedMessage({
+            ...base,
+            timestamp: normalizeProviderTimestamp(entry.timestamp ?? message.timestamp),
+            id: rowId('stopped'),
+            kind: 'status',
+            status: 'turn_stopped',
           }));
         }
         continue;
@@ -345,7 +366,7 @@ export class OmpSessionsProvider implements IProviderSessions {
         }
         normalized.push(createNormalizedMessage({
           ...base,
-          id: `${entryId}_0`,
+          id: readOptionalString(message.toolCallId) ? `omp_tool_result_${toolId}` : `${entryId}_0`,
           kind: 'tool_result',
           toolId,
           toolName: toolUse?.toolName ?? readOptionalString(message.toolName),

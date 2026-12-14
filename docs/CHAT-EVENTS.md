@@ -59,6 +59,13 @@ The final messages are the ones every engine already sends: `text` (`role: 'assi
 
 Emit the three delta kinds with `partId` and `offset`, plus `stream_end`, around the final messages you already
 send. If omp cannot stream a kind, skip its deltas: the final message alone still renders exactly as today.
+
+What omp sends (overlay `omp-live-stream.ts`): reply text as `stream_delta` with `partId`/`offset`, then its final
+`text` and `stream_end`; reasoning, tool cards and running output as rows re-sent under one id (`upsert`). Every part
+is named `omp_<message timestamp>_<block index>` (tool rows `omp_tool_<call id>`), the ids the history reader gives
+the same blocks, so a refresh after the run or a reload during it replaces the live rows instead of doubling them. A
+failed attempt that omp retries by itself (`auto_retry_start`) shows no error card, live or in history, and a stopped
+reply is stored with its "Stopped" marker.
 Events without `partId`/`offset` (older engines) still work for text. They are appended in arrival order and
 dropped from the buffer at `stream_end` or at the final `text`.
 

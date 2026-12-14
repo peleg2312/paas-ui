@@ -62,7 +62,7 @@ const DIALOG_METHODS = new Set(['select', 'confirm', 'input', 'editor', 'form', 
 /** The events the live stream draws; `delta` drops the accumulated snapshots from every message_update. */
 const EVENT_FILTER = {
   type: 'set_event_filter',
-  events: ['message_update', 'message_end', 'tool_execution_start', 'tool_execution_update', 'tool_execution_end'],
+  events: ['message_start', 'message_update', 'message_end', 'tool_execution_start', 'tool_execution_update', 'tool_execution_end', 'auto_retry_start'],
   messageUpdates: 'delta',
 };
 /** omp's structured multi-question dialog instead of a select per question. */
@@ -245,7 +245,26 @@ function createTurnReporter({ ws, context, sessionId, providerSessionId, session
     ws.send(msg);
   });
 
+  // A failed attempt's error card waits for the next event: omp retries an overloaded or failing model by itself
+  // (auto_retry_start), and then the card would sit above the reply that follows. Any other event, or the end of
+  // the run, shows it.
+  let heldErrors = null;
+  const showHeldErrors = () => {
+    const held = heldErrors;
+    heldErrors = null;
+    for (const msg of held || []) {
+      state.sawError = true;
+      ws.send(msg);
+    }
+  };
+
   const handleEvent = (event) => {
+    if (event && event.type === 'auto_retry_start') {
+      heldErrors = null;
+      state.lastErrorMessage = '';
+      return;
+    }
+    showHeldErrors();
     if (event && event.type === 'message_end' && event.message && event.message.role === 'assistant') {
       const usage = readUsage(event.message);
       if (usage) {
@@ -262,6 +281,10 @@ function createTurnReporter({ ws, context, sessionId, providerSessionId, session
         return;
       }
       for (const msg of context.normalizeMessage(event, appSessionId)) {
+        if (msg.kind === 'error' && event.type === 'message_end') {
+          (heldErrors ||= []).push(msg);
+          continue;
+        }
         if (msg.kind === 'error') {
           state.sawError = true;
         }
@@ -292,6 +315,7 @@ function createTurnReporter({ ws, context, sessionId, providerSessionId, session
       return;
     }
     state.finished = true;
+    showHeldErrors();
     live.finish(state.aborted || code !== 0);
     cancelOmpDialogs(appSessionId, state.aborted ? 'aborted' : 'turn ended');
     if (state.lastUsage) {
