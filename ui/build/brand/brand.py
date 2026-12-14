@@ -667,4 +667,10 @@ _r = subprocess.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "
                     capture_output=True, text=True)
 if _r.returncode:
     sys.exit(f"brand: omp-provider.patch does not apply (upstream or brand.py changed: rebuild the patch)\n{_r.stderr}")
+# chat core (docs/CHAT-CORE.md), after omp's patch: reconnects in ~1 s and checks the socket after sleep (nothing typed is lost), one
+# stream buffer per chat, code highlighted by CSS class and once per block. One patch against the branded files, applied last.
+import subprocess as _sp  # noqa: E402
+_cc = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "chatcore.patch")], cwd=SRC, capture_output=True, text=True)
+if _cc.returncode:
+    sys.exit(f"brand: chatcore.patch does not apply (upstream or brand.py changed: rebuild it)\n{_cc.stderr}")
 print(f"branded {SRC} as {NAME}")
