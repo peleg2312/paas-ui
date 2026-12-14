@@ -135,6 +135,6 @@ check "12 locked after 5 wrong"          "$(signin peleg x)" 429
 # section 5
 check "   key, .env and TLS key root 0600" "$(stat -c %a%U /etc/paas/gate.key /etc/paas/users/peleg.env /etc/paas/tls/paas-ui.key | sort -u)" 600root
 check "   no passwords in the gate log"  "$(journalctl -u paas-gate | grep -c -e "$P" -e "$D" -e "$E" -e "$R" -e "$TP")" 0
-check "   sign-ins logged"               "$(journalctl -u paas-gate | grep -c 'sign-in ok user=peleg ip=127.0.0.1')" 1
+check "   sign-ins logged"               "$(journalctl -u paas-gate | grep -c 'sign-in ok user=peleg ip=127.0.0.1')" 2   # 4 and 17's same-origin sign-in
 [ $FAIL = 0 ] && echo "RESULT: all passed" || { echo "RESULT: FAILED"; journalctl -u paas-gate -n 40 --no-pager; exit 1; }
 EOS

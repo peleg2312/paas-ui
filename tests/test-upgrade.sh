@@ -26,7 +26,7 @@ EXTRA=""; [ -z "${GIT_PREFIX:-}" ] || EXTRA="-v $GIT_PREFIX:$GIT_PREFIX:ro -e GI
 docker run -d --name $C --platform linux/amd64 --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   -v "$W/old:/old:ro" -v "$W/new:/new:ro" ${CLAUDE_PKG:+-v "$CLAUDE_PKG:/opt/claude-pkg:ro" -e CLAUDE_PKG=1} $EXTRA \
   $I /usr/lib/systemd/systemd >/dev/null
-trap 'docker rm -f $C >/dev/null 2>&1; rm -rf "$W"' EXIT
+[ -n "${KEEP:-}" ] || trap 'docker rm -f $C >/dev/null 2>&1; rm -rf "$W"' EXIT   # KEEP=1: leave the container to look into
 docker exec -i $C bash -s <<'EOS'
 set -u
 for i in $(seq 30); do systemctl is-system-running 2>/dev/null | grep -Eq 'running|degraded' && break; sleep 1; done
@@ -40,6 +40,8 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 FAIL=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2', want '$3'"; FAIL=1; fi; }
 sum() { sha256sum "$1" 2>/dev/null | cut -c1-64; }
+same() { [ "$(sum "$1")" = "$(sum "$2")" ]; }                         # the image has no cmp
+brains() { python3 -c 'import json,sys; print(" ".join(sorted(json.load(open(sys.argv[1])).get("on", {}))))' "$1" 2>/dev/null; }   # which brains, not their commit
 yaml() { python3 -c 'import yaml' 2>/dev/null; }
 
 # the old release: a git checkout on the VM (install.sh links /opt/paas/source to it), installed with flags
@@ -74,11 +76,11 @@ cat > /tmp/chat.jsonl <<'EOJ'
 {"type":"assistant","sessionId":"11111111-2222-4333-8444-555555555555","cwd":"/home/alice","message":{"role":"assistant","content":[{"type":"text","text":"hello"}]}}
 EOJ
 runuser -u alice -- cp /tmp/chat.jsonl $CHAT
-SID=$(openssl rand -hex 32); SHARE=/opt/paas/shared-chats/$SID.json
+SID=$(openssl rand -hex 16); SHARE=/opt/paas/shared-chats/$SID.json
 printf '{"v":1,"id":"%s","title":"Before the upgrade","from":"alice","fromName":"","created":1,"expires":null,"mode":"view","folder":null,"model":null,"version":null,"tools":false,"stats":{},"messages":[{"role":"user","text":"hello"}]}' "$SID" > /tmp/share.json
 runuser -u alice -- sh -c "umask 027; cp /tmp/share.json $SHARE"
 check "shared chat written"                 "$(test -f $SHARE && echo yes)" yes
-J0=$(sum $H/paas-schedule/jobs.json); C0=$(sum $CHAT); S0=$(sum $SHARE); B0=$(sum $H/paas-brains.json)
+J0=$(sum $H/paas-schedule/jobs.json); C0=$(sum $CHAT); S0=$(sum $SHARE); B0=$(brains $H/paas-brains.json)
 K0=$(sum /etc/paas/api-key); PORT0=$(sed -n 's/^SERVER_PORT=//p' /etc/paas/users/alice.env)
 CONF0=$(. /etc/paas/install.conf; echo $BRAINS / $DEFAULTS)      # unquoted: spacing may differ
 UID0=$(id -u alice); ETC0=$(cd /etc/paas && find . -type f | sort)
@@ -95,13 +97,13 @@ else
 fi
 check "upgrade exits 0"                     "$RC" 0
 tail -12 /tmp/upgrade.log
-check "new code installed"                  "$(cmp -s /opt/paas/bin/paas $S/server/paas && echo paas) $(cmp -s /opt/paas/ui-tabs/paas-brain/index.js $S/ui/tabs/paas-brain/index.js && echo tabs)" "paas tabs"
+check "new code installed"                  "$(same /opt/paas/bin/paas $S/server/paas && echo paas) $(same /opt/paas/ui-tabs/paas-brain/index.js $S/ui/tabs/paas-brain/index.js && echo tabs)" "paas tabs"
 
 # people and their state survived
 check "alice: same account"                 "$(id -u alice) $(id -nG alice | tr ' ' '\n' | grep -c '^paas-users$')" "$UID0 1"
 check "alice: schedule job"                 "$(sum $H/paas-schedule/jobs.json)" "$J0"
 check "alice: chat in ~/.claude/projects"   "$(sum $CHAT)" "$C0"
-check "alice: brain choices"                "$(sum $H/paas-brains.json)" "$B0"
+check "alice: brain choices"                "$(brains $H/paas-brains.json)" "$B0"
 check "shared chat kept"                    "$(sum $SHARE) $(stat -c '%U %a' $SHARE)" "$S0 alice 640"
 if [ -f /opt/paas/ui-tabs/paas-chats/chats.py ]; then
   check "shared chat opens"                 "$(echo "{\"id\":\"$SID\"}" | runuser -u alice -- sh -c 'cd; python3 /opt/paas/ui-tabs/paas-chats/chats.py shared' | python3 -c 'import json,sys; print(json.load(sys.stdin).get("title"))')" "Before the upgrade"
