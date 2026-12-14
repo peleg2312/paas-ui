@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""omp (Oh My Pi coding agent) for one person, beside Claude Code: what they set up for Claude reaches omp too.
+
+  paas-omp sync [-q]                idempotent; paas-user provision and paas-brain on/off/sync run it
+  paas-omp sync --check [--json]    what sync would change, writing nothing (exit 1 when something would change)
+  paas-omp route [-q]               point the person's paas-managed models.yml at Headroom or straight at LiteLLM,
+                                    as /etc/paas-kit/route.json says; file reads only, the omp/omp-host launchers run it
+  paas-omp status [--json]          what is installed and what was mirrored
+
+sync:
+  ~/.omp/agent/models.yml, config.yml  the person's model profile when paas-model is installed (`paas-model env
+                                       --engine omp --json`), else copied from /etc/paas/omp/ (the team's model through
+                                       LiteLLM); written when missing, or while the person's copy still starts with the
+                                       paas marker line. The provider's discovery block and the model's compat
+                                       block (DeepSeek wire settings) come from /etc/paas/omp/models.yml either way;
+                                       baseUrl follows the Headroom route (see route)
+  ~/.omp/agent/AGENTS.md               a marked block importing ~/.claude/CLAUDE.md: their own rules and the rules of the
+                                       brains they have on (paas-brain writes @imports there)
+  ~/.omp/agent/extensions/*.ts        paas's omp extensions from /etc/paas/omp/extensions (paas-claude-hooks.ts: the
+                                       person's Claude Code hooks and permission deny rules, run by omp); each starts
+                                       with the paas marker line, is refreshed while it does, and is removed when it is
+                                       gone from /etc/paas/omp/extensions
+  ~/.omp/agent/mcp.json                their Claude user MCP servers (~/.claude.json mcpServers); names mirrored are
+                                       remembered in ~/.omp/agent/paas-mirror.json, so ones gone from Claude go here
+                                       too, and servers they added in omp themselves are never touched
+Does nothing when omp is not installed. Python 3.9 standard library; runs as the person.
+route: /etc/paas-kit/route.json {"omp": {"via_headroom": bool, "base_url": "<Headroom>/v1", "upstream": "<LiteLLM>/v1"}}.
+  When via_headroom and upstream is the LiteLLM address this person's models.yml would get (compared without a trailing
+  "/" or "/v1"), baseUrl is base_url; otherwise the LiteLLM address. Only a file that starts with the marker line.
+Env (tests): PAAS_KIT_ROUTE (route.json), PAAS_OMP_ETC, PAAS_OMP_EXT (default $PAAS_OMP_ETC/extensions), PAAS_OMP_DIR, OMP_AGENT_DIR, CLAUDE_HOME, CLAUDE_JSON, PAAS_MODEL_BIN.
+"""
+import json
+import os
+import re
+import shutil
+import sys
+
+HOME = os.path.expanduser("~")
+ETC = os.environ.get("PAAS_OMP_ETC", "/etc/paas/omp")
+OMP_DIR = os.environ.get("PAAS_OMP_DIR", "/opt/paas/omp")
+AGENT = os.environ.get("OMP_AGENT_DIR") or os.path.join(HOME, ".omp", "agent")
+CLAUDE = os.environ.get("CLAUDE_HOME") or os.path.join(HOME, ".claude")
+CLAUDE_JSON = os.environ.get("CLAUDE_JSON") or os.path.join(HOME, ".claude.json")
+MARK = "# managed by paas (paas-omp sync); delete this line to keep your own"
+EXT_SRC = os.environ.get("PAAS_OMP_EXT") or os.path.join(ETC, "extensions")
+EXT_DIR = os.path.join(AGENT, "extensions")
+EXT_MARK = "// " + MARK[2:]
+MIRROR = os.path.join(AGENT, "paas-mirror.json")
+PAAS_MODEL = os.environ.get("PAAS_MODEL_BIN", "/opt/paas/bin/paas-model")
+ROUTE_FILE = os.environ.get("PAAS_KIT_ROUTE") or "/etc/paas-kit/route.json"
+BLOCK = re.compile(r"\n?# >>> paas\n.*?# <<< paas\n", re.S)
+
+
+def installed():
+    return os.path.isdir(OMP_DIR) or shutil.which("omp") is not None
+
+
+def load(path, default):
+    try:
+        with open(path) as f:
+            v = json.load(f)
+        return v if isinstance(v, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+DRY = False          # sync --check: report, write nothing
+CHANGES = []         # [{"path", "action": create|update|remove}] of this run
+
+
+def write(path, text, mode=0o600, track=True):
+    try:
+        if open(path).read() == text:
+            return False
+        action = "update"
+    except OSError:
+        action = "create"
+    if track:
+        CHANGES.append({"path": path, "action": action})
+    if DRY:
+        return True
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".paas-new"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+    return True
+
+
+def remove(path):
+    CHANGES.append({"path": path, "action": "remove"})
+    if not DRY:
+        os.remove(path)
+
+
+def parse_marked(text):
+    """A JSON-as-YAML text paas wrote: JSON after its # comment lines ({} when it is not)."""
+    try:
+        v = json.loads("".join(l for l in text.splitlines(True) if not l.startswith("#")))
+        return v if isinstance(v, dict) else {}
+    except ValueError:
+        return {}
+
+
+def load_marked(path):
+    try:
+        return parse_marked(open(path).read())
+    except OSError:
+        return {}
+
+
+def norm(u):
+    u = (u or "").rstrip("/")
+    return u[:-3] if u.endswith("/v1") else u
+
+
+def route_url(own):
+    """The baseUrl for a person whose LiteLLM address is `own`: Headroom's when route.json routes omp through it and
+    Headroom forwards to that same LiteLLM, else own with /v1."""
+    o = load(ROUTE_FILE, {}).get("omp")
+    if isinstance(o, dict) and o.get("via_headroom") is True and o.get("base_url") and norm(o.get("upstream")) == norm(own):
+        return str(o["base_url"])
+    return norm(own) + "/v1"
+
+
+def provider_of(doc):
+    p = (doc.get("providers") or {}).get("litellm") if isinstance(doc.get("providers"), dict) else None
+    return p if isinstance(p, dict) else None
+
+
+def dump_models(doc):
+    return MARK + "\n" + json.dumps(doc, indent=2) + "\n"
+
+
+def looks_deepseek(model_id):
+    return "deepseek" in (model_id or "").lower()
+
+
+def profile_files():
+    """models.yml and config.yml text from the person's model profile, or None without paas-model or a profile."""
+    if not os.access(PAAS_MODEL, os.X_OK):
+        return None
+    import subprocess
+    try:
+        r = subprocess.run([PAAS_MODEL, "env", "--engine", "omp", "--json"], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=20)
+        prof = json.loads(r.stdout) if r.returncode == 0 else {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    url, model = (prof.get("base_url") or "").rstrip("/"), prof.get("model") or ""
+    if not prof.get("profile") or not url or not model:
+        return None
+    url = norm(url) + "/v1"              # profiles name the LiteLLM root; omp speaks OpenAI at /v1
+    # the team file's provider and model entry (discovery, compat, reasoning, maxTokens ...), with the profile's
+    # address, key, model id, name and context
+    team = provider_of(load_marked(os.path.join(ETC, "models.yml"))) or {}
+    try:
+        base = dict(team["models"][0])
+    except (KeyError, IndexError, TypeError):
+        base = {}
+    entry = {"reasoning": True, "maxTokens": 65536, **base, "id": model, "name": prof.get("label") or model,
+             "contextWindow": prof.get("context") or base.get("contextWindow", 262144)}
+    if "compat" in entry and looks_deepseek(base.get("id")) and not looks_deepseek(model):
+        entry.pop("compat")             # chosen for a DeepSeek id by the install; not for another model
+    provider = {"type": "litellm", "discovery": {"type": "litellm"}, **team,
+                "baseUrl": url, "apiKey": f"!{PAAS_MODEL} api-key", "models": [entry]}
+    models = {"providers": {"litellm": provider}}
+    config = load_marked(os.path.join(ETC, "config.yml"))
+    config = {**config, "modelRoles": {**(config.get("modelRoles") or {}), "default": f"litellm/{model}"}}
+    config.setdefault("skills", {"customDirectories": ["~/.claude/skills"]})
+    return {"models.yml": dump_models(models), "config.yml": json.dumps(config, indent=2) + "\n"}
+
+
+def sync_file(name, profile=None):
+    src, dst = os.path.join(ETC, name), os.path.join(AGENT, name)
+    if profile:
+        text = profile[name]
+    else:
+        try:
+            text = open(src).read()
+        except OSError:
+            return f"{name}: none in {ETC}"
+    if not text.startswith(MARK):
+        text = MARK + "\n" + text
+    note = ""
+    if name == "models.yml":
+        doc = parse_marked(text)
+        prov = provider_of(doc)
+        if prov and prov.get("baseUrl"):
+            own = norm(prov["baseUrl"]) + "/v1"
+            if not DRY:                  # route -q reads it back: the LiteLLM address this person's file is for
+                write(MIRROR, json.dumps({**load(MIRROR, {}), "litellm_base_url": own}, indent=2) + "\n", track=False)
+            prov["baseUrl"] = route_url(own)
+            text = dump_models(doc)
+            note = " (via Headroom)" if prov["baseUrl"] != own else ""
+    try:
+        first = open(dst).readline().rstrip("\n")
+    except OSError:
+        first = None
+    if first is not None and first != MARK:
+        return f"{name}: your own (kept)"
+    return f"{name}: {'updated' if write(dst, text) else 'up to date'}{note}"
+
+
+def sync_agents_md():
+    p = os.path.join(AGENT, "AGENTS.md")
+    try:
+        s = open(p).read()
+    except OSError:
+        s = ""
+    s = BLOCK.sub("", s)
+    block = f"# >>> paas\n@{os.path.join(CLAUDE, 'CLAUDE.md')}\n# <<< paas\n"
+    s = s.rstrip("\n") + ("\n\n" if s.strip() else "") + block
+    return f"AGENTS.md: {'updated' if write(p, s, 0o644) else 'up to date'}"
+
+
+def sync_extensions():
+    """paas's extensions into ~/.omp/agent/extensions (omp loads every *.ts there); ones paas put there and that are
+    gone from EXT_SRC are removed; a file whose first line is not the marker is the person's and is never touched."""
+    try:
+        want = sorted(n for n in os.listdir(EXT_SRC) if n.endswith((".ts", ".js")) and os.path.isfile(os.path.join(EXT_SRC, n)))
+    except OSError:
+        want = []
+    out, kept, removed = [], [], []
+    for n in want:
+        dst = os.path.join(EXT_DIR, n)
+        try:
+            text = open(os.path.join(EXT_SRC, n)).read()
+        except OSError:
+            continue
+        try:
+            first = open(dst).readline().rstrip("\n")
+        except OSError:
+            first = None
+        if first is not None and first != EXT_MARK:
+            kept.append(n)
+            continue
+        out.append(n + (" (updated)" if write(dst, EXT_MARK + "\n" + text, 0o644) else ""))
+    try:
+        have = os.listdir(EXT_DIR)
+    except OSError:
+        have = []
+    for n in have:
+        p = os.path.join(EXT_DIR, n)
+        if n in want or not os.path.isfile(p):
+            continue
+        try:
+            mine = open(p).readline().rstrip("\n") == EXT_MARK
+        except OSError:
+            mine = False
+        if mine:
+            remove(p)
+            removed.append(n)
+    msg = f"extensions: {', '.join(out) or 'none'}"
+    if removed:
+        msg += f"; removed {', '.join(removed)}"
+    return msg + (f"; kept your own: {', '.join(kept)}" if kept else "")
+
+
+def managed_extensions():
+    try:
+        return sorted(n for n in os.listdir(EXT_DIR)
+                      if open(os.path.join(EXT_DIR, n)).readline().rstrip("\n") == EXT_MARK)
+    except OSError:
+        return []
+
+
+def to_omp(c):
+    """A Claude MCP server entry as omp's mcp.json wants it (None when it is not one we understand)."""
+    if not isinstance(c, dict):
+        return None
+    t = c.get("type") or ("stdio" if c.get("command") else "http" if c.get("url") else None)
+    if t == "stdio" and c.get("command"):
+        out = {"type": "stdio", "command": c["command"]}
+        for k in ("args", "env"):
+            if c.get(k):
+                out[k] = c[k]
+        return out
+    if t in ("http", "sse") and c.get("url"):
+        out = {"type": t, "url": c["url"]}
+        if c.get("headers"):
+            out["headers"] = c["headers"]
+        return out
+    return None
+
+
+def sync_mcp():
+    p = os.path.join(AGENT, "mcp.json")
+    try:
+        cfg = json.load(open(p)) if os.path.getsize(p) else {}
+    except OSError:
+        cfg = {}
+    except ValueError:
+        cfg = None
+    if not isinstance(cfg, dict):
+        return "mcp.json: not valid JSON, left as it is"
+    servers = cfg.get("mcpServers") if isinstance(cfg.get("mcpServers"), dict) else {}
+    mine = set(load(MIRROR, {}).get("mcpServers", []))
+    claude = load(CLAUDE_JSON, {}).get("mcpServers") or {}
+    want = {n: e for n, e in ((n, to_omp(c)) for n, c in claude.items()) if e} if isinstance(claude, dict) else {}
+    now, skipped = [], []
+    for n in list(servers):
+        if n in mine and n not in want:
+            servers.pop(n)                               # gone from Claude: gone here
+    for n, e in want.items():
+        if n in servers and n not in mine:
+            skipped.append(n)                            # the person's own server of that name in omp wins
+            continue
+        servers[n] = e
+        now.append(n)
+    if servers or os.path.exists(p):
+        cfg["mcpServers"] = servers
+        changed = write(p, json.dumps(cfg, indent=2) + "\n")
+    else:
+        changed = False
+    write(MIRROR, json.dumps({**load(MIRROR, {}), "mcpServers": sorted(now)}, indent=2) + "\n", track=False)
+    msg = f"mcp.json: {len(now)} Claude server(s) mirrored{', updated' if changed else ''}"
+    return msg + (f"; kept your own: {', '.join(skipped)}" if skipped else "")
+
+
+def cmd_sync(a):
+    global DRY
+    DRY = "--check" in a
+    if not installed():
+        if DRY and "--json" in a:
+            print(json.dumps({"ok": True, "installed": False, "in_sync": True, "changes": []}))
+        return
+    if not DRY:
+        os.makedirs(AGENT, exist_ok=True)
+    profile = profile_files()
+    out = [sync_file("models.yml", profile), sync_file("config.yml", profile), sync_agents_md(), sync_extensions(), sync_mcp()]
+    if DRY:
+        if "--json" in a:
+            print(json.dumps({"ok": True, "installed": True, "in_sync": not CHANGES, "changes": CHANGES, "agent": AGENT}))
+        else:
+            for c in CHANGES:
+                print(f"would {c['action']} {c['path']}")
+            print("omp: in sync" if not CHANGES else f"omp: {len(CHANGES)} change(s) pending (paas-omp sync)")
+        sys.exit(1 if CHANGES else 0)
+    if "-q" not in a:
+        print("omp: " + "; ".join(out))
+
+
+def cmd_route(a):
+    """Fast path for the launchers: only the person's paas-managed models.yml, only its baseUrl."""
+    p = os.path.join(AGENT, "models.yml")
+    try:
+        text = open(p).read()
+    except OSError:
+        return
+    if not text.startswith(MARK + "\n"):
+        return                           # missing marker: the person's own file
+    doc = parse_marked(text)
+    prov = provider_of(doc)
+    if not prov or not prov.get("baseUrl"):
+        return
+    own = load(MIRROR, {}).get("litellm_base_url") or (provider_of(load_marked(os.path.join(ETC, "models.yml"))) or {}).get("baseUrl")
+    if not own:
+        return
+    url = route_url(own)
+    if prov["baseUrl"] != url:
+        prov["baseUrl"] = url
+        write(p, dump_models(doc), track=False)
+    if "-q" not in a:
+        print(f"omp: {url}" + (" (via Headroom)" if norm(url) != norm(own) else ""))
+
+
+def cmd_status(a):
+    st = {"installed": installed(), "dir": OMP_DIR, "agent": AGENT,
+          "version": (open(os.path.join(OMP_DIR, "VERSION")).read().strip() if os.path.isfile(os.path.join(OMP_DIR, "VERSION")) else ""),
+          "team_model": os.path.isfile(os.path.join(ETC, "models.yml")),
+          "managed": {n: (open(os.path.join(AGENT, n)).readline().rstrip("\n") == MARK) if os.path.isfile(os.path.join(AGENT, n)) else None
+                      for n in ("models.yml", "config.yml")},
+          "mirrored_mcp": load(MIRROR, {}).get("mcpServers", []), "extensions": managed_extensions()}
+    if "--json" in a:
+        print(json.dumps({"ok": True, **st}))
+        return
+    if not st["installed"]:
+        print("omp is not installed on this VM")
+        return
+    print(f"omp {st['version'] or '?'} in {OMP_DIR}; team model: {'yes' if st['team_model'] else 'no'}")
+    for n, m in st["managed"].items():
+        print(f"  {n}: {'missing' if m is None else 'from paas' if m else 'your own'}")
+    print(f"  extensions from paas: {', '.join(st['extensions']) or 'none'}")
+    print(f"  Claude MCP servers mirrored: {', '.join(st['mirrored_mcp']) or 'none'}")
+
+
+def main():
+    cmds = {"sync": cmd_sync, "route": cmd_route, "status": cmd_status}
+    if len(sys.argv) < 2 or sys.argv[1] not in cmds:
+        print(__doc__.strip())
+        sys.exit(0 if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help") else 1)
+    cmds[sys.argv[1]](sys.argv[2:])
+
+
+if __name__ == "__main__":
+    main()

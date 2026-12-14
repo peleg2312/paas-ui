@@ -3,7 +3,8 @@ python3 tests/test_market_connections.py"""
 import http.server, json, os, pwd, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
 
 if os.geteuid() != 0:
-    sys.exit("skip: needs root (makes a test user)")
+    print("skipped: needs root (makes a test user)")
+    sys.exit(77)
 here = os.path.dirname(os.path.abspath(__file__))
 tool = os.path.abspath(os.path.join(here, "..", "market", "paas_market.py"))
 tab = os.path.abspath(os.path.join(here, "..", "ui", "tabs", "paas-market"))
