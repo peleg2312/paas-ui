@@ -417,7 +417,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.
 }
 // <<< paas shared
 
-
 // Marketplace tab: search the VM's skills, agents and MCP servers; add / remove / update them for yourself (data: server.js).
 // Other marketplaces root added (paas-market source add) are their own sections, closed until clicked.
 // Browse follows the Raycast store / VS Code gallery: a type tile, the human name (the /command in mono under it), one
