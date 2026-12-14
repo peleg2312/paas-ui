@@ -308,6 +308,32 @@ export function mount(container, api) {
     return new Blob([bytes], { type });
   };
 
+  // Download through the UI's streaming route (/api/paas/download, any size, straight to disk); the copy already
+  // loaded for the preview is the fallback (a reports folder set elsewhere with PAAS_REPORTS_DIR)
+  async function save(p, loaded) {
+    let token = null;
+    try { token = localStorage.getItem('auth-token'); } catch { /* storage blocked */ }
+    let why = 'the server could not be reached';
+    try {
+      const r = await fetch(`/api/paas/download/prepare?path=${encodeURIComponent(`~/reports/${p}`)}`, { cache: 'no-store', headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.url) {
+        const a = document.createElement('a');
+        a.href = d.url; a.download = d.name; a.hidden = true;
+        document.body.appendChild(a); a.click(); a.remove();
+        return st.say(`Downloading ${d.name} (${fmtSize(d.size)})`);
+      }
+      why = d.message || `the server answered ${r.status}`;
+    } catch { /* fall back below */ }
+    if (!loaded) return st.say(`Could not download ${p}: ${why}`);
+    const url = URL.createObjectURL(blobOf(loaded));
+    const a = document.createElement('a');
+    a.href = url; a.download = loaded.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    st.say(`Saved ${loaded.name} (${fmtSize(loaded.size)})`);
+  }
+
   async function open(p, auto) {
     selected = p;
     renderList();
@@ -316,9 +342,11 @@ export function mount(container, api) {
     viewEl.querySelector('[data-b]').addEventListener('click', () => root.classList.remove('open'));
     let d;
     try { d = await api.rpc('GET', `file?path=${encodeURIComponent(p)}`); } catch (err) {
-      const msg = /25 MB/.test(err.message || '') ? 'This file is over 25 MB and cannot be previewed here. Ask Claude to split it, or ask your admin to copy it.' : (err.message || err);
-      viewEl.innerHTML = `<div class="vh"><button class="btn ghost back" data-b>${icon('chevron')} All reports</button></div>`;
+      const big = /25 MB/.test(err.message || '');
+      const msg = big ? 'This file is over 25 MB, too big to preview here. Download it to open it on your computer.' : (err.message || err);
+      viewEl.innerHTML = `<div class="vh"><button class="btn ghost back" data-b>${icon('chevron')} All reports</button><div class="n" title="${esc(p)}">${esc(p)}</div><button class="btn" data-dl>${icon('download')} Download</button></div>`;
       viewEl.querySelector('[data-b]').addEventListener('click', () => root.classList.remove('open'));
+      viewEl.querySelector('[data-dl]').addEventListener('click', () => { void save(p, null); });
       viewEl.appendChild(errorBlock(`Could not open ${p}: ${msg}`, () => open(p)));
       return;
     }
@@ -341,14 +369,7 @@ export function mount(container, api) {
     }
     viewEl.innerHTML = `<div class="vh"><button class="btn ghost back" data-b>${icon('chevron')} All reports</button><div class="n" title="${esc(p)}">${esc(p)}</div><button class="btn" data-dl>${icon('download')} Download</button></div><div class="body">${body}</div>`;
     viewEl.querySelector('[data-b]').addEventListener('click', () => root.classList.remove('open'));
-    viewEl.querySelector('[data-dl]').addEventListener('click', (ev) => {
-      const url = URL.createObjectURL(blobOf(d));
-      const a = document.createElement('a');
-      a.href = url; a.download = d.name;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      st.say(`Saved ${d.name} (${fmtSize(d.size)})`);
-    });
+    viewEl.querySelector('[data-dl]').addEventListener('click', () => { void save(p, d); });
     if (!auto && matchMedia('(max-width:760px)').matches) viewEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
