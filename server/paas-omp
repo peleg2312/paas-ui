@@ -5,15 +5,17 @@
   paas-omp status [--json] what is installed and what was mirrored
 
 sync:
-  ~/.omp/agent/models.yml, config.yml  copied from /etc/paas/omp/ (the team's model through LiteLLM) when missing, or
-                                       while the person's copy still starts with the paas marker line
+  ~/.omp/agent/models.yml, config.yml  the person's model profile when paas-model is installed (`paas-model env
+                                       --engine omp --json`), else copied from /etc/paas/omp/ (the team's model through
+                                       LiteLLM); written when missing, or while the person's copy still starts with the
+                                       paas marker line
   ~/.omp/agent/AGENTS.md               a marked block importing ~/.claude/CLAUDE.md: their own rules and the rules of the
                                        brains they have on (paas-brain writes @imports there)
   ~/.omp/agent/mcp.json                their Claude user MCP servers (~/.claude.json mcpServers); names mirrored are
                                        remembered in ~/.omp/agent/paas-mirror.json, so ones gone from Claude go here
                                        too, and servers they added in omp themselves are never touched
 Does nothing when omp is not installed. Python 3.9 standard library; runs as the person.
-Env (tests): PAAS_OMP_ETC, PAAS_OMP_DIR, OMP_AGENT_DIR, CLAUDE_HOME, CLAUDE_JSON.
+Env (tests): PAAS_OMP_ETC, PAAS_OMP_DIR, OMP_AGENT_DIR, CLAUDE_HOME, CLAUDE_JSON, PAAS_MODEL_BIN.
 """
 import json
 import os
@@ -29,6 +31,7 @@ CLAUDE = os.environ.get("CLAUDE_HOME") or os.path.join(HOME, ".claude")
 CLAUDE_JSON = os.environ.get("CLAUDE_JSON") or os.path.join(HOME, ".claude.json")
 MARK = "# managed by paas (paas-omp sync); delete this line to keep your own"
 MIRROR = os.path.join(AGENT, "paas-mirror.json")
+PAAS_MODEL = os.environ.get("PAAS_MODEL_BIN", "/opt/paas/bin/paas-model")
 BLOCK = re.compile(r"\n?# >>> paas\n.*?# <<< paas\n", re.S)
 
 
@@ -60,12 +63,57 @@ def write(path, text, mode=0o600):
     return True
 
 
-def sync_file(name):
-    src, dst = os.path.join(ETC, name), os.path.join(AGENT, name)
+def load_marked(path):
+    """A JSON-as-YAML file paas wrote: JSON after its # comment lines."""
     try:
-        text = open(src).read()
-    except OSError:
-        return f"{name}: none in {ETC}"
+        text = "".join(l for l in open(path) if not l.startswith("#"))
+        v = json.loads(text)
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def profile_files():
+    """models.yml and config.yml text from the person's model profile, or None without paas-model or a profile."""
+    if not os.access(PAAS_MODEL, os.X_OK):
+        return None
+    import subprocess
+    try:
+        r = subprocess.run([PAAS_MODEL, "env", "--engine", "omp", "--json"], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=20)
+        prof = json.loads(r.stdout) if r.returncode == 0 else {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    url, model = (prof.get("base_url") or "").rstrip("/"), prof.get("model") or ""
+    if not prof.get("profile") or not url or not model:
+        return None
+    if not url.endswith("/v1"):
+        url += "/v1"                     # profiles name the LiteLLM root; omp speaks OpenAI at /v1
+    defaults = load_marked(os.path.join(ETC, "models.yml"))
+    try:
+        base = defaults["providers"]["litellm"]["models"][0]
+    except (KeyError, IndexError, TypeError):
+        base = {}
+    entry = {"id": model, "name": prof.get("label") or model, "reasoning": True,
+             "contextWindow": prof.get("context") or base.get("contextWindow", 262144),
+             "maxTokens": base.get("maxTokens", 65536)}
+    models = {"providers": {"litellm": {"type": "litellm", "baseUrl": url, "apiKey": f"!{PAAS_MODEL} api-key",
+                                        "models": [entry]}}}
+    config = load_marked(os.path.join(ETC, "config.yml"))
+    config = {**config, "modelRoles": {**(config.get("modelRoles") or {}), "default": f"litellm/{model}"}}
+    config.setdefault("skills", {"customDirectories": ["~/.claude/skills"]})
+    return {"models.yml": json.dumps(models, indent=2) + "\n", "config.yml": json.dumps(config, indent=2) + "\n"}
+
+
+def sync_file(name, profile=None):
+    src, dst = os.path.join(ETC, name), os.path.join(AGENT, name)
+    if profile:
+        text = profile[name]
+    else:
+        try:
+            text = open(src).read()
+        except OSError:
+            return f"{name}: none in {ETC}"
     if not text.startswith(MARK):
         text = MARK + "\n" + text
     try:
@@ -146,7 +194,8 @@ def cmd_sync(a):
     if not installed():
         return
     os.makedirs(AGENT, exist_ok=True)
-    out = [sync_file("models.yml"), sync_file("config.yml"), sync_agents_md(), sync_mcp()]
+    profile = profile_files()
+    out = [sync_file("models.yml", profile), sync_file("config.yml", profile), sync_agents_md(), sync_mcp()]
     if "-q" not in a:
         print("omp: " + "; ".join(out))
 

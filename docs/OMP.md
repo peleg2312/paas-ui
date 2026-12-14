@@ -39,6 +39,13 @@ Run as the person by `paas-user provision` (every sign-in) and by `paas-brain on
 
 `paas-omp status [--json]` shows what is installed and mirrored. Nothing happens when omp is not installed.
 
+### Model profiles
+
+When `paas-model` is installed (model profiles), `paas-omp sync` writes `models.yml` and `config.yml` from
+`paas-model env --engine omp --json` instead of copying `/etc/paas/omp`: the profile's LiteLLM address (with `/v1`
+added), its model and context, and `paas-model api-key` as the key command. Without paas-model, or with no profile in
+force, the files in `/etc/paas/omp` are used. After `paas-model use <name>` run `paas-omp sync` so omp follows.
+
 ## Brains
 
 `paas-brain on <brain>` adds the brain's marketplace to omp too (`omp plugin marketplace add <dir>`,
