@@ -19,8 +19,10 @@
   paas upgrade [PACK.tar.gz]                 git pull (or an update pack from scripts/update-pack.sh), a backup, then
                                              paas apply --full; undone by itself when the gate or the timer is down after
   paas rollback                              undo the last upgrade (files and code), then paas apply --full
-  paas backup [FILE] | restore FILE          settings, secrets, shared chats, Marketplace state and each person's
-                                             schedules and choices in one tar (homes are not included)
+  paas backup [--homes] [FILE] | restore FILE
+                                             settings, secrets, shared chats, Marketplace state and each person's
+                                             schedules and choices in one tar; --homes adds their chats, ~/reports and
+                                             the brains' clones (paas-backup.timer: nightly, last 7 in /var/backups/paas)
   paas user|brain|team|model|market|addon|settings ...
                                              the existing tools (paas-user, paas-brain, paas-team, paas-model,
                                              paas-market, paas-kit, paas-settings) with the same verbs
@@ -851,24 +853,40 @@ PERSONAL = (".claude/paas-schedule", ".claude/paas-model.json", ".claude/paas-br
 
 
 def cmd_backup(a):
+    # --homes: also each person's chats (~/.claude/projects, ~/chats), ~/reports and the brains' clones on this VM.
+    # Links, hard links and devices in those are left out (restore refuses them); a home folder that is a link
+    # (~/reports -> ~/storage-reports) is saved under its real path. Written to FILE.part, then renamed
     need_root()
+    homes = "--homes" in a
+    a = [x for x in a if x != "--homes"]
     dest = a[0] if a else f"/root/paas-backup-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
     paths = [ETC, os.path.dirname(KIT_CONF), "/etc/claude-code", os.path.join(P, "shared-chats"),
              os.path.join(P, "marketplace", "feedback"), os.path.join(P, "marketplace", "contrib")]
+    extra = [os.path.join(P, "brains"), os.path.join(P, "teams")] if homes else []
     for u in people():
         try:
             home = pwd.getpwnam(u).pw_dir
         except KeyError:
             continue
         paths += [os.path.join(home, x) for x in PERSONAL]
-    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        if homes:
+            extra += [os.path.realpath(os.path.join(home, x)) for x in (".claude/projects", "chats", "reports")]
+
+    def plain(m):
+        return None if m.issym() or m.islnk() or m.isdev() else m
+    fd = os.open(dest + ".part", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     n = 0
     with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as t:
         for p in paths:
             if os.path.exists(p):
                 t.add(p, arcname=p.lstrip("/"))
                 n += 1
-    print(f"backup: {dest} ({n} item(s); people's homes are not included)")
+        for p in dict.fromkeys(extra):
+            if os.path.isdir(p):
+                t.add(p, arcname=p.lstrip("/"), filter=plain)
+                n += 1
+    os.replace(dest + ".part", dest)
+    print(f"backup: {dest} ({n} item(s); {'with' if homes else 'without'} people's chats and reports)")
 
 
 def cmd_restore(a):

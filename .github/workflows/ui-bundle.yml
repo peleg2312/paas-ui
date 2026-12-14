@@ -1,0 +1,53 @@
+# The built web UI (ui/bundle) is made here and only here, so pull requests never conflict on it.
+#  - on main: after a merge that changed ui/build/** (brand.py, overlays, the CloudCLI commit), rebuild the bundle and
+#    commit it to main as one bot commit. Runs one at a time; a newer merge waits and rebuilds again.
+#  - on a pull request: fail when the PR itself changes ui/bundle/ (drop it: git checkout origin/main -- ui/bundle).
+# docs/CONTRIBUTING.md has the rule.
+name: UI bundle
+on:
+  push:
+    branches: [main]
+    paths: ['ui/build/**', '.github/workflows/ui-bundle.yml']
+  pull_request:
+    paths: ['ui/bundle/**']
+  workflow_dispatch:
+concurrency:
+  group: ui-bundle-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  no-bundle-in-prs:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "This pull request changes ui/bundle/. The bundle is built on main after the merge (this workflow),"
+          echo "never in a pull request. Drop it from the branch:"
+          echo "  git checkout origin/main -- ui/bundle && git commit -m 'Leave the UI bundle to main' && git push"
+          exit 1
+  build:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the bundle
+        run: sh ui/build/build-bundle.sh
+      - name: Commit it to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A ui/bundle
+          if git diff --cached --quiet; then echo "bundle unchanged"; exit 0; fi
+          git commit -q -m "Rebuild the UI bundle from ui/build at ${GITHUB_SHA::7} [skip ci]"
+          for i in 1 2 3 4; do
+            git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0
+            sleep $((i * 10))
+          done
+          exit 1

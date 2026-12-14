@@ -143,7 +143,8 @@ Docker works (start `dockerd` if it is not running). EL9 package mirrors are blo
 `geerlingguy/docker-rockylinux9-ansible` (Rocky 9 + systemd, no git), Claude Code from npm
 (`npm install --prefix <dir> @anthropic-ai/claude-code`, pass `CLAUDE_PKG=<dir>`) and git from conda-forge via
 micromamba (pass `GIT_PREFIX=<env dir>`):
-`GIT_PREFIX=... PY312_PREFIX=/opt/py312 sh tests/test-install.sh` (CLAUDE_PKG optional now) and `sh tests/test-gate.sh`
+`GIT_PREFIX=... PY312_PREFIX=/opt/py312 sh tests/test-install.sh` (CLAUDE_PKG optional now), `sh tests/test-gate.sh`
+and `GIT_PREFIX=... OLD_REV=<older commit> sh tests/test-upgrade.sh` (install the older code, add a person and state, upgrade)
 (python 3.12 for paas-kit: `micromamba create -p /opt/py312 -c conda-forge python=3.12`, same path on host and container).
 Rebuilding the UI bundle: `WORK=<scratch> sh ui/build/build-bundle.sh` (docs/BUILD.md).
 Commit rule: no Co-Authored-By line (the user's earlier CLAUDE.md rule).

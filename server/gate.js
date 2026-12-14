@@ -75,6 +75,35 @@ function tokenMatches(token, tokenHash) {
   return crypto.timingSafeEqual(crypto.createHash('sha256').update(token).digest(), Buffer.from(tokenHash, 'hex'));
 }
 
+/** Who listens where a connection to 127.0.0.1:<port> lands (/proc/net/tcp and tcp6 text): 'none', 'ok' (every such
+ * listener belongs to uid) or 'foreign'. Another account could bind a stopped instance's port and catch its password. */
+const LOOPBACK = new Set(['0100007F', '00000000', '00000000000000000000000000000000', '0000000000000000FFFF00000100007F']);
+function listenerState(texts, port, uid) {
+  let seen = false;
+  for (const text of texts) {
+    for (const line of String(text || '').split('\n').slice(1)) {
+      const c = line.trim().split(/\s+/);
+      if (c[3] !== '0A' || !c[1]) continue; // 0A = LISTEN
+      const [addr, hex] = c[1].split(':');
+      if (parseInt(hex, 16) !== port || !LOOPBACK.has(addr.toUpperCase())) continue;
+      if (Number(c[7]) !== uid) return 'foreign';
+      seen = true;
+    }
+  }
+  return seen ? 'ok' : 'none';
+}
+
+/** A sign-in POST sent by another site's page (login CSRF). Clients that send neither header (curl) pass. */
+function foreignPost(headers) {
+  const site = headers['sec-fetch-site'];
+  if (site && site !== 'same-origin' && site !== 'none') return true;
+  if (!headers.origin) return false;
+  try {
+    const o = new URL(headers.origin);
+    return o.protocol !== 'https:' || o.host !== String(headers.host || '').toLowerCase().replace(/:443$/, '');
+  } catch { return true; } // "null" (a sandboxed page) and anything unreadable
+}
+
 if (process.argv.includes('--self-test')) {
   const assert = require('assert');
   const M = 60000;
@@ -109,6 +138,21 @@ if (process.argv.includes('--self-test')) {
   const tok = 'ab'.repeat(32);
   const th = crypto.createHash('sha256').update(tok).digest('hex');
   assert.ok(tokenMatches(tok, th) && !tokenMatches(`${tok}x`, th) && !tokenMatches('', th) && !tokenMatches(tok, 'nothex') && !tokenMatches(tok, undefined));
+  const head = '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n';
+  const row = (addr, port, st, uid) => `   0: ${addr}:${port.toString(16).toUpperCase().padStart(4, '0')} 00000000:0000 ${st} 00000000:00000000 00:00000000 00000000  ${uid}        0 1 1 0000000000000000 100 0 0 10 0\n`;
+  assert.strictEqual(listenerState([head + row('0100007F', 41001, '0A', 1000)], 41001, 1000), 'ok');
+  assert.strictEqual(listenerState([head + row('0100007F', 41001, '0A', 1001)], 41001, 1000), 'foreign');
+  assert.strictEqual(listenerState([head + row('00000000', 41001, '0A', 1001), head], 41001, 1000), 'foreign');
+  assert.strictEqual(listenerState([head, head + row('00000000000000000000000000000000', 41001, '0A', 1001)], 41001, 1000), 'foreign');
+  assert.strictEqual(listenerState([head + row('0100007F', 41001, '01', 1001) + row('0A00020F', 41001, '0A', 1001)], 41001, 1000), 'none');
+  assert.strictEqual(listenerState([head + row('0100007F', 41002, '0A', 1001)], 41001, 1000), 'none');
+  assert.strictEqual(listenerState(['', undefined], 41001, 0), 'none');
+  const H = { host: 'vm:3001' };
+  assert.ok(!foreignPost(H) && !foreignPost({ ...H, origin: 'https://vm:3001', 'sec-fetch-site': 'same-origin' }));
+  assert.ok(!foreignPost({ ...H, 'sec-fetch-site': 'none' }) && !foreignPost({ host: 'vm', origin: 'https://vm' }));
+  assert.ok(foreignPost({ ...H, origin: 'https://evil.example' }) && foreignPost({ ...H, origin: 'null' }));
+  assert.ok(foreignPost({ ...H, origin: 'http://vm:3001' }) && foreignPost({ ...H, 'sec-fetch-site': 'cross-site' }));
+  assert.ok(foreignPost({ ...H, 'sec-fetch-site': 'same-site', origin: 'https://vm:3001' }));
   console.log('gate self-test ok');
   process.exit(0);
 }
@@ -272,6 +316,34 @@ const healthy = (port) => new Promise((resolve) => {
   req.on('error', () => resolve(false)).on('timeout', () => req.destroy());
 });
 
+/** The account's uid (cached: it does not change while the gate runs). */
+const uids = new Map();
+async function uidOf(user) {
+  if (!uids.has(user)) {
+    const out = await run('id', ['-u', '--', user]);
+    if (!out || !/^\d+$/.test(out.trim())) return null;
+    uids.set(user, Number(out.trim()));
+  }
+  return uids.get(user);
+}
+
+/** Is the socket listening on the user's port the user's own? 'ok', 'none' or 'foreign' (logged). One read of /proc
+ * per check; an 'ok' is trusted for 1 s so a page's burst of requests reads /proc once. */
+const owned = new Map(); // user -> { port, t }
+async function portOwner(user, port) {
+  const c = owned.get(user);
+  if (c && c.port === port && Date.now() - c.t < 1000) return 'ok';
+  const uid = await uidOf(user);
+  let texts;
+  try {
+    texts = [await fs.promises.readFile('/proc/net/tcp', 'utf8'), await fs.promises.readFile('/proc/net/tcp6', 'utf8').catch(() => '')];
+  } catch (e) { log(`cannot read /proc/net/tcp (${e.code}): not using paas-ui@${user}`); return 'foreign'; }
+  const state = uid === null ? 'foreign' : listenerState(texts, port, uid);
+  if (state === 'ok') owned.set(user, { port, t: Date.now() }); else owned.delete(user);
+  if (state === 'foreign') log(`port ${port} of paas-ui@${user} is held by another account (or the uid is unknown): not using it`);
+  return state;
+}
+
 /** First sign-in, or a home never provisioned: paas-user provision (never fatal; one run per user at a time). */
 const provisioning = new Map();
 function provisionUser(user) {
@@ -301,11 +373,17 @@ function ensureInstance(user) {
     starting.set(user, (async () => {
       await createEnv(user);
       const port = instancePort(user);
-      if (await healthy(port)) return port;
+      if (!port) return null;
+      let own = await portOwner(user, port);
+      if (own === 'foreign') return null;
+      if (own === 'ok' && await healthy(port)) return port;
       log(`starting paas-ui@${user}`);
+      await run('systemctl', ['reset-failed', `paas-ui@${user}`]); // a person asking: past the unit's crash-loop limit too
       await run('systemctl', ['start', `paas-ui@${user}`], 30000);
       for (const end = Date.now() + 60000; Date.now() < end; await sleep(500)) {
-        if (await healthy(port)) return port;
+        own = await portOwner(user, port);
+        if (own === 'foreign') return null;
+        if (own === 'ok' && await healthy(port)) return port;
       }
       log(`paas-ui@${user} did not answer /health within 60 s`);
       return null;
@@ -314,8 +392,9 @@ function ensureInstance(user) {
   return starting.get(user);
 }
 
-/** The instance checks the password again, as its own user, and hands out the browser's token. */
-const instanceLogin = (port, username, password) => new Promise((resolve) => {
+/** The instance checks the password again, as its own user, and hands out the browser's token. The password goes only
+ * to a port the user's own account listens on. */
+const instanceLogin = async (port, username, password) => ((await portOwner(username, port)) !== 'ok' ? { status: 502, token: null } : new Promise((resolve) => {
   const body = JSON.stringify({ username, password });
   const req = http.request({
     host: '127.0.0.1', port, path: '/api/auth/login', method: 'POST', timeout: 30000,
@@ -332,20 +411,53 @@ const instanceLogin = (port, username, password) => new Promise((resolve) => {
   });
   req.on('error', () => resolve({ status: 502, token: null })).on('timeout', () => req.destroy());
   req.end(body);
-});
+}));
 
 /** A socket to the user's instance, starting the instance when it is not running (crash, reboot, stopped). */
 async function connectUpstream(user) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const port = attempt ? await ensureInstance(user) : instancePort(user);
     if (!port) return null;
+    const own = await portOwner(user, port); // never send the cookie, token or a request to another account's listener
+    if (own === 'foreign') return null;
+    if (own === 'none') continue;
     const sock = await new Promise((resolve) => {
       const s = net.connect(port, '127.0.0.1');
       s.once('connect', () => resolve(s)).once('error', () => resolve(null));
     });
     if (sock) return sock.on('error', () => { /* the request or pipe using it reports it */ });
+    owned.delete(user);
   }
   return null;
+}
+
+// ---- a hung instance: no answer to a request within UPSTREAM_WAIT_MS and /health fails twice -> restart it ----------
+
+const UPSTREAM_WAIT_MS = Math.max(10, Number(process.env.GATE_UPSTREAM_WAIT_SECONDS || 60) || 60) * 1000;
+const hungChecks = new Map(); // user -> promise: true when the instance was restarted (one check per user at a time)
+function instanceHung(user) {
+  if (!hungChecks.has(user)) {
+    hungChecks.set(user, (async () => {
+      const port = instancePort(user);
+      for (let i = 0; i < 2; i++) {
+        if (port && await healthy(port)) return false; // only slow: keep waiting
+        if (!i) await sleep(5000);
+      }
+      log(`paas-ui@${user} answered nothing for ${UPSTREAM_WAIT_MS / 1000} s and failed /health twice: restarting it`);
+      owned.delete(user);
+      await run('systemctl', ['reset-failed', `paas-ui@${user}`]);
+      await run('systemctl', ['restart', `paas-ui@${user}`], 60000);
+      return true;
+    })().finally(() => hungChecks.delete(user)));
+  }
+  return hungChecks.get(user);
+}
+const HUNG = 'Your workspace stopped answering, so it is being restarted. Wait a moment, then reload the page.';
+function sendHung(req, res) {
+  if (/text\/html/.test(req.headers.accept || '')) {
+    send(res, 503, 'text/html; charset=utf-8', `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Restarting - ${esc(BRAND)}</title><p style="font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 16px">${HUNG}</p>`);
+  } else sendJson(res, 503, { error: HUNG });
 }
 
 // ---- idle stop: an instance nobody uses gives its RAM back; the next request starts it again (connectUpstream) ----
@@ -377,6 +489,7 @@ async function idleSweep() {
       log(`stopping idle paas-ui@${u}`);
       lastSeen.delete(u);
       await run('systemctl', ['stop', `paas-ui@${u}`], 30000);
+      owned.delete(u); // after the stop: a request during it must not leave a stale "ok" behind
     }
   } finally { sweeping = false; }
 }
@@ -602,7 +715,10 @@ async function proxy(req, res, user) {
   res.on('close', () => touch(user)); // a long download or chat stream counts until it ends
   const sock = await connectUpstream(user);
   if (!sock) return sendJson(res, 502, { error: 'Your workspace did not start. Try again in a minute.' });
+  let waiting = null;
+  let gaveUp = false;
   const up = http.request({ method: req.method, path: req.url, headers: forwardHeaders(req), createConnection: () => sock }, (ur) => {
+    clearTimeout(waiting); // headers came: a stream may now run as long as it likes
     const h = { ...ur.headers };
     delete h.connection;
     delete h['keep-alive'];
@@ -626,10 +742,24 @@ async function proxy(req, res, user) {
     res.writeHead(ur.statusCode, h);
     ur.pipe(z).pipe(res);
   });
+  // the clock starts once the whole request is sent (a long upload is not a hang); a slow but healthy instance is waited for
+  const wait = () => {
+    waiting = setTimeout(async () => {
+      if (res.headersSent || res.destroyed) return;
+      if (!(await instanceHung(user))) { if (!res.headersSent && !res.destroyed) wait(); return; }
+      if (res.headersSent || res.destroyed) return;
+      gaveUp = true;
+      sendHung(req, res);
+      up.destroy();
+    }, UPSTREAM_WAIT_MS);
+  };
+  up.on('finish', wait);
   up.on('error', () => {
+    clearTimeout(waiting);
+    if (gaveUp) return;
     if (!res.headersSent) sendJson(res, 502, { error: 'Your workspace stopped answering' }); else res.destroy();
   });
-  res.on('close', () => { if (!res.writableFinished) up.destroy(); });
+  res.on('close', () => { clearTimeout(waiting); if (!res.writableFinished) up.destroy(); });
   req.pipe(up); // streamed: uploads
 }
 
@@ -958,7 +1088,14 @@ async function handle(req, res) {
   const hookTarget = post && path.startsWith('/paas-gate/hook/') ? hookPath(path) : null;
   if (hookTarget) return hook(req, res, hookTarget);
   if (post && path.startsWith('/paas-gate/hook/')) return sendJson(res, 404, { error: 'not found' });
-  if (post && (path === '/paas-gate/login' || path === '/api/auth/login')) return login(req, res, path === '/api/auth/login');
+  if (post && (path === '/paas-gate/login' || path === '/api/auth/login')) {
+    if (foreignPost(req.headers)) { // another site's page posting a sign-in (login CSRF): the person must sign in here
+      log(`sign-in refused: posted from another site (origin=${String(req.headers.origin || '-').slice(0, 100)} ip=${clientIp(req)})`);
+      req.resume();
+      return path === '/api/auth/login' ? sendJson(res, 403, { error: 'Sign in from this page' }) : sendPage(res, 403, 'Sign in on this page, not from another site.');
+    }
+    return login(req, res, path === '/api/auth/login');
+  }
   const user = sessionUser(req);
   if ((post && path === '/api/auth/logout') || (req.method === 'GET' && path === '/paas-gate/logout')) {
     res.setHeader('set-cookie', CLEAR);

@@ -14,3 +14,5 @@ cannot import sibling files.
 - Helpers: `esc`, `el`, `icon`, `header(title, sub, actionsHtml)`, `skeleton(kind)`, `tags(list, max)`, `errorBlock`, `emptyBlock`, `statusLine`, `confirmInline`, `busy`,
   `fmtSize`, `fmtTime`. A tab must not define these names itself (sync drops a duplicate one-line `esc`, `fmtSize`, `fmtTime`).
 - No `alert`/`confirm`/`prompt`: use `confirmInline` and `statusLine`.
+- Backends: `shared-server.js` (`explainFailure(err, stdout, stderr, tool, gitServer)`: a failed command as one plain sentence,
+  full output to the log) is pasted into every `*/server.js` that has the `// >>> paas server shared` and `// <<< paas server shared` lines.

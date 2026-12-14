@@ -2,7 +2,7 @@
 search (prefix, phrase, filters, odd input), titles as the Chat sidebar shows them, share sanitizing, share / open /
 copy / revoke, scan fallback.  python3 tests/test_paas_chats.py
 The multi-account test (permissions between people, claude --resume of a copy) is ui/tabs/paas-chats/test_chats.sh."""
-import json, os, shutil, sqlite3, subprocess, sys, tempfile, time
+import json, os, re, shutil, sqlite3, subprocess, sys, tempfile, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 tab = os.path.join(here, "..", "ui", "tabs", "paas-chats")
@@ -79,9 +79,21 @@ try:
     check("open: sharer is the file's owner", d["mine"] and d["mode"] == "copy" and d["messages"])
     c = call("copy", {"id": sh["id"]})
     L = [json.loads(l) for l in open(c["path"])]
-    check("copy: ~/chats project, fresh ids, alternating", c["path"].startswith(os.path.join(proj, home.replace("/", "-").replace(".", "-") + "-chats"))
+    check("copy: ~/chats project, fresh ids, alternating", c["path"].startswith(os.path.join(proj, re.sub(r"[^a-zA-Z0-9]", "-", home) + "-chats"))
           and all(l["sessionId"] == c["session"] for l in L)
           and [l["type"] for l in L if l["type"] in ("user", "assistant")][:2] == ["user", "assistant"])
+    check("copy: a note turn first names the sharer", "shared chat" in L[0]["message"]["content"] and "not answers Claude gave" in L[0]["message"]["content"])
+    doc = json.load(open(f))
+    for k, (who, mode) in enumerate((("someone-else", 0o640), (doc["from"], 0o662))):   # names another person / others may write it
+        fid = "%032x" % (k + 1)
+        g = os.path.join(drop, fid + ".json")
+        open(g, "w").write(json.dumps(dict(doc, id=fid, **{"from": who})))
+        os.chmod(g, mode)
+        check("copy refused: %s" % ("not the person it names" if k == 0 else "group/world-writable"), call("copy", {"id": fid}).get("code") == 403)
+        os.unlink(g)
+    os.mkfifo(os.path.join(drop, "%032x.json" % 9))
+    check("a fifo share is refused, not waited on", call("shared", {"id": "%032x" % 9}).get("code") == 422)
+    os.unlink(os.path.join(drop, "%032x.json" % 9))
     check("my shares", [x["id"] for x in call("myshares")["shares"]] == [sh["id"]])
     check("revoke", call("revoke", {"id": sh["id"]})["existed"] and not os.path.exists(f) and call("shared", {"id": sh["id"]})["code"] == 404)
     check("no drop folder: 503 with a plain message", call("share", {"session": K, "mode": "view"}, PAAS_SHARED_CHATS=home + "/none")["code"] == 503)
