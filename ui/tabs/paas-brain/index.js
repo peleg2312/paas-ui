@@ -239,7 +239,7 @@ export function mount(container, api) {
       <p class="sub">Any git repository with Claude Code content: a plugin marketplace, a plugin, skills/ and agents/ folders, or a
       .claude/ folder, with an optional CLAUDE.md of rules. Nothing in it is changed.</p>
       <div class="row">
-        <div class="field" style="flex:0 1 200px"><label for="bn">Name</label><input id="bn" required pattern="[a-z][a-z0-9_-]{0,31}" placeholder="team-x"></div>
+        <div class="field" style="flex:0 1 200px"><label for="bn">Name</label><input id="bn" required pattern="[a-z][a-z0-9_\\-]{0,31}" placeholder="team-x"></div>
         <div class="field" style="flex:1 1 360px"><label for="bu">Git url or folder</label><input id="bu" required placeholder="https://gitlab.example.com/group/brain.git"></div>
       </div>
       <div class="row">
