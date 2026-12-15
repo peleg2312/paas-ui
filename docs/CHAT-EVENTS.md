@@ -12,6 +12,7 @@ omp) emits these `NormalizedMessage` events through its run writer. The registry
 | `thinking_delta` | `content`, `partId`, `offset` | a piece of reasoning |
 | `tool_input_delta` | `content` (a piece of the JSON input text), `partId`, `offset`, `toolId`, `toolName` | a piece of a tool call's input |
 | `stream_end` | `partId`, `partKind` (`text` \| `thinking` \| `tool_use`), `toolId` for tool parts | the part is complete |
+| `hook` | `hook: {event, outcome: running\|ok\|context\|blocked\|error, detail?, durationMs?, count?, tool?}`, `upsert: true` live | one run of the person's hooks, drawn as a small marker row (never a user bubble). Live, `running` and its result share one `id`. Claude: SDK `hook_started`/`hook_response` (`includeHookEvents`), transcript hook attachments and `stop_hook_summary`. omp: `paas-hook {json}` notices and `paas-hook` session entries from paas-claude-hooks. Hooks around tool calls get a row only when they block or fail. |
 
 The final messages are the ones every engine already sends: `text` (`role: 'assistant'`), `thinking`, and
 `tool_use` (`toolId`, `toolName`, `toolInput`). Then `tool_result` and `complete` as before.

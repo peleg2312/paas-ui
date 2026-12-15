@@ -27,6 +27,7 @@
  * CLAUDE_MANAGED_DIR (default /etc/claude-code) and CLAUDE_CONFIG_DIR (default ~/.claude) for tests.
  */
 import { spawn } from "node:child_process";
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -81,6 +82,31 @@ interface HookOutcome {
 	messages: string[];
 	stop?: string;
 	updatedOutput?: Json;
+	/** how many hook commands ran (async ones not counted), how long the slowest took, and what failed */
+	ran?: number;
+	ms?: number;
+	failed?: string[];
+}
+
+/** One run of an event's hooks as the web UI draws it (a hook marker row; omp-runtime.provider.js, omp-sessions). */
+interface HookMarker {
+	id: string;
+	event: string;
+	outcome: "running" | "ok" | "context" | "blocked" | "error";
+	detail?: string;
+	durationMs?: number;
+	count?: number;
+	tool?: string;
+}
+// hooks around every tool call get a row only when they block or fail, or a chat would be all hook rows
+const QUIET_EVENTS = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure", "SessionEnd"]);
+
+function hookMarker(id: string, event: string, o: HookOutcome, tool?: string): HookMarker | undefined {
+	if (!o.ran) return undefined;
+	const outcome = o.block || o.stop ? "blocked" : o.failed?.length ? "error" : o.context.length || o.messages.length ? "context" : "ok";
+	if (QUIET_EVENTS.has(event) && (outcome === "ok" || outcome === "context")) return undefined;
+	const detail = (o.block || o.stop || o.failed?.join("\n") || [...o.context, ...o.messages].join("\n\n") || "").trim().slice(0, 2000);
+	return { id, event, outcome, ...(detail ? { detail } : {}), ...(o.ms ? { durationMs: o.ms } : {}), ...(o.ran > 1 ? { count: o.ran } : {}), ...(tool ? { tool } : {}) };
 }
 
 const HOME = os.homedir();
@@ -766,7 +792,7 @@ async function runEvent(
 	matchValue: string | undefined,
 	payload: Record<string, Json>,
 	cwd: string,
-	opts: { call?: ClaudeCall; capMs?: number } = {},
+	opts: { call?: ClaudeCall; capMs?: number; onStart?: (n: number) => void } = {},
 ): Promise<HookOutcome> {
 	const o: HookOutcome = { context: [], messages: [] };
 	const cfg = config();
@@ -800,7 +826,17 @@ async function runEvent(
 			}
 		});
 	}
+	if (sync.length) {
+		try {
+			opts.onStart?.(sync.length);
+		} catch {}
+	}
 	const results = await Promise.all(sync.map(h => runCommand(h, stdin, cwd, cfg.env, opts.capMs ?? OTHER_CAP_MS)));
+	o.ran = sync.length;
+	o.ms = Math.round(Math.max(0, ...results.map(r => r.ms)));
+	o.failed = results
+		.filter(r => r.error || r.timedOut || (r.code !== null && r.code !== 0 && r.code !== 2))
+		.map(r => (r.error || (r.timedOut ? "timed out" : r.stderr.trim() || `exit code ${r.code}`)).slice(0, 500));
 	results.forEach((r, i) => {
 		log({ ev: "hook", event, source: sync[i].source, command: sync[i].command, code: r.code, ms: Math.round(r.ms), timedOut: r.timedOut, error: r.error, stderr: r.stderr.slice(0, 300), stdout: r.stdout.slice(0, 500) });
 		interpret(event, r, o);
@@ -831,6 +867,26 @@ export default function paasClaudeHooks(pi: Json): void {
 	// expired spare) runs no SessionEnd. Otherwise a brain's notes hook would write and push notes for sessions nobody used.
 	const inHost = process.env.PAAS_OMP_HOST === "1";
 	let started = false;
+	// hook markers for the web UI: a notice omp-host passes to the chat live, and an entry in the session for reloads.
+	// Only under omp-host: in a terminal the notice would print as text. SessionStart runs before the chat's first
+	// prompt, when nothing is listening yet, so its marker waits for that prompt.
+	let pendingMarkers: HookMarker[] = [];
+	const sendMarker = (ctx: Json, m: HookMarker) => {
+		if (!inHost) return;
+		try {
+			if (ctx?.hasUI) ctx.ui.notify(`paas-hook ${JSON.stringify(m)}`, "info");
+		} catch {}
+	};
+	const show = (ctx: Json, id: string, event: string, o: HookOutcome, tool?: string, live = true) => {
+		const m = hookMarker(id, event, o, tool);
+		if (!m) return;
+		try {
+			pi.appendEntry("paas-hook", m);
+		} catch {}
+		if (live) sendMarker(ctx, m);
+		else pendingMarkers.push(m);
+	};
+	const running = (ctx: Json, id: string, event: string) => () => sendMarker(ctx, { id, event, outcome: "running" });
 	const promptContext = new Map<string, string[]>();
 	let lastStopReason = ""; // a Stop hook's continuation is no new user prompt
 
@@ -856,6 +912,7 @@ export default function paasClaudeHooks(pi: Json): void {
 		sessionStartRun = (async () => {
 			await ompSettingsReady;
 			const o = await runEvent(pi, "SessionStart", source, { ...base(ctx), source }, ctx?.cwd ?? process.cwd());
+			show(ctx, crypto.randomUUID(), "SessionStart", o, undefined, !inHost);
 			sessionContext = o.context;
 			notify(ctx, o.messages);
 		})().catch(e => log({ ev: "error", where: "SessionStart", error: String(e) }));
@@ -875,6 +932,7 @@ export default function paasClaudeHooks(pi: Json): void {
 		const text = String(e?.text ?? "");
 		if (!text.trim() || text.startsWith("/") || text.startsWith("!")) return;
 		const o = await runEvent(pi, "UserPromptSubmit", undefined, { ...base(ctx), prompt: text }, ctx?.cwd ?? process.cwd());
+		show(ctx, crypto.randomUUID(), "UserPromptSubmit", o);
 		notify(ctx, o.messages);
 		if (o.block || o.stop) {
 			try {
@@ -888,6 +946,7 @@ export default function paasClaudeHooks(pi: Json): void {
 	pi.on("before_agent_start", async (e: Json, ctx: Json) => {
 		if (inHost && !started) startSession(ctx, "startup");
 		if (sessionStartRun) await sessionStartRun;
+		for (const m of pendingMarkers.splice(0)) sendMarker(ctx, m);
 		const out: Json = {};
 		const sys = sessionContext.filter(Boolean);
 		if (sys.length) out.systemPrompt = [...(e.systemPrompt || []), `<session-start-hook>\n${sys.join("\n\n")}\n</session-start-hook>`];
@@ -896,6 +955,7 @@ export default function paasClaudeHooks(pi: Json): void {
 			if (ctxs) promptContext.delete(e.prompt);
 			else {
 				const o = await runEvent(pi, "UserPromptSubmit", undefined, { ...base(ctx), prompt: e.prompt }, ctx?.cwd ?? process.cwd());
+				show(ctx, crypto.randomUUID(), "UserPromptSubmit", o);
 				notify(ctx, o.messages);
 				if (o.block || o.stop) {
 					log({ ev: "prompt-blocked", reason: o.block || o.stop });
@@ -934,6 +994,7 @@ export default function paasClaudeHooks(pi: Json): void {
 			log({ ev: "error", where: "PreToolUse", error: String(x) });
 			return { context: [], messages: [] } as HookOutcome;
 		});
+		show(ctx, crypto.randomUUID(), "PreToolUse", o, call.name);
 		notify(ctx, o.messages);
 		const done = (r: Json) => {
 			log({ ev: "tool_call", tool: call.name, paths: call.paths, ms: Math.round((performance.now() - t0) * 10) / 10, result: r ? Object.keys(r) : [] });
@@ -1000,6 +1061,7 @@ export default function paasClaudeHooks(pi: Json): void {
 		if (e.isError) payload.error = text;
 		else payload.tool_response = tool_response;
 		const o = await runEvent(pi, event, call.name, payload, cwd, { call }).catch(() => ({ context: [], messages: [] }) as HookOutcome);
+		show(ctx, crypto.randomUUID(), event, o, call.name);
 		notify(ctx, o.messages);
 		const r: Json = {};
 		if (o.context.length) r.additionalContext = o.context.join("\n\n");
@@ -1010,7 +1072,9 @@ export default function paasClaudeHooks(pi: Json): void {
 
 	pi.on("session_stop", async (e: Json, ctx: Json) => {
 		const last = e?.last_assistant_message;
-		const o = await runEvent(pi, "Stop", undefined, { ...base(ctx), stop_hook_active: !!e?.stop_hook_active, last_assistant_message: last ? textOf(last.content) : undefined }, ctx?.cwd ?? process.cwd()).catch(() => ({ context: [], messages: [] }) as HookOutcome);
+		const id = crypto.randomUUID();
+		const o = await runEvent(pi, "Stop", undefined, { ...base(ctx), stop_hook_active: !!e?.stop_hook_active, last_assistant_message: last ? textOf(last.content) : undefined }, ctx?.cwd ?? process.cwd(), { onStart: running(ctx, id, "Stop") }).catch(() => ({ context: [], messages: [] }) as HookOutcome);
+		show(ctx, id, "Stop", o);
 		notify(ctx, o.messages);
 		if (o.block) {
 			lastStopReason = o.block;
@@ -1019,7 +1083,9 @@ export default function paasClaudeHooks(pi: Json): void {
 	});
 
 	pi.on("session_before_compact", async (e: Json, ctx: Json) => {
-		const o = await runEvent(pi, "PreCompact", "auto", { ...base(ctx), trigger: "auto", custom_instructions: e?.customInstructions ?? "" }, ctx?.cwd ?? process.cwd()).catch(() => ({ context: [], messages: [] }) as HookOutcome);
+		const id = crypto.randomUUID();
+		const o = await runEvent(pi, "PreCompact", "auto", { ...base(ctx), trigger: "auto", custom_instructions: e?.customInstructions ?? "" }, ctx?.cwd ?? process.cwd(), { onStart: running(ctx, id, "PreCompact") }).catch(() => ({ context: [], messages: [] }) as HookOutcome);
+		show(ctx, id, "PreCompact", o);
 		if (o.block) return { cancel: true };
 	});
 

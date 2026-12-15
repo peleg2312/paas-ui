@@ -123,6 +123,7 @@ def main():
             f.write(NOTE)
         cmd = lambda e: {"hooks": [{"type": "command", "command": f"{sys.executable} ${{CLAUDE_PLUGIN_ROOT}}/hooks/note.py {e}"}]}
         json.dump({"hooks": {"SessionStart": [cmd("SessionStart")], "PostToolUse": [dict(cmd("PostToolUse"), matcher="*")],
+                             "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "true"}]}],
                              "Stop": [cmd("Stop")], "SessionEnd": [cmd("SessionEnd")]}},
                   open(os.path.join(plug, "hooks", "hooks.json"), "w"))
         sh("git", "add", ".", cwd=brain, env=genv)
@@ -208,7 +209,20 @@ def main():
         shown = subprocess.run(["git", "--git-dir", remote, "show", f"main:notes/{sid}.md"], capture_output=True, text=True).stdout
         print("note on the remote:\n" + shown)
         assert "PostToolUse: Bash" in shown or "PostToolUse: bash" in shown.lower(), "the tool note is missing"
-        print("omp notes hooks (SessionStart, PostToolUse, Stop push, SessionEnd push) ok")
+        # the web UI's hook markers: live notices (SessionStart's waits for the first prompt; Stop shows running first)
+        # and entries in the session file for reloads; PostToolUse succeeded quietly, so it has none
+        markers = [json.loads(e["message"][len("paas-hook "):]) for e in seen
+                   if e.get("type") == "extension_ui_request" and str(e.get("message", "")).startswith("paas-hook ")]
+        print("live hook markers:", [(m["event"], m["outcome"]) for m in markers])
+        assert [(m["event"], m["outcome"]) for m in markers] == [("SessionStart", "ok"), ("UserPromptSubmit", "ok"), ("Stop", "running"), ("Stop", "ok")], markers
+        assert markers[2]["id"] == markers[3]["id"], "the running Stop marker and its result do not share an id"
+        files = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(home, ".omp", "agent", "sessions")) for f in fs if f.endswith(".jsonl")]
+        stored = [json.loads(l) for f in files for l in open(f) if '"paas-hook"' in l]
+        stored = [e["data"] for e in stored if e.get("type") == "custom" and e.get("customType") == "paas-hook"]
+        print("stored hook markers:", [(m["event"], m["outcome"]) for m in stored])
+        assert sorted(m["event"] for m in stored) == ["SessionStart", "Stop", "UserPromptSubmit"], stored
+        assert {m["id"] for m in stored} >= {markers[3]["id"]}, "the stored Stop marker has another id than the live one"
+        print("omp notes hooks (SessionStart, PostToolUse, Stop push, SessionEnd push, hook markers) ok")
     finally:
         if p:
             p.stdin.close()

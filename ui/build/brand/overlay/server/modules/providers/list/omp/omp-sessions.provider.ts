@@ -24,6 +24,7 @@ import type {
   AnyRecord,
   FetchHistoryOptions,
   FetchHistoryResult,
+  HookInfo,
   NormalizedMessage,
 } from '@/shared/types.js';
 import {
@@ -80,12 +81,19 @@ export function parseOmpSessionContent(content: string): ParsedOmpSessionFile {
  * The conversation on the current branch: omp stores a tree (entries point at their parent), so the
  * visible history is the chain from the last message entry up to the root, oldest first.
  */
-export function selectOmpBranchMessages(entries: AnyRecord[]): AnyRecord[] {
+/** A hook marker paas-claude-hooks wrote into the session (pi.appendEntry("paas-hook", ...)). */
+function isOmpHookEntry(entry: AnyRecord): boolean {
+  return entry?.type === 'custom' && entry.customType === 'paas-hook' && Boolean(readObjectRecord(entry.data));
+}
+
+/** The session's current branch, oldest first: its messages, and with `hooks` the hook markers on it too. */
+export function selectOmpBranchMessages(entries: AnyRecord[], { hooks = false }: { hooks?: boolean } = {}): AnyRecord[] {
   const byId = new Map<string, AnyRecord>();
   let last: AnyRecord | null = null;
+  const kept = (entry: AnyRecord) => entry.type === 'message' || (hooks && isOmpHookEntry(entry));
   for (const entry of entries) {
     byId.set(String(entry.id), entry);
-    if (entry.type === 'message') {
+    if (kept(entry)) {
       last = entry;
     }
   }
@@ -95,13 +103,34 @@ export function selectOmpBranchMessages(entries: AnyRecord[]): AnyRecord[] {
   let current: AnyRecord | null | undefined = last;
   while (current && !visited.has(String(current.id))) {
     visited.add(String(current.id));
-    if (current.type === 'message') {
+    if (kept(current)) {
       branch.push(current);
     }
     const parentId = readOptionalString(current.parentId);
     current = parentId ? byId.get(parentId) : null;
   }
   return branch.reverse();
+}
+
+const HOOK_OUTCOMES = new Set(['running', 'ok', 'context', 'blocked', 'error']);
+
+/** A hook marker from paas-claude-hooks (history entry or live notice), checked field by field. */
+export function readOmpHookInfo(data: AnyRecord): HookInfo | null {
+  const event = readOptionalString(data.event);
+  const outcome = readOptionalString(data.outcome);
+  if (!event || !outcome || !HOOK_OUTCOMES.has(outcome)) return null;
+  const detail = readOptionalString(data.detail);
+  const tool = readOptionalString(data.tool);
+  const durationMs = Number(data.durationMs) || 0;
+  const count = Number(data.count) || 0;
+  return {
+    event,
+    outcome: outcome as HookInfo['outcome'],
+    ...(detail ? { detail: detail.slice(0, 2000) } : {}),
+    ...(tool ? { tool } : {}),
+    ...(durationMs > 0 ? { durationMs } : {}),
+    ...(count > 1 ? { count } : {}),
+  };
 }
 
 /** Joins the text parts of an omp content array (or returns a plain string as is). */
@@ -266,7 +295,7 @@ export class OmpSessionsProvider implements IProviderSessions {
       }
 
       const parsed = parseOmpSessionContent(await readFile(filePath, 'utf8'));
-      const branch = selectOmpBranchMessages(parsed.entries);
+      const branch = selectOmpBranchMessages(parsed.entries, { hooks: true });
       const normalized = this.normalizeHistoryEntries(branch, sessionId);
       const tokenUsage = readOmpTokenUsage(branch);
       const normalizedOffset = Math.max(0, offset);
@@ -299,6 +328,21 @@ export class OmpSessionsProvider implements IProviderSessions {
     let configuredModels: ConfiguredModel[] | undefined;
 
     for (const entry of entries) {
+      if (isOmpHookEntry(entry)) {
+        const data = readObjectRecord(entry.data) ?? {};
+        const hook = readOmpHookInfo(data);
+        if (hook) {
+          normalized.push(createNormalizedMessage({
+            id: `hook_${readOptionalString(data.id) || String(entry.id)}`,
+            sessionId,
+            timestamp: normalizeProviderTimestamp(entry.timestamp),
+            provider: PROVIDER,
+            kind: 'hook',
+            hook,
+          }));
+        }
+        continue;
+      }
       const message = readObjectRecord(entry.message);
       if (!message) {
         continue;

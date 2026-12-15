@@ -1,0 +1,634 @@
+diff --git a/server/modules/providers/list/claude/claude-runtime.provider.ts b/server/modules/providers/list/claude/claude-runtime.provider.ts
+index 3df882cf..f7a00807 100644
+--- a/server/modules/providers/list/claude/claude-runtime.provider.ts
++++ b/server/modules/providers/list/claude/claude-runtime.provider.ts
+@@ -446,6 +446,8 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
+   // but being explicit ensures forward compatibility and clarity.
+   sdkOptions.tools = { type: 'preset', preset: 'claude_code' };
+   sdkOptions.includePartialMessages = true;
++  // paas: hook_started / hook_response events, drawn as hook marker rows (claude-sessions.provider.ts)
++  sdkOptions.includeHookEvents = true;
+ 
+   sdkOptions.disallowedTools = settings.disallowedTools || [];
+ 
+diff --git a/server/modules/providers/list/claude/claude-sessions.provider.ts b/server/modules/providers/list/claude/claude-sessions.provider.ts
+index d9accca0..f2368871 100644
+--- a/server/modules/providers/list/claude/claude-sessions.provider.ts
++++ b/server/modules/providers/list/claude/claude-sessions.provider.ts
+@@ -10,6 +10,7 @@ import type {
+   CompactionInfo,
+   FetchHistoryOptions,
+   FetchHistoryResult,
++  HookInfo,
+   NormalizedMessage,
+   SubagentActivity,
+   SubagentInfo,
+@@ -989,6 +990,113 @@ function unwrapPastedContent(text: string): string {
+   return result.replace(/^[\r\n]+|[\r\n]+$/g, '');
+ }
+ 
++// ─── hook markers ─────────────────────────────────────────────────────────────
++// Each run of the person's hooks becomes one small `hook` row (live from the SDK's hook_started/hook_response
++// events, from the transcript's hook attachments and stop_hook_summary rows on reload). The text a Stop hook sends
++// back ("Stop hook feedback: ...") is Claude Code talking to the model, not the person: it is never a user bubble.
++// Hooks that run around every tool call are shown only when they block or fail, or the transcript would be all hooks.
++const QUIET_HOOK_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'SessionEnd']);
++const HOOK_FEEDBACK = /^(Stop|SubagentStop) hook feedback:\n/;
++
++function hookDetail(text: unknown): string | undefined {
++  const s = typeof text === 'string' ? text.trim() : Array.isArray(text) ? text.filter((t) => typeof t === 'string').join('\n').trim() : '';
++  return s ? (s.length > 2000 ? `${s.slice(0, 2000)}…` : s) : undefined;
++}
++
++function hookEventName(raw: AnyRecord): string {
++  const event = readOptionalString(raw.hook_event ?? raw.hookEvent) || '';
++  const name = readOptionalString(raw.hook_name ?? raw.hookName) || '';
++  return event || name.split(':')[0] || 'Hook';
++}
++
++/** A live hook_started / hook_response event as a marker, or null when it is not worth a row. */
++function readLiveHook(raw: AnyRecord): HookInfo | null {
++  const event = hookEventName(raw);
++  const quiet = QUIET_HOOK_EVENTS.has(event);
++  if (raw.subtype === 'hook_started') {
++    return quiet ? null : { event, outcome: 'running' };
++  }
++  const stdout = typeof raw.stdout === 'string' ? raw.stdout.trim() : typeof raw.output === 'string' ? raw.output.trim() : '';
++  const stderr = typeof raw.stderr === 'string' ? raw.stderr.trim() : '';
++  const code = typeof raw.exit_code === 'number' ? raw.exit_code : null;
++  let json: AnyRecord | null = null;
++  if (stdout.startsWith('{')) {
++    try {
++      json = readObjectRecord(JSON.parse(stdout));
++    } catch {
++      json = null;
++    }
++  }
++  const specific = readObjectRecord(json?.hookSpecificOutput) ?? {};
++  let outcome: HookInfo['outcome'] = 'ok';
++  let detail: string | undefined;
++  if (code === 2 || json?.decision === 'block' || json?.continue === false || specific.permissionDecision === 'deny') {
++    outcome = 'blocked';
++    detail = hookDetail(json?.reason ?? json?.stopReason ?? specific.permissionDecisionReason ?? stderr);
++  } else if (raw.outcome === 'error' || raw.outcome === 'cancelled' || (code !== null && code !== 0)) {
++    outcome = 'error';
++    detail = hookDetail(stderr || stdout || (raw.outcome === 'cancelled' ? 'cancelled' : `exit code ${code}`));
++  } else {
++    detail = hookDetail(json ? (specific.additionalContext ?? json.systemMessage) : stdout);
++    if (detail) outcome = 'context';
++  }
++  if (quiet && (outcome === 'ok' || outcome === 'context')) {
++    return null;
++  }
++  return { event, outcome, ...(detail ? { detail } : {}) };
++}
++
++/** A transcript hook attachment as a marker, or null (Stop hooks come from stop_hook_summary instead). */
++function readStoredHook(attachment: AnyRecord): HookInfo | null {
++  const type = readOptionalString(attachment.type) || '';
++  if (!type.startsWith('hook_')) return null;
++  const event = hookEventName(attachment);
++  if (event === 'Stop' || event === 'SubagentStop') return null;
++  const durationMs = Number(attachment.durationMs) || undefined;
++  let outcome: HookInfo['outcome'];
++  let detail: string | undefined;
++  switch (type) {
++    case 'hook_success':
++      detail = hookDetail(attachment.content);
++      outcome = detail ? 'context' : 'ok';
++      break;
++    case 'hook_additional_context':
++      detail = hookDetail(attachment.content);
++      outcome = 'context';
++      break;
++    case 'hook_blocking_error':
++      detail = hookDetail(readObjectRecord(attachment.blockingError)?.blockingError ?? attachment.blockingError);
++      outcome = 'blocked';
++      break;
++    case 'hook_stopped_continuation':
++      detail = hookDetail(attachment.message);
++      outcome = 'blocked';
++      break;
++    case 'hook_non_blocking_error':
++    case 'hook_error_during_execution':
++    case 'hook_cancelled':
++      detail = hookDetail(attachment.stderr || attachment.content || (type === 'hook_cancelled' ? 'cancelled' : ''));
++      outcome = 'error';
++      break;
++    default:
++      return null;
++  }
++  if (QUIET_HOOK_EVENTS.has(event) && (outcome === 'ok' || outcome === 'context')) return null;
++  return { event, outcome, ...(detail ? { detail } : {}), ...(durationMs ? { durationMs } : {}) };
++}
++
++/** The transcript's summary of one round of Stop hooks. */
++function readStopHookSummary(raw: AnyRecord): HookInfo | null {
++  const count = Number(raw.hookCount) || 0;
++  if (!count) return null;
++  const errors = Array.isArray(raw.hookErrors) ? raw.hookErrors.filter((e: unknown) => typeof e === 'string' && e) : [];
++  const infos = Array.isArray(raw.hookInfos) ? raw.hookInfos : [];
++  const durationMs = infos.reduce((sum: number, info: AnyRecord) => sum + (Number(info?.durationMs) || 0), 0) || undefined;
++  const blocked = errors.length > 0 || raw.preventedContinuation === true;
++  const detail = hookDetail(errors.length ? errors : raw.stopReason);
++  return { event: 'Stop', outcome: blocked ? 'blocked' : 'ok', ...(detail ? { detail } : {}), ...(count > 1 ? { count } : {}), ...(durationMs ? { durationMs } : {}) };
++}
++
+ function paasCompactSummary(raw: any): any {
+   // brain: a compaction summary stored as text blocks, or live without its flag, becomes one flagged string
+   if (!raw || typeof raw !== 'object' || raw.isMeta === true || raw.message?.role !== 'user') return raw;
+@@ -1335,6 +1443,23 @@ export class ClaudeSessionsProvider implements IProviderSessions {
+     // A failed model request Claude Code retries by itself (gateway 5xx, 429, overloaded, no answer). It is
+     // never written to the transcript; live it becomes a `model_retry` status, so the person sees the gateway
+     // error and the attempt count instead of a silent spinner for the minutes the retries take.
++    if (raw.type === 'system' && (raw.subtype === 'hook_started' || raw.subtype === 'hook_response')) {
++      const hook = readLiveHook(raw);
++      return hook ? [createNormalizedMessage({
++        id: `hook_${readOptionalString(raw.hook_id) || baseId}`, sessionId, timestamp: ts, provider: PROVIDER, kind: 'hook', hook, upsert: true,
++      })] : [];
++    }
++    if (raw.type === 'system' && raw.subtype === 'stop_hook_summary') {
++      const hook = readStopHookSummary(raw);
++      return hook ? [createNormalizedMessage({ id: `${baseId}_hook`, sessionId, timestamp: ts, provider: PROVIDER, kind: 'hook', hook })] : [];
++    }
++    if (raw.type === 'attachment') {
++      const hook = readStoredHook(readObjectRecord(raw.attachment) ?? {});
++      if (hook) {
++        return [createNormalizedMessage({ id: `${baseId}_hook`, sessionId, timestamp: ts, provider: PROVIDER, kind: 'hook', hook })];
++      }
++    }
++
+     if (raw.type === 'system' && raw.subtype === 'api_retry') {
+       const retry = readApiRetryEvent(raw);
+       return [createNormalizedMessage({
+@@ -1432,6 +1557,10 @@ export class ClaudeSessionsProvider implements IProviderSessions {
+         : Array.isArray(raw.message.content) && raw.message.content.length === 1 && raw.message.content[0]?.type === 'text'
+           ? String(raw.message.content[0].text || '')
+           : '';
++      // What a Stop hook sends back to the model (the hook's own row already says it ran and why)
++      if (HOOK_FEEDBACK.test(interruptText)) {
++        return [];
++      }
+       if (interruptText.startsWith('[Request interrupted by user')) {
+         return [createNormalizedMessage({
+           id: `${baseId}_stopped`, sessionId, timestamp: ts, provider: PROVIDER, kind: 'status', status: 'turn_stopped',
+diff --git a/server/modules/providers/tests/claude-hook-markers.test.ts b/server/modules/providers/tests/claude-hook-markers.test.ts
+new file mode 100644
+index 00000000..f4d803b2
+--- /dev/null
++++ b/server/modules/providers/tests/claude-hook-markers.test.ts
+@@ -0,0 +1,88 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++
++import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
++import { OmpSessionsProvider } from '@/modules/providers/list/omp/omp-sessions.provider.js';
++
++const provider = new ClaudeSessionsProvider();
++const SID = 'hooks-1';
++
++// Rows as Claude Code 2.1.347 writes them (stream-json with hook events, and the session transcript)
++
++test('a Stop hook that keeps the reply going is a hook row, its feedback never a user bubble', () => {
++  const started = provider.normalizeMessage({ type: 'system', subtype: 'hook_started', hook_id: 'h1', hook_name: 'Stop', hook_event: 'Stop', uuid: 'u1' }, SID);
++  assert.equal(started.length, 1);
++  assert.equal(started[0].kind, 'hook');
++  assert.equal(started[0].id, 'hook_h1');
++  assert.deepEqual(started[0].hook, { event: 'Stop', outcome: 'running' });
++
++  const done = provider.normalizeMessage({
++    type: 'system', subtype: 'hook_response', hook_id: 'h1', hook_name: 'Stop', hook_event: 'Stop',
++    output: '{"decision":"block","reason":"Save the investigation notes before you finish."}\n',
++    stdout: '{"decision":"block","reason":"Save the investigation notes before you finish."}\n', stderr: '', exit_code: 0, outcome: 'success', uuid: 'u2',
++  }, SID);
++  assert.equal(done[0].id, 'hook_h1');
++  assert.deepEqual(done[0].hook, { event: 'Stop', outcome: 'blocked', detail: 'Save the investigation notes before you finish.' });
++
++  const feedback = provider.normalizeMessage({
++    type: 'user', uuid: 'u3', message: { role: 'user', content: [{ type: 'text', text: 'Stop hook feedback:\nSave the investigation notes before you finish.' }] },
++  }, SID);
++  assert.deepEqual(feedback, []);
++});
++
++test('a SessionStart hook that prints text added context; a quiet tool hook that succeeds gets no row', () => {
++  const [row] = provider.normalizeMessage({
++    type: 'system', subtype: 'hook_response', hook_id: 'h2', hook_name: 'SessionStart:startup', hook_event: 'SessionStart',
++    output: 'Team brain loaded: san\n', stdout: 'Team brain loaded: san\n', stderr: '', exit_code: 0, outcome: 'success', uuid: 'u4',
++  }, SID);
++  assert.deepEqual(row.hook, { event: 'SessionStart', outcome: 'context', detail: 'Team brain loaded: san' });
++
++  assert.deepEqual(provider.normalizeMessage({ type: 'system', subtype: 'hook_started', hook_id: 'h3', hook_name: 'PreToolUse:Bash', hook_event: 'PreToolUse', uuid: 'u5' }, SID), []);
++  assert.deepEqual(provider.normalizeMessage({
++    type: 'system', subtype: 'hook_response', hook_id: 'h3', hook_name: 'PreToolUse:Bash', hook_event: 'PreToolUse', stdout: '', stderr: '', exit_code: 0, outcome: 'success', uuid: 'u6',
++  }, SID), []);
++  const [blocked] = provider.normalizeMessage({
++    type: 'system', subtype: 'hook_response', hook_id: 'h4', hook_name: 'PreToolUse:Bash', hook_event: 'PreToolUse', stdout: '', stderr: 'volumes are never deleted\n', exit_code: 2, outcome: 'error', uuid: 'u7',
++  }, SID);
++  assert.deepEqual(blocked.hook, { event: 'PreToolUse', outcome: 'blocked', detail: 'volumes are never deleted' });
++});
++
++test('on reload: hook attachments and the Stop summary are hook rows; the stored feedback stays hidden', () => {
++  const [start] = provider.normalizeMessage({
++    type: 'attachment', uuid: 'a1', timestamp: '2026-12-15T19:44:35.736Z',
++    attachment: { type: 'hook_success', hookName: 'SessionStart:startup', hookEvent: 'SessionStart', content: 'Team brain loaded: san', stdout: 'Team brain loaded: san\n', stderr: '', exitCode: 0, command: 'command hook', durationMs: 18 },
++  }, SID);
++  assert.equal(start.kind, 'hook');
++  assert.deepEqual(start.hook, { event: 'SessionStart', outcome: 'context', detail: 'Team brain loaded: san', durationMs: 18 });
++
++  assert.deepEqual(provider.normalizeMessage({
++    type: 'attachment', uuid: 'a2', attachment: { type: 'hook_blocking_error', hookName: 'Stop', hookEvent: 'Stop', blockingError: { blockingError: 'Save the notes.', command: 'command hook' } },
++  }, SID), [], 'the Stop summary row speaks for Stop hooks');
++
++  const [stop] = provider.normalizeMessage({
++    type: 'system', subtype: 'stop_hook_summary', uuid: 's1', timestamp: '2026-12-15T19:44:36.347Z', hookCount: 1, hookInfos: [{ command: 'command hook' }],
++    hookErrors: ['Save the notes.'], preventedContinuation: false, stopReason: '', hasOutput: true,
++  }, SID);
++  assert.deepEqual(stop.hook, { event: 'Stop', outcome: 'blocked', detail: 'Save the notes.' });
++  const [ok] = provider.normalizeMessage({
++    type: 'system', subtype: 'stop_hook_summary', uuid: 's2', hookCount: 2, hookInfos: [{ command: 'command hook', durationMs: 4 }, { command: 'command hook', durationMs: 300 }], hookErrors: [],
++  }, SID);
++  assert.deepEqual(ok.hook, { event: 'Stop', outcome: 'ok', count: 2, durationMs: 304 });
++
++  assert.deepEqual(provider.normalizeMessage({
++    type: 'user', isMeta: true, uuid: 'm1', message: { role: 'user', content: [{ type: 'text', text: 'Stop hook feedback:\nSave the notes.' }] },
++  }, SID), []);
++});
++
++test('omp: the hook markers paas-claude-hooks writes into the session read back as hook rows', () => {
++  const omp = new OmpSessionsProvider();
++  const rows = omp.normalizeHistoryEntries([
++    { type: 'custom', customType: 'paas-hook', id: 'e1', timestamp: '2026-12-15T19:00:00.000Z', data: { id: 'k1', event: 'Stop', outcome: 'ok', durationMs: 420 } },
++    { type: 'custom', customType: 'paas-hook', id: 'e2', data: { id: 'k2', event: 'Stop', outcome: 'nonsense' } },
++    { type: 'custom', customType: 'other', id: 'e3', data: { id: 'k3', event: 'Stop', outcome: 'ok' } },
++  ], SID);
++  assert.equal(rows.length, 1);
++  assert.equal(rows[0].kind, 'hook');
++  assert.equal(rows[0].id, 'hook_k1');
++  assert.deepEqual(rows[0].hook, { event: 'Stop', outcome: 'ok', durationMs: 420 });
++});
+diff --git a/server/shared/types.ts b/server/shared/types.ts
+index cfbb756a..f4b18f45 100644
+--- a/server/shared/types.ts
++++ b/server/shared/types.ts
+@@ -304,6 +304,21 @@ export type ProviderSessionModel = {
+  *
+  * Keep this union in sync with event kinds produced by provider session adapters.
+  */
++/**
++ * One run of a person's hooks (Claude Code hooks, or the same hooks run by omp's paas-claude-hooks), drawn as a small
++ * marker row in the transcript so hook activity is visible and never looks like a message the person sent.
++ * `running` while it runs (live only), then what it did: ran, added context, blocked (a Stop hook that keeps the
++ * reply going, a guard that blocked a tool call), or failed.
++ */
++export type HookInfo = {
++  event: string;
++  outcome: 'running' | 'ok' | 'context' | 'blocked' | 'error';
++  detail?: string;
++  durationMs?: number;
++  count?: number;
++  tool?: string;
++};
++
+ export type MessageKind =
+   | 'text'
+   | 'tool_use'
+@@ -322,7 +337,8 @@ export type MessageKind =
+   | 'session_created'
+   | 'history_truncated'
+   | 'task_notification'
+-  | 'task_status';
++  | 'task_status'
++  | 'hook';
+ 
+ /**
+  * Event kinds added by the chat gateway layer on top of provider message kinds.
+@@ -658,6 +674,8 @@ export type NormalizedMessage = {
+   isCompactSummary?: boolean;
+   /** Set on the row that stands in for a compaction, so the UI can draw it as one. */
+   compact?: CompactionInfo;
++  /** A `hook` row: one run of the person's hooks. */
++  hook?: HookInfo;
+   /**
+    * Set on the row marking where the session's context was cleared: the model
+    * remembers nothing above it. Synthesized by the sessions service between
+diff --git a/src/modules/chat/hooks/useChatMessages.ts b/src/modules/chat/hooks/useChatMessages.ts
+index cca8d4b1..28c46ec1 100644
+--- a/src/modules/chat/hooks/useChatMessages.ts
++++ b/src/modules/chat/hooks/useChatMessages.ts
+@@ -3,10 +3,24 @@
+  * Converts NormalizedMessage[] from the session store into ChatMessage[] for the UI.
+  */
+ 
+-import type { ChatMessage, LiveTaskStatus, NormalizedMessage, SubagentActivity } from '@/shared/types';
++import type { ChatMessage, HookInfo, LiveTaskStatus, NormalizedMessage, SubagentActivity } from '@/shared/types';
+ import { formatUsageLimitText } from '@/modules/chat/utils/chatFormatting';
+ import { parseToolPayload } from '@/modules/chat/utils/messageTransforms';
+ 
++const HOOK_RANK: Record<string, number> = { running: 0, ok: 1, context: 2, error: 3, blocked: 4 };
++
++/** Two runs of the same hook event as one marker: the weightier outcome, both details, a running row settled. */
++export function mergeHookInfo(a: HookInfo, b: HookInfo): HookInfo {
++  if (a.outcome === 'running' || b.outcome === 'running') {
++    return a.outcome === 'running' && b.outcome !== 'running' ? b : b.outcome === 'running' && a.outcome !== 'running' ? a : b;
++  }
++  const outcome = (HOOK_RANK[b.outcome] ?? 0) >= (HOOK_RANK[a.outcome] ?? 0) ? b.outcome : a.outcome;
++  const details = [a.detail, b.detail].filter((d): d is string => Boolean(d));
++  const detail = details.length === 2 && details[0] === details[1] ? details[0] : details.join('\n\n') || undefined;
++  const durationMs = (a.durationMs || 0) + (b.durationMs || 0) || undefined;
++  return { event: b.event, outcome, ...(detail ? { detail } : {}), ...(durationMs ? { durationMs } : {}), ...(b.count || a.count ? { count: Math.max(b.count || 0, a.count || 0) } : {}), ...(b.tool || a.tool ? { tool: b.tool || a.tool } : {}) };
++}
++
+ function formatToolResultContent(content: unknown): string {
+   const text = typeof content === 'string' ? content : JSON.stringify(content);
+   const toolUseErrorMatch = /^<tool_use_error>([\s\S]*)<\/tool_use_error>$/.exec(text.trim());
+@@ -591,6 +605,24 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
+         }
+         break;
+ 
++      // One run of the person's hooks: a small marker row, never a message bubble. Runs of the same event that
++      // follow each other (several Stop hooks, or a hook's success and its added context) share one row.
++      case 'hook': {
++        if (!msg.hook) break;
++        const previous = converted[converted.length - 1];
++        const time = new Date(msg.timestamp).getTime();
++        if (
++          previous?.hook
++          && previous.hook.event === msg.hook.event
++          && Math.abs(new Date(previous.timestamp as string).getTime() - time) < 5_000
++        ) {
++          converted[converted.length - 1] = { ...previous, hook: mergeHookInfo(previous.hook, msg.hook), id: msg.id };
++          break;
++        }
++        converted.push({ type: 'assistant', content: '', timestamp: msg.timestamp, id: msg.id, hook: msg.hook });
++        break;
++      }
++
+       case 'stream_end':
+       case 'complete':
+       case 'permission_request':
+diff --git a/src/modules/chat/hooks/useSessionStore.ts b/src/modules/chat/hooks/useSessionStore.ts
+index a700bff6..c5691088 100644
+--- a/src/modules/chat/hooks/useSessionStore.ts
++++ b/src/modules/chat/hooks/useSessionStore.ts
+@@ -375,10 +375,27 @@ function pruneRealtimeSupersededByServer(
+       return false;
+     }
+ 
++    // A live hook marker, once the transcript has its own for that run (Claude's carries other ids than the live one)
++    if (message.kind === 'hook' && hasStoredHookNear(message, serverMessages)) {
++      return false;
++    }
++
+     return true;
+   });
+ }
+ 
++/** A hook marker for the same event in the transcript within a minute of the live `marker`: the same run, written down. */
++function hasStoredHookNear(marker: NormalizedMessage, serverMessages: NormalizedMessage[]): boolean {
++  const markerTime = readMessageTime(marker);
++  const event = marker.hook?.event;
++  return markerTime !== null && Boolean(event) && serverMessages.some((serverMessage) => {
++    if (serverMessage.kind !== 'hook' || serverMessage.hook?.event !== event) return false;
++    if (serverMessage.id === marker.id) return true;
++    const time = readMessageTime(serverMessage);
++    return time !== null && Math.abs(time - markerTime) < 60_000;
++  });
++}
++
+ /** A stop marker in the transcript within a minute of `marker`: the same stop, written down. */
+ function hasStoredStopNear(marker: NormalizedMessage, serverMessages: NormalizedMessage[]): boolean {
+   const markerTime = readMessageTime(marker);
+@@ -425,6 +442,9 @@ function computeMerged(serverMessages: NormalizedMessage[], realtime: Normalized
+     if (message.kind === 'status' && message.status === 'turn_stopped' && hasStoredStopNear(message, server)) {
+       return false;
+     }
++    if (message.kind === 'hook' && hasStoredHookNear(message, server)) {
++      return false;
++    }
+     return true;
+   });
+ 
+diff --git a/src/modules/chat/tests/hookMarkers.test.tsx b/src/modules/chat/tests/hookMarkers.test.tsx
+new file mode 100644
+index 00000000..cee6a0c2
+--- /dev/null
++++ b/src/modules/chat/tests/hookMarkers.test.tsx
+@@ -0,0 +1,56 @@
++import { describe, expect, it } from 'vitest';
++import { render, screen, fireEvent } from '@testing-library/react';
++
++import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
++import HookMarker from '@/modules/chat/transcript/HookMarker';
++import type { NormalizedMessage } from '@/shared/types';
++
++const row = (fields: Partial<NormalizedMessage>): NormalizedMessage => ({
++  id: fields.id || Math.random().toString(36).slice(2),
++  sessionId: 's1',
++  timestamp: '2026-01-01T00:00:00.000Z',
++  provider: 'claude',
++  kind: 'hook',
++  ...fields,
++} as NormalizedMessage);
++
++describe('hook markers', () => {
++  it('a hook row is a marker message, not a user bubble', () => {
++    const converted = normalizedToChatMessages([
++      row({ kind: 'text', role: 'user', content: 'check the array' } as Partial<NormalizedMessage>),
++      row({ hook: { event: 'UserPromptSubmit', outcome: 'ok' } }),
++    ]);
++    expect(converted).toHaveLength(2);
++    expect(converted[1].type).toBe('assistant');
++    expect(converted[1].hook).toEqual({ event: 'UserPromptSubmit', outcome: 'ok' });
++    expect(converted[1].content).toBe('');
++  });
++
++  it('runs of the same event next to each other share one marker with the weightier outcome', () => {
++    const converted = normalizedToChatMessages([
++      row({ id: 'a', hook: { event: 'Stop', outcome: 'ok', durationMs: 100 } }),
++      row({ id: 'b', timestamp: '2026-01-01T00:00:01.000Z', hook: { event: 'Stop', outcome: 'blocked', detail: 'Save the notes.' } }),
++      row({ id: 'c', timestamp: '2026-01-01T00:00:02.000Z', hook: { event: 'SessionStart', outcome: 'ok' } }),
++    ]);
++    expect(converted).toHaveLength(2);
++    expect(converted[0].hook).toMatchObject({ event: 'Stop', outcome: 'blocked', detail: 'Save the notes.', durationMs: 100 });
++  });
++
++  it('draws the event, what it did, and opens its text', () => {
++    render(<HookMarker hook={{ event: 'Stop', outcome: 'blocked', detail: 'Save the investigation notes before you finish.' }} />);
++    expect(screen.getByText('Stop hook')).toBeTruthy();
++    expect(screen.getByText('· asked to keep going')).toBeTruthy();
++    const button = screen.getByRole('button');
++    expect(button.getAttribute('aria-expanded')).toBe('false');
++    fireEvent.click(button);
++    expect(button.getAttribute('aria-expanded')).toBe('true');
++    expect(document.querySelector('.paas-hook-detail')?.textContent).toBe('Save the investigation notes before you finish.');
++  });
++
++  it('a running hook spins and has no text to open', () => {
++    render(<HookMarker hook={{ event: 'Stop', outcome: 'running' }} />);
++    expect(screen.getByText('· running…')).toBeTruthy();
++    expect(document.querySelector('.animate-spin')).toBeTruthy();
++    expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(true);
++  });
++});
+diff --git a/src/modules/chat/transcript/HookMarker.tsx b/src/modules/chat/transcript/HookMarker.tsx
+new file mode 100644
+index 00000000..e52dde71
+--- /dev/null
++++ b/src/modules/chat/transcript/HookMarker.tsx
+@@ -0,0 +1,69 @@
++import { useState } from 'react';
++import { useTranslation } from 'react-i18next';
++import { ChevronRightIcon, LoaderCircleIcon, WebhookIcon } from 'lucide-react';
++
++import type { HookInfo } from '@/shared/types';
++
++/** What the hook did, in words; a Stop hook that blocks is one that keeps the reply going. */
++function outcomeText(hook: HookInfo, t: (key: string, fallback: string) => string): string {
++  switch (hook.outcome) {
++    case 'running':
++      return t('hook.running', 'running…');
++    case 'context':
++      return t('hook.context', 'added context');
++    case 'error':
++      return t('hook.failed', 'failed');
++    case 'blocked':
++      if (hook.event === 'Stop' || hook.event === 'SubagentStop') return t('hook.continued', 'asked to keep going');
++      if (hook.event === 'UserPromptSubmit') return t('hook.blockedPrompt', 'blocked the message');
++      if (hook.event === 'PreToolUse' || hook.event === 'PermissionRequest') return t('hook.blockedTool', 'blocked a tool call');
++      return t('hook.blocked', 'blocked');
++    default:
++      return t('hook.ran', 'ran');
++  }
++}
++
++function seconds(ms?: number): string | null {
++  if (!ms || ms < 50) return null;
++  return ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`;
++}
++
++/**
++ * One run of the person's hooks (Claude Code hooks, or the same hooks under omp): a small chip under the turn, so
++ * the person sees a hook ran, and what it sent the model stays out of the user's bubbles. The hook's text (a Stop
++ * hook's reason, a SessionStart hook's context, a failure's error) opens under the chip.
++ */
++export default function HookMarker({ hook }: { hook: HookInfo }) {
++  const { t } = useTranslation('chat');
++  const [open, setOpen] = useState(false);
++  const label = `${hook.event}${hook.tool ? ` · ${hook.tool}` : ''} ${hook.count && hook.count > 1 ? t('hook.hooks', 'hooks') + ` (${hook.count})` : t('hook.hook', 'hook')}`;
++  const time = seconds(hook.durationMs);
++  const tone = hook.outcome === 'error' ? 'paas-hook-error' : hook.outcome === 'blocked' ? 'paas-hook-blocked' : '';
++  const detail = hook.detail?.trim();
++  return (
++    <div className={`paas-hook-marker w-full py-0.5 text-xs text-muted-foreground ${tone}`} data-outcome={hook.outcome} data-event={hook.event}>
++      <button
++        type="button"
++        disabled={!detail}
++        onClick={() => setOpen((v) => !v)}
++        aria-expanded={detail ? open : undefined}
++        title={detail ? undefined : t('hook.title', 'A hook from your settings or brain ran here')}
++        className="paas-hook-chip inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 text-left transition-colors enabled:hover:bg-muted disabled:cursor-default"
++      >
++        {hook.outcome === 'running'
++          ? <LoaderCircleIcon className="h-3 w-3 flex-shrink-0 animate-spin" aria-hidden />
++          : <WebhookIcon className="paas-hook-icon h-3 w-3 flex-shrink-0" aria-hidden />}
++        <span className="font-medium text-foreground/80">{label}</span>
++        <span className={`paas-hook-outcome ${hook.outcome === 'blocked' ? 'font-medium text-amber-700 dark:text-amber-400' : hook.outcome === 'error' ? 'font-medium text-red-600 dark:text-red-400' : ''}`}>· {outcomeText(hook, t)}</span>
++        {time && <span className="opacity-70">· {time}</span>}
++        {detail && !open && <span className="min-w-0 truncate opacity-80">: {detail.split('\n')[0]}</span>}
++        {detail && <ChevronRightIcon className={`h-3 w-3 flex-shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden />}
++      </button>
++      {detail && open && (
++        <pre className="paas-hook-detail mt-1 ml-3 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-muted/30 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-foreground/80" dir="auto">
++          {detail}
++        </pre>
++      )}
++    </div>
++  );
++}
+diff --git a/src/modules/chat/transcript/MessageComponent.tsx b/src/modules/chat/transcript/MessageComponent.tsx
+index 5ffb1f29..47d3c6b7 100644
+--- a/src/modules/chat/transcript/MessageComponent.tsx
++++ b/src/modules/chat/transcript/MessageComponent.tsx
+@@ -16,6 +16,7 @@ import TruncatedReplyNotice from '@/modules/chat/transcript/TruncatedReplyNotice
+ import MessageCopyControl from '@/modules/chat/transcript/MessageCopyControl';
+ import MessageModelLabel from '@/modules/chat/transcript/MessageModelLabel';
+ import MessageSpeakControl from '@/modules/chat/transcript/MessageSpeakControl';
++import HookMarker from '@/modules/chat/transcript/HookMarker';
+ import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
+ import { MemoryCitations } from '@/modules/chat/transcript/MemoryCitations';
+ import { PaasReportReady } from '@/modules/chat/transcript/paasReportReady';
+@@ -290,6 +291,9 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+             </div>
+           )}
+         </div>
++      ) : message.hook ? (
++        /* One run of the person's hooks: a marker, never a bubble */
++        <HookMarker hook={message.hook} />
+       ) : message.turnStopped ? (
+         /* The reply above was stopped by the person; what it wrote so far stays. */
+         <div className="paas-turn-stopped flex w-full items-center gap-2 py-0.5 text-xs text-muted-foreground">
+diff --git a/src/modules/chat/utils/turnWorkGrouping.ts b/src/modules/chat/utils/turnWorkGrouping.ts
+index 5ad61027..421711c8 100644
+--- a/src/modules/chat/utils/turnWorkGrouping.ts
++++ b/src/modules/chat/utils/turnWorkGrouping.ts
+@@ -24,6 +24,8 @@ function isWorkStep(item: MessageListItem): boolean {
+   const message = item as ChatMessage;
+   if (message.sideQuestion) return false;
+   if (message.isThinking) return true;
++  // a hook around one tool call (a guard that blocked it) belongs with the calls; other hook markers stay in view
++  if (message.hook) return /^(PreToolUse|PostToolUse|PostToolUseFailure)$/.test(message.hook.event);
+   return Boolean(
+     message.isToolUse
+       && message.toolName
+diff --git a/src/shared/types.ts b/src/shared/types.ts
+index 79ad3d0d..e6fd2c65 100644
+--- a/src/shared/types.ts
++++ b/src/shared/types.ts
+@@ -434,6 +434,8 @@ export type ChatMessage = {
+   isCompactSummary?: boolean;
+   /** Set on the row that stands in for a compaction, so it is drawn as one. */
+   compact?: CompactionInfo;
++  /** A hook marker row: one run of the person's hooks. */
++  hook?: HookInfo;
+   /** The summary that compaction produced, folded into the row above rather than left loose. */
+   compactSummary?: string;
+   /** Set on the row marking where the session's context was cleared, so it is drawn as a divider. */
+@@ -666,6 +668,8 @@ export type NormalizedMessage = {
+   isCompactSummary?: boolean;
+   /** Set by the provider on the row that stands in for a compaction. */
+   compact?: CompactionInfo;
++  /** A `hook` row: one run of the person's hooks. */
++  hook?: HookInfo;
+   /** Set by the server on the row marking where the session's context was cleared. */
+   contextCleared?: boolean;
+   /** paas: set by the server when a history page carries only the start of this row's text. */
+@@ -824,6 +828,19 @@ export type LivePartUpdate = {
+   provider: LLMProvider;
+ };
+ 
++/**
++ * One run of a person's hooks (Claude Code hooks, or the same hooks run by omp's paas-claude-hooks), drawn as a small
++ * marker row so hook activity is visible and never looks like a message the person sent.
++ */
++export type HookInfo = {
++  event: string;
++  outcome: 'running' | 'ok' | 'context' | 'blocked' | 'error';
++  detail?: string;
++  durationMs?: number;
++  count?: number;
++  tool?: string;
++};
++
+ /** Discriminator on NormalizedMessage naming which kind of transcript event it carries — plain text, tool use or result, thinking, stream delta or end, error, completion, status, permission request/resolution/cancellation, session creation, interactive prompt, or task notification. */
+ type MessageKind =
+   | 'text'
+@@ -843,7 +860,8 @@ type MessageKind =
+   | 'session_created'
+   | 'history_truncated'
+   | 'task_notification'
+-  | 'task_status';
++  | 'task_status'
++  | 'hook';
+ 
+ // ---------------------------
+ 

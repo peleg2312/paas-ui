@@ -13,6 +13,7 @@ import { createNotificationEvent, notifyRunFailed, notifyRunStopped, notifyUserI
 import { readOmpContextWindow } from '@/modules/providers/list/omp/omp-config.js';
 import { OmpLiveStream } from '@/modules/providers/list/omp/omp-live-stream.js';
 import { mapOmpToolCall, readApprovalToolName } from '@/modules/providers/list/omp/omp-tool-mapping.js';
+import { readOmpHookInfo } from '@/modules/providers/list/omp/omp-sessions.provider.js';
 import { createCompleteMessage, createNormalizedMessage, stripAnsiSequences } from '@/shared/utils.js';
 
 // omp (Oh My Pi, github.com/can1357/oh-my-pi) runs, by default, as ONE long-lived process for all of this
@@ -566,6 +567,19 @@ function handleOmpUiRequest(event, reporter, respond) {
   // card; other notices (status lines, /paas-* command output) are not drawn
   if (event.method === 'notify') {
     const message = typeof event.message === 'string' ? event.message : '';
+    // paas-claude-hooks reports each run of the person's hooks as `paas-hook {json}`: a hook marker row (running,
+    // then what it did, under the same id), the same row the transcript entry it also writes gives on reload
+    if (message.startsWith('paas-hook {')) {
+      let data = null;
+      try {
+        data = JSON.parse(message.slice('paas-hook '.length));
+      } catch {}
+      const hook = data && typeof data === 'object' ? readOmpHookInfo(data) : null;
+      if (hook && reporter && !reporter.state.finished) {
+        reporter.send({ kind: 'hook', id: `hook_${typeof data.id === 'string' && data.id ? data.id : Date.now()}`, hook, upsert: true });
+      }
+      return;
+    }
     if (event.notifyType === 'error' && /^paas-[\w-]+: /.test(message) && reporter && !reporter.state.finished) {
       reporter.state.sawError = true;
       reporter.send({ kind: 'error', content: message.replace(/^paas-[\w-]+: /, '') });
