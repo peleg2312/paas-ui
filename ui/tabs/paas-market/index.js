@@ -814,6 +814,7 @@ ${M} .panel-empty{padding:var(--s4)}}
 const CX_PILL = { ok: ['ok', 'Connected'], needs_token: ['warn', 'Needs token'], unreachable: ['bad', 'Unreachable'], sign_in: ['warn', 'Sign in with /mcp'] };
 const CX_NOTE = 'The MCP servers your Claude loads: from your team, from the Marketplace and your own. A token you add here is used by you only.';
 const PUB_NOTE = 'Your own skills and agents. Publish one so everyone on this VM can add it from Browse; people who added it keep their copy if you unpublish. Anything that looks like a token, key or password blocks publishing.';
+const BRAIN_NOTE = (b) => `Comes with your brain ${b}, added from the Brain tab. It is loaded while that brain is on; change or turn off brains in the Brain tab, not here.`;
 const TEAM_NOTE = 'A team plugin is a whole brain profile: rules, skills, agents, MCP servers and a shared team memory. Turning one on makes it your team (see Brain, Team).';
 let seq = 0;
 // label + control with a real for/id pair; extra is the hint text (aria-describedby)
@@ -944,7 +945,7 @@ export function mount(container, api) {
   // "/algorithmic-art · by alice · 3 people · 5 up": the zeros and the date (the same on every card) stay out
   const metaHtml = (i) => {
     const who = byWho(i);
-    const bits = [i.kind === 'skill' ? `<code class="slug">${esc(slug(i))}</code>` : `<span>${esc(i.team && i.kind === 'plugin' ? 'Team plugin' : KIND[i.kind])}</span>`,
+    const bits = [i.kind === 'skill' ? `<code class="slug">${esc(slug(i))}</code>` : `<span>${esc(i.brain && i.kind === 'plugin' ? 'Brain plugin' : i.team && i.kind === 'plugin' ? 'Team plugin' : KIND[i.kind])}</span>`,
       who ? `<span>by ${esc(who)}</span>` : '', i.users ? `<span title="Added by ${people(i.users)}">${people(i.users)}</span>` : '',
       i.up ? `<span title="${people(i.up)} found it useful">${i.up} up</span>` : ''].filter(Boolean);
     return `<div class="meta">${bits.join('')}</div>`;
@@ -955,9 +956,10 @@ export function mount(container, api) {
     const p = (cls, t, tip = '') => `<span class="pill ${cls}"${tip ? ` title="${esc(tip)}"` : ''}>${esc(t)}</span>`;
     const t = (x, tip = '') => `<span class="tag"${tip ? ` title="${esc(tip)}"` : ''}>${esc(x)}</span>`;
     const out = [];
+    if (i.brain) out.push(p('ok', `Brain · added from Brain tab`, BRAIN_NOTE(i.brain)));
     if (teamPlug && i.enabled) out.push(p('ok', 'Your team'));
     else if (teamItem) out.push(p('ok', 'From your team', `Comes with the ${i.team} team plugin`));
-    if (i.update && !teamItem) out.push(p('info', 'Update available', 'A newer version is available'));
+    if (i.update && !teamItem && !i.brain) out.push(p('info', 'Update available', 'A newer version is available'));
     if (!i.ready) out.push(i.kind === 'plugin' ? p('off', 'Needs internet', 'This VM is offline, so plugins cannot be fetched') : p('off', 'Waiting for admin', 'An admin has to enter the server address first'));
     if (i.risky) out.push(p('warn', 'Can run commands', i.risky));
     if (mine) out.push(t('Yours'));
@@ -972,6 +974,7 @@ export function mount(container, api) {
     if (mine) return '<button type="button" class="btn ghost sm" data-a="edit">Edit</button>';
     if (i.team && i.kind === 'plugin') return i.enabled ? `<span class="added">${CHECK}On</span>` : i.added ? '<button type="button" class="btn tonal sm" data-a="toggle" data-on="1">Turn on</button>' : i.ready ? '<button type="button" class="btn tonal sm" data-a="add">Add</button>' : '';
     if (i.team) return `<span class="added">${CHECK}From your team</span>`;
+    if (i.brain) return `<span class="added" title="${esc(BRAIN_NOTE(i.brain))}">${CHECK}From your brain</span>`;
     if (i.added && i.update) return '<button type="button" class="btn tonal sm" data-a="add" data-upd="1">Update</button>';
     if (i.added && i.kind === 'plugin' && !i.enabled) return '<button type="button" class="btn tonal sm" data-a="toggle" data-on="1">Turn on</button>';
     if (i.added) return `<span class="added">${CHECK}Added</span>`;
@@ -985,6 +988,7 @@ export function mount(container, api) {
     const main = mainHtml(i);
     const out = [{ a: 'view', label: 'Details', icon: 'info' }];
     if (mine) { out.push({ a: 'unshare', label: 'Unpublish', icon: 'x', danger: true, sep: true }); return out; }
+    if (i.brain) return out;                       // the Brain tab turns it on and off, never the Marketplace
     if (i.update && i.added && !i.team && !main.includes('data-upd')) out.push({ a: 'add', label: 'Update', icon: 'refresh', upd: '1' });
     if (i.added && i.kind === 'plugin' && !main.includes('data-on')) out.push({ a: 'toggle', label: i.enabled ? 'Turn off' : 'Turn on', icon: i.enabled ? 'pause' : 'play', on: i.enabled ? '0' : '1' });
     if (root && i.kind === 'mcp' && !i.author && !i.local && !main.includes('data-a="setup"')) out.push({ a: 'setup', label: i.ready ? 'Change address' : 'Set up', icon: 'settings' });
@@ -1123,7 +1127,7 @@ export function mount(container, api) {
       it = items.find((x) => x.id === id) || it;
       h2.textContent = human(it);
       const who = byWho(it);
-      d.querySelector('.hmeta').innerHTML = [it.kind === 'skill' ? `<code class="slug">${esc(slug(it))}</code>` : `<span>${esc(it.team && it.kind === 'plugin' ? 'Team plugin' : KIND[it.kind])}</span>`, who ? `<span>by ${esc(who)}</span>` : ''].filter(Boolean).join('');
+      d.querySelector('.hmeta').innerHTML = [it.kind === 'skill' ? `<code class="slug">${esc(slug(it))}</code>` : `<span>${esc(it.brain && it.kind === 'plugin' ? 'Brain plugin' : it.team && it.kind === 'plugin' ? 'Team plugin' : KIND[it.kind])}</span>`, who ? `<span>by ${esc(who)}</span>` : ''].filter(Boolean).join('');
       const facts = [['Type', KIND[it.kind]], ['Command', it.kind === 'skill' ? slug(it) : ''], ['Name', it.kind !== 'skill' && human(it) !== base(it) ? base(it) : ''],
         ['Shared by', it.author || (it.by && it.by !== 'platform' ? it.by : '')], ['From', it.source_title || it.source || 'This VM'],
         ['Used by', it.users ? people(it.users) : ''], ['Updated', day(it.updated)], ['Address', it.kind === 'mcp' ? it.url || '' : '']].filter((f) => f[1]);
@@ -1138,6 +1142,7 @@ export function mount(container, api) {
         ${teamPlug || it.kind === 'plugin' && ((it.skills || []).length || (it.agents || []).length || (it.mcp || []).length) ? `<div class="dsec"><div class="dl">What is inside</div>
           <div class="pcl"><b>Skills</b> ${list(it.skills, '/')}</div><div class="pcl"><b>Agents</b> ${list(it.agents)}</div><div class="pcl"><b>MCP servers</b> ${list(it.mcp)}</div>
           ${teamPlug ? `<p class="sub" style="margin-top:8px">${esc(TEAM_NOTE)}</p>` : ''}</div>` : ''}
+        ${it.brain ? `<div class="dsec"><p class="sub">${esc(BRAIN_NOTE(it.brain))}</p></div>` : ''}
         <div class="dsec"><div class="dl">About</div><dl class="kv">${facts.map(([k, x]) => `<dt>${esc(k)}</dt><dd>${k === 'Command' || k === 'Name' || k === 'Address' ? `<code>${esc(x)}</code>` : esc(x)}</dd>`).join('')}</dl></div>
         <div class="dsec"><div class="dl" id="mkd-rl">Useful?</div><div class="rate" role="group" aria-labelledby="mkd-rl">${['up', 'down'].map((v) => `<button type="button" class="btn ghost sm vote${v === 'down' ? ' dn' : ''}" data-v="${v}" aria-pressed="${it.mine === v}" aria-label="${esc(`${v === 'up' ? 'Thumbs up' : 'Thumbs down'}: ${people(it[v] || 0)}${it.mine === v ? ', including you' : ''}`)}" title="${it.mine === v ? 'Take back your vote' : v === 'up' ? 'Thumbs up' : 'Thumbs down'}">${THUMB}${it[v] ? `<span aria-hidden="true">${it[v]}</span>` : ""}</button>`).join('')}
           <span class="sub rst" role="status"></span></div></div>

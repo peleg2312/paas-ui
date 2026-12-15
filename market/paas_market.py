@@ -1523,6 +1523,59 @@ def external_items():
              "added": bool(t.get("local")), "enabled": n == act, "update": False, "ready": True} for n, t in external_brains().items()]
 
 
+BRAINS_STATE = os.path.join(CLAUDE, "paas-brains.json")
+
+
+def brains_on():
+    """{source item name ("<plugin>@<source>") or source name: brain} for the brains this person has on in the Brain tab
+    (paas-brain keeps them in ~/.claude/paas-brains.json: {"on": {brain: {"plugins": ["<plugin>@<marketplace>"],
+    "marketplace": ...}}}); a brain's Marketplace section is the source of the same name. {} without paas-brain."""
+    try:
+        on = json.load(open(BRAINS_STATE)).get("on")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(on, dict):
+        return {}
+    by_mk = {}
+    for src in source_names():
+        mk = source_market(src).get("name")
+        if mk:
+            by_mk.setdefault(mk, src)
+    out = {}
+    for brain, rec in on.items():
+        if not isinstance(rec, dict) or not isinstance(brain, str):
+            continue
+        if brain in source_names():
+            out[brain] = brain                                          # the brain's whole section
+        for pid in rec.get("plugins") or []:
+            name, _, mk = str(pid).rpartition("@")
+            src = by_mk.get(mk) or (brain if brain in source_names() else "")
+            if name and src:
+                out[f"{name}@{src}"] = brain
+    return out
+
+
+def brain_of(it, brains):
+    """the brain (from the Brain tab) an item comes with, or "": its plugin, or anything in the brain's own section"""
+    return brains.get(it.get("name", "")) or brains.get(it.get("source") or "", "")
+
+
+def brain_guard(ids, action):
+    """an item that comes with a brain picked in the Brain tab is the Brain tab's to change: never removed, turned off or
+    added again here (that would break the brain while the Brain tab still says it is on)"""
+    if action not in ("add", "remove", "disable"):
+        return ids
+    brains = brains_on()
+    rest = []
+    for kind, name in ids:
+        b = brains.get(name) or (brains.get(name.rpartition("@")[2], "") if "@" in name else "")
+        if b:
+            print(f"{kind}/{name} comes with your brain {b} (added from the Brain tab); change brains in the Brain tab")
+        else:
+            rest.append((kind, name))
+    return rest
+
+
 def team_plugin_name(name):
     """the team a plugin item switches to: plugin/paas-brain-<team>, or an external brain's plugin/brain-<team>; else None"""
     if name.startswith("paas-brain-"):
@@ -1564,6 +1617,7 @@ def listing(words=None):
     plugins = installed_plugins() if os.path.isdir(PLUGINS) or source_names() else {}
     provided, team = team_provides()
     in_teams = team_membership()
+    brains = brains_on()
     out = []
     for it in team_plugin_items() + external_items() + load_index() + source_items():
         it.setdefault("source", "")
@@ -1573,8 +1627,10 @@ def listing(words=None):
             if it.get("team"):
                 out.append(it)
                 continue
+            b = brain_of(it, brains)
             out.append({**it, "id": f"plugin/{it['name']}", "added": it["name"] in plugins,
-                        "enabled": plugins.get(it["name"], False), "update": False, "ready": it.get("offline", True)})
+                        "enabled": plugins.get(it["name"], False), "update": False, "ready": it.get("offline", True),
+                        **({"brain": b} if b else {})})
             continue
         key = f"{it['kind']}/{it['name']}"
         if words and not all(w.lower() in f"{it['name']} {it['description']} {it['kind']}".lower() for w in words):
@@ -1585,12 +1641,14 @@ def listing(words=None):
         blocked = "a command to run on this VM, from a person: only addresses (http/sse) are accepted, so it cannot be added" \
             if it["kind"] == "mcp" and from_person(it) and not remote_only(mcp) else ""
         from_team = key in provided                            # the team plugin gives it already: added, and not the marketplace's to remove
-        out.append({**it, "id": key, "added": from_team or bool(have) or ("@" not in it["name"] and already_have(it["kind"], it["name"])),
+        brain = brain_of(it, brains)                           # comes with a brain from the Brain tab (its plugin loads it)
+        out.append({**it, "id": key, "added": from_team or bool(brain) or bool(have) or ("@" not in it["name"] and already_have(it["kind"], it["name"])),
                     "update": bool(have and have != it["version"]) and not from_team,
                     "ready": it["kind"] != "mcp" or (mcp_ready(mcp_e) and not blocked), "risky": risky(it) or blocked,
                     **({"blocked": blocked} if blocked else {}),
                     "local": it["kind"] == "mcp" and mcp.get("type", "stdio") == "stdio",   # runs on this VM: no address
                     **({"team": team} if from_team else {}),
+                    **({"brain": brain} if brain else {}),
                     **({"teams": in_teams[key]} if key in in_teams else {}),      # the team plugins that carry it
                     **({"token_mode": token_mode(mcp_e), "url": "" if "HOST" in mcp.get("url", "") else mcp.get("url", "")}
                        if it["kind"] == "mcp" else {})})
@@ -1804,7 +1862,7 @@ def team_guard(ids, action):
 
 
 def add(ids, quiet=False, token=None):
-    ids = team_guard(ids, "add")
+    ids = brain_guard(team_guard(ids, "add"), "add")
     index = {(i["kind"], i["name"]): i for i in load_index() + source_items()}
     state = load_state()
     for kind, name in ids:
@@ -1859,7 +1917,7 @@ def add(ids, quiet=False, token=None):
 
 
 def remove(ids):
-    ids = team_guard(ids, "remove")
+    ids = brain_guard(team_guard(ids, "remove"), "remove")
     state = load_state()
     for kind, name in ids:
         if kind == "plugin":
@@ -2627,6 +2685,8 @@ def main(argv):
                 sys.exit("paas-market: only plugins are switched on / off")
             if team_plugin_name(name):
                 team_switch(team_plugin_name(name) if cmd == "enable" else "none")
+                continue
+            if not brain_guard([(kind, name)], cmd):
                 continue
             plugin_cmd(cmd, name)
     elif cmd == "new":
