@@ -55,7 +55,6 @@
 # Flags are remembered in /etc/paas/install.conf, so later runs need none. Secrets are asked once when missing (with a
 # terminal) or read from the --*-file flags; they are never printed.
 set -eu
-umask 022           # what this writes (units, drop-ins, /opt/paas) must never be writable by others, whatever the caller's umask
 HERE=$(cd "$(dirname "$0")" && pwd)
 # The usual way is paas (server/paas): one settings file, /etc/paas/paas.yaml (docs/ADMIN.md). Run with no flags, this
 # hands over to `paas install`; paas then runs this script itself (PAAS_FROM_APPLY=1). Flags still work as before.
@@ -110,6 +109,7 @@ done
 say() { printf '\n== %s\n' "$*"; }
 note() { printf '   %s\n' "$*"; }
 TODO=""
+FAILED=""   # optional add-ons whose install failed: named again in the last line
 todo() { TODO="$TODO
  - $*"; }
 FQ=$(hostname -f 2>/dev/null || hostname)
@@ -244,7 +244,7 @@ ln -sfn "$P/plugins/chrome-devtools/bin/run.sh" /usr/local/bin/paas-chrome   # C
 mkdir -p "$P/library"
 if [ -n "$LIBRARY" ] && [ -f "$LIBRARY/VERSION" ] && [ "$(cat "$LIBRARY/VERSION")" != "$(cat "$P/library/VERSION" 2>/dev/null)" ]; then
   T=$(mktemp -d /opt/paas/.lib.XXXXXX)
-  if (cd "$LIBRARY" && cat docs-library-*.part-* | tar --no-same-owner -xzf - -C "$T") && [ -f "$T/docs-library/docs.db" ]; then
+  if (cd "$LIBRARY" && cat docs-library-*.part-* | tar -xzf - -C "$T") && [ -f "$T/docs-library/docs.db" ]; then
     rm -rf "$P/library.old"; mv "$P/library" "$P/library.old"; mv "$T/docs-library" "$P/library"; rm -rf "$T" "$P/library.old"
     note "docs library $(cat "$P/library/VERSION") from $LIBRARY"
   else rm -rf "$T"; todo "the docs library in $LIBRARY did not unpack (disk space?); the installed one is kept"; fi
@@ -331,10 +331,6 @@ for g in $(grep -v '^#' "$ETC/allowed-groups" | sed 's/[[:blank:]]*$//; s/^[[:bl
   for d in "$P/marketplace" "$P/teams" "$P/plugin-sources"; do [ -d "$d" ] && setfacl -R -m "g:$g:rX" -m "d:g:$g:rX" "$d" 2>/dev/null || true; done
   for tf in "$ETC"/git/*.token; do [ -f "$tf" ] && setfacl -m "g:$g:r" "$tf" 2>/dev/null || true; done
 done
-# the model profiles and keys (/etc/paas/models) and the brains' settings (/etc/paas/brains/*.env, e.g. MCP tokens):
-# readable by the same groups, or directory accounts send an empty key to the model and no token to the MCP servers
-"$P/bin/paas-model" fix-acl 2>/dev/null || true
-"$P/bin/paas-brain" env-acl 2>/dev/null || true
 
 # the Marketplace in git (--market-git): push access is the token stored above for its host (or paas-user git-token
 # <host>/<group>/<project>.git for that repository alone); people on the VM need no git account of their own
@@ -401,7 +397,7 @@ else
   set --; [ -z "$KIT_UPSTREAM" ] || set -- --upstream "$KIT_UPSTREAM"
   if sh "$HERE/addons/paas-kit/install.sh" "$@" > /tmp/paas-kit-install.log 2>&1; then
     tail -4 /tmp/paas-kit-install.log | sed 's/^/   /'
-  else tail -6 /tmp/paas-kit-install.log | sed 's/^/   /'; todo "paas-kit: see /tmp/paas-kit-install.log (model address: --kit-upstream https://<the model address Claude uses>)"; fi
+  else tail -6 /tmp/paas-kit-install.log | sed 's/^/   /'; note "paas-kit: FAILED"; FAILED="${FAILED:+$FAILED, }paas-kit"; todo "paas-kit: see /tmp/paas-kit-install.log (model address: --kit-upstream https://<the model address Claude uses>)"; fi
 fi
 
 say "[10b/11] omp (second engine, self-hosted model via LiteLLM)"
@@ -413,7 +409,8 @@ else
   [ -z "$OMP_NAME" ] || set -- "$@" --name "$OMP_NAME"; [ -z "$OMP_CONTEXT" ] || set -- "$@" --context "$OMP_CONTEXT"
   [ -z "$OMP_COMPAT" ] || set -- "$@" --compat "$OMP_COMPAT"
   if sh "$HERE/addons/omp/install.sh" "$@" > /tmp/paas-omp-install.log 2>&1; then sed 's/^/   /' /tmp/paas-omp-install.log
-  else tail -6 /tmp/paas-omp-install.log | sed 's/^/   /'; todo "omp: see /tmp/paas-omp-install.log"; fi
+  else tail -6 /tmp/paas-omp-install.log | sed 's/^/   /'; note "omp: FAILED"; FAILED="${FAILED:+$FAILED, }omp"
+    todo "omp FAILED: it is not installed or not updated; see /tmp/paas-omp-install.log, fix it, then run this again"; fi
 fi
 
 say "[11/11] people"
@@ -422,7 +419,7 @@ chmod -R a+rx "$P/bin" "$P/ui/node/bin" 2>/dev/null || true
 "$P/bin/paas-user" add root >/dev/null && note "root: its UI behind the gate"
 # every account re-provisioned, 4 at a time: provision writes only the person's own home and files named after them
 # (the shared parts are made by mkdir -p / flock), so different people do not touch the same files
-grep -l '^SERVER_PORT=' "$ETC"/users/*.env 2>/dev/null | sed 's|.*/||; s|\.env$||' | xargs -r -P4 -I{} sh -c \
+grep -l '^SERVER_PORT=' "$ETC"/*.env 2>/dev/null | sed 's|.*/||; s|\.env$||' | xargs -r -P4 -I{} sh -c \
   '"$1" provision "$2" >/dev/null || echo "   note: $2 skipped (account not found or provisioning failed); the others continue" >&2' sh "$P/bin/paas-user" {}
 note "every account re-provisioned (tabs, brains)"
 install -m 644 "$HERE/server/paas-settings.service" "$HERE/server/paas-apply.service" "$HERE/server/paas-apply.timer" /etc/systemd/system/
@@ -434,7 +431,8 @@ install -m 755 "$HERE/server/paas-cleanup" "$P/bin/paas-cleanup"
 install -m 644 "$HERE/server/paas-backup.service" "$HERE/server/paas-backup.timer" "$HERE/server/paas-cleanup.service" "$HERE/server/paas-cleanup.timer" /etc/systemd/system/
 [ -f "$ETC/cleanup.env" ] || printf '# paas-cleanup (daily): days to keep; 0 keeps them for ever\nREPORT_DAYS=90\nSHARED_CHAT_DAYS=180\nTMP_DAYS=7\n' > "$ETC/cleanup.env"
 mkdir -p /etc/systemd/journald.conf.d
-if [ "$(cksum < "$HERE/server/journald-paas.conf")" != "$(cksum < /etc/systemd/journald.conf.d/paas.conf 2>/dev/null)" ]; then   # no cmp: diffutils is not on a minimal VM
+# (no cmp: diffutils is not on a minimal RHEL 9)
+if [ "$(sha256sum < "$HERE/server/journald-paas.conf")" != "$(sha256sum 2>/dev/null < /etc/systemd/journald.conf.d/paas.conf)" ]; then
   install -m 644 "$HERE/server/journald-paas.conf" /etc/systemd/journald.conf.d/paas.conf
   systemctl restart systemd-journald 2>/dev/null || true
 fi
@@ -462,3 +460,6 @@ echo "Add people: paas-user add <name>   (or root's Users tab).  Add brains: paa
 echo "Settings: /etc/paas/paas.yaml, then paas apply   (paas config import writes it from this install; paas doctor checks)"
 echo "Update later: git pull && paas apply"
 [ -z "$TODO" ] || { echo; echo "left for you:$TODO"; }
+# optional add-ons that failed: one last line that says so (the rest of the VM works, so the exit code stays 0, like
+# any other item left for you; paas apply and paas upgrade go on)
+[ -z "$FAILED" ] || { echo; echo "FAILED: $FAILED did not install (the rest is installed; see \"left for you\" above)"; }

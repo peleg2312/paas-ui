@@ -45,7 +45,7 @@ that needs it waits for your own `paas apply` (`paas doctor` says so).
 Root's **Users** tab has a **This VM** subtab: the `paas doctor` report, a switch per add-on, and paas.yaml itself
 with **Check** and **Save and apply**. A save is written only when the whole file is valid, then `paas-apply.service`
 applies it within a minute. Changes that need the installer (sandbox, login banner, the 3443 Marketplace, brains,
-sign-in groups) wait for `paas apply` in a terminal, because the installer restarts everyone's web UI.
+sign-in groups, omp) wait for `paas apply` in a terminal, because the installer restarts everyone's web UI.
 
 One setting from a terminal: `paas config set addons.headroom on`, `paas config get model.name`,
 `paas config unset limits.memory_max`. These rewrite the file without its comments; edit the file by hand to keep them.
@@ -109,7 +109,19 @@ addons:
 limits:                         # optional; default = computed from RAM and people_at_once
   memory_high: 2G
   memory_max: 3G
+
+omp:                            # the second engine (docs/OMP.md); or just `omp: on` (defaults below) / `omp: off`
+  url: http://litellm.lab.local:4000/v1   # LiteLLM's OpenAI-compatible address (default: model.base_url + /v1)
+  model: deepseek-v4.1-flash    # the id LiteLLM serves (default: model.name)
+  name: DeepSeek V4.1 Flash     # optional label
+  context: 262144               # optional, tokens
+  compat: auto                  # auto | deepseek | none (DeepSeek wire settings)
+# omp: off                      # leaves it out (the address and model above are remembered)
 ```
+
+`omp:` left out keeps what `install.sh --omp-url ... --omp-model ...` set in `install.conf`, so `paas apply` and
+`sh install.sh` without flags never drop it; `paas config import` writes it into the file. The omp install runs in the
+installer (step 10b), so an `omp:` change waits for root's `paas apply`, like the other installer settings.
 
 ## Check, back up, upgrade
 

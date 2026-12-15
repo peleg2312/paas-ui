@@ -69,7 +69,10 @@ SCHEMA = {
     "addons": {"sandbox": bool, "schedule": bool, "kit": bool, "rtk": bool, "headroom": bool, "omp": bool,
                "login_banner": bool, "docs_service": dict, "market_server": bool},
     "limits": {"memory_high": str, "memory_max": str, "cpu_weight": int, "tasks_max": int},
+    # omp (addons/omp, docs/OMP.md): `omp: on` (address and model from model:), `omp: off`, or a block of these
+    "omp": {"enabled": bool, "url": str, "model": str, "name": str, "context": int, "compat": str},
 }
+OMP_COMPAT = ("auto", "deepseek", "none")
 BRAIN_KEYS = {"url": str, "groups": "list"}
 PROFILE_KEYS = {"base_url": str, "name": str, "small_name": str, "context": int, "effort": str, "key": str}
 
@@ -176,6 +179,8 @@ def validate(c):
     for sec, block in c.items():
         if sec not in SCHEMA:
             errs.append(f"{sec}: unknown section (known: {', '.join(SCHEMA)})")
+        elif sec == "omp" and isinstance(block, bool):
+            pass                                   # omp: on | off
         elif block is not None:
             _check_block(sec, block, SCHEMA[sec], errs)
     def block(k):
@@ -210,7 +215,41 @@ def validate(c):
     ds = block("addons").get("docs_service")
     if isinstance(ds, dict):
         _check_block("addons.docs_service", ds, {"port": int, "plain_http": bool}, errs)
+    o = omp_block(c)
+    if o is not None and o.get("enabled") is not False and isinstance(c.get("omp"), (dict, bool, type(None))):
+        if o.get("compat") not in (None, "") and o["compat"] not in OMP_COMPAT:
+            errs.append(f"omp.compat: should be one of {', '.join(OMP_COMPAT)}")
+        u = o.get("url")
+        if isinstance(u, str) and u and not re.match(r"^https?://", u):
+            errs.append("omp.url: should start with http:// or https:// (LiteLLM's OpenAI address, e.g. http://litellm:4000/v1)")
+        cur = read_install_conf()
+        if not (o.get("url") or m.get("base_url") or cur.get("OMP_URL")):
+            errs.append("omp.url: needed (or model.base_url, which omp then uses with /v1)")
+        if not (o.get("model") or m.get("name") or cur.get("OMP_MODEL")):
+            errs.append("omp.model: needed (or model.name)")
     return errs
+
+
+def omp_block(c):
+    """what paas.yaml says about omp, as {enabled, url, model, name, context, compat}; None when it says nothing.
+    `omp: on|off` and the older `addons: {omp: on|off}` are the same as {enabled: on|off}; an omp block without
+    enabled means on"""
+    o = c.get("omp")
+    ad = c.get("addons") if isinstance(c.get("addons"), dict) else {}
+    if o is None and ad.get("omp") is None:
+        return None
+    o = {"enabled": o} if isinstance(o, bool) else dict(o) if isinstance(o, dict) else {}
+    if o.get("enabled") is None:
+        o["enabled"] = ad["omp"] if isinstance(ad.get("omp"), bool) else True
+    return o
+
+
+def omp_url_from_model(base_url):
+    """LiteLLM's OpenAI-compatible address from the Anthropic-compatible one Claude Code uses: <base>/v1"""
+    u = (base_url or "").rstrip("/")
+    if not u:
+        return ""
+    return u if u.endswith("/v1") else u + "/v1"
 
 
 def _names(v):
@@ -273,11 +312,23 @@ def render_install_conf(c):
     m = c.get("model") or {}
     if m.get("base_url"):
         v["KIT_UPSTREAM"] = m["base_url"].rstrip("/")   # Headroom forwards to the model the VM uses
+    o = omp_block(c)                             # nothing said about omp: the OMP_* of install.conf stay (--omp-url ...)
+    if o is not None:
+        if not o["enabled"]:
+            v["NO_OMP"] = "1"                    # its address and model stay, so `omp: on` brings it back as it was
+        else:
+            v["NO_OMP"] = ""
+            v["OMP_URL"] = o.get("url") or omp_url_from_model(m.get("base_url")) or cur.get("OMP_URL", "")
+            v["OMP_MODEL"] = o.get("model") or m.get("name") or cur.get("OMP_MODEL", "")
+            for k, key in (("name", "OMP_NAME"), ("context", "OMP_CONTEXT"), ("compat", "OMP_COMPAT")):
+                if k in o:
+                    v[key] = str(o[k]) if o[k] not in (None, "") else ""
     return v
 
 
 CONF_KEYS = ("BRAINS DEFAULTS REQUIRED BRAIN_GROUPS GROUPS_CSV PEOPLE GIT_HOST LIBRARY NO_KIT KIT_UPSTREAM DOCS_PORT "
-             "SCHEME LOGIN_BANNER SANDBOX MARKET_GIT MARKET_BRANCH MARKET_SERVE").split()
+             "SCHEME LOGIN_BANNER SANDBOX MARKET_GIT MARKET_BRANCH MARKET_SERVE "
+             "OMP_URL OMP_MODEL OMP_NAME OMP_CONTEXT OMP_COMPAT NO_OMP").split()   # = install.sh's list
 
 
 def read_install_conf(path=INSTALL_CONF):
@@ -445,14 +496,14 @@ def apply(c, full=False, dry=False, timer=False):
     else:
         say("installer: nothing changed in its part of paas.yaml or in the code (paas apply --full runs it anyway)")
 
-    secs = {k: section_hash(c, k) for k in ("model", "addons")}
+    secs = {k: section_hash(c, k) for k in ("model", "addons", "omp")}
     old = st.get("sections") or {}
     if full or old.get("model") != secs["model"]:
         apply_model(c, dry)
     elif (c.get("model") or {}).get("base_url"):
         say("model: unchanged in paas.yaml since the last apply (changes made in the Users tab are kept)")
-    if full or old.get("addons") != secs["addons"]:
-        apply_addons(c, dry)
+    if full or old.get("addons") != secs["addons"] or old.get("omp") != secs["omp"]:
+        apply_addons(c, dry, conf, installer_due and not timer)
     say("people")
     settings_fix(dry)
     if not dry:
@@ -512,7 +563,7 @@ def apply_model(c, dry):
     run([pm, "default", main, "--no-apply"], dry)    # people get it through paas-settings fix (drifted only)
 
 
-def apply_addons(c, dry):
+def apply_addons(c, dry, conf=None, installer_ran=False):
     ad = c.get("addons") or {}
     say("add-ons")
     kit = tool("paas-kit")
@@ -530,8 +581,13 @@ def apply_addons(c, dry):
     if v is not None:
         run([SYSTEMCTL, "enable" if v else "disable", "--now", "-q", "paas-schedule.timer"], dry, check=False)
         note(f"schedule: {'on' if v else 'off'}")
-    if ad.get("omp") is not None:
-        note("omp: set by the omp add-on once it is merged; ignored for now")
+    if omp_block(c) is not None:
+        conf = conf if conf is not None else render_install_conf(c)
+        if conf.get("NO_OMP"):
+            note("omp: off (the installer leaves it out; what is installed stays)")
+        else:
+            how = "installed by the installer above" if installer_ran else "installed by the installer at the next `paas apply`"
+            note(f"omp: litellm/{conf.get('OMP_MODEL')} at {conf.get('OMP_URL')} ({how}; docs/OMP.md)")
     for k in ("sandbox", "login_banner", "kit", "docs_service"):
         if k in ad:
             note(f"{k}: applied by the installer")
@@ -595,6 +651,14 @@ def import_conf():
     if ds:
         ad["docs_service"] = ds
     c["addons"] = ad
+    if v.get("OMP_URL") or v.get("NO_OMP"):        # what --omp-url/--omp-model/--no-omp left in install.conf
+        o = {} if not v.get("NO_OMP") else {"enabled": False}
+        for key, k in (("OMP_URL", "url"), ("OMP_MODEL", "model"), ("OMP_NAME", "name"), ("OMP_COMPAT", "compat")):
+            if v.get(key):
+                o[k] = v[key]
+        if (v.get("OMP_CONTEXT") or "").isdigit():
+            o["context"] = int(v["OMP_CONTEXT"])
+        c["omp"] = o if o != {"enabled": False} else False
     return c
 
 
@@ -637,7 +701,7 @@ def import_model():
 
 HEADER = """# /etc/paas/paas.yaml: every setting of this PaaS web UI VM. Edit, then run: paas apply
 # Anything left out is left as it is on the VM. Secrets are names of files in /etc/paas/secrets (paas secret set <name>).
-# Sections: site, sign_in, git, model, brains, marketplace, library, addons, limits. docs/ADMIN.md explains each one.
+# Sections: site, sign_in, git, model, brains, marketplace, library, addons, limits, omp. docs/ADMIN.md explains each one.
 """
 
 
