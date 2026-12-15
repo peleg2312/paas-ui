@@ -558,6 +558,7 @@ async function revokeIfGone(user) {
   log(`${user} is no longer allowed to sign in (account gone or in no allowed group): locking, stopping paas-ui@${user}`);
   try { fs.writeFileSync(`${ETC}/users/${user}.locked`, `${AUTO_LOCK}\n`); } catch (e) { log(`cannot lock ${user}: ${e.message}`); }
   for (const s of openSockets.get(user) || []) try { s.socket?.destroy(); } catch { /* gone */ }
+  if (fs.existsSync('/opt/paas/bin/paas-git-login')) await run('/opt/paas/bin/paas-git-login', ['clear', user], 15000); // a kept git password is forgotten
   await run('systemctl', ['stop', `paas-ui@${user}`, `paas-runner@${user}.socket`, `paas-runner@${user}.service`], 30000);
   lastSeen.delete(user);
   owned.delete(user);
