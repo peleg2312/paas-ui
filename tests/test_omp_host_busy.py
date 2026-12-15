@@ -27,6 +27,7 @@ export async function runRootCommand(_p: any, _r: any, hooks: any) {
     newSession: async () => {}, switchSession: async () => true, setThinkingLevel() {},
     subscribe() { return () => {}; },
     async prompt(_m: string) {
+      if (_m === "refused") throw new Error('403 {"type":"error","error":{"type":"permission_error","message":"client not allowed: not_whitelisted"}}');
       const gate = process.env.STUB_RELEASE as string;
       const fs = await import("node:fs");
       while (!fs.existsSync(gate)) await new Promise((r) => setTimeout(r, 20));
@@ -82,7 +83,13 @@ def host_part():
     os.makedirs(run_dir)
     open(os.path.join(run_dir, "busy-999999"), "w").write("999999\n")   # a crashed host's marker
     release = os.path.join(T, "release")
-    env = dict(os.environ, OMP_HOST_BUSY_DIR=run_dir, STUB_RELEASE=release, STUB_AGENT=agent, STUB_RELOADS=reloads)
+    # the launcher's `paas-omp route -q`, stubbed: logs each run
+    route, route_log, route_cmd = os.path.join(T, "route.json"), os.path.join(T, "route-runs"), os.path.join(T, "paas-omp")
+    open(route, "w").write('{"omp": {"via_headroom": true}}\n')
+    open(route_cmd, "w").write(f"#!/bin/sh\necho \"$*\" >> {route_log}\n")
+    os.chmod(route_cmd, 0o755)
+    env = dict(os.environ, OMP_HOST_BUSY_DIR=run_dir, STUB_RELEASE=release, STUB_AGENT=agent, STUB_RELOADS=reloads,
+               PAAS_KIT_ROUTE=route, PAAS_OMP_SYNC=route_cmd)
     p = subprocess.Popen([bun, os.path.join(app, "omp-host.ts")], cwd=app, env=env, text=True,
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
@@ -125,6 +132,20 @@ def host_part():
         send({"type": "open", "sid": "c4", "cwd": T, "fresh": True})
         frame("opened")
         assert open(reloads).read() == "reload\n", open(reloads).read()
+        # Headroom switched off (route.json rewritten): the next open runs `paas-omp route -q` once, the one after does not
+        assert not os.path.exists(route_log), "no route run while route.json is unchanged"
+        time.sleep(0.05)
+        open(route, "w").write('{"omp": {"via_headroom": false}}\n')
+        send({"type": "open", "sid": "c5", "cwd": T, "fresh": True})
+        frame("opened")
+        send({"type": "open", "sid": "c6", "cwd": T, "fresh": True})
+        frame("opened")
+        assert open(route_log).read() == "route -q\n", open(route_log).read()
+        # a gateway that admits only Claude Code: the refusal says so and what to do, with the gateway's words kept
+        send({"type": "prompt", "sid": "c5", "id": "m9", "message": "refused"})
+        r = frame("prompt_result")
+        msg = r["error"]["message"]
+        assert r["status"] == "error" and "admits only Claude Code" in msg and "openai-upstream" in msg and msg.endswith("not_whitelisted\"}}"), msg
         # a second prompt, and stdin closing while it runs: the marker goes with the process
         os.unlink(release)
         send({"type": "prompt", "sid": "c1", "id": "m2", "message": "again"})

@@ -79,6 +79,7 @@ model:                          # everyone's default model (Claude Code; omp rea
   small_name: deepseek-v4.1-flash
   context: 524288
   key: sso-helper               # each person's SSO key (/etc/paas/models/site-helper), or a secret name
+  key_helper: "npx -y --package=@site/sso-helper sso-helper"   # the SSO command, run as each person (-> site-helper)
   profiles:                     # more models people may pick (inherit the fields above)
     big: {name: deepseek-v4.1, context: 524288}
 
@@ -140,6 +141,34 @@ are kept), applies, then checks that the sign-in gate and the apply timer still 
 
 `paas doctor` also warns when `install.conf` no longer matches paas.yaml (someone ran `install.sh` with flags):
 run `paas apply`, or put the change into paas.yaml.
+
+## A model gateway that admits only Claude Code, https with the site's CA, sudo
+
+What one dark-site VM hit, and what paas does about it now:
+
+- **The gateway admits only Claude Code** (`403 client not allowed: not_whitelisted` for web UI chats and `claude -p`,
+  while interactive `claude` works). Such a gateway checks that the system prompt opens with "You are Claude Code".
+  Claude Code writes that opening for the SDK and `-p` only when something is appended to its prompt, so web UI chats
+  (also Tools off), Schedule runs and the UI's other requests now append a line. An installed UI gets this from
+  `paas apply` (ui/install-ui.sh edits the installed files, checked with `node --check`; idle UIs restart). By hand in a
+  terminal: `claude -p "..." --append-system-prompt .`. omp cannot pass such a gateway at all:
+  `paas-omp check` (as the person) says so, and an omp chat's error names it; give omp an OpenAI-style LiteLLM address
+  (`paas-kit headroom openai-upstream <url>`, or `omp.url` in paas.yaml).
+- **The gateway answers only on https, with the site's own CA.** An `http://` model address that does not answer while
+  the same address over `https://` does is saved as https (`paas-kit headroom upstream`, and at install / `paas apply`
+  for an address saved before). Headroom trusts the VM's list plus the site's CA: the `NODE_EXTRA_CA_CERTS` file
+  Claude Code is given on the VM, or `paas-kit headroom ca <file.pem>`. `paas-kit status` shows whether the address
+  answers. omp-host follows Headroom on or off at the next chat (it used to keep the old address until it was killed).
+- **`sudo paas ...` or `sudo -u <name> omp` says "command not found"**: sudo on RHEL / Rocky uses its own PATH without
+  `/usr/local/sbin` and `/usr/local/bin`. The installer adds them in `/etc/sudoers.d/50-paas-path` (checked with
+  visudo; `PAAS_SUDO_PATH=0` leaves sudo alone). As root, `runuser -l <name> -c '<command>'` runs a command as a person
+  with their own login PATH.
+- **`omp` runs something else** (a site's own wrapper that adds flags, or an omp installed by hand): `paas-omp status`
+  lists each `omp` on the PATH, whether it is paas's launcher, what it runs and whether that exists. The omp install
+  replaces a launcher that is not paas's and keeps it as `/usr/local/bin/omp.site-<time>`.
+- **Everyone got the same key although the site has an SSO key command**: put the command in paas.yaml as
+  `model.key_helper` with `model.key: sso-helper`. `paas apply` writes it to `/etc/paas/models/site-helper` and removes
+  a profile key file left from before, which used to win over the helper.
 
 ## Day to day
 

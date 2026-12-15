@@ -83,6 +83,66 @@ def check(name, cond, detail=""):
     return cond
 
 
+def scheme_and_ca(e):
+    """A gateway on https only, with the site's own CA (the dark-site VM): an http address that does not answer becomes
+    https when https answers with a trusted certificate (the site's CA from kit.json "ca"); untrusted, it stays as given
+    and says what to do; an http address that answers is kept. Headroom is given the VM's list plus the site's CA."""
+    import ssl
+    d = os.path.join(e.tmp, "tls")
+    os.makedirs(d)
+    sh = lambda *a: subprocess.run(a, cwd=d, capture_output=True, check=True)
+    try:
+        sh("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "2",
+           "-subj", "/CN=Site Test CA", "-addext", "basicConstraints=critical,CA:TRUE",
+           "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+        sh("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", "srv.key", "-out", "srv.csr", "-subj", "/CN=127.0.0.1")
+        open(os.path.join(d, "ext"), "w").write("subjectAltName=IP:127.0.0.1\nauthorityKeyIdentifier=keyid,issuer\n"
+                                                "basicConstraints=CA:FALSE\n")
+        sh("openssl", "x509", "-req", "-in", "srv.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out",
+           "srv.pem", "-days", "2", "-extfile", "ext")
+    except (OSError, subprocess.CalledProcessError):
+        print("skip scheme/CA checks (no openssl)")
+        return True
+    port = free_port()
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Health)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(os.path.join(d, "srv.pem"), os.path.join(d, "srv.key"))
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    plain = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Health)     # an http address that answers
+    threading.Thread(target=plain.serve_forever, daemon=True).start()
+    ok = True
+    try:
+        url = f"http://127.0.0.1:{port}"
+        e.conf(upstream=url, headroom=True)
+        r = e.run("answering-scheme", url)
+        ok &= check("scheme: https only, CA not trusted: kept as given, says how to fix",
+                    r.stdout.strip() == url and "paas-kit headroom ca" in r.stderr, (r.stdout, r.stderr))
+        e.conf(upstream=url, headroom=True, ca=os.path.join(d, "ca.pem"))
+        r = e.run("answering-scheme", url)
+        ok &= check("scheme: http does not answer, https does with the site CA: https",
+                    r.stdout.strip() == f"https://127.0.0.1:{port}", (r.stdout, r.stderr))
+        r = e.run("answering-scheme", f"http://127.0.0.1:{plain.server_address[1]}")
+        ok &= check("scheme: an http address that answers is kept",
+                    r.stdout.strip() == f"http://127.0.0.1:{plain.server_address[1]}", (r.stdout, r.stderr))
+        e.run("headroom", "upstream", url)
+        c = json.load(open(f"{e.tmp}/etc/kit.json"))
+        ok &= check("headroom upstream <http>: saved as https", c["upstream"] == f"https://127.0.0.1:{port}", c)
+        for k in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):      # the service has neither (a site's own setting wins)
+            e.env.pop(k, None)
+        out = e.run("run-headroom").stdout.splitlines()
+        env = dict(l.split("=", 1) for l in out[1:] if "=" in l)
+        bundle = env.get("SSL_CERT_FILE", "")
+        text = open(bundle).read() if os.path.exists(bundle) else ""
+        ok &= check("run-headroom: SSL_CERT_FILE = the VM's list plus the site CA",
+                    bundle == f"{e.tmp}/etc/ca-bundle.pem" and open(os.path.join(d, "ca.pem")).read().strip() in text
+                    and env.get("REQUESTS_CA_BUNDLE") == bundle and text.count("BEGIN CERTIFICATE") > 1, bundle)
+    finally:
+        srv.shutdown()
+        plain.shutdown()
+    return ok
+
+
 SITE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "headroom-site")
 
 
@@ -268,6 +328,7 @@ def main():
                       (env.get("HEADROOM_RETRY_MAX_ATTEMPTS"), env2.get("HEADROOM_RETRY_MAX_ATTEMPTS")))
         good &= check("run-headroom: headroom-site on PYTHONPATH",
                       f"{e.tmp}/opt/kit/headroom-site" in env.get("PYTHONPATH", "").split(os.pathsep), env.get("PYTHONPATH"))
+        good &= scheme_and_ca(e)
         good &= site_fix(e.tmp)
     finally:
         e.down()
