@@ -50,6 +50,7 @@ export class Settings {
 }
 """,
     "modes/runtime-init.ts": "export async function initializeExtensions() {}\n",
+    "plan-mode/plan-files.ts": "export async function readPlanFile() { return null; }\n",
     "modes/rpc/rpc-session-events.ts": "export class RpcSessionEventForwarder { constructor(_o: any) {} setFilter() {} forward() {} }\n",
     "modes/rpc/rpc-mode.ts": """
 export class RpcPendingExtensionRequests { get(_id: string) { return undefined; } rejectAll(_r: string) {} }

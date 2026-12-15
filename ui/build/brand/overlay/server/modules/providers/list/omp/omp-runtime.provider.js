@@ -431,8 +431,8 @@ function openOmpDialog(event, reporter, respond) {
       if (decision?.allow && options[0]) {
         return { value: options[0] };
       }
-      const note = typeof decision?.message === 'string' ? decision.message : '';
-      return options[1] ? { value: options[1], ...(note ? { note } : {}) } : { cancelled: true };
+      // Revise: the plan card's message is a fixed text, so omp asks the person what to change (omp-host)
+      return options[1] ? { value: options[1] } : { cancelled: true };
     };
   } else if (event.method === 'select' && event.approval) {
     const ompName = readApprovalToolName(event.title);

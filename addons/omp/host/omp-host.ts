@@ -560,8 +560,11 @@ async function proposePlan(chat: Chat, title: string): Promise<any> {
 			session.setPlanModeState({ ...current, planFilePath });
 			session.sessionManager?.appendModeChange?.("plan", { planFilePath });
 		}
-		const note = answer.note ? ` The user's note: ${answer.note}` : "";
-		const text = `Plan not approved yet; plan mode stays on.${note} Update ${planFilePath} and submit ${planTitle} with \`propose\` again when ready, or answer the user if they asked something.`;
+		// omp's plan mode does not let a turn end in plain text: without a note, ask what to change rather than
+		// propose the same plan again
+		const text = answer.note
+			? `Plan not approved yet; plan mode stays on. The user's note: ${answer.note}. Update ${planFilePath} to match, then submit ${planTitle} with \`propose\` again.`
+			: `Plan not approved yet; plan mode stays on. Ask the user what to change with \`ask\`, update ${planFilePath}, then submit ${planTitle} with \`propose\` again.`;
 		return { content: [{ type: "text", text }], details };
 	}
 	session.setPlanReferencePath?.(planFilePath);
