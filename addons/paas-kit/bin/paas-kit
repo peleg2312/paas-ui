@@ -325,6 +325,12 @@ def run_headroom():
     # Code) it then also rewrote the EARLIER copy into the same pointer two requests later - the 221 grep lines were
     # in neither message any more (lost), and that old message changed (prefix-cache miss). Measured, 0.45.0.
     env["HEADROOM_DEDUPE"] = "0"
+    # Every profile: one upstream attempt per request (HEADROOM_RETRY_MAX_ATTEMPTS, 1-10, default 3 in 0.45.0). Both
+    # engines retry by themselves (Claude Code up to 10 times, omp retry.maxRetries in /etc/paas/omp/config.yml), so
+    # Headroom's own retries of connect errors / timeouts / 429 only multiplied the calls against a LiteLLM that is
+    # trying to come back, and the wait (F2: 3 x 300 s per request on a hung upstream). A site can still set it in
+    # the service's environment (systemctl edit paas-headroom).
+    env.setdefault("HEADROOM_RETRY_MAX_ATTEMPTS", "1")
     if c["profile"] == "safe":
         # JSON made compact, nothing ever dropped: without HEADROOM_LOSSLESS_ONLY the crusher samples ~15-50 items of
         # nested results (Prometheus / Harvest) and, with --no-ccr, says nothing about the rest (measured: 15 of 250 kept)
