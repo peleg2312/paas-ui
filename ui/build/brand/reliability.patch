@@ -1,0 +1,1196 @@
+diff --git a/server/modules/providers/list/claude/claude-sessions.provider.ts b/server/modules/providers/list/claude/claude-sessions.provider.ts
+index e7a8f75..d9accca 100644
+--- a/server/modules/providers/list/claude/claude-sessions.provider.ts
++++ b/server/modules/providers/list/claude/claude-sessions.provider.ts
+@@ -6,6 +6,7 @@ import readline from 'node:readline';
+ import type { IProviderSessions } from '@/shared/interfaces.js';
+ import type {
+   AnyRecord,
++  ModelRetryInfo,
+   CompactionInfo,
+   FetchHistoryOptions,
+   FetchHistoryResult,
+@@ -1159,6 +1160,19 @@ function readWorkflowAgentsProgress(value: unknown): WorkflowAgentProgress[] | u
+   return agents;
+ }
+ 
++/** The retry counters of a Claude Code `system/api_retry` event (see ModelRetryInfo). */
++export function readApiRetryEvent(raw: AnyRecord): ModelRetryInfo {
++  const noResponse = readObjectRecord(raw.no_response);
++  const status = Number(raw.error_status);
++  return {
++    attempt: Math.max(1, Number(raw.attempt) || 1),
++    maxRetries: Number(raw.max_retries) > 0 ? Number(raw.max_retries) : null,
++    delayMs: Math.max(0, Number(raw.retry_delay_ms) || 0),
++    errorStatus: Number.isInteger(status) && status >= 100 && status < 600 ? status : null,
++    error: noResponse ? 'no_response' : (typeof raw.error === 'string' && raw.error ? raw.error : 'unknown'),
++  };
++}
++
+ /**
+  * Maps one of the SDK's four background-task `system` events onto the
+  * `task_status` fields, or returns null for any other `system` subtype.
+@@ -1318,6 +1332,23 @@ export class ClaudeSessionsProvider implements IProviderSessions {
+     // never records. They normalize to one `task_status` kind so the client
+     // can keep a workflow's card current while it runs; before this they fell
+     // through every branch below and were dropped.
++    // A failed model request Claude Code retries by itself (gateway 5xx, 429, overloaded, no answer). It is
++    // never written to the transcript; live it becomes a `model_retry` status, so the person sees the gateway
++    // error and the attempt count instead of a silent spinner for the minutes the retries take.
++    if (raw.type === 'system' && raw.subtype === 'api_retry') {
++      const retry = readApiRetryEvent(raw);
++      return [createNormalizedMessage({
++        id: baseId,
++        sessionId,
++        timestamp: ts,
++        provider: PROVIDER,
++        kind: 'status',
++        text: 'model_retry',
++        retry,
++        canInterrupt: true,
++      })];
++    }
++
+     if (raw.type === 'system') {
+       const taskStatus = readTaskStatusEvent(raw);
+       if (taskStatus) {
+diff --git a/server/modules/providers/shared/run-host/run-host-runtime.ts b/server/modules/providers/shared/run-host/run-host-runtime.ts
+index 0628956..c81463a 100644
+--- a/server/modules/providers/shared/run-host/run-host-runtime.ts
++++ b/server/modules/providers/shared/run-host/run-host-runtime.ts
+@@ -36,11 +36,18 @@ import type {
+   SideQuestionSink,
+ } from '@/shared/types.js';
+ 
++import { readRunWatchdogSettings, watchRun } from './run-watchdog.js';
++
+ // Used by the wrapper below and the runner module's client to tell chat runs from other callers.
+ export function isRunHostCapableWriter(writer: unknown): writer is RunHostCapableWriter {
+   return Boolean(writer) && typeof (writer as RunHostCapableWriter).runHostInit === 'function';
+ }
+ 
++/** A chat run's writer: the UI's (it can describe itself to the host) or the run host's own (`chatRun`). */
++function isChatRunWriter(writer: unknown): boolean {
++  return isRunHostCapableWriter(writer) || (writer as { chatRun?: unknown } | null)?.chatRun === true;
++}
++
+ /** Thrown by the runner module's connector when the host cannot be reached before a run was handed over. */
+ export class RunHostUnavailableError extends Error {}
+ 
+@@ -106,7 +113,19 @@ export function withRunHost(
+           console.warn(`[RunHost] host unavailable, running ${provider} in-process: ${error.message}`);
+         }
+       }
+-      return local.run(command, options, writer, context);
++      // The engine runs here (the run host, or this process with the host off): a chat run gets the no-reply
++      // watchdog (run-watchdog.ts) between the engine and its writer.
++      const settings = isChatRunWriter(writer) ? readRunWatchdogSettings() : null;
++      const sessionId = typeof options.sessionId === 'string' ? options.sessionId : '';
++      if (!settings || !sessionId) {
++        return local.run(command, options, writer, context);
++      }
++      const watchdog = watchRun(writer, { provider, sessionId, settings, abort: () => local.abort(sessionId) });
++      try {
++        return await local.run(command, options, watchdog.writer, context);
++      } finally {
++        watchdog.dispose();
++      }
+     },
+ 
+     async abort(sessionId: string) {
+diff --git a/server/modules/providers/shared/run-host/run-watchdog.ts b/server/modules/providers/shared/run-host/run-watchdog.ts
+new file mode 100644
+index 0000000..3daf281
+--- /dev/null
++++ b/server/modules/providers/shared/run-host/run-watchdog.ts
+@@ -0,0 +1,239 @@
++/**
++ * No-reply watchdog for chat runs (paas reliability).
++ *
++ * A model server that accepts a request and then sends nothing (a hung
++ * upstream, a half-open connection behind a gateway that already answered
++ * 200) leaves the engine waiting for its own, very long timeouts: the person
++ * saw a spinner for 17 minutes, and the session refused every new message
++ * with RUN_IN_PROGRESS meanwhile.
++ *
++ * The watchdog sits between the engine and the run's writer, wherever the
++ * engine runs (the run host, or the UI process when the host is off), so it
++ * is engine-neutral: it only reads the NormalizedMessage stream.
++ *
++ * - It times only the waits on the model: from the start of the turn, from a
++ *   tool's result (the engine asks the model again), or from a retry the
++ *   engine announced, until the model's first output; and the silence between
++ *   two pieces of output once the reply streams. Every event the engine sends
++ *   restarts the clock, so a slow model that keeps producing (a long thinking
++ *   stream, a big tool input) is never cut off.
++ * - It does not time a running tool or a pending approval, and a compaction
++ *   gets its own, longer limit: those are waits on something else.
++ * - After `noticeMs` of silence it tells the client (`status` text
++ *   `model_wait`), which shows how long nothing came and when it gives up.
++ * - At the limit it ends the run itself: an `error` the client draws as an
++ *   error card with Retry, the terminal `complete` (the session takes a new
++ *   message at once), then the engine is stopped. Anything the engine still
++ *   sends for that run is dropped.
++ */
++import { createCompleteMessage, createNormalizedMessage } from '@/shared/utils.js';
++import type { LLMProvider, NormalizedMessage, ProviderRuntimeWriter } from '@/shared/types.js';
++
++export type RunWatchdogSettings = {
++  /** Silence after which the client is told the model has not answered (0: never). */
++  noticeMs: number;
++  /** Longest wait for the model's first output of a request (0: no limit). */
++  firstTokenMs: number;
++  /** Longest silence once the model's output started (0: no limit). */
++  stallMs: number;
++  /** Longest silence while the engine compacts the conversation (0: no limit). */
++  compactMs: number;
++};
++
++export const RUN_WATCHDOG_DEFAULTS: RunWatchdogSettings = {
++  noticeMs: 20_000,
++  firstTokenMs: 180_000,
++  stallMs: 120_000,
++  compactMs: 600_000,
++};
++
++function readMs(value: string | undefined, fallback: number): number {
++  if (value === undefined || value.trim() === '') return fallback;
++  const parsed = Number(value);
++  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : fallback;
++}
++
++/** The settings from the environment (PAAS_MODEL_*_MS; 0 turns one limit off, PAAS_MODEL_WATCHDOG=0 all of them). */
++export function readRunWatchdogSettings(env: NodeJS.ProcessEnv = process.env): RunWatchdogSettings | null {
++  if (env.PAAS_MODEL_WATCHDOG === '0') return null;
++  return {
++    noticeMs: readMs(env.PAAS_MODEL_WAIT_NOTICE_MS, RUN_WATCHDOG_DEFAULTS.noticeMs),
++    firstTokenMs: readMs(env.PAAS_MODEL_FIRST_TOKEN_TIMEOUT_MS, RUN_WATCHDOG_DEFAULTS.firstTokenMs),
++    stallMs: readMs(env.PAAS_MODEL_STALL_TIMEOUT_MS, RUN_WATCHDOG_DEFAULTS.stallMs),
++    compactMs: readMs(env.PAAS_MODEL_COMPACT_TIMEOUT_MS, RUN_WATCHDOG_DEFAULTS.compactMs),
++  };
++}
++
++/** "45 s", "3 min", "2 min 30 s". */
++export function formatWait(ms: number): string {
++  const seconds = Math.max(0, Math.round(ms / 1000));
++  if (seconds < 60) return `${seconds} s`;
++  const minutes = Math.floor(seconds / 60);
++  const rest = seconds % 60;
++  return rest ? `${minutes} min ${rest} s` : `${minutes} min`;
++}
++
++/** Output of the model itself: after one of these the request is streaming. */
++const MODEL_OUTPUT_KINDS = new Set(['stream_delta', 'thinking_delta', 'tool_input_delta', 'thinking', 'tool_use']);
++
++type Phase = 'first' | 'stream';
++
++export type RunWatchdog = {
++  writer: ProviderRuntimeWriter;
++  /** Checks the clock now (an interval does it every second; tests call it). */
++  check(): void;
++  /** Stops watching (the run ended). */
++  dispose(): void;
++  readonly fired: boolean;
++};
++
++export function watchRun(
++  target: ProviderRuntimeWriter,
++  opts: {
++    provider: LLMProvider;
++    sessionId: string;
++    settings: RunWatchdogSettings;
++    /** Stops the engine's run once the watchdog ended it. */
++    abort: () => unknown;
++    now?: () => number;
++    /** false: no interval (tests drive `check`). */
++    interval?: boolean;
++  },
++): RunWatchdog {
++  const now = opts.now ?? Date.now;
++  const { settings } = opts;
++  /** toolId -> whether its card says it is still executing (omp re-sends a running command's output as results). */
++  const runningTools = new Map<string, boolean>();
++  const pendingApprovals = new Set<string>();
++  let compacting = false;
++  let phase: Phase = 'first';
++  let lastEventAt = now();
++  /** A retry the engine announced waits this long before its next request: not the model's silence. */
++  let retryDelayMs = 0;
++  let noticeSent = false;
++  let fired = false;
++  let stopped = false;
++  let timer: ReturnType<typeof setInterval> | null = null;
++
++  const stop = () => {
++    stopped = true;
++    if (timer) clearInterval(timer);
++    timer = null;
++  };
++
++  const observe = (message: NormalizedMessage) => {
++    const kind = message.kind;
++    lastEventAt = now();
++    noticeSent = false;
++    if (kind === 'tool_use' && typeof message.toolId === 'string') {
++      runningTools.set(message.toolId, message.status === 'in_progress');
++    } else if (kind === 'tool_result' && typeof message.toolId === 'string') {
++      if (runningTools.get(message.toolId) !== true) runningTools.delete(message.toolId);
++      if (runningTools.size === 0) phase = 'first';   // the engine asks the model again
++    } else if (kind === 'permission_request' && typeof message.requestId === 'string') {
++      pendingApprovals.add(message.requestId);
++    } else if ((kind === 'permission_resolved' || kind === 'permission_cancelled') && typeof message.requestId === 'string') {
++      pendingApprovals.delete(message.requestId);
++    } else if (kind === 'status' && message.retry) {
++      phase = 'first';
++      retryDelayMs = Math.max(0, Number((message.retry as { delayMs?: unknown }).delayMs) || 0);
++      return;
++    }
++    const compact = message.compact as { phase?: string } | undefined;
++    if (compact?.phase === 'running') {
++      compacting = true;
++    } else if (compact?.phase) {
++      compacting = false;
++      phase = 'first';
++    }
++    if (MODEL_OUTPUT_KINDS.has(kind) || (kind === 'text' && message.role === 'assistant' && !message.compact)) {
++      phase = 'stream';
++      retryDelayMs = 0;
++    }
++  };
++
++  const fire = (silentMs: number) => {
++    fired = true;
++    stop();
++    const content = phase === 'first'
++      ? `No reply from the model server: it accepted the request but sent nothing for ${formatWait(silentMs)} `
++        + '(timed out waiting for the first token). The run was stopped so you can send again.'
++      : `The model server stopped answering: nothing arrived for ${formatWait(silentMs)} in the middle of the reply `
++        + '(timed out). The run was stopped so you can send again.';
++    console.warn(`[RunWatchdog] ${opts.provider} session ${opts.sessionId}: no model output for ${Math.round(silentMs / 1000)} s (${phase}); ending the run`);
++    target.send(createNormalizedMessage({
++      kind: 'error',
++      provider: opts.provider,
++      sessionId: opts.sessionId,
++      content,
++      watchdog: { phase, silentMs },
++    }));
++    target.send(createCompleteMessage({ provider: opts.provider, sessionId: opts.sessionId, exitCode: 1 }));
++    try {
++      void Promise.resolve(opts.abort()).catch((error: unknown) => {
++        console.warn('[RunWatchdog] could not stop the engine:', error instanceof Error ? error.message : error);
++      });
++    } catch (error) {
++      console.warn('[RunWatchdog] could not stop the engine:', error instanceof Error ? error.message : error);
++    }
++  };
++
++  const check = () => {
++    if (fired || stopped) return;
++    // A tool runs or the person is asked: nothing is expected from the model meanwhile.
++    if (pendingApprovals.size > 0 || runningTools.size > 0) {
++      lastEventAt = now();
++      return;
++    }
++    const silentMs = now() - lastEventAt;
++    const limit = compacting ? settings.compactMs : phase === 'first' ? settings.firstTokenMs : settings.stallMs;
++    const giveUpAfter = limit > 0 ? limit + retryDelayMs : 0;
++    if (!noticeSent && !compacting && settings.noticeMs > 0 && silentMs >= settings.noticeMs + retryDelayMs) {
++      noticeSent = true;
++      target.send(createNormalizedMessage({
++        kind: 'status',
++        provider: opts.provider,
++        sessionId: opts.sessionId,
++        text: 'model_wait',
++        wait: { phase, silentMs, limitMs: giveUpAfter || null },
++        canInterrupt: true,
++      }));
++    }
++    if (giveUpAfter > 0 && silentMs >= giveUpAfter) fire(silentMs);
++  };
++
++  const writer = new Proxy(target, {
++    get(object, property, receiver) {
++      if (property === 'send') {
++        return (data: unknown) => {
++          if (fired) return;   // the run is over for everyone; the engine is being stopped
++          const message = data as NormalizedMessage | null;
++          if (message && typeof message === 'object' && typeof message.kind === 'string') {
++            if (message.kind === 'complete') {
++              stop();
++            } else if (!stopped) {
++              observe(message);
++            }
++          }
++          object.send(data);
++        };
++      }
++      const value = Reflect.get(object, property, receiver);
++      return typeof value === 'function' ? value.bind(object) : value;
++    },
++  });
++
++  if (opts.interval !== false) {
++    timer = setInterval(check, 1000);
++    timer.unref?.();
++  }
++
++  return {
++    writer,
++    check,
++    dispose: stop,
++    get fired() {
++      return fired;
++    },
++  };
++}
+diff --git a/server/modules/providers/tests/run-watchdog.test.ts b/server/modules/providers/tests/run-watchdog.test.ts
+new file mode 100644
+index 0000000..b51135a
+--- /dev/null
++++ b/server/modules/providers/tests/run-watchdog.test.ts
+@@ -0,0 +1,146 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++
++import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
++import { readOmpRetry } from '@/modules/providers/list/omp/omp-runtime.provider.js';
++import { readRunWatchdogSettings, watchRun } from '@/modules/providers/shared/run-host/run-watchdog.js';
++import type { NormalizedMessage } from '@/shared/types.js';
++
++const settings = { noticeMs: 20_000, firstTokenMs: 180_000, stallMs: 120_000, compactMs: 600_000 };
++
++function harness() {
++  let clock = 1_000_000;
++  const sent: NormalizedMessage[] = [];
++  let aborted = 0;
++  const target = { userId: 7, send: (m: unknown) => sent.push(m as NormalizedMessage), getSessionId: () => 'p-1' };
++  const dog = watchRun(target as never, {
++    provider: 'claude', sessionId: 'app-1', settings, abort: () => { aborted += 1; return true; }, now: () => clock, interval: false,
++  });
++  const ev = (fields: Partial<NormalizedMessage>) => dog.writer.send({ id: `e${sent.length}`, sessionId: 'p-1', provider: 'claude', timestamp: '', ...fields } as NormalizedMessage);
++  const advance = (ms: number) => {
++    // checked every second, as the interval does
++    for (let left = ms; left > 0; left -= 1000) { clock += Math.min(1000, left); dog.check(); }
++  };
++  return { dog, sent, ev, advance, aborted: () => aborted, writer: dog.writer as unknown as typeof target };
++}
++
++test('a model that never answers: a notice, then an error and complete that free the run, then the engine is stopped', () => {
++  const h = harness();
++  h.advance(19_000);
++  assert.equal(h.sent.length, 0);
++  h.advance(1_000);
++  assert.equal(h.sent[0].kind, 'status');
++  assert.equal(h.sent[0].text, 'model_wait');
++  assert.deepEqual(h.sent[0].wait, { phase: 'first', silentMs: 20_000, limitMs: 180_000 });
++  h.advance(159_000);
++  assert.equal(h.sent.length, 1);
++  h.advance(1_000);
++  assert.equal(h.sent[1].kind, 'error');
++  assert.match(String(h.sent[1].content), /^No reply from the model server: .* 3 min .*first token/);
++  assert.equal(h.sent[2].kind, 'complete');
++  assert.equal(h.sent[2].success, false);
++  assert.equal(h.aborted(), 1);
++  assert.equal(h.dog.fired, true);
++  // whatever the dying engine still sends is dropped
++  h.ev({ kind: 'stream_delta', content: 'late' });
++  h.ev({ kind: 'complete' });
++  assert.equal(h.sent.length, 3);
++});
++
++test('a slow model that keeps producing (a 10-minute thinking stream) is never cut off', () => {
++  const h = harness();
++  h.advance(170_000);   // a slow first token, under the limit
++  h.ev({ kind: 'thinking_delta', content: '', partId: 't', offset: 0 });
++  for (let i = 0; i < 120; i++) {
++    h.advance(5_000);
++    h.ev({ kind: 'thinking_delta', content: 'more ', partId: 't', offset: i * 5 });
++  }
++  h.ev({ kind: 'text', role: 'assistant', content: 'answer' });
++  h.ev({ kind: 'complete', exitCode: 0 });
++  h.advance(900_000);
++  assert.equal(h.sent.filter((m) => m.kind === 'error').length, 0);
++  assert.equal(h.aborted(), 0);
++});
++
++test('a running tool and a pending approval are not timed; the next model request is', () => {
++  const h = harness();
++  h.ev({ kind: 'tool_use', toolId: 'tu1', toolName: 'Bash' });
++  h.advance(30 * 60_000);   // a 30-minute command
++  h.ev({ kind: 'permission_request', requestId: 'r1' });
++  h.advance(30 * 60_000);
++  h.ev({ kind: 'permission_resolved', requestId: 'r1' });
++  assert.equal(h.sent.filter((m) => m.kind === 'error' || m.kind === 'status').length, 0);
++  h.ev({ kind: 'tool_result', toolId: 'tu1', content: 'ok' });
++  h.advance(180_000);
++  const error = h.sent.find((m) => m.kind === 'error');
++  assert.ok(error, 'times out waiting for the model after the tool result');
++  assert.equal((error!.watchdog as { phase: string }).phase, 'first');
++});
++
++test('omp: a running command re-sends its output as results while its card says in_progress', () => {
++  const h = harness();
++  h.ev({ kind: 'tool_use', toolId: 'c1', status: 'in_progress', upsert: true });
++  h.ev({ kind: 'tool_result', toolId: 'c1', content: 'line 1', upsert: true });
++  h.advance(10 * 60_000);
++  assert.equal(h.aborted(), 0);
++  h.ev({ kind: 'tool_use', toolId: 'c1', upsert: true });   // finished: the card without in_progress
++  h.ev({ kind: 'tool_result', toolId: 'c1', content: 'done', upsert: true });
++  h.advance(180_000);
++  assert.equal(h.aborted(), 1);
++});
++
++test('a stall in the middle of a reply has its own limit', () => {
++  const h = harness();
++  h.ev({ kind: 'stream_delta', content: 'Hel', partId: 'p', offset: 0 });
++  h.advance(119_000);
++  assert.equal(h.aborted(), 0);
++  h.advance(1_000);
++  assert.equal(h.aborted(), 1);
++  assert.match(String(h.sent.find((m) => m.kind === 'error')?.content), /stopped answering/);
++});
++
++test('an announced retry restarts the clock and adds its delay', () => {
++  const h = harness();
++  h.advance(100_000);
++  h.ev({ kind: 'status', text: 'model_retry', retry: { attempt: 2, maxRetries: 10, delayMs: 30_000, errorStatus: 503, error: 'server_error' } });
++  h.advance(180_000 + 29_000);
++  assert.equal(h.aborted(), 0);
++  h.advance(1_000);
++  assert.equal(h.aborted(), 1);
++});
++
++test('the writer keeps the rest of its surface', () => {
++  const h = harness();
++  assert.equal(h.writer.userId, 7);
++  assert.equal(h.writer.getSessionId(), 'p-1');
++});
++
++test('settings: defaults, env overrides, 0 turns a limit off, PAAS_MODEL_WATCHDOG=0 all of it', () => {
++  assert.deepEqual(readRunWatchdogSettings({}), settings);
++  assert.deepEqual(readRunWatchdogSettings({ PAAS_MODEL_FIRST_TOKEN_TIMEOUT_MS: '300000', PAAS_MODEL_STALL_TIMEOUT_MS: '0', PAAS_MODEL_WAIT_NOTICE_MS: 'x' }),
++    { ...settings, firstTokenMs: 300_000, stallMs: 0 });
++  assert.equal(readRunWatchdogSettings({ PAAS_MODEL_WATCHDOG: '0' }), null);
++});
++
++test('Claude Code api_retry becomes a model_retry status (it was dropped before)', () => {
++  const rows = new ClaudeSessionsProvider().normalizeMessage({
++    type: 'system', subtype: 'api_retry', uuid: 'u-r1', timestamp: '2026-12-15T00:00:00.000Z',
++    attempt: 2, max_retries: 10, retry_delay_ms: 8123, error_status: 503, error: 'server_error', session_id: 's',
++  }, 'app-1');
++  assert.equal(rows.length, 1);
++  assert.equal(rows[0].kind, 'status');
++  assert.equal(rows[0].text, 'model_retry');
++  assert.deepEqual(rows[0].retry, { attempt: 2, maxRetries: 10, delayMs: 8123, errorStatus: 503, error: 'server_error' });
++  const [noAnswer] = new ClaudeSessionsProvider().normalizeMessage({
++    type: 'system', subtype: 'api_retry', uuid: 'u-r2', attempt: 1, max_retries: 1, retry_delay_ms: 0, error_status: null,
++    error: 'unknown', no_response: { waited_ms: 60000, retry_wait_ms: 60000 },
++  }, 'app-1');
++  assert.equal(noAnswer.retry?.errorStatus, null);
++  assert.equal(noAnswer.retry?.error, 'no_response');
++});
++
++test('omp auto_retry_start reads as the same retry info', () => {
++  assert.deepEqual(readOmpRetry({ type: 'auto_retry_start', attempt: 3, maxAttempts: 10, delayMs: 4000, errorMessage: '503 LiteLLM: no healthy deployments' }),
++    { attempt: 3, maxRetries: 10, delayMs: 4000, errorStatus: 503, error: '503 LiteLLM: no healthy deployments' });
++  assert.equal(readOmpRetry({ attempt: 1, errorMessage: 'fetch failed' }).errorStatus, null);
++});
+diff --git a/server/modules/runner/services/run-host-client.service.ts b/server/modules/runner/services/run-host-client.service.ts
+index 579c180..12250b2 100644
+--- a/server/modules/runner/services/run-host-client.service.ts
++++ b/server/modules/runner/services/run-host-client.service.ts
+@@ -142,6 +142,10 @@ class RunHostClient implements RunHostConnector {
+ 
+   /** Connects to the host, starting it first when `start` and nothing answers. */
+   ensureConnected(start: boolean): Promise<net.Socket> {
++    // A connect in progress has a socket already but its hello and reconcile are not done: a run handed over now
++    // would be one the host's hello state does not list, and reconcile would end it as orphaned (the first send
++    // after the host idled out, typed right after the composer's chat.warm started it). Wait for it instead.
++    if (this.connecting) return this.connecting;
+     if (this.socket && !this.socket.destroyed) return Promise.resolve(this.socket);
+     if (!this.connecting) {
+       this.connecting = this.connect(start).finally(() => {
+@@ -175,6 +179,9 @@ class RunHostClient implements RunHostConnector {
+   }
+ 
+   private async connect(start: boolean): Promise<net.Socket> {
++    // Only the runs known before this connect can be orphans of an earlier host; one registered while it is in
++    // progress was handed to this host and must not be ended by its reconcile.
++    const knownBefore = new Set(this.runs.keys());
+     let socket: net.Socket | null = null;
+     try {
+       socket = await this.openSocket();
+@@ -203,7 +210,7 @@ class RunHostClient implements RunHostConnector {
+     try {
+       const state = await this.call('hello', { protocol: RUN_HOST_PROTOCOL, pid: process.pid }) as HostState;
+       this.state = state;
+-      await this.reconcile(state);
++      await this.reconcile(state, knownBefore);
+       this.applyState(state);
+     } catch (error) {
+       socket.destroy();
+@@ -371,10 +378,10 @@ class RunHostClient implements RunHostConnector {
+   }
+ 
+   /** Attaches every host run (replaying what this process has not seen) and ends runs the host no longer has. */
+-  private async reconcile(state: HostState): Promise<void> {
++  private async reconcile(state: HostState, knownBefore: ReadonlySet<string>): Promise<void> {
+     const hostRunIds = new Set(state.runs.map((run) => run.runId));
+     for (const run of [...this.runs.values()]) {
+-      if (!hostRunIds.has(run.runId)) {
++      if (!hostRunIds.has(run.runId) && knownBefore.has(run.runId)) {
+         if (!run.completed) this.endOrphanedRun(run, 'The run stopped because the process running it ended (for example a restart of the machine).');
+         this.runs.delete(run.runId);
+       }
+diff --git a/server/modules/runner/services/run-host.service.ts b/server/modules/runner/services/run-host.service.ts
+index 978f797..c0e46bb 100644
+--- a/server/modules/runner/services/run-host.service.ts
++++ b/server/modules/runner/services/run-host.service.ts
+@@ -133,6 +133,8 @@ function captureProviderSessionId(run: HostRun, providerSessionId: string): void
+ /** The writer the provider runtime sees: the same surface as the UI's ChatSessionWriter. */
+ class HostRunWriter {
+   readonly isWebSocketWriter = true;
++  /** Marks a chat run for the provider wrapper (run-host-runtime.ts), which puts the no-reply watchdog on it. */
++  readonly chatRun = true;
+   readonly userId: string | number | null;
+ 
+   constructor(private readonly run: HostRun) {
+diff --git a/server/modules/runner/tests/run-host-client-connect.test.ts b/server/modules/runner/tests/run-host-client-connect.test.ts
+new file mode 100644
+index 0000000..36b0b81
+--- /dev/null
++++ b/server/modules/runner/tests/run-host-client-connect.test.ts
+@@ -0,0 +1,82 @@
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import net from 'node:net';
++import os from 'node:os';
++import path from 'node:path';
++import { test } from 'node:test';
++
++/**
++ * F13 (dark-site break test): the first send after the run host idled out was ended at once with "The run stopped
++ * because the process running it ended". The composer's chat.warm starts the connect (prewarm); a send arriving
++ * before the host's hello answered saw a socket, registered its run, and the connect's reconcile then found a run
++ * the host's hello state did not list and ended it as orphaned.
++ */
++test('a run sent while a prewarm connect waits for the host hello is handed over, not ended as orphaned', async () => {
++  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rh-client-'));
++  process.env.PAAS_RUNNER = 'socket';
++  process.env.PAAS_RUNNER_SOCKET = path.join(dir, 'runner.sock');
++  process.env.PAAS_RUNNER_RUNS_DIR = path.join(dir, 'runs');
++  process.env.PAAS_RUNNER_PROVIDERS = process.env.PAAS_RUNNER_PROVIDERS || 'claude';
++
++  // A fake host: answers hello late (a cold host loading its engines), and `run` with one event and complete.
++  const calls: string[] = [];
++  let helloAnsweredAt = 0;
++  let runCalledAt = 0;
++  const server = net.createServer((socket) => {
++    let buffer = '';
++    socket.on('data', (chunk) => {
++      buffer += chunk.toString();
++      let nl;
++      while ((nl = buffer.indexOf('\n')) >= 0) {
++        const frame = JSON.parse(buffer.slice(0, nl));
++        buffer = buffer.slice(nl + 1);
++        calls.push(frame.m);
++        const reply = (v: unknown) => socket.write(`${JSON.stringify({ t: 'res', id: frame.id, ok: true, v })}\n`);
++        if (frame.m === 'hello') {
++          setTimeout(() => {
++            helloAnsweredAt = Date.now();
++            reply({ pid: 1, runs: [], providers: {} });
++          }, 150);
++        } else if (frame.m === 'run') {
++          runCalledAt = Date.now();
++          const runId = frame.a.init.runId;
++          // the reply streams for a while: the run is still going when the hello is answered
++          setTimeout(() => {
++            socket.write(`${JSON.stringify({ t: 'ev', runId, m: { id: 'x1', kind: 'text', role: 'assistant', content: 'hi', seq: 1, sessionId: 's', provider: 'claude', timestamp: '' } })}\n`);
++            socket.write(`${JSON.stringify({ t: 'ev', runId, m: { id: 'x2', kind: 'complete', exitCode: 0, seq: 2, sessionId: 's', provider: 'claude', timestamp: '' } })}\n`);
++            reply(null);
++          }, 300);
++        } else {
++          reply(null);
++        }
++      }
++    });
++  });
++  await new Promise<void>((resolve) => server.listen(process.env.PAAS_RUNNER_SOCKET, resolve));
++
++  const { runHostClient } = await import('../services/run-host-client.service.js');
++  const received: Array<{ kind: string; content?: string }> = [];
++  const writer = {
++    send: (m: { kind: string; content?: string }) => received.push(m),
++    setSessionId: () => undefined,
++    getSessionId: () => null,
++    updateWebSocket: () => undefined,
++    runHostInit: () => ({ runId: 'run-1', appSessionId: 'app-1', providerSessionId: null, replacesProviderSession: false, userId: 1, startedAt: Date.now(), startSeq: 0, initialEvents: [] }),
++  };
++
++  try {
++    runHostClient.prewarm('claude');
++    await new Promise((resolve) => setTimeout(resolve, 30));   // the socket is open; hello not answered yet
++    await runHostClient.run('claude', 'hello', {}, writer as never);
++
++    assert.deepEqual(received.map((m) => m.kind), ['text', 'complete']);
++    assert.ok(!received.some((m) => /process running it ended/.test(String(m.content))));
++    assert.deepEqual(calls.slice(0, 2), ['hello', 'run']);
++    assert.ok(runCalledAt >= helloAnsweredAt, 'the run is handed over once the hello is answered');
++  } finally {
++    server.close();
++    fs.rmSync(dir, { recursive: true, force: true });
++    // the client keeps its socket to the (fake) host open
++    setTimeout(() => process.exit(process.exitCode ?? 0), 50).unref();
++  }
++});
+diff --git a/server/shared/types.ts b/server/shared/types.ts
+index f3e5d0b..ce865ab 100644
+--- a/server/shared/types.ts
++++ b/server/shared/types.ts
+@@ -589,6 +589,18 @@ export type CompactionInfo = {
+   error?: string | null;
+ };
+ 
++/** One automatic retry of a failed model request, as an engine announces it. */
++export type ModelRetryInfo = {
++  attempt: number;
++  maxRetries: number | null;
++  /** How long the engine waits before the retry. */
++  delayMs: number;
++  /** HTTP status of the failed attempt; null when no answer came (connection refused or reset, no headers). */
++  errorStatus: number | null;
++  /** The engine's own word for the failure (`server_error`, `rate_limit`, ...) or its message. */
++  error: string;
++};
++
+ export type NormalizedMessage = {
+   id: string;
+   /**
+@@ -684,6 +696,15 @@ export type NormalizedMessage = {
+   isStreaming?: boolean;
+   summary?: string;
+   tokenBudget?: unknown;
++  /**
++   * `status` text `model_retry`: the engine's request to the model failed and it retries by itself
++   * (Claude Code `system/api_retry`, omp `auto_retry_start`). See docs/CHAT-EVENTS.md.
++   */
++  retry?: ModelRetryInfo;
++  /** `status` text `model_wait`: the model has sent nothing for `silentMs`; the run ends after `limitMs` (null: never). */
++  wait?: { phase: 'first' | 'stream'; silentMs: number; limitMs: number | null };
++  /** On the `error` the no-reply watchdog sends when it ended a run. */
++  watchdog?: { phase: 'first' | 'stream'; silentMs: number };
+   /**
+    * Timeline of everything a subagent did, attached to the `tool_use` that
+    * spawned it. Present for Claude `Agent`/`Task` calls and Codex
+diff --git a/src/modules/chat/composer/ActivityIndicator.tsx b/src/modules/chat/composer/ActivityIndicator.tsx
+index 222edf5..e1ea326 100644
+--- a/src/modules/chat/composer/ActivityIndicator.tsx
++++ b/src/modules/chat/composer/ActivityIndicator.tsx
+@@ -5,6 +5,7 @@ import type { TFunction } from 'i18next';
+ import { Shimmer } from '@/shared/ui';
+ import type { BackgroundTaskSummary, SessionActivity } from '@/shared/types';
+ import { describeBackgroundTask, ownBackgroundTasks } from '@/modules/chat/utils/backgroundTasks';
++import { describeNotice } from '@/modules/chat/utils/modelNotice';
+ 
+ type ActivityIndicatorProps = {
+   activity: SessionActivity | null;
+@@ -86,7 +87,10 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused =
+     ? t('claudeStatus.backgroundWork', 'Background work')
+     : (renderedActivity.statusText || actionWords[Math.floor(elapsedSeconds / 4) % actionWords.length])
+       .replace(/\.+$/, '');
+-  const detail = isBackground ? describeBackgroundTasks(renderedActivity.tasks ?? [], t) : '';
++  // A gateway error being retried, or a model that sends nothing: said in words, with its countdown
++  // (re-rendered every second by the elapsed timer above).
++  const notice = !isBackground && renderedActivity.notice ? describeNotice(renderedActivity.notice, Date.now()) : null;
++  const detail = isBackground ? describeBackgroundTasks(renderedActivity.tasks ?? [], t) : notice?.detail ?? '';
+ 
+   const minutes = Math.floor(elapsedSeconds / 60);
+   const seconds = elapsedSeconds % 60;
+@@ -110,11 +114,17 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused =
+         <div className={`${tabSurfaceClassName} min-w-0 max-w-full gap-2`}>
+           <span
+             className={`h-1.5 w-1.5 shrink-0 animate-pulse rounded-full ${
+-              isBackground ? 'bg-purple-500 dark:bg-purple-400' : 'bg-primary'
++              isBackground ? 'bg-purple-500 dark:bg-purple-400' : notice ? 'bg-[rgb(var(--warn))]' : 'bg-primary'
+             }`}
+             aria-hidden
+           />
+-          <Shimmer className="shrink-0 font-medium">{`${label}…`}</Shimmer>
++          {notice ? (
++            <span className="paas-model-notice min-w-0 truncate font-medium text-[rgb(var(--warn))]" title={notice.label}>
++              {notice.label}
++            </span>
++          ) : (
++            <Shimmer className="shrink-0 font-medium">{`${label}…`}</Shimmer>
++          )}
+           {detail && (
+             <span className="min-w-0 truncate text-muted-foreground" title={detail}>{detail}</span>
+           )}
+diff --git a/src/modules/chat/hooks/useChatRealtimeHandlers.ts b/src/modules/chat/hooks/useChatRealtimeHandlers.ts
+index 58c846b..31e4866 100644
+--- a/src/modules/chat/hooks/useChatRealtimeHandlers.ts
++++ b/src/modules/chat/hooks/useChatRealtimeHandlers.ts
+@@ -9,6 +9,7 @@ import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
+ import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
+ import { api } from '@/shared/api';
+ import { collectRunningBackgroundTasks, listRunningBackgroundLaunches, readBackgroundTaskId, readBackgroundTaskStatus } from '@/modules/chat/utils/backgroundTasks';
++import { noticeFromStatus } from '@/modules/chat/utils/modelNotice';
+ 
+ const isActionablePermissionRequest = (request: { toolName?: unknown } | null | undefined): boolean => {
+   return request?.toolName !== 'ExitPlanMode' && request?.toolName !== 'exit_plan_mode';
+@@ -309,6 +310,13 @@ export function useChatRealtimeHandlers({
+       /*  Provider NormalizedMessage handling                            */
+       /* -------------------------------------------------------------- */
+ 
++      // Anything the engine sends after a retry / no-reply notice means it is
++      // moving again: the row goes back to the normal activity label.
++      if (sid && typeof msg.seq === 'number' && msg.kind !== 'status' && msg.kind !== 'complete'
++          && getSessionActivity?.(sid)?.notice) {
++        onSessionProcessing?.(sid, { notice: null });
++      }
++
+       // --- Streaming: buffer for performance ---
+       // One buffer per session (paas chat core): two chats streaming at once
+       // used to write into one shared string, so each showed the other's words.
+@@ -511,7 +519,12 @@ export function useChatRealtimeHandlers({
+         }
+ 
+         case 'status': {
+-          if (msg.text === 'token_budget' && msg.tokenBudget) {
++          const notice = noticeFromStatus(msg as { text?: unknown; retry?: unknown; wait?: unknown }, Date.now());
++          if (notice) {
++            // A gateway error the engine retries, or a model that sends nothing: say so
++            // under the spinner instead of leaving the person guessing (modelNotice.ts).
++            if (sid) onSessionProcessing?.(sid, { notice });
++          } else if (msg.text === 'token_budget' && msg.tokenBudget) {
+             // The counter shows the viewed session's context; budgets from
+             // other concurrently running sessions must not overwrite it.
+             if (sid === activeViewSessionId && Number((msg.tokenBudget as Record<string, unknown>).used) > 0) {
+diff --git a/src/modules/chat/hooks/useSessionStore.ts b/src/modules/chat/hooks/useSessionStore.ts
+index a80389c..a700bff 100644
+--- a/src/modules/chat/hooks/useSessionStore.ts
++++ b/src/modules/chat/hooks/useSessionStore.ts
+@@ -388,10 +388,30 @@ function hasStoredStopNear(marker: NormalizedMessage, serverMessages: Normalized
+   });
+ }
+ 
+-function computeMerged(server: NormalizedMessage[], realtime: NormalizedMessage[]): NormalizedMessage[] {
++/**
++ * The "Stopped" marker the engine stores when the server's no-reply watchdog ended its run (Claude Code records the
++ * stop as an interrupt): the watchdog's own error card already says what happened and offers Retry, and a marker
++ * under it would take the card's place as the turn's last row.
++ */
++export function dropWatchdogStops(server: NormalizedMessage[], realtime: NormalizedMessage[]): NormalizedMessage[] {
++  const ends = realtime
++    .filter((message) => message.kind === 'error' && message.watchdog)
++    .map(readMessageTime)
++    .filter((time): time is number => time !== null);
++  if (ends.length === 0) {
++    return server;
++  }
++  return server.filter((message) => {
++    const time = message.kind === 'status' && message.status === 'turn_stopped' ? readMessageTime(message) : null;
++    return time === null || !ends.some((end) => Math.abs(time - end) < 60_000);
++  });
++}
++
++function computeMerged(serverMessages: NormalizedMessage[], realtime: NormalizedMessage[]): NormalizedMessage[] {
+   if (realtime.length === 0) {
+-    return dedupeAdjacentAssistantEchoes(server);
++    return dedupeAdjacentAssistantEchoes(serverMessages);
+   }
++  const server = dropWatchdogStops(serverMessages, realtime);
+   if (server.length === 0) {
+     return dedupeAdjacentAssistantEchoes(realtime);
+   }
+diff --git a/src/modules/chat/tests/modelNotice.test.tsx b/src/modules/chat/tests/modelNotice.test.tsx
+new file mode 100644
+index 0000000..1f3f801
+--- /dev/null
++++ b/src/modules/chat/tests/modelNotice.test.tsx
+@@ -0,0 +1,74 @@
++import assert from 'node:assert/strict';
++
++import { render, screen } from '@testing-library/react';
++import { test } from 'vitest';
++
++import '@/modules/i18n';
++import ActivityIndicator from '@/modules/chat/composer/ActivityIndicator';
++import { ChatErrorCard } from '@/modules/chat/transcript/ChatErrorCard';
++import { classifyChatError, isSynthesizedErrorReply, readableSseError } from '@/modules/chat/transcript/chatErrorInfo';
++import { describeNotice, noticeFromStatus } from '@/modules/chat/utils/modelNotice';
++
++const NOW = 1_000_000;
++
++test('a gateway error the engine retries reads as one line with the attempt and a countdown', () => {
++  const notice = noticeFromStatus({ text: 'model_retry', retry: { attempt: 2, maxRetries: 10, delayMs: 8_000, errorStatus: 503, error: 'server_error' } }, NOW)!;
++  assert.deepEqual(describeNotice(notice, NOW), { label: 'Gateway error 503 · retrying (2/10)', detail: 'in 8s' });
++  assert.deepEqual(describeNotice(notice, NOW + 7_500), { label: 'Gateway error 503 · retrying (2/10)', detail: '' });
++  const say = (retry: Record<string, unknown>) => describeNotice(noticeFromStatus({ text: 'model_retry', retry: { attempt: 1, maxRetries: 10, delayMs: 0, ...retry } }, NOW)!, NOW).label;
++  assert.equal(say({ errorStatus: 429, error: 'rate_limit' }), 'Rate limited (429) · retrying (1/10)');
++  assert.equal(say({ errorStatus: 529, error: 'overloaded' }), 'Model overloaded (529) · retrying (1/10)');
++  assert.equal(say({ errorStatus: null, error: 'unknown' }), 'Gateway unreachable · retrying (1/10)');
++  assert.equal(say({ errorStatus: null, error: 'no_response' }), 'No answer from the gateway · retrying (1/10)');
++});
++
++test('the no-reply watchdog notice counts the silence and the time left', () => {
++  const notice = noticeFromStatus({ text: 'model_wait', wait: { phase: 'first', silentMs: 20_000, limitMs: 180_000 } }, NOW)!;
++  assert.deepEqual(describeNotice(notice, NOW + 20_000), { label: 'No reply from the model for 40s', detail: 'giving up in 2m 20s' });
++  assert.equal(noticeFromStatus({ text: 'token_budget' }, NOW), null);
++});
++
++test('the activity row shows the notice instead of the shimmering label', () => {
++  const notice = noticeFromStatus({ text: 'model_retry', retry: { attempt: 3, maxRetries: 10, delayMs: 60_000, errorStatus: 502, error: 'server_error' } }, Date.now());
++  render(<ActivityIndicator activity={{ statusText: null, canInterrupt: true, startedAt: Date.now(), notice }} onAbort={() => undefined} />);
++  screen.getByText('Gateway error 502 · retrying (3/10)');
++  screen.getByText(/^in (59|60|1m 0)s$/);
++});
++
++const HEADROOM_502 = 'API Error: 502 event: error\ndata: {"type": "error", "error": {"type": "connection_error", "message": "Failed to connect to upstream API. (request_id=hr_1)", "code": "upstream_unreachable"}}. This is a server-side issue, usually temporary.';
++
++test('a gateway SSE error body is a gateway error card, never a reply, and its details read as words', () => {
++  assert.equal(isSynthesizedErrorReply(HEADROOM_502), true);
++  assert.equal(isSynthesizedErrorReply('event: error\ndata: {"type":"error","error":{"type":"api_error","message":"x"}}'), true);
++  assert.equal(isSynthesizedErrorReply('data: {"type": "error", "error": {}}'), true);
++  assert.equal(isSynthesizedErrorReply('Here is how SSE works: event: error\ndata: {}'), false);
++  const info = classifyChatError(HEADROOM_502);
++  assert.equal(info.kind, 'unreachable');
++  assert.equal(info.detail, 'API Error: 502 connection_error: Failed to connect to upstream API. (request_id=hr_1) (upstream_unreachable). This is a server-side issue, usually temporary.');
++  assert.equal(readableSseError('plain text'), 'plain text');
++  render(<ChatErrorCard content={HEADROOM_502} onRetry={() => undefined} />);
++  screen.getByText('Could not reach the model');
++  screen.getByText('Retry');
++  assert.equal(screen.queryByText(/data: \{/), null);
++});
++
++test('the watchdog error is its own card with Retry', () => {
++  const text = 'No reply from the model server: it accepted the request but sent nothing for 3 min (timed out waiting for the first token). The run was stopped so you can send again.';
++  assert.equal(classifyChatError(text).kind, 'stalled');
++  assert.equal(classifyChatError('The model server stopped answering: nothing arrived for 2 min in the middle of the reply (timed out).').kind, 'stalled');
++  render(<ChatErrorCard content={text} onRetry={() => undefined} />);
++  screen.getByText('The model server stopped answering');
++  screen.getByText('Retry');
++});
++
++test('the Stopped marker the engine stores for a watchdog-ended run does not cover the error card', async () => {
++  const { dropWatchdogStops } = await import('@/modules/chat/hooks/useSessionStore');
++  const row = (fields: Record<string, unknown>) => ({ id: String(Math.random()), sessionId: 's', provider: 'claude', ...fields }) as never;
++  const stop = row({ kind: 'status', status: 'turn_stopped', timestamp: '2026-12-15T00:03:01.000Z' });
++  const olderStop = row({ kind: 'status', status: 'turn_stopped', timestamp: '2026-12-15T00:00:00.000Z' });
++  const user = row({ kind: 'text', role: 'user', content: 'hi', timestamp: '2026-12-15T00:00:01.000Z' });
++  const watchdogError = row({ kind: 'error', content: 'No reply from the model server: ...', watchdog: { phase: 'first', silentMs: 180000 }, timestamp: '2026-12-15T00:03:00.900Z' });
++  assert.deepEqual(dropWatchdogStops([olderStop, user, stop], [watchdogError]), [olderStop, user]);
++  const plainError = row({ kind: 'error', content: 'x', timestamp: '2026-12-15T00:03:00.900Z' });
++  assert.equal(dropWatchdogStops([stop], [plainError]).length, 1);
++});
+diff --git a/src/modules/chat/transcript/ChatErrorCard.tsx b/src/modules/chat/transcript/ChatErrorCard.tsx
+index 0363545..4c769ae 100644
+--- a/src/modules/chat/transcript/ChatErrorCard.tsx
++++ b/src/modules/chat/transcript/ChatErrorCard.tsx
+@@ -24,7 +24,7 @@ export function ChatErrorCard({ content, onRetry }: ChatErrorCardProps) {
+   const copy = CHAT_ERROR_COPY[info.kind];
+   // An unrecognised error has no better words than its own, so they show.
+   const [showDetail, setShowDetail] = useState(info.kind === 'unknown');
+-  const temporary = info.kind === 'overloaded' || info.kind === 'rate_limited' || info.kind === 'timeout';
++  const temporary = info.kind === 'overloaded' || info.kind === 'rate_limited' || info.kind === 'timeout' || info.kind === 'stalled';
+ 
+   return (
+     <div
+diff --git a/src/modules/chat/transcript/chatErrorInfo.ts b/src/modules/chat/transcript/chatErrorInfo.ts
+index f58b62b..197bc44 100644
+--- a/src/modules/chat/transcript/chatErrorInfo.ts
++++ b/src/modules/chat/transcript/chatErrorInfo.ts
+@@ -15,6 +15,7 @@ export type ChatErrorKind =
+   | 'context_full'
+   | 'auth'
+   | 'timeout'
++  | 'stalled'
+   | 'server'
+   | 'unknown';
+ 
+@@ -33,9 +34,59 @@ const WRAPPER_PREFIXES = [
+   /^Error:\s*/,
+ ];
+ 
++/** The JSON object that starts at `from` in `text` (balanced braces, strings respected), or null. */
++function readJsonObjectAt(text: string, from: number): { value: unknown; end: number } | null {
++  if (text[from] !== '{') return null;
++  let depth = 0;
++  let inString = false;
++  for (let i = from; i < text.length; i++) {
++    const ch = text[i];
++    if (inString) {
++      if (ch === '\\') i++;
++      else if (ch === '"') inString = false;
++    } else if (ch === '"') inString = true;
++    else if (ch === '{') depth++;
++    else if (ch === '}' && --depth === 0) {
++      try {
++        return { value: JSON.parse(text.slice(from, i + 1)), end: i + 1 };
++      } catch {
++        return null;
++      }
++    }
++  }
++  return null;
++}
++
++const SSE_ERROR_RE = /(?:event:\s*error\s*)?data:\s*(?=\{)/g;
++
++/**
++ * A gateway's server-sent-events error body pasted into an error text (Headroom answers a refused upstream with
++ * HTTP 502 and `event: error` / `data: {...}`, which Claude Code prints verbatim) read back as plain words:
++ * `connection_error: Failed to connect to upstream API (upstream_unreachable)`. Text without one is unchanged.
++ */
++export function readableSseError(text: string): string {
++  const source = String(text || '');
++  let out = '';
++  let last = 0;
++  for (const match of source.matchAll(SSE_ERROR_RE)) {
++    const start = match.index ?? 0;
++    if (start < last) continue;
++    const json = readJsonObjectAt(source, start + match[0].length);
++    const record = json && json.value && typeof json.value === 'object' ? json.value as Record<string, unknown> : null;
++    const error = record && record.error && typeof record.error === 'object' ? record.error as Record<string, unknown> : record;
++    if (!json || !error || (typeof error.message !== 'string' && typeof error.type !== 'string')) continue;
++    const words = [typeof error.type === 'string' && error.type !== 'error' ? `${error.type}:` : '',
++      typeof error.message === 'string' ? error.message : '',
++      typeof error.code === 'string' ? `(${error.code})` : ''].filter(Boolean).join(' ');
++    out += source.slice(last, start) + words;
++    last = json.end;
++  }
++  return last ? (out + source.slice(last)).replace(/[ \t]*\n[ \t]*/g, ' ').replace(/\s{2,}/g, ' ').trim() : source;
++}
++
+ /** Strips the wrapper prefixes, so two rows for one failure compare equal. */
+ export function stripErrorWrappers(text: string): string {
+-  let out = String(text || '').trim();
++  let out = readableSseError(String(text || '')).trim();
+   for (let changed = true; changed;) {
+     changed = false;
+     for (const prefix of WRAPPER_PREFIXES) {
+@@ -55,14 +106,18 @@ export function stripErrorWrappers(text: string): string {
+  * talks about API errors is a reply.
+  */
+ export function isSynthesizedErrorReply(content: string): boolean {
+-  return /^API Error\b/.test(String(content || '').trimStart());
++  const text = String(content || '').trimStart();
++  // ...or a gateway's raw SSE error body standing in for the reply: never drawn as an answer
++  return /^API Error\b/.test(text) || /^(event:\s*error\s*\n\s*)?data:\s*\{\s*"type"\s*:\s*"error"/.test(text);
+ }
+ 
+ export function classifyChatError(text: string): ChatErrorInfo {
+   const detail = stripErrorWrappers(text);
+   const has = (re: RegExp) => re.test(detail);
+   let kind: ChatErrorKind = 'unknown';
+-  if (has(/prompt is too long|context (length|window)|too many tokens|maximum context|context_length_exceeded|input is too long/i)) {
++  if (has(/^No reply from the model server\b|^The model server stopped answering\b/)) {
++    kind = 'stalled';
++  } else if (has(/prompt is too long|context (length|window)|too many tokens|maximum context|context_length_exceeded|input is too long/i)) {
+     kind = 'context_full';
+   } else if (has(/\b529\b|overloaded|at capacity/i)) {
+     kind = 'overloaded';
+@@ -70,7 +125,7 @@ export function classifyChatError(text: string): ChatErrorInfo {
+     kind = 'rate_limited';
+   } else if (has(/\b401\b|\b403\b|authenticat|invalid api key|unauthori[sz]ed|permission denied|forbidden/i)) {
+     kind = 'auth';
+-  } else if (has(/ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ECONNRESET|connection (error|refused|reset)|unable to connect|fetch failed|network|socket hang up|getaddrinfo/i)) {
++  } else if (has(/ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ECONNRESET|connection[ _](error|refused|reset)|upstream_unreachable|failed to connect|unable to connect|fetch failed|network|socket hang up|getaddrinfo/i)) {
+     kind = 'unreachable';
+   } else if (has(/timed? ?out|ETIMEDOUT|deadline/i)) {
+     kind = 'timeout';
+@@ -106,6 +161,10 @@ export const CHAT_ERROR_COPY: Record<ChatErrorKind, { title: string; hint: strin
+     title: 'The model took too long to answer',
+     hint: 'Try again; a shorter request can help.',
+   },
++  stalled: {
++    title: 'The model server stopped answering',
++    hint: 'It took the request but sent nothing back, so the run was stopped. Try again; if this keeps happening, the model server may be stuck — tell your administrator.',
++  },
+   server: {
+     title: 'The model gateway had an error',
+     hint: 'Usually temporary. Try again.',
+diff --git a/src/modules/chat/utils/modelNotice.ts b/src/modules/chat/utils/modelNotice.ts
+new file mode 100644
+index 0000000..f0353bb
+--- /dev/null
++++ b/src/modules/chat/utils/modelNotice.ts
+@@ -0,0 +1,94 @@
++/**
++ * The status row for a turn that waits on a failing or silent model server
++ * (paas reliability): "Gateway error 503 · retrying (2/10) in 8s", or "No
++ * reply from the model for 40s · giving up in 2m 20s".
++ *
++ * Built from the provider-neutral `status` events (docs/CHAT-EVENTS.md):
++ * `model_retry` (the engine retries a failed request by itself) and
++ * `model_wait` (the server's no-reply watchdog: nothing came for a while).
++ * Times are kept on the client clock, from when the event arrived.
++ */
++import type { ActivityNotice } from '@/shared/types';
++
++type StatusLike = {
++  text?: unknown;
++  retry?: unknown;
++  wait?: unknown;
++};
++
++const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
++
++/** The notice a `model_retry` / `model_wait` status stands for, or null for any other status. */
++export function noticeFromStatus(msg: StatusLike, now: number): ActivityNotice | null {
++  if (msg.text === 'model_retry' && msg.retry && typeof msg.retry === 'object') {
++    const retry = msg.retry as Record<string, unknown>;
++    return {
++      kind: 'retry',
++      attempt: Math.max(1, num(retry.attempt) ?? 1),
++      maxRetries: num(retry.maxRetries),
++      errorStatus: num(retry.errorStatus),
++      error: typeof retry.error === 'string' ? retry.error : '',
++      retryAt: now + Math.max(0, num(retry.delayMs) ?? 0),
++    };
++  }
++  if (msg.text === 'model_wait' && msg.wait && typeof msg.wait === 'object') {
++    const wait = msg.wait as Record<string, unknown>;
++    const silentMs = Math.max(0, num(wait.silentMs) ?? 0);
++    const limitMs = num(wait.limitMs);
++    return {
++      kind: 'wait',
++      phase: wait.phase === 'stream' ? 'stream' : 'first',
++      since: now - silentMs,
++      giveUpAt: limitMs && limitMs > 0 ? now - silentMs + limitMs : null,
++    };
++  }
++  return null;
++}
++
++/** "8s", "2m 20s". */
++export function formatSeconds(ms: number): string {
++  const total = Math.max(0, Math.ceil(ms / 1000));
++  const minutes = Math.floor(total / 60);
++  const seconds = total % 60;
++  return minutes ? `${minutes}m ${seconds}s` : `${seconds}s`;
++}
++
++/** What failed, in a few words, from a retry's status code and the engine's word for it. */
++function retryReason(notice: Extract<ActivityNotice, { kind: 'retry' }>): string {
++  const status = notice.errorStatus;
++  const error = notice.error.toLowerCase();
++  if (status === 429 || error === 'rate_limit') return `Rate limited${status ? ` (${status})` : ''}`;
++  if (status === 529 || error === 'overloaded') return `Model overloaded${status ? ` (${status})` : ''}`;
++  if (error === 'no_response') return 'No answer from the gateway';
++  if (status === 401 || status === 403) return `Gateway refused the key (${status})`;
++  if (status) return `Gateway error ${status}`;
++  return 'Gateway unreachable';
++}
++
++export type NoticeView = {
++  /** The row's words. */
++  label: string;
++  /** A countdown or limit after the words, if any. */
++  detail: string;
++};
++
++/** The row for `notice` at time `now`. */
++export function describeNotice(notice: ActivityNotice, now: number): NoticeView {
++  if (notice.kind === 'retry') {
++    const count = notice.maxRetries ? `${notice.attempt}/${notice.maxRetries}` : `${notice.attempt}`;
++    const left = notice.retryAt - now;
++    return {
++      label: `${retryReason(notice)} · retrying (${count})`,
++      detail: left >= 1000 ? `in ${formatSeconds(left)}` : '',
++    };
++  }
++  const silent = formatSeconds(now - notice.since);
++  const label = notice.phase === 'first'
++    ? `No reply from the model for ${silent}`
++    : `The model stopped sending ${silent} ago`;
++  const left = notice.giveUpAt === null ? null : notice.giveUpAt - now;
++  return {
++    label,
++    detail: left === null ? '' : left > 0 ? `giving up in ${formatSeconds(left)}` : 'giving up',
++  };
++}
+diff --git a/src/shared/hooks/useSessionProtection.ts b/src/shared/hooks/useSessionProtection.ts
+index 7b4825d..42d659f 100644
+--- a/src/shared/hooks/useSessionProtection.ts
++++ b/src/shared/hooks/useSessionProtection.ts
+@@ -22,6 +22,7 @@ const sessionActivitiesMatch = (left: SessionActivity, right: SessionActivity):
+   left.statusText === right.statusText
+   && left.canInterrupt === right.canInterrupt
+   && left.startedAt === right.startedAt
++  && (left.notice ?? null) === (right.notice ?? null)
+   && Boolean(left.background) === Boolean(right.background)
+   && backgroundTasksKey(left.tasks) === backgroundTasksKey(right.tasks);
+ 
+@@ -83,11 +84,14 @@ export function useSessionProtection() {
+         // when it ends.
+         ...(existing?.tasks ? { tasks: existing.tasks } : {}),
+       };
++      const notice = activity?.notice !== undefined ? activity.notice : continuing?.notice ?? null;
++      if (notice) next.notice = notice;
+ 
+       if (
+         continuing
+         && continuing.statusText === next.statusText
+         && continuing.canInterrupt === next.canInterrupt
++        && (continuing.notice ?? null) === (next.notice ?? null)
+       ) {
+         return prev;
+       }
+@@ -193,6 +197,7 @@ export function useSessionProtection() {
+             snapshot.statusText !== undefined ? snapshot.statusText : existing?.statusText ?? null,
+           canInterrupt: snapshot.canInterrupt ?? existing?.canInterrupt ?? true,
+           startedAt: snapshotStartedAt ?? existing?.startedAt ?? now,
++          ...(!snapshot.background && existing?.notice ? { notice: existing.notice } : {}),
+           ...(snapshot.background ? { background: true } : {}),
+           ...(snapshot.tasks ? { tasks: snapshot.tasks } : {}),
+         });
+diff --git a/src/shared/types.ts b/src/shared/types.ts
+index 367a932..fd52b6d 100644
+--- a/src/shared/types.ts
++++ b/src/shared/types.ts
+@@ -204,6 +204,14 @@ export type BackgroundTaskSummary = {
+   nested?: boolean;
+ };
+ 
++/**
++ * A turn waiting on a failing or silent model server (src/modules/chat/utils/modelNotice.ts): the engine retries
++ * a failed request (`model_retry`), or nothing came from the model for a while (`model_wait`). Client-clock times.
++ */
++export type ActivityNotice =
++  | { kind: 'retry'; attempt: number; maxRetries: number | null; errorStatus: number | null; error: string; retryAt: number }
++  | { kind: 'wait'; phase: 'first' | 'stream'; since: number; giveUpAt: number | null };
++
+ /** What a busy session is doing, as shown by the activity indicator: producing a response, or only running background tasks. */
+ export type SessionActivity = {
+   /** Provider-supplied status line; null renders the default activity label. */
+@@ -223,6 +231,8 @@ export type SessionActivity = {
+   background?: boolean;
+   /** The background tasks the session still has running, with or without a response in flight. */
+   tasks?: BackgroundTaskSummary[];
++  /** Set while the turn waits on a failing or silent model server; cleared by the model's next output. */
++  notice?: ActivityNotice | null;
+ };
+ 
+ /** Every busy session, keyed by session id. Read it to tell whether a session is busy; check `background` to tell how. */
+@@ -231,7 +241,7 @@ export type SessionActivityMap = ReadonlyMap<string, SessionActivity>;
+ /** Marks a session as producing a response; call it as soon as a send is dispatched so the UI reacts immediately. */
+ export type MarkSessionProcessing = (
+   sessionId?: string | null,
+-  activity?: { statusText?: string | null; canInterrupt?: boolean },
++  activity?: { statusText?: string | null; canInterrupt?: boolean; notice?: ActivityNotice | null },
+ ) => void;
+ 
+ /** Marks a session's response as finished; `ifStartedBefore` lets a late acknowledgement clear only a stale run. Leaves background-only work alone, which it says nothing about. */
+@@ -662,6 +672,11 @@ export type NormalizedMessage = {
+   tokens?: number;
+   canInterrupt?: boolean;
+   tokenBudget?: unknown;
++  /** `status` `model_retry` / `model_wait` (docs/CHAT-EVENTS.md), read by src/modules/chat/utils/modelNotice.ts. */
++  retry?: unknown;
++  wait?: unknown;
++  /** On the `error` the server's no-reply watchdog sends when it ended a run. */
++  watchdog?: { phase: 'first' | 'stream'; silentMs: number };
+   requestId?: string;
+   input?: unknown;
+   context?: unknown;
