@@ -15,6 +15,8 @@ Root (the VM):
                                   one team brain at sign-in, --required makes it their team brain; nobody else sees it
   paas brain set <name> [--default|--no-default] [--required|--no-required] [--groups g1,g2|--no-groups]
   paas brain update [<name> ...]  pull every brain (or the named ones); people get it at their next sign-in / provision
+                                  (paas-brain-update.timer runs it hourly; each pull is kept in /etc/paas/brains/pulls.json)
+  paas brain sync-status [--json] the brains you have on: pulled lately, root's last pull failed, or your copy older
   paas brain remove <name>        off for everyone, then deleted from the VM
   paas brain env <name> [KEY=VALUE ...] [KEY=]   settings the brain's plugins read (server addresses, tokens), put into
                                   each person's settings.json "env" while the brain is on; no pairs: the names set
@@ -38,6 +40,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 BRAINS = os.environ.get("PAAS_BRAINS", "/opt/paas/brains")
 ETC = os.environ.get("PAAS_BRAINS_ETC", "/etc/paas/brains")
@@ -47,6 +50,8 @@ CRED = "/opt/paas/bin/paas-git-credential"
 HOME = os.path.expanduser("~")
 CLAUDE = os.environ.get("CLAUDE_HOME") or os.path.join(HOME, ".claude")
 STATE = os.path.join(CLAUDE, "paas-brains.json")
+PULLS = os.path.join(ETC, "pulls.json")                     # root's last pull of each VM copy: {name: {at, ok, message}}
+STALE_HOURS = 24
 UI_PLUGINS = os.path.join(HOME, ".claude-code-ui", "plugins")
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 NAMELIKE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")       # a marketplace name that is one plain folder name
@@ -544,7 +549,7 @@ def cmd_set(a):
 
 def cmd_update(a):
     need_root()
-    todo = [check_name(x) for x in a] or names()
+    todo = [check_name(x) for x in a if x != "--timer"] or names()
     failed = 0
     for n in todo:
         d = brain_dir(n)
@@ -563,17 +568,72 @@ def cmd_update(a):
         before = git("rev-parse", "HEAD", cwd=d, check=False).stdout.strip()
         r = git("pull", "-q", "--ff-only", cwd=d, check=False)
         after = git("rev-parse", "HEAD", cwd=d, check=False).stdout.strip()
+        last = ((r.stderr or r.stdout).strip().splitlines() or ["failed"])[-1]
+        pulls = load(PULLS, {})
+        pulls[n] = {"at": int(time.time()), "ok": r.returncode == 0, **({"message": redact(last)[:300]} if r.returncode else {})}
+        save(PULLS, pulls)                                     # people read it: sync-status, the Brain tab
         if r.returncode:
             failed += 1
-            print(f"{n}: pull failed: {((r.stderr or r.stdout).strip().splitlines() or ['failed'])[-1]}")
+            print(f"{n}: pull failed: {last}")
         else:
             print(f"{n}: {'updated ' + before[:7] + ' -> ' + after[:7] if before != after else 'up to date'}")
+        if before == after and "--timer" in a:
+            continue                                           # the hourly timer: nothing new, nothing more to do
         normalize(n)
         acl(d)
         market("sync", n, name=n)
     write_managed()
     if failed:
         die(f"{failed} of {len(todo)} brain(s) could not be pulled")
+
+
+def redact(text):
+    return re.sub(r"(https?://)[^/@\s]+@", r"\1", text or "")
+
+
+def sync_status():
+    """[{name, state, ...}] for the brains this person has on: is the VM copy pulled lately (root's `paas brain update`,
+    the hourly paas-brain-update.timer), and is this person on the copy's version (else: a new sign-in or paas brain sync)?
+    state: ok | failed (root's last pull failed) | stale (not pulled for STALE_HOURS) | outdated (you have an older
+    version applied) | local (a folder brain, no git)."""
+    st, pulls, out = state(), load(PULLS, {}), []
+    for n, rec in sorted(st["on"].items()):
+        d = brain_dir(n)
+        row = {"name": n, "title": meta(n).get("title") or n}
+        if not os.path.isdir(d):
+            out.append({**row, "state": "missing"})
+            continue
+        git_copy = os.path.isdir(os.path.join(d, ".git"))
+        p = pulls.get(n) if isinstance(pulls.get(n), dict) else {}
+        fh = os.path.join(d, ".git", "FETCH_HEAD")
+        last = int(os.path.getmtime(fh)) if os.path.isfile(fh) else 0
+        if p.get("ok"):
+            last = max(last, int(p.get("at") or 0))
+        head = version(d)
+        row.update(last_sync=last or None, head=head[:12], applied=str(rec.get("head", ""))[:12])
+        if p and not p.get("ok"):
+            row["error"] = {"message": p.get("message", ""), "at": p.get("at")}
+        if not git_copy:
+            row["state"] = "local"
+        elif row.get("error") and int(row["error"].get("at") or 0) >= last:
+            row["state"] = "failed"
+        elif rec.get("head") and rec.get("head") != head:
+            row["state"] = "outdated"
+        elif not last or time.time() - last > STALE_HOURS * 3600:
+            row["state"] = "stale"
+        else:
+            row["state"] = "ok"
+        out.append(row)
+    return out
+
+
+def cmd_sync_status(a):
+    rows = sync_status()
+    if "--json" in a:
+        return print(json.dumps({"brains": rows, "stale_hours": STALE_HOURS}))
+    for r in rows or [{"name": "-", "state": "no brain on"}]:
+        ago = f", pulled {int((time.time() - r['last_sync']) // 60)} min ago" if r.get("last_sync") else ""
+        print(f"{r['name']}: {r['state']}{ago}" + (f" ({r['error']['message']})" if r.get("error") else ""))
 
 
 def people():
@@ -1021,7 +1081,7 @@ def main():
             "managed": lambda a: (need_root(), write_managed()),          # the installer: required brains into managed settings
             "env-acl": lambda a: (need_root(), [env_acl(n) for n in registry()]),   # the installer: after allowed-groups changed
 
-            "list": cmd_list, "show": cmd_show, "on": cmd_on, "off": cmd_off, "use": cmd_use, "sync": cmd_sync}
+            "list": cmd_list, "show": cmd_show, "sync-status": cmd_sync_status, "on": cmd_on, "off": cmd_off, "use": cmd_use, "sync": cmd_sync}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(__doc__.strip())
         sys.exit(0 if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help") else 1)

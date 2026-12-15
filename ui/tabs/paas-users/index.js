@@ -798,13 +798,43 @@ export function mount(container, api) {
       <td data-label="Status"><span class="dot ${cls}" title="${esc(tip)}">${label}</span></td>
       <td data-label="Home folder"><span class="mono small muted">${esc(u.home)}</span></td>
       <td data-label="Settings" class="us-set">${settingsPill(u.name)}</td>
+      <td data-label="Brain" class="us-brain"><span class="muted small">…</span></td>
       <td class="us-actcell"><div class="us-acts"><button type="button" class="btn link sm us-inl" data-a="logs" aria-label="Web UI log of ${esc(u.name)}">Logs</button>${usMoreBtn(`More actions for ${u.name}`)}</div></td></tr>`;
     }).join('');
     const find = r.users.length > 8;
-    list.innerHTML = `${find ? searchBox('Find a person', query, 'us-find') : ''}<div class="table-wrap"><table class="rwd us-tbl"><thead><tr><th scope="col">Person</th><th scope="col">Status</th><th scope="col">Home folder</th><th scope="col">Settings</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
+    list.innerHTML = `${find ? searchBox('Find a person', query, 'us-find') : ''}<div class="table-wrap"><table class="rwd us-tbl"><thead><tr><th scope="col">Person</th><th scope="col">Status</th><th scope="col">Home folder</th><th scope="col">Settings</th><th scope="col" title="Is each person's brain in step with its git repository?">Brain</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="us-none" hidden></div>`;
     if (r.users.length <= 1) list.appendChild(emptyBlock('Add a person so they can sign in with their own chats and files.', 'Add person', () => addBtn.click(), { icon: 'users', title: 'Nobody else yet' }));
     if (find) { const inp = list.querySelector('.us-find input'); inp.addEventListener('input', () => { query = inp.value; filter(); }); filter(); }
+    brainSync();
+  }
+  // everyone's brain sync (paas-user brain-sync: each person's team brain and VM brains, read from their files)
+  const SYNC_STATE = {
+    ok: ['ok', 'Synced'], ahead: ['ok', 'Synced, saves not sent'], no_remote: ['ok', 'VM only'], local: ['ok', 'Folder'],
+    behind: ['warn', 'Behind'], stale: ['warn', 'Not synced lately'], outdated: ['warn', 'Old version'], local_changes: ['warn', 'Changed by hand'],
+    failed: ['bad', 'Sync failed'], missing: ['bad', 'Brain gone'],
+  };
+  const FAIL = { auth: 'git sign-in refused', unreachable: 'git server unreachable', missing: 'repository not found', conflict: 'conflict', local: 'changed by hand' };
+  const ago = (t) => { if (!t) return 'never'; const h = (Date.now() / 1000 - t) / 3600; return h < 1 ? `${Math.max(1, Math.round(h * 60))} min ago` : h < 48 ? `${Math.round(h)} h ago` : `${Math.round(h / 24)} days ago`; };
+  async function brainSync() {
+    const r = await api.rpc('GET', 'brain-sync').catch(() => null);
+    const by = new Map(((r && r.ok && r.users) || []).map((u) => [u.name, u]));
+    list.querySelectorAll('tr[data-n]').forEach((tr) => {
+      const cell = tr.querySelector('.us-brain');
+      const u = by.get(tr.dataset.n);
+      if (!cell) return;
+      if (!r || !r.ok) { cell.innerHTML = '<span class="muted small">unknown</span>'; return; }
+      const parts = [];
+      const t = u?.team;
+      if (t && t.state && t.state !== 'none') parts.push({ name: t.team, state: t.state, last: t.last_sync, err: t.error, behind: t.behind });
+      for (const b of u?.brains || []) parts.push({ name: b.name, state: b.state, last: b.last_sync, err: b.error });
+      cell.innerHTML = parts.length ? parts.map((x) => {
+        const [cls, label] = SYNC_STATE[x.state] || ['off', x.state];
+        const why = x.err ? (FAIL[x.err.kind] || x.err.message || '') : x.state === 'behind' ? `${x.behind} behind` : '';
+        const tip = `${x.name}: ${label}${why ? ` (${why})` : ''}; last synced ${ago(x.last)}${x.err?.message ? `\n${x.err.message}` : ''}`;
+        return `<span class="dot ${cls}" title="${esc(tip)}">${esc(x.name)} · ${esc(label)}${why && cls !== 'ok' ? ` <span class="small muted">(${esc(why)})</span>` : ''}</span>`;
+      }).join('<br>') : '<span class="muted small">No brain</span>';
+    });
   }
   let users = [];
   let query = '';

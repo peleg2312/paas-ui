@@ -1,0 +1,10 @@
+[Unit]
+Description=PaaS: pull the VM's brains (paas-brain update), so people's brains stay in step with their git repositories
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/paas/bin/paas-brain update --timer
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=20min

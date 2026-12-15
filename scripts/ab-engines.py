@@ -40,6 +40,9 @@ Arms: an arm is an engine plus changes: omp config.yml keys, environment, base U
                                      reference docs as one line each, found with catalog_search (embeddings + BM25
                                      when the gateway has an embedding model; the mock serves one: AB_MOCK_EMBED=0 off)
   omp:smart-picker-bm25              the same, ranking by BM25 alone;  omp:no-smart-picker  off whatever the default
+  omp:mcp-lookup-hint                the smart picker answers `which mcp__x` / `find -name 'mcp__*'` with the tool's
+                                     usage (those commands exist only in omp's bash tool): fewer wasted steps, no
+                                     prompt change; compare steps and tokens with omp on the real model
   omp:context-prune-max              on and tightened (every turn, outputs over 2 KB) so it really prunes here
   omp:lossy-control / claude:lossy-control   --mock only: tool results cut to 1500 characters on the way to the
                                      model. Must come out "ship off": the proof that the mock notices lost data
@@ -379,6 +382,7 @@ PRESETS = {
     # hashed bag-of-words one), BM25 alone in -bm25; omp:no-smart-picker turns it off whatever the default is
     "omp:smart-picker": "omp env:PAAS_OMP_SMART_PICKER=on",
     "omp:smart-picker-bm25": "omp env:PAAS_OMP_SMART_PICKER=on env:PAAS_OMP_SMART_PICKER_EMBEDDINGS=off feature=smart-picker",
+    "omp:mcp-lookup-hint": "omp env:PAAS_OMP_SMART_PICKER_LOOKUP_HINT=on feature=mcp-lookup-hint",
     "omp:no-smart-picker": "omp env:PAAS_OMP_SMART_PICKER=off",
 }
 CORE_TOOLS = {"claude": "Bash,Read,Edit,Write,Glob,Grep", "omp": "read,bash,edit,write,grep,glob"}

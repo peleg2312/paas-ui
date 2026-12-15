@@ -1,0 +1,10 @@
+[Unit]
+Description=PaaS: pull the VM's brains every hour (each pull is kept in /etc/paas/brains/pulls.json)
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

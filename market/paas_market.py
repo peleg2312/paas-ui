@@ -1605,7 +1605,7 @@ def team_switch(team):
     """plugin/paas-brain-<team> added or enabled: the person switches to that team; disabled: no team"""
     tool = team_tool()
     if not tool:
-        sys.exit("paas-market: paas-team is not installed on this machine")
+        sys.exit("paas-market: paas team is not installed on this machine")
     r = subprocess.run([sys.executable, tool, "use", team], text=True, capture_output=True, timeout=300)
     print((r.stdout + r.stderr).strip())
     if r.returncode:

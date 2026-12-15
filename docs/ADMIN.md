@@ -308,15 +308,15 @@ settings set `cleanupPeriodDays` to 3650 (Claude Code's own default deletes them
 | Before | Now |
 | --- | --- |
 | `sh install.sh --brain ... --groups ... --sandbox on ...` | edit paas.yaml, `paas apply` |
-| `paas-user add bob` | `paas user add bob` |
-| `paas-brain add nas <url> --default` | `brains:` in paas.yaml |
-| `paas-model add / set / default / key` | `model:` in paas.yaml, keys as secrets |
-| `paas-kit headroom on`, `paas-kit plugin off rtk` | `addons:` in paas.yaml, or `paas headroom on` (kept in paas.yaml) |
-| `paas-kit headroom upstream / openai-upstream / omp / profile / ca` | `paas headroom ...` (kept in paas.yaml `headroom:`) |
-| `paas-omp status / check / sync`, `omp-prompt-report` | `paas omp status / check / sync`, `paas omp prompt-report --as <person>` |
-| `paas-model cache-check` | `paas model cache-check` (`--as <person>` for theirs) |
+| `paas user add bob` | `paas user add bob` |
+| `paas brain add nas <url> --default` | `brains:` in paas.yaml |
+| `paas model add / set / default / key` | `model:` in paas.yaml, keys as secrets |
+| `paas headroom on`, `paas plugin off rtk` | `addons:` in paas.yaml, or `paas headroom on` (kept in paas.yaml) |
+| `paas headroom upstream / openai-upstream / omp / profile / ca` | `paas headroom ...` (kept in paas.yaml `headroom:`) |
+| `paas omp status / check / sync`, `paas omp prompt-report` | `paas omp status / check / sync`, `paas omp prompt-report --as <person>` |
+| `paas model cache-check` | `paas model cache-check` (`--as <person>` for theirs) |
 | a systemd drop-in with `OMP_RPC_IDLE_MINUTES` / `PI_EDIT_VARIANT` | `paas config set omp.idle_minutes 30` / `omp.edit_mode replace` |
 | `sed` on `/etc/paas/omp/config.yml` (`defaultThinkingLevel`) | `paas config set omp.effort low` |
 | `GATE_IDLE_MINUTES` in `/etc/paas/gate.env` | `paas config set gate.idle_minutes 120` |
-| `paas-settings check --all` | `paas doctor` |
-| `paas-settings fix --all`, `paas-user provision --all` | `paas apply` |
+| `paas settings check --all` | `paas doctor` |
+| `paas settings fix --all`, `paas user provision --all` | `paas apply` |

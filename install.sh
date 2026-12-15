@@ -367,6 +367,10 @@ done
 # readable by the same groups, or directory accounts send an empty key to the model and no token to the MCP servers
 "$P/bin/paas-model" fix-acl 2>/dev/null || true
 "$P/bin/paas-brain" env-acl 2>/dev/null || true
+# the VM's brains pulled every hour, so people's brains stay in step with git (each pull kept in pulls.json: the Brain
+# tab and the Users tab show it)
+install -m 644 "$HERE/server/paas-brain-update.service" "$HERE/server/paas-brain-update.timer" /etc/systemd/system/
+systemctl daemon-reload; systemctl enable -q --now paas-brain-update.timer 2>/dev/null || true
 
 # the Marketplace in git (--market-git): push access is the token stored above for its host (or paas-user git-token
 # <host>/<group>/<project>.git for that repository alone); people on the VM need no git account of their own
