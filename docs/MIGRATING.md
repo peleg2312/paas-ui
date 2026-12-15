@@ -17,10 +17,10 @@ Changes in behaviour:
 
 - **No brain is installed by default.** The storage brain is added like any other: its team repositories
   (`brain-san`, `brain-nas` in GitLab, made by `publish.py`) are plugin marketplaces, so
-  `paas-brain add san <url>` works as they are.
+  `paas brain add san <url>` works as they are.
 - **Several brains at once.** `paas-team` gave a person one team at a time; the Brain tab switches each brain on or off.
 - **The read-only guard is a brain's job.** It used to be in the VM's managed settings. Make the brain that carries it
-  required (`paas-brain set san --required`) to keep it on for everyone.
+  required (`paas brain set san --required`) to keep it on for everyone.
 - **Reports** are saved in `~/reports` (was `~/storage-reports`; a person who has that folder gets `~/reports` linked to it, so nothing moves).
 
 ## Steps (test on a copy of the VM first)

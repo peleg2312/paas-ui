@@ -30,14 +30,14 @@ Root keeps the profiles; each person picks one in the Status tab (or gets their 
 ## Commands
 
 ```
-paas-model add deepseek --label "DeepSeek V4.1 Flash" --base-url http://litellm.lan:4000 \
+paas model add deepseek --label "DeepSeek V4.1 Flash" --base-url http://litellm.lan:4000 \
   --model 'deepseek-flash[1m]' --small-model deepseek-flash --context 786432 --effort max
-paas-model key deepseek < /root/litellm-key          # the key only on stdin
-paas-model check deepseek                            # forced tool call, plain and streamed
-paas-model default deepseek                          # VM default; re-applied for everyone at once
-paas-model set deepseek --effort high                # "" clears an optional value
-paas-model remove deepseek
-paas-model list [--json]   paas-model current [--json]   paas-model use <name>|--clear   paas-model apply
+paas model key deepseek < /root/litellm-key          # the key only on stdin
+paas model check deepseek                            # forced tool call, plain and streamed
+paas model default deepseek                          # VM default; re-applied for everyone at once
+paas model set deepseek --effort high                # "" clears an optional value
+paas model remove deepseek
+paas model list [--json]   paas model current [--json]   paas model use <name>|--clear   paas model apply
 paas-model env [--engine claude|omp] --json         # resolved values (the omp adapter reads this)
 paas-model --self-test
 ```
@@ -47,7 +47,7 @@ Check).
 
 ## Which profile is in force
 
-1. the person's own choice (`paas-model use`, Status tab);
+1. the person's own choice (`paas model use`, Status tab);
 2. else the first brain the person switched on whose `paas-brain.json` (or root's `/etc/paas/brains/<name>.json`)
    names one: `{"model": "deepseek"}`;
 3. else the VM default (`/etc/paas/models/default`);
@@ -55,7 +55,7 @@ Check).
 
 ## How it reaches Claude Code
 
-`paas-model apply` (run by the Status tab on a switch, and by root's add / set / remove / default for every person,
+`paas model apply` (run by the Status tab on a switch, and by root's add / set / remove / default for every person,
 `runuser` as each one) writes into `~/.claude/settings.json` `env`:
 `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` / `_SONNET_` (MODEL), `_HAIKU_` (SMALL_MODEL),
 `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CLAUDE_CODE_EFFORT_LEVEL`, `ENABLE_TOOL_SEARCH` and
@@ -77,7 +77,7 @@ own settings and restores the earlier one afterwards.
 `TOOL_SEARCH=false`; as soon as one has, `paas-model` (and the installer's `managed_settings.py`) takes it out of the
 managed env, and `apply` writes `true` or `false` per person. People with no profile then get Claude Code's own default.
 
-**Context window.** `paas-user context` sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` in the managed env (the window for model
+**Context window.** `paas user context` sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` in the managed env (the window for model
 names Claude Code does not know); a profile cannot override that. For a 1M model use the `[1m]` suffix on `MODEL` and
 set `CONTEXT` (e.g. 786432) for when to compact.
 
@@ -90,10 +90,10 @@ to the VM key. The omp adapter reads `paas-model env --engine omp --json`: `base
 
 ## The check
 
-`paas-model cache-check [--engine claude|omp|both]` (any person) checks the model server's prefix cache through
+`paas model cache-check [--engine claude|omp|both]` (any person) checks the model server's prefix cache through
 that person's own engine: see [PREFIX-CACHE.md](PREFIX-CACHE.md).
 
-`paas-model check <name>` (Status tab and Users tab: Check) sends, with the profile's key, a tiny tool definition and
+`paas model check <name>` (Status tab and Users tab: Check) sends, with the profile's key, a tiny tool definition and
 `tool_choice` forcing it, once plain and once with `stream: true`, 30 s each. It reports the latency, whether a
 `tool_use` block came back with valid JSON input, whether the SSE stream parsed (`message_start` ...
 `input_json_delta` ... `message_stop`) and the engine version (`claude --version`). Run it after a LiteLLM, model or
@@ -106,10 +106,10 @@ are not used unless `PAAS_MODEL_PROXY=1`.
   time), `EXTRA_ENV=API_TIMEOUT_MS=600000` (long thinking turns).
 - Always set the opus mapping (done by `apply`), or `claude-opus*` names reach LiteLLM unmapped.
 - With tools, DeepSeek needs every earlier assistant turn's reasoning sent back; LiteLLM's Anthropic route must pass
-  thinking blocks through. `paas-model check` covers the first tool call; if multi-turn chats fail with HTTP 400 about
+  thinking blocks through. `paas model check` covers the first tool call; if multi-turn chats fail with HTTP 400 about
   `reasoning_content`, upgrade LiteLLM.
 - `cache_control`, `top_k` and tool_result `is_error` are ignored by DeepSeek; caching is automatic: keep system
-  prompts and tool lists stable. `paas-model cache-check` shows whether the model server's prefix cache works for a
+  prompts and tool lists stable. `paas model cache-check` shows whether the model server's prefix cache works for a
   person, and [PREFIX-CACHE.md](PREFIX-CACHE.md) is the guide for the vLLM / LiteLLM admin (sticky routing).
 - If the server rejects `tool_reference` blocks (tool search), set `--tool-search false`.
 

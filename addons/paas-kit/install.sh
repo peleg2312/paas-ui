@@ -84,14 +84,14 @@ elif not c.get("upstream"):
 if fresh or not hr:
     c["headroom"] = hr and bool(c.get("upstream"))
 c.setdefault("profile", "safe")
-c.setdefault("omp", True)           # omp's OpenAI requests through Headroom too (paas-kit headroom omp off)
+c.setdefault("omp", True)           # omp's OpenAI requests through Headroom too (paas headroom omp off)
 c.pop("rtk_rewrite", None)
 if c.get("rtk_exclude") in (None, ["oc", "kubectl", "grep", "egrep", "rg"],                 # unset, or an earlier
                             ["oc logs", "kubectl logs", "oc describe", "kubectl describe"]):  # kit's default list
     c["rtk_exclude"] = ["oc logs", "kubectl logs", "oc describe", "kubectl describe", "aws", "ps", "ruff",
                         r"^ls\s+(.*\s)?-[a-zA-Z]*l", r"^ls\s+(.*\s)?--format=long"]
 if not c.get("profile_chosen"):
-    c["profile"] = "safe"           # JSON tables only: nothing left out (root: paas-kit headroom profile full)
+    c["profile"] = "safe"           # JSON tables only: nothing left out (root: paas headroom profile full)
 c.setdefault("plugins", {})
 c["plugins"].setdefault("rtk", True)
 if not c.get("market_plugins"):   # earlier kits forced code-graph and fastapi-api on for everyone: now each user's choice
@@ -100,7 +100,7 @@ if not c.get("market_plugins"):   # earlier kits forced code-graph and fastapi-a
     c["market_plugins"] = True
 json.dump(c, open(conf, "w"), indent=2)
 os.chmod(conf, 0o644)
-print("model address:", c["upstream"] or "NOT FOUND (Headroom stays off: paas-kit headroom upstream <url>, then paas-kit headroom on)")
+print("model address:", c["upstream"] or "NOT FOUND (Headroom stays off: paas headroom upstream <url>, then paas headroom on)")
 PY
 
 echo "== services"
@@ -160,4 +160,4 @@ echo
 /usr/local/bin/paas-kit status
 echo
 echo "Done. New Claude sessions (every user) pick it up; running ones when they are started again."
-echo "Help: paas-kit help     Off again: sudo paas-kit headroom off     Remove: sudo sh $D/kit/uninstall.sh"
+echo "Help: paas-kit help     Off again: sudo paas headroom off     Remove: sudo sh $D/kit/uninstall.sh"

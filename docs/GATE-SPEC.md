@@ -27,8 +27,8 @@ The gate is the only thing on the network: it checks who you are and forwards yo
 
 One systemd unit per user: `paas-ui@.service` (the file next to this one). Its settings are
 `/etc/paas/users/<user>.env` (root, 0600), written by `write_env` in `paas-user`; at a first sign-in the gate asks for it
-with `paas-user env <user>` (one writer, so two sign-ins or the Users page can never pick the same port) and writes the
-same file itself only where paas-user is absent: port, `JWT_SECRET`, `PAAS_LOGIN_USERS=<user>`, `CLAUDE_CLI_PATH`, `PATH`. Ports are
+with `paas user env <user>` (one writer, so two sign-ins or the Users page can never pick the same port) and writes the
+same file itself only where paas user is absent: port, `JWT_SECRET`, `PAAS_LOGIN_USERS=<user>`, `CLAUDE_CLI_PATH`, `PATH`. Ports are
 one above the highest in use, never reused while the file exists. Instance API the gate relies on:
 `POST /api/auth/login` (200 + `token`, 401, 429) and `GET /health`.
 
@@ -47,14 +47,14 @@ checks the decision and the allowed-groups parser without touching `/etc/paas`.
 `install.sh` writes `limits.conf` from `/etc/paas/limits.env` (`MemoryHigh`, `MemoryMax`, `CPUWeight`, `TasksMax` sized
 from the VM's RAM and cores for the expected number of concurrent people) for `paas-.slice` (every person's slice),
 `paas-ui@.service` and `paas-runner@.service`. A person's UI instance and their run host (`paas-runner@<user>`, which owns
-the chat runs: Claude Code and what it starts) share their slice `paas-<user>.slice` (paas-user writes it into both units),
+the chat runs: Claude Code and what it starts) share their slice `paas-<user>.slice` (paas user writes it into both units),
 so together they get one budget; one person's runaway slows and reclaims their own processes first and, at the hard limit,
 ends their largest process, never another person's.
 
 ### 3.3 Updates without ending chats
 
 `/opt/paas/ui` is a link to `/opt/paas/ui-releases/<bundle checksum>`; a running UI or run host keeps the files of the
-release it started from. At the end of `install.sh`, `paas-user refresh --all` restarts only the instances that run older
+release it started from. At the end of `install.sh`, `paas user refresh --all` restarts only the instances that run older
 files (a new bundle) or older unit settings, and only while no `claude` / `omp` of that person runs (the same check as the
 idle stop); the others are named in `/run/paas/restart-pending/` and the gate restarts each within 10 s of its engine
 stopping. An unchanged install restarts nothing, and the gate itself restarts only when `gate.js`, its unit or
@@ -76,7 +76,7 @@ stopping. An unchanged install restarts nothing, and the gate itself restarts on
   `#` comments; `paas-users` when the file is missing or empty; read at startup and again at most every 60 s). Anyone
   else: same "wrong username or password" answer as a bad password (do not reveal which accounts exist).
 - Accounts may come from Active Directory through sssd: `id` sees their groups, so an AD group in the file works like
-  a local one. People need no `paas-user add` first (4.3 step 3).
+  a local one. People need no `paas user add` first (4.3 step 3).
 - The submitted username is lower-cased first (sssd with `case_sensitive = false` resolves it) and must match
   `^[a-z0-9_][a-z0-9_.-]{0,63}$` (a digit may come first, as in AD names like 897xxx) before it is used anywhere. Same error and same timing as for any wrong password.
 
@@ -92,7 +92,7 @@ stopping. An unchanged install restarts nothing, and the gate itself restarts on
   3. Provision on first use: when `/etc/paas/users/<user>.env` did not exist yet (first sign-in) or the home has no
      `.claude/.paas-provisioned`, run `/opt/paas/bin/paas-user provision <user>` (300 s timeout; a failure is logged, never fatal).
      It makes the home when sssd has not (`mkhomedir_helper`), installs the UI tabs, adds the git credential helper
-     to the account's git config (`paas-user git-token`) and switches on the person's brains (`paas-brain sync`: required
+     to the account's git config (`paas user git-token`) and switches on the person's brains (`paas brain sync`: required
      brains, and the default brains at a first sign-in). Everything else the person picks in the Brain tab.
      Then make sure the user's instance runs: create `/etc/paas/users/<user>.env` if missing, `systemctl start
      paas-ui@<user>`, poll `http://127.0.0.1:<port>/health` up to 60 s.
@@ -109,7 +109,7 @@ stopping. An unchanged install restarts nothing, and the gate itself restarts on
   (32 random bytes, created at install, root 0600).
 - Attributes: `HttpOnly; Secure; SameSite=Strict; Path=/`. Lifetime 12 hours.
 - Verify with a constant-time comparison; expired, malformed or unknown user = no session. A user with
-  `/etc/paas/users/<user>.locked` (made by `paas-user lock`) has no session either.
+  `/etc/paas/users/<user>.locked` (made by `paas user lock`) has no session either.
 
 ### 4.5 Forwarding
 - Every request with a valid session goes to that user's instance (`127.0.0.1:<port>`), path and query unchanged;
@@ -171,8 +171,8 @@ Scripts: `ui/test-gate.sh` (a Rocky Linux 9 container with systemd, docker) and 
 | 14 | sign out | cookie cleared; `/api/projects` → 401 |
 | 15 | `systemctl stop paas-ui@peleg`, then any request with peleg's cookie | instance restarted, request served |
 | 16 | 50 MB file upload in the Files tab | succeeds |
-| 17 | dana signs in, `paas-user lock dana`, then a request with her cookie | 401, `paas-ui@dana` not restarted |
+| 17 | dana signs in, `paas user lock dana`, then a request with her cookie | 401, `paas-ui@dana` not restarted |
 | 18 | `GATE_IDLE_MINUTES=1`, peleg signs in, no request and no `claude` for over 1 minute (plus the 60 s sweep); then any request with his cookie | `paas-ui@peleg` stopped (gate log), then restarted and the request served |
-| 19 | a member of an AD group in `allowed-groups`, never created with `paas-user add`, signs in | 200; `.env` made, home exists with `.claude/.paas-provisioned`, default brains on |
+| 19 | a member of an AD group in `allowed-groups`, never created with `paas user add`, signs in | 200; `.env` made, home exists with `.claude/.paas-provisioned`, default brains on |
 | 20 | peleg keeps a WebSocket open (or a `claude` process runs as him) past the timeout | `paas-ui@peleg` is not stopped; after the socket closes it is stopped once idle again |
 | 21 | a second group added to `/etc/paas/allowed-groups` (wait 60 s or restart the gate) | its members sign in; non-members still get the same 401 as test 3 |

@@ -8,6 +8,8 @@ StartLimitBurst=5
 
 [Service]
 User=%i
+# VM-wide engine settings (paas.yaml omp: idle_minutes, edit_mode, prewarm; written by paas apply), then the person's own
+EnvironmentFile=-/etc/paas/engine.env
 EnvironmentFile=/etc/paas/users/%i.env
 Environment=HOST=127.0.0.1 NODE_ENV=production
 # the VM's CA store (update-ca-trust): LiteLLM, GitLab and MCP pods behind the site's own CA, from the UI and its tab servers

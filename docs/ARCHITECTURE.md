@@ -16,8 +16,8 @@
 
 1. The browser posts the name and password to the gate. The gate checks them with `su` (PAM: local or AD accounts),
    and that the account is in a group of `/etc/paas/allowed-groups`.
-2. First sign-in: `paas-user provision <user>` makes the home if needed, copies the UI tabs, sets up git credentials,
-   and runs `paas-brain sync` as the person (required brains, default brains).
+2. First sign-in: `paas user provision <user>` makes the home if needed, copies the UI tabs, sets up git credentials,
+   and runs `paas brain sync` as the person (required brains, default brains).
 3. The gate starts `paas-ui@<user>` if it is not running, signs in to it, sets a signed cookie and from then on forwards
    that browser (HTTP and WebSocket) to the person's own instance only.
 4. An instance idle for `GATE_IDLE_MINUTES` (default 60) is stopped, so memory follows the people signed in.

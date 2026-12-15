@@ -2,57 +2,57 @@
 """Offline marketplace of skills, agents and MCP servers on this VM: root publishes items, each user adds the ones
 they want to their own ~/.claude (names stay as they are: /morning-check, not /pack:morning-check).
 
-  paas-market list [--json]              every item, and whether you have it (and an update for it)
-  paas-market search <words> [--json]    items whose name / description match
-  paas-market add <kind>/<name>...       e.g. skill/skill-creator agent/Explore plugin/presentations
-  paas-market remove <kind>/<name>...    only items added from the marketplace
-  paas-market update                     re-copy items root changed since you added them
-  paas-market enable|disable plugin/<n>  switch an added plugin on / off
-  paas-market defaults                   add the items every user starts with (new accounts get them at creation)
-  paas-market share <kind>/<name>... [--summary=<what it is for>] [--tags=a,b]
+  paas market list [--json]              every item, and whether you have it (and an update for it)
+  paas market search <words> [--json]    items whose name / description match
+  paas market add <kind>/<name>...       e.g. skill/skill-creator agent/Explore plugin/presentations
+  paas market remove <kind>/<name>...    only items added from the marketplace
+  paas market update                     re-copy items root changed since you added them
+  paas market enable|disable plugin/<n>  switch an added plugin on / off
+  paas market defaults                   add the items every user starts with (new accounts get them at creation)
+  paas market share <kind>/<name>... [--summary=<what it is for>] [--tags=a,b]
                                          put your own skill / agent into the marketplace for others (again = update);
                                          refused when it looks like it holds a token, key or password
-  paas-market mine [--json]              your own skills / agents: published, changed since, name taken
-  paas-market preview <kind>/<name> [--json]   what sharing it would take: files (2 MB in all, no binaries), secrets found
-  paas-market unshare <kind>/<name>...   take it out again (people who added it keep their copy)
-  paas-market new <kind> <name> [--local]   create a skill / agent / MCP server (JSON on stdin) and share it (--local: don't)
-  paas-market view <kind>/<name>         read any item before adding it (MCP: without its token)
-  paas-market show <kind>/<name>         print one you shared (skill / agent file; MCP: JSON without the token)
-  paas-market edit <kind>/<name>         replace it from stdin (same forms as show; MCP: a blank token keeps it), re-shared
-  paas-market connect <https://vm:3443> [<token>] [--fingerprint SHA256:..]   use another VM's marketplace (read-only; refreshed every 10 min)
-  paas-market pull | disconnect          refresh it now / back to this VM's own marketplace
-  paas-market connections [--json] [--fresh]   the MCP servers your Claude loads (your own, Marketplace items, team
+  paas market mine [--json]              your own skills / agents: published, changed since, name taken
+  paas market preview <kind>/<name> [--json]   what sharing it would take: files (2 MB in all, no binaries), secrets found
+  paas market unshare <kind>/<name>...   take it out again (people who added it keep their copy)
+  paas market new <kind> <name> [--local]   create a skill / agent / MCP server (JSON on stdin) and share it (--local: don't)
+  paas market view <kind>/<name>         read any item before adding it (MCP: without its token)
+  paas market show <kind>/<name>         print one you shared (skill / agent file; MCP: JSON without the token)
+  paas market edit <kind>/<name>         replace it from stdin (same forms as show; MCP: a blank token keeps it), re-shared
+  paas market connect <https://vm:3443> [<token>] [--fingerprint SHA256:..]   use another VM's marketplace (read-only; refreshed every 10 min)
+  paas market pull | disconnect          refresh it now / back to this VM's own marketplace
+  paas market connections [--json] [--fresh]   the MCP servers your Claude loads (your own, Marketplace items, team
                                          brain and other plugins), whether each needs a token, has yours, and answers
-  paas-market connect <server>           your own token for it, on stdin (also: mcp-connect); only for you
-  paas-market disconnect <server>        take your token out again (also: mcp-disconnect)
+  paas market connect <server>           your own token for it, on stdin (also: mcp-connect); only for you
+  paas market disconnect <server>        take your token out again (also: mcp-disconnect)
 root only:
-  paas-market publish <dir> [--mcp mcp.json]   (re)build the marketplace from <dir>/skills and <dir>/agents (the
+  paas market publish <dir> [--mcp mcp.json]   (re)build the marketplace from <dir>/skills and <dir>/agents (the
                                                            platform's market/ folder) and an MCP catalog
-  paas-market setup-mcp <name> <url> [shared|personal|none]  set where an MCP server is; the token: shared = one
+  paas market setup-mcp <name> <url> [shared|personal|none]  set where an MCP server is; the token: shared = one
                                                            for everyone (on stdin), personal = each person adds
                                                            their own when they add it, none = no token
-  paas-market setup-docs <https://vm:8443/mcp>              one docs item per team, docs-http-<team> (url ?team=<team>:
+  paas market setup-docs <https://vm:8443/mcp>              one docs item per team, docs-http-<team> (url ?team=<team>:
                                                            the team's library, general or its own, plus its knowledge);
                                                            the docs token on stdin
-  paas-market import-mcp [<item>=<your server>...]        set up the marketplace's MCP items from your own Claude's
+  paas market import-mcp [<item>=<your server>...]        set up the marketplace's MCP items from your own Claude's
                                                            servers of the same name (or the names you map)
-  paas-market source add <git-url|folder> [<name>]        another marketplace (e.g. a copy of anthropics/skills or
+  paas market source add <git-url|folder> [<name>]        another marketplace (e.g. a copy of anthropics/skills or
                                                            anthropics/claude-plugins-official): its skills, agents and
                                                            plugins show as their own section, ids <kind>/<name>@<source>
-  paas-market source list | sync [<name>] | remove <name>  list them / fetch them again / take one away
-  paas-market git setup <git-url> [--branch main] [--name paas] [--ca ca.pem] [--email-domain d]   keep the Marketplace in a git repository
+  paas market source list | sync [<name>] | remove <name>  list them / fetch them again / take one away
+  paas market git setup <git-url> [--branch main] [--name paas] [--ca ca.pem] [--email-domain d]   keep the Marketplace in a git repository
                                                            laid out as a Claude Code plugin marketplace (push token on stdin,
-                                                           or the one paas-user git-token stored); people outside the VM
+                                                           or the one paas user git-token stored); people outside the VM
                                                            add it with /plugin marketplace add <git-url> (omp: omp plugin
                                                            marketplace add <git-url>)
-  paas-market git status [--json] | sync | off           where it is / pull + push now (a timer does it every 10 min) / stop
+  paas market git status [--json] | sync | off           where it is / pull + push now (a timer does it every 10 min) / stop
 
 The marketplace is a folder (PAAS_MARKET, default /opt/paas/marketplace): items/skills/<name>/,
 items/agents/<name>.md, items/mcp/<name>.json, index.json (kind, name, description, version) and defaults.json.
-Other marketplaces (paas-market source add) are copied into PAAS_SOURCES (default /opt/paas/plugin-sources/<name>/).
+Other marketplaces (paas market source add) are copied into PAAS_SOURCES (default /opt/paas/plugin-sources/<name>/).
 What you added is recorded in ~/.claude/paas-market.json; your own skills and agents are never touched.
 
-  paas-market rate <kind>/<name> up|down|clear   thumbs up / down for an item (list --json: users, up, down, mine)
+  paas market rate <kind>/<name> up|down|clear   thumbs up / down for an item (list --json: users, up, down, mine)
 
 Each item also carries "updated" (ISO time it last changed) and "by" (who shared it, the source, or "platform"): kept
 in index.json (root's items), contrib/<user>/meta.json (shared ones: also the content hash published, for "changed since",
@@ -139,7 +139,7 @@ def load_index():
     try:
         items = json.load(open(os.path.join(MARKET, "index.json")))
     except (OSError, ValueError):
-        sys.exit(f"paas-market: no marketplace at {MARKET} (root runs: paas-market publish)")
+        sys.exit(f"paas-market: no marketplace at {MARKET} (root runs: paas market publish)")
     items += plugin_items()
     taken = {(i["kind"], i["name"]) for i in items}
     git = git_status().get("url")
@@ -301,18 +301,18 @@ def source_cmd(args):
         for src in source_names():
             n = sum(1 for i in items if i["source"] == src)
             print(f"{src:<24} {n:>4} items  {info.get(src, {}).get('origin', '')}")
-        return None if source_names() else print("no other marketplaces (root: paas-market source add <git-url|folder>)")
+        return None if source_names() else print("no other marketplaces (root: paas market source add <git-url|folder>)")
     if os.geteuid() != 0:
         sys.exit("paas-market: only root adds, syncs and removes other marketplaces")
     info = source_info()
     if sub == "add":
         if not rest:
-            sys.exit("usage: paas-market source add <git-url|folder> [<name>]")
+            sys.exit("usage: paas market source add <git-url|folder> [<name>]")
         origin = rest[0].rstrip("/")
         name = (rest[1] if len(rest) > 1 else re.sub(r"\.git$", "", re.split(r"[/:]", origin)[-1])).lower()
         name = re.sub(r"[^a-z0-9_.-]", "-", name).strip("-.")
         if not NAME.match(name) or name in info or os.path.exists(os.path.join(SOURCES, name)):
-            sys.exit(f"paas-market: source name '{name}' is taken or not valid; give one: paas-market source add {origin} <name>")
+            sys.exit(f"paas-market: source name '{name}' is taken or not valid; give one: paas market source add {origin} <name>")
         todo = {name: os.path.abspath(origin) if os.path.isdir(origin) else origin}
     elif sub == "sync":
         todo = {n: info[n]["origin"] for n in (rest or sorted(info)) if n in info}
@@ -320,13 +320,13 @@ def source_cmd(args):
             sys.exit(f"paas-market: no source {', '.join(sorted(set(rest) - set(todo)))}")
     elif sub == "remove":
         if not rest or rest[0] not in info:
-            sys.exit("usage: paas-market source remove <name>   (paas-market source list)")
+            sys.exit("usage: paas market source remove <name>   (paas market source list)")
         shutil.rmtree(os.path.join(SOURCES, rest[0]), ignore_errors=True)
         info.pop(rest[0])
         json.dump(info, open(os.path.join(SOURCES, "sources.json"), "w"), indent=2)
         return print(f"removed source {rest[0]} (people who added its items keep their copy)")
     else:
-        sys.exit("usage: paas-market source add <git-url|folder> [<name>] | list | sync [<name>] | remove <name>")
+        sys.exit("usage: paas market source add <git-url|folder> [<name>] | list | sync [<name>] | remove <name>")
     os.makedirs(SOURCES, mode=0o755, exist_ok=True)
     feedback_dir(create=True)
     for name, origin in todo.items():
@@ -417,7 +417,7 @@ def git_items():
 
 
 def paas_of(d):
-    """what paas-market knows about a plugin of the git marketplace, kept beside plugin.json (Claude Code ignores it):
+    """what paas market knows about a plugin of the git marketplace, kept beside plugin.json (Claude Code ignores it):
     .claude-plugin/paas.json {"kind": skill|agent|mcp, "by": who published it, "vm": where, "hash", "updated", "summary"}"""
     m = read_json(os.path.join(d, ".claude-plugin", "paas.json"), {})
     return m if isinstance(m, dict) else {}
@@ -630,7 +630,7 @@ def git_sync(quiet=False):
         sys.exit("paas-market: only root syncs the git marketplace (it runs by itself every 10 minutes)")
     cfg = read_json(GIT_CFG, {})
     if not cfg.get("url"):
-        return None if quiet else print("no git marketplace set up (paas-market git setup <url>)")
+        return None if quiet else print("no git marketplace set up (paas market git setup <url>)")
     import fcntl
     lock = open(os.path.join(os.path.dirname(GIT_CLONE.rstrip("/")) or "/", ".paas-market-git.lock"), "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
@@ -722,7 +722,7 @@ def git_cmd(args):
             st = {**st, "on": git_on(), "plugins": len(mk.get("plugins", []))}
             return print(json.dumps(st))
         if not st.get("url"):
-            return print("no git marketplace (root: paas-market git setup <url> [--branch main] [--name paas])")
+            return print("no git marketplace (root: paas market git setup <url> [--branch main] [--name paas])")
         print(f"{st['url']} ({st.get('branch')}), marketplace '{st.get('name', '')}', commit {st.get('commit', '-')}, "
               f"synced {st.get('synced', 'never')}" + (f"\nerror: {st['error']}" if st.get("error") else "")
               + "".join(f"\n  not published: {c}" for c in st.get("conflicts", [])))
@@ -740,10 +740,10 @@ def git_cmd(args):
         _systemctl("disable", "-q", "--now", "paas-market-git.timer", "paas-market-git.path")
         return print(f"git marketplace off (the repository and {GIT_CLONE} are left as they are)")
     if sub != "setup" or not rest or not GIT_URL.match(rest[0]):
-        sys.exit("usage: paas-market git setup <https://gitlab.example/group/marketplace.git> [--branch main] [--name paas]\n"
+        sys.exit("usage: paas market git setup <https://gitlab.example/group/marketplace.git> [--branch main] [--name paas]\n"
                  "                          [--ca /path/ca.pem]   (a token that may push: on stdin, or stored earlier with\n"
-                 "                          paas-user git-token <host>/<group>/<project>.git)\n"
-                 "       paas-market git status [--json] | sync | off")
+                 "                          paas user git-token <host>/<group>/<project>.git)\n"
+                 "       paas market git status [--json] | sync | off")
     url = rest[0]
     o = {k.replace("-", "_"): rest[rest.index(f"--{k}") + 1] for k in ("branch", "name", "ca", "email-domain") if f"--{k}" in rest[1:-1]}
     if o.get("name") and not NAME.match(o["name"]):
@@ -968,14 +968,14 @@ def feedback_counts():
 
 def rate(kind, name, vote):
     if vote not in ("up", "down", "clear"):
-        sys.exit("usage: paas-market rate <kind>/<name> up|down|clear")
+        sys.exit("usage: paas market rate <kind>/<name> up|down|clear")
     key = f"{kind}/{name}"
     known = {f"{i['kind']}/{i['name']}" for i in load_index() + source_items() + team_plugin_items()}
     if key not in known and not (kind == "plugin" and name.startswith("brain-")):
         sys.exit(f"paas-market: {key} is not in the marketplace")
     p = _fb_file(me_name())
     if REMOTE or not p or not os.access(os.path.dirname(p), os.W_OK):
-        sys.exit("paas-market: ratings are not open here (root runs paas-market publish to make the feedback folder)")
+        sys.exit("paas-market: ratings are not open here (root runs paas market publish to make the feedback folder)")
     fb = my_feedback()
     if vote == "clear":
         fb["ratings"].pop(key, None)
@@ -1162,7 +1162,7 @@ def share(ids, summary=None, tags=None):
     me = getpass.getuser()
     mine = os.path.join(MARKET, "contrib", me)
     if not os.access(mine, os.W_OK):
-        sys.exit(f"paas-market: no sharing folder for {me} ({mine}); root runs: paas-user provision {me}")
+        sys.exit(f"paas-market: no sharing folder for {me} ({mine}); root runs: paas user provision {me}")
     others = {(i["kind"], i["name"]): i.get("author") for i in load_index()}
     for kind, name in ids:
         if kind == "mcp":
@@ -1292,7 +1292,7 @@ def new_item(kind, name, local=False):
         if r.returncode:
             sys.exit(f"paas-market: could not add MCP server {name}: {(r.stderr or r.stdout).strip()}")
     if local and kind != "mcp":
-        return print(f"created {kind}/{name} in your own Claude (not shared: paas-market share {kind}/{name})")
+        return print(f"created {kind}/{name} in your own Claude (not shared: paas market share {kind}/{name})")
     os.environ["PAAS_DESCRIPTION"] = desc
     share([(kind, name)])
 
@@ -1499,7 +1499,7 @@ _EXT = None
 
 
 def external_brains():
-    """{team: row} of the external brains (other Claude Code brains kept as they are) paas-team knows: the person's own
+    """{team: row} of the external brains (other Claude Code brains kept as they are) paas team knows: the person's own
     clones and those root put in the teams folder for everyone; their Market item is plugin/brain-<team>"""
     global _EXT
     if _EXT is None:
@@ -1528,7 +1528,7 @@ BRAINS_STATE = os.path.join(CLAUDE, "paas-brains.json")
 
 def brains_on():
     """{source item name ("<plugin>@<source>") or source name: brain} for the brains this person has on in the Brain tab
-    (paas-brain keeps them in ~/.claude/paas-brains.json: {"on": {brain: {"plugins": ["<plugin>@<marketplace>"],
+    (paas brain keeps them in ~/.claude/paas-brains.json: {"on": {brain: {"plugins": ["<plugin>@<marketplace>"],
     "marketplace": ...}}}); a brain's Marketplace section is the source of the same name. {} without paas-brain."""
     try:
         on = json.load(open(BRAINS_STATE)).get("on")
@@ -2059,7 +2059,7 @@ def connect(url, token, want=""):
     global REMOTE
     m = re.match(r"^(https?)://([\w.-]+):(\d+)/?$", url)
     if not m:
-        sys.exit("usage: paas-market connect https://<vm>:3443 [<token>] [--fingerprint SHA256:..]   (http:// for a VM installed with "
+        sys.exit("usage: paas market connect https://<vm>:3443 [<token>] [--fingerprint SHA256:..]   (http:// for a VM installed with "
                  "--plain-http; on that VM root reads the token: cat /etc/paas/market/token)")
     token = token.strip() or read_secret("marketplace token: ")
     if not token:
@@ -2495,7 +2495,7 @@ def conn_find(ident):
         named = [r for r in rows if r["name"] == ident and r.get("can_connect")]
         hit = [r for r in named if r["scope"] == "user"] or named
     if not hit:
-        sys.exit(f"paas-market: no MCP server '{ident}' you can connect (paas-market connections)")
+        sys.exit(f"paas-market: no MCP server '{ident}' you can connect (paas market connections)")
     if len(hit) > 1:
         sys.exit(f"paas-market: '{ident}' is in more than one place; name one: {', '.join(r['id'] for r in hit)}")
     return hit[0], env
@@ -2561,7 +2561,7 @@ def with_token(value, token):
 def conn_connect(ident, token):
     """Store this person's token where the server's definition reads it. Precedence, as Claude Code resolves it:
     - Servers in your user scope (~/.claude.json mcpServers: your own and Marketplace items): the token goes into that
-      entry (the Authorization / API-key header for http/sse, the token variable of env for stdio), as `paas-market add`
+      entry (the Authorization / API-key header for http/sse, the token variable of env for stdio), as `paas market add`
       stores personal tokens. Only you read ~/.claude.json (0600).
     - A team brain's or other plugin's servers live in the plugin cache (~/.claude/plugins/cache/...), which
       `claude plugin install/update` replaces, so it is never edited. Claude Code does NOT let a user-scope entry of the
@@ -2646,7 +2646,7 @@ def main(argv):
     if cmd in ("mcp-connect", "mcp-disconnect") or (cmd in ("connect", "disconnect") and len(args) == 1
                                                     and not re.match(r"^https?://", args[0]) and not args[0].startswith("-")):
         if len(args) != 1 or not (NAME.match(args[0]) or CONN_ID.match(args[0])):
-            sys.exit(f"usage: paas-market {cmd} <server name or id from: paas-market connections --json>   (connect: the token on stdin)")
+            sys.exit(f"usage: paas-market {cmd} <server name or id from: paas market connections --json>   (connect: the token on stdin)")
         if cmd.endswith("disconnect"):
             return conn_disconnect(args[0])
         return conn_connect(args[0], read_secret(f"your token for {args[0]}: "))
@@ -2665,7 +2665,7 @@ def main(argv):
     if cmd == "source" and not (REMOTE and args[:1] not in ([], ["list"])):
         return source_cmd(args)
     if cmd == "pull":
-        return pull() if REMOTE else sys.exit("paas-market: not connected to another VM (paas-market connect)")
+        return pull() if REMOTE else sys.exit("paas-market: not connected to another VM (paas market connect)")
     if REMOTE and cmd in ("share", "unshare", "new", "edit", "publish", "rate", "setup-mcp", "setup-docs", "import-mcp", "reindex", "source"):
         sys.exit(f"paas-market: the marketplace here is {REMOTE['url']} (read-only): create and share there")
     fresh()
@@ -2693,14 +2693,14 @@ def main(argv):
         local = "--local" in args
         args = [a for a in args if a != "--local"]
         if len(args) != 2:
-            sys.exit("usage: paas-market new <skill|agent|mcp> <name> [--local]   (details as JSON on stdin)")
+            sys.exit("usage: paas market new <skill|agent|mcp> <name> [--local]   (details as JSON on stdin)")
         new_item(args[0], args[1], local)
     elif cmd == "mine":
         mine(as_json)
     elif cmd == "preview":
         ids = parse_ids(args)
         if len(ids) != 1:
-            sys.exit("usage: paas-market preview <skill|agent>/<name> [--json]")
+            sys.exit("usage: paas market preview <skill|agent>/<name> [--json]")
         p = preview(*ids[0])
         if as_json:
             return print(json.dumps(p))
@@ -2715,7 +2715,7 @@ def main(argv):
     elif cmd == "view":
         ids = parse_ids(args)
         if len(ids) != 1:
-            sys.exit("usage: paas-market view <kind>/<name>")
+            sys.exit("usage: paas market view <kind>/<name>")
         view(*ids[0])
     elif cmd in ("show", "edit"):
         ids = parse_ids(args)
@@ -2734,7 +2734,7 @@ def main(argv):
     elif cmd == "rate":
         ids = parse_ids(args[:1])
         if len(ids) != 1 or len(args) != 2:
-            sys.exit("usage: paas-market rate <kind>/<name> up|down|clear")
+            sys.exit("usage: paas market rate <kind>/<name> up|down|clear")
         rate(*ids[0], args[1])
     elif cmd == "update":
         update()
@@ -2742,12 +2742,12 @@ def main(argv):
         defaults()
     elif cmd == "publish":
         if not args:
-            sys.exit("usage: paas-market publish <dir> [--mcp mcp.json]")
+            sys.exit("usage: paas market publish <dir> [--mcp mcp.json]")
         mcp = args[args.index("--mcp") + 1] if "--mcp" in args else None
         publish(args[0], mcp)
     elif cmd == "setup-mcp":
         if len(args) < 2:
-            sys.exit("usage: paas-market setup-mcp <name> <url> [shared|personal|none]   (root; a shared token on stdin)")
+            sys.exit("usage: paas market setup-mcp <name> <url> [shared|personal|none]   (root; a shared token on stdin)")
         mode = args[2] if len(args) > 2 else "none"     # no third argument: no token (as before)
         if mode not in TOKEN_MODES:                    # older form: setup-mcp <name> <url> <token>
             setup_mcp(args[0], args[1], mode, "shared")
@@ -2755,7 +2755,7 @@ def main(argv):
             setup_mcp(args[0], args[1], read_secret("shared token: ") if mode == "shared" else "", mode)
     elif cmd == "setup-docs":
         if len(args) != 1:
-            sys.exit("usage: paas-market setup-docs <https://vm:8443/mcp>   (root; the docs token on stdin)")
+            sys.exit("usage: paas market setup-docs <https://vm:8443/mcp>   (root; the docs token on stdin)")
         setup_docs(args[0], read_secret("docs token: "))
     elif cmd == "import-mcp":
         if os.geteuid() != 0:

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """omp (Oh My Pi coding agent) for one person, beside Claude Code: what they set up for Claude reaches omp too.
 
-  paas-omp sync [-q]                idempotent; paas-user provision and paas-brain on/off/sync run it
-  paas-omp sync --check [--json]    what sync would change, writing nothing (exit 1 when something would change)
+  paas omp sync [-q]                idempotent; paas user provision and paas brain on/off/sync run it
+  paas omp sync --check [--json]    what sync would change, writing nothing (exit 1 when something would change)
   paas-omp route [-q]               point the person's paas-managed models.yml at Headroom or straight at LiteLLM,
                                     as /etc/paas-kit/route.json says; file reads only, the omp/omp-host launchers run it
-  paas-omp status [--json]          what is installed and what was mirrored, and which `omp` command runs (a site's own
+  paas omp status [--json]          what is installed and what was mirrored, and which `omp` command runs (a site's own
                                     wrapper or a second omp earlier on PATH shows up here)
-  paas-omp check [--json]           one tiny request (1 token) to the model address this person's omp uses, with their
+  paas omp check [--json]           one tiny request (1 token) to the model address this person's omp uses, with their
                                     key: answers, refused, admits only Claude Code (a gateway omp can never pass),
                                     certificate not trusted, or not reachable. Exit 0 only when it answers
 
@@ -21,7 +21,7 @@ sync:
                                        block (DeepSeek wire settings) come from /etc/paas/omp/models.yml either way;
                                        baseUrl follows the Headroom route (see route)
   ~/.omp/agent/AGENTS.md               a marked block importing ~/.claude/CLAUDE.md: their own rules and the rules of the
-                                       brains they have on (paas-brain writes @imports there)
+                                       brains they have on (paas brain writes @imports there)
   ~/.omp/agent/extensions/*.ts        paas's omp extensions from /etc/paas/omp/extensions (paas-claude-hooks.ts: the
                                        person's Claude Code hooks and permission deny rules, run by omp); each starts
                                        with the paas marker line, is refreshed while it does, and is removed when it is
@@ -399,7 +399,7 @@ def cmd_sync(a):
         else:
             for c in CHANGES:
                 print(f"would {c['action']} {c['path']}")
-            print("omp: in sync" if not CHANGES else f"omp: {len(CHANGES)} change(s) pending (paas-omp sync)")
+            print("omp: in sync" if not CHANGES else f"omp: {len(CHANGES)} change(s) pending (paas omp sync)")
         sys.exit(1 if CHANGES else 0)
     if "-q" not in a:
         print("omp: " + "; ".join(out))
@@ -511,7 +511,7 @@ def cmd_check(a):
         sys.exit(0 if kind == "ok" else 1)
 
     if not url:
-        done("no_model", "no paas-managed model in ~/.omp/agent/models.yml (paas-omp sync writes it)")
+        done("no_model", "no paas-managed model in ~/.omp/agent/models.yml (paas omp sync writes it)")
     key = str(prov.get("apiKey") or "")
     if key.startswith("!"):
         r = subprocess.run(["/bin/sh", "-c", key[1:]], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
@@ -535,7 +535,7 @@ def cmd_check(a):
         text = e.read(2000).decode("utf-8", "replace")
         if re.search(r"not_whitelisted|client not allowed|claude code (users )?only|restricted to claude code", text, re.I):
             done("claude_code_only", f"REFUSED: this gateway admits only Claude Code (HTTP {e.code}), so omp cannot use it. "
-                 "Give omp an OpenAI-style LiteLLM address: paas-kit headroom openai-upstream <url> (through Headroom), "
+                 "Give omp an OpenAI-style LiteLLM address: paas headroom openai-upstream <url> (through Headroom), "
                  "or omp.url in /etc/paas/paas.yaml, then paas apply. Gateway: " + text[:300], e.code)
         if e.code in (401, 403):
             done("auth", f"REFUSED (HTTP {e.code}): the key is not accepted here: {text[:300]}", e.code)

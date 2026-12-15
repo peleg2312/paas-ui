@@ -77,15 +77,15 @@ Browser · Status · Help · Users (root only).
 
 ## How brains work (the generic part)
 
-- `paas-brain add <name> <git url|folder> [--default] [--required]` (root): clones into `/opt/paas/brains/<name>`.
+- `paas brain add <name> <git url|folder> [--default] [--required]` (root): clones into `/opt/paas/brains/<name>`.
   Any shape works: plugin marketplace, single plugin, skills/agents folders, a `.claude/` folder, or only a CLAUDE.md.
   Shape files are written untracked and git-excluded. The brain also becomes a **Marketplace section**
-  (`paas-market source add`, titled from its paas-brain.json).
-- Per person: `paas-brain on|off <name>` (Brain tab → Brains): `claude plugin marketplace add` + `plugin install`,
-  rules imported into ~/.claude/CLAUDE.md (marked block), `paas-brain env` values into settings.json env, the brain's
+  (`paas market source add`, titled from its paas-brain.json).
+- Per person: `paas brain on|off <name>` (Brain tab → Brains): `claude plugin marketplace add` + `plugin install`,
+  rules imported into ~/.claude/CLAUDE.md (marked block), `paas brain env` values into settings.json env, the brain's
   `paas/tabs/*` copied in as UI tabs. State: ~/.claude/paas-brains.json.
 - `--required`: written into managed settings (cannot be switched off). `--default`: on at a person's first sign-in.
-- Other commands: `update`, `remove`, `set`, `env`, `list`, `show`, `sync` (paas-user provision runs sync).
+- Other commands: `update`, `remove`, `set`, `env`, `list`, `show`, `sync` (paas user provision runs sync).
 - The original **Team** section (paas-team: one team profile with shared memory, the team editor, external brains)
   is kept as it was on fresh-main, next to the new Brains section.
 - Moved for item 6 (the platform around the model): the docs service for laptops (paas-docs.service on 8443, token
@@ -103,7 +103,7 @@ Browser · Status · Help · Users (root only).
 - Gate: provisioning runs in its own systemd unit (the gate's 256 MB limit killed plugin installs); sign-out keeps
   the cookie clear when the instance also sets a cookie; product name from branding.json; no "read-only toward
   infrastructure" line.
-- Status tab finds claude on the PATH. paas-brain shows a message, not a traceback, when git cannot run.
+- Status tab finds claude on the PATH. paas brain shows a message, not a traceback, when git cannot run.
 - Brain tab: name pattern escaped; the Brains switch button never wraps and refreshes the whole tab.
 - No storage examples left in Team, Docs, Reports, Schedule, Help, the Marketplace search or the banner.
 - `~/storage-reports` renamed `~/reports` everywhere; accounts that already have `~/storage-reports` get a link.

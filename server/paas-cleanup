@@ -36,7 +36,7 @@ def settings():
 
 
 def homes():
-    """Each person's home: the accounts paas-user knows (an <name>.env with SERVER_PORT in /etc/paas)."""
+    """Each person's home: the accounts paas user knows (an <name>.env with SERVER_PORT in /etc/paas)."""
     if os.environ.get("PAAS_CLEANUP_HOMES"):                 # tests
         return os.environ["PAAS_CLEANUP_HOMES"].split(":")
     out = []

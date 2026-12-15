@@ -122,7 +122,7 @@ done
 `chmod -R a+rX "$P/ui-tabs"` already makes `chats.py` readable. The tab needs no other registration:
 
 - `install.sh` copies `ui/tabs/*` without the `test_*` files.
-- `paas-user provision` copies each tab to every person.
+- `paas user provision` copies each tab to every person.
 - Tabs are enabled by default and sorted by name.
 
 Shares nobody removed: `paas-cleanup.timer` (installed by `install.sh`, daily, root) deletes a share once its `expires`

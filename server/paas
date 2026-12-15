@@ -5,7 +5,7 @@
                                              Later runs: the same as `paas apply --full` (repair, or after an update)
   paas apply [--full] [--dry-run]            make the VM match paas.yaml. The installer runs only when its part of the
                                              file or the code changed (--full: always); then the model, the add-ons and
-                                             everyone who drifted (paas-settings fix). paas-apply.timer runs
+                                             everyone who drifted (paas settings fix). paas-apply.timer runs
                                              `paas apply --timer` every 15 min: the same, but never the installer
   paas config show | check [-] | path        the file, validated (check -: a text on stdin, JSON answer)
   paas config get|set|unset KEY [VALUE]      one setting by its dotted name: paas config set addons.headroom on
@@ -54,7 +54,17 @@ SYSTEMCTL = os.environ.get("PAAS_SYSTEMCTL", "systemctl")
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 TOOLS = {"user": "paas-user", "brain": "paas-brain", "team": "paas-team", "model": "paas-model",
-         "market": "paas-market", "addon": "paas-kit", "settings": "paas-settings"}
+         "market": "paas-market", "addon": "paas-kit", "kit": "paas-kit", "settings": "paas-settings",
+         "omp": "paas-omp", "git-login": "paas-git-login", "cleanup": "paas-cleanup"}
+# `paas <noun> ...` that run one verb of a tool: paas headroom on = paas-kit headroom on, paas omp prompt-report = omp-prompt-report
+SHORT = {"headroom": ("paas-kit", ["headroom"]), "rtk": ("paas-kit", ["rtk"]), "plugin": ("paas-kit", ["plugin"])}
+# where these live apart from /opt/paas/bin
+OMP_ETC = os.environ.get("PAAS_OMP_ETC", "/etc/paas/omp")
+ENGINE_ENV = os.path.join(ETC, "engine.env")       # paas-ui@ and paas-runner@ read it (EnvironmentFile=-)
+GATE_ENV = os.path.join(ETC, "gate.env")
+CLEANUP_ENV = os.path.join(ETC, "cleanup.env")
+UNIT_DIR = os.environ.get("PAAS_UNIT_DIR", "/etc/systemd/system")
+PENDING = os.path.join(os.environ.get("PAAS_RUN", "/run/paas"), "restart-pending")
 
 # what paas.yaml may hold: section -> {key: type}; "list" = list of strings, "secret" = a name in /etc/paas/secrets
 SCHEMA = {
@@ -69,10 +79,21 @@ SCHEMA = {
     "addons": {"sandbox": bool, "schedule": bool, "kit": bool, "rtk": bool, "headroom": bool, "omp": bool,
                "login_banner": bool, "docs_service": dict, "market_server": bool},
     "limits": {"memory_high": str, "memory_max": str, "cpu_weight": int, "tasks_max": int},
-    # omp (addons/omp, docs/OMP.md): `omp: on` (address and model from model:), `omp: off`, or a block of these
-    "omp": {"enabled": bool, "url": str, "model": str, "name": str, "context": int, "compat": str},
+    # omp (addons/omp, docs/OMP.md): `omp: on` (address and model from model:), `omp: off`, or a block of these.
+    # effort, edit_mode, idle_minutes and prewarm tune an omp that is there, without installing or switching it
+    "omp": {"enabled": bool, "url": str, "model": str, "name": str, "context": int, "compat": str,
+            "effort": str, "edit_mode": str, "idle_minutes": int, "prewarm": bool},
+    # Headroom (paas-kit): where it forwards, omp through it, its profile, the site CA; on/off is addons.headroom
+    "headroom": {"upstream": str, "openai_upstream": str, "omp": bool, "profile": str, "ca": str},
+    "gate": {"idle_minutes": int, "max_ip_busy": int, "max_ip_failures": int, "allowed_check_seconds": int},
+    "cleanup": {"report_days": int, "shared_chat_days": int, "tmp_days": int},
 }
 OMP_COMPAT = ("auto", "deepseek", "none")
+OMP_TUNING = ("effort", "edit_mode", "idle_minutes", "prewarm")
+OMP_EFFORTS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+OMP_EDIT_MODES = ("replace", "hashline")
+GATE_KEYS = {"idle_minutes": ("GATE_IDLE_MINUTES", 60), "max_ip_busy": ("GATE_MAX_IP_BUSY", 16),
+             "max_ip_failures": ("GATE_MAX_IP_FAILURES", 30), "allowed_check_seconds": ("GATE_ALLOWED_CHECK_S", 300)}
 BRAIN_KEYS = {"url": str, "groups": "list"}
 PROFILE_KEYS = {"base_url": str, "name": str, "small_name": str, "context": int, "effort": str, "key": str}
 
@@ -215,6 +236,26 @@ def validate(c):
     ds = block("addons").get("docs_service")
     if isinstance(ds, dict):
         _check_block("addons.docs_service", ds, {"port": int, "plain_http": bool}, errs)
+    ot = block("omp")
+    if ot.get("effort") not in (None, "") and ot["effort"] not in OMP_EFFORTS:
+        errs.append(f"omp.effort: should be one of {', '.join(OMP_EFFORTS)}")
+    if ot.get("edit_mode") not in (None, "") and ot["edit_mode"] not in OMP_EDIT_MODES:
+        errs.append(f"omp.edit_mode: should be one of {', '.join(OMP_EDIT_MODES)}")
+    for k, v in [("omp.idle_minutes", ot.get("idle_minutes"))] + [(f"gate.{k}", v) for k, v in block("gate").items()] \
+            + [(f"cleanup.{k}", v) for k, v in block("cleanup").items()]:
+        if isinstance(v, int) and not isinstance(v, bool) and v < 0:
+            errs.append(f"{k}: should be 0 or more")
+    hr = block("headroom")
+    for k in ("upstream", "openai_upstream"):
+        u = hr.get(k)
+        if isinstance(u, str) and u and not (re.match(r"^https?://", u) or (k == "openai_upstream" and u == "same")):
+            errs.append(f"headroom.{k}: should start with http:// or https://")
+        if isinstance(u, str) and re.match(r"^https?://(127\.0\.0\.1|localhost):8787", u):
+            errs.append(f"headroom.{k}: that is Headroom itself; give the model's own address")
+    if hr.get("profile") not in (None, "") and hr["profile"] not in ("safe", "full"):
+        errs.append("headroom.profile: should be safe or full")
+    if isinstance(hr.get("ca"), str) and hr["ca"] not in ("", "auto") and not os.path.isfile(hr["ca"]):
+        errs.append(f"headroom.ca: no file {hr['ca']} (a PEM file, or auto)")
     o = omp_block(c)
     if o is not None and o.get("enabled") is not False and isinstance(c.get("omp"), (dict, bool, type(None))):
         if o.get("compat") not in (None, "") and o["compat"] not in OMP_COMPAT:
@@ -236,6 +277,10 @@ def omp_block(c):
     enabled means on"""
     o = c.get("omp")
     ad = c.get("addons") if isinstance(c.get("addons"), dict) else {}
+    if isinstance(o, dict):
+        o = {k: v for k, v in o.items() if k not in OMP_TUNING}   # tuning alone neither installs nor switches omp
+        if not o:
+            o = None
     if o is None and ad.get("omp") is None:
         return None
     o = {"enabled": o} if isinstance(o, bool) else dict(o) if isinstance(o, dict) else {}
@@ -310,7 +355,10 @@ def render_install_conf(c):
         if "plain_http" in ds:
             v["SCHEME"] = "http" if ds["plain_http"] else "https"
     m = c.get("model") or {}
-    if m.get("base_url"):
+    hr = c.get("headroom") if isinstance(c.get("headroom"), dict) else {}
+    if hr.get("upstream"):
+        v["KIT_UPSTREAM"] = hr["upstream"].rstrip("/")  # Headroom's own address for the model (paas headroom upstream)
+    elif m.get("base_url"):
         v["KIT_UPSTREAM"] = m["base_url"].rstrip("/")   # Headroom forwards to the model the VM uses
     o = omp_block(c)                             # nothing said about omp: the OMP_* of install.conf stay (--omp-url ...)
     if o is not None:
@@ -457,8 +505,44 @@ def log(msg):
         pass
 
 
+def adopt_hand_settings(c, st, dry):
+    """Settings changed on the VM by hand (paas-kit headroom upstream, sed on omp's config.yml) that the installer would
+    put back: taken into paas.yaml first, so an update or a repair keeps them. Only while paas.yaml says nothing of its
+    own about them (and, for Headroom, while model: is unchanged since the last apply: a new model.base_url is meant to
+    move Headroom too)"""
+    got = []
+    m = c.get("model") if isinstance(c.get("model"), dict) else {}
+    hr = c.get("headroom") if isinstance(c.get("headroom"), dict) else {}
+    try:
+        k = json.load(open(KIT_CONF))
+    except (OSError, ValueError):
+        k = {}
+    up = (k.get("upstream") or "").rstrip("/")
+    model_same = (st.get("sections") or {}).get("model") in (None, section_hash(c, "model"))
+    if up and m.get("base_url") and not hr.get("upstream") and up != m["base_url"].rstrip("/") and model_same:
+        c.setdefault("headroom", {})
+        c["headroom"] = {**(c["headroom"] or {}), "upstream": up}
+        got.append(f"headroom.upstream {up}")
+    o = c.get("omp")
+    if os.path.isfile(os.path.join(OMP_ETC, "config.yml")):
+        eff = found_tuning()["omp"].get("effort")
+        try:
+            site = json.load(open(os.path.join(OMP_ETC, "site.json")))
+        except (OSError, ValueError):
+            site = {}
+        if eff and not (o if isinstance(o, dict) else {}).get("effort") and not site.get("effort"):
+            c["omp"] = {**({"enabled": o} if isinstance(o, bool) else o or {}), "effort": eff}
+            got.append(f"omp.effort {eff}")
+    if got:
+        note("kept what was set on the VM by hand (now in paas.yaml, so updates keep it): " + ", ".join(got))
+        if not dry and not validate(c):
+            write_config(c)
+    return c
+
+
 def apply(c, full=False, dry=False, timer=False):
     need_root()
+    c = adopt_hand_settings(c, load_state(), dry)
     src = source_dir()
     conf = render_install_conf(c)
     text = install_conf_text(conf)
@@ -496,7 +580,7 @@ def apply(c, full=False, dry=False, timer=False):
     else:
         say("installer: nothing changed in its part of paas.yaml or in the code (paas apply --full runs it anyway)")
 
-    secs = {k: section_hash(c, k) for k in ("model", "addons", "omp")}
+    secs = {k: section_hash(c, k) for k in ("model", "addons", "omp", "headroom")}
     old = st.get("sections") or {}
     if full or old.get("model") != secs["model"]:
         apply_model(c, dry)
@@ -504,6 +588,9 @@ def apply(c, full=False, dry=False, timer=False):
         say("model: unchanged in paas.yaml since the last apply (changes made in the Users tab are kept)")
     if full or old.get("addons") != secs["addons"] or old.get("omp") != secs["omp"]:
         apply_addons(c, dry, conf, installer_due and not timer)
+    if full or old.get("headroom") != secs["headroom"] or (installer_due and not timer):
+        apply_headroom(c, dry)
+    apply_tuning(c, dry)                          # each part writes only what differs from the VM
     say("people")
     settings_fix(dry)
     if not dry:
@@ -584,7 +671,7 @@ def apply_model(c, dry):
                 os.replace(sh + ".new", sh)
     if m.get("key") == "sso-helper" and not os.path.exists(os.path.join(ETC, "models", "site-helper")):
         note("model.key is sso-helper but /etc/paas/models/site-helper is missing: give the SSO key command as model.key_helper")
-    run([pm, "default", main, "--no-apply"], dry)    # people get it through paas-settings fix (drifted only)
+    run([pm, "default", main, "--no-apply"], dry)    # people get it through paas settings fix (drifted only)
 
 
 def apply_addons(c, dry, conf=None, installer_ran=False):
@@ -615,6 +702,163 @@ def apply_addons(c, dry, conf=None, installer_ran=False):
     for k in ("sandbox", "login_banner", "kit", "docs_service"):
         if k in ad:
             note(f"{k}: applied by the installer")
+
+
+def apply_headroom(c, dry):
+    """headroom: in paas.yaml -> paas-kit, only the values that differ from /etc/paas-kit/kit.json"""
+    hr = c.get("headroom") if isinstance(c.get("headroom"), dict) else {}
+    if not hr:
+        return
+    kit = tool("paas-kit")
+    if not kit:
+        note("headroom: paas-kit is not installed (needs python3.12: dnf install -y python3.12, then paas apply --full)")
+        return
+    try:
+        k = json.load(open(KIT_CONF))
+    except (OSError, ValueError):
+        k = {}
+    say("headroom")
+    todo = []
+    if hr.get("upstream") and (k.get("upstream") or "").rstrip("/") != hr["upstream"].rstrip("/"):
+        todo.append(["upstream", hr["upstream"]])
+    if "openai_upstream" in hr and hr["openai_upstream"] is not None:
+        want = "" if hr["openai_upstream"] in ("", "same") else hr["openai_upstream"].rstrip("/")
+        if (k.get("openai_upstream") or "").rstrip("/") != want:
+            todo.append(["openai-upstream", want or "same"])
+    if isinstance(hr.get("omp"), bool) and bool(k.get("omp", True)) != hr["omp"]:
+        todo.append(["omp", "on" if hr["omp"] else "off"])
+    if hr.get("profile") and k.get("profile", "safe") != hr["profile"]:
+        todo.append(["profile", hr["profile"]])
+    if "ca" in hr and hr["ca"] is not None:
+        want = "" if hr["ca"] in ("", "auto") else os.path.abspath(hr["ca"])
+        if (k.get("ca") or "") != want:
+            todo.append(["ca", want or "auto"])
+    for args in todo:
+        run([kit, "headroom", *args], dry, check=False, quiet=True)
+        note(f"headroom {' '.join(args)}")
+    if not todo:
+        note("headroom: as paas.yaml says")
+
+
+def env_lines_set(path, values, header, dry):
+    """KEY=VALUE lines of an env file: set the given keys (None: take the key out), keep every other line. True when
+    the file changed"""
+    try:
+        lines = open(path).read().splitlines()
+    except OSError:
+        lines = [f"# {header}"]
+    out, seen = [], set()
+    for ln in lines:
+        k = ln.split("=", 1)[0].strip() if "=" in ln and not ln.lstrip().startswith("#") else None
+        if k in values:
+            seen.add(k)
+            if values[k] is not None:
+                out.append(f"{k}={values[k]}")
+            continue
+        out.append(ln)
+    out += [f"{k}={v}" for k, v in values.items() if k not in seen and v is not None]
+    if out == lines:
+        return False
+    if dry:
+        note(f"would write {path}: " + ", ".join(f"{k}={v}" for k, v in values.items() if v is not None))
+        return True
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w") as f:
+        f.write("\n".join(out) + "\n")
+    os.chmod(path + ".new", 0o644)
+    os.replace(path + ".new", path)
+    return True
+
+
+def omp_team_files_tune(effort, edit_mode, dry):
+    """effort and edit mode into the team's omp files (/etc/paas/omp/config.yml, models.yml), which paas omp sync copies
+    to each person; the omp installer reads them back from site.json when it writes those files again"""
+    site_p = os.path.join(OMP_ETC, "site.json")
+    try:
+        site = json.load(open(site_p))
+    except (OSError, ValueError):
+        site = {}
+    want = dict(site)
+    if effort:
+        want["effort"] = effort
+    if edit_mode:
+        want["edit_mode"] = edit_mode
+    changed = []
+    if want != site and os.path.isdir(OMP_ETC):
+        changed.append(site_p)
+        if not dry:
+            with open(site_p + ".new", "w") as f:
+                json.dump(want, f, indent=2)
+            os.chmod(site_p + ".new", 0o644)
+            os.replace(site_p + ".new", site_p)
+    subs = {"config.yml": []}
+    if effort:
+        subs["config.yml"].append((r'("defaultThinkingLevel":\s*)"[^"]*"', rf'\g<1>"{effort}"'))
+    if edit_mode:
+        subs["config.yml"].append((r'("edit":\s*\{\s*"mode":\s*)"[^"]*"', rf'\g<1>"{edit_mode}"'))
+    if effort and effort != "off":
+        # the model's own default (thinking.defaultLevel), when the model lists that level (DeepSeek: low, high, max)
+        subs["models.yml"] = [(r'("efforts":\s*\[([^\]]*)\],\s*"defaultLevel":\s*)"[^"]*"',
+                               lambda m: m.group(1) + (f'"{effort}"' if f'"{effort}"' in m.group(2) else m.group(0)[len(m.group(1)):]))]
+    for name, rules in subs.items():
+        p = os.path.join(OMP_ETC, name)
+        try:
+            text = open(p).read()
+        except OSError:
+            continue
+        new = text
+        for pat, rep in rules:
+            new = re.sub(pat, rep, new)
+        if new != text:
+            changed.append(p)
+            if not dry:
+                with open(p + ".new", "w") as f:
+                    f.write(new)
+                os.chmod(p + ".new", 0o644)
+                os.replace(p + ".new", p)
+    return changed
+
+
+def apply_tuning(c, dry):
+    """the settings that live in small files of their own: omp's effort / edit mode / idle time / prewarm, the gate's
+    idle time, the clean-up's days. Each is written only when paas.yaml names it and the VM has another value"""
+    o = c.get("omp") if isinstance(c.get("omp"), dict) else {}
+    g = c.get("gate") if isinstance(c.get("gate"), dict) else {}
+    cl = c.get("cleanup") if isinstance(c.get("cleanup"), dict) else {}
+    if not (any(o.get(k) is not None for k in OMP_TUNING) or g or cl):
+        return
+    say("tuning")
+    changed = omp_team_files_tune(o.get("effort"), o.get("edit_mode"), dry)
+    if changed:
+        note(f"omp: {', '.join(os.path.basename(p) for p in changed)} {'would change' if dry else 'updated'}; "
+             "each person's copy follows with the people step below")
+    env = {}
+    if o.get("idle_minutes") is not None:
+        env["OMP_RPC_IDLE_MINUTES"] = str(o["idle_minutes"])
+    if o.get("edit_mode"):
+        env["PI_EDIT_VARIANT"] = o["edit_mode"]          # omp turns a configured hashline back into replace for DeepSeek
+    if o.get("prewarm") is not None:
+        env["OMP_PREWARM"] = "1" if o["prewarm"] else "0"
+    if env and env_lines_set(ENGINE_ENV, env, "engine settings for every person's web UI and chat runs "
+                             "(written by paas apply from paas.yaml)", dry):
+        note(f"engine: {', '.join(f'{k}={v}' for k, v in env.items())}; each person's UI restarts onto it once no "
+             "chat of theirs is running")
+        if not dry:
+            os.makedirs(PENDING, exist_ok=True)
+            for u in people_names():
+                open(os.path.join(PENDING, u), "a").close()
+            pu = tool("paas-user")
+            if pu:
+                run([pu, "refresh", "--all"], check=False, quiet=True)
+    gv = {GATE_KEYS[k][0]: str(v) for k, v in g.items() if k in GATE_KEYS and v is not None}
+    if gv and env_lines_set(GATE_ENV, gv, "the sign-in gate (paas.yaml gate:)", dry):
+        run([SYSTEMCTL, "try-restart", "paas-gate.service"], dry, check=False)
+        note("gate: " + ", ".join(f"{k}={v}" for k, v in gv.items())
+             + " (the gate restarted; open pages reconnect by themselves)")
+    keys = {"report_days": "REPORT_DAYS", "shared_chat_days": "SHARED_CHAT_DAYS", "tmp_days": "TMP_DAYS"}
+    vals = {keys[k]: str(v) for k, v in cl.items() if k in keys and v is not None}
+    if vals and env_lines_set(CLEANUP_ENV, vals, "paas-cleanup (daily): days to keep; 0 keeps them for ever", dry):
+        note("cleanup: " + ", ".join(f"{k}={v}" for k, v in vals.items()))
 
 
 # --------------------------------------------------------------------------------------------- import
@@ -683,7 +927,82 @@ def import_conf():
         if (v.get("OMP_CONTEXT") or "").isdigit():
             o["context"] = int(v["OMP_CONTEXT"])
         c["omp"] = o if o != {"enabled": False} else False
+    try:
+        k = json.load(open(KIT_CONF))
+    except (OSError, ValueError):
+        k = {}
+    hr = {}
+    if k.get("upstream") and k["upstream"].rstrip("/") != ((c.get("model") or {}).get("base_url") or "").rstrip("/"):
+        hr["upstream"] = k["upstream"]          # set by hand (paas headroom upstream): the installer must not undo it
+    if k.get("openai_upstream"):
+        hr["openai_upstream"] = k["openai_upstream"]
+    if k.get("omp") is False:
+        hr["omp"] = False
+    if k.get("profile_chosen") and k.get("profile"):
+        hr["profile"] = k["profile"]
+    if k.get("ca"):
+        hr["ca"] = k["ca"]
+    if hr:
+        c["headroom"] = hr
+    t = found_tuning()
+    if t["omp"]:
+        c["omp"] = {**({"enabled": c["omp"]} if isinstance(c.get("omp"), bool) else c.get("omp") or {}), **t["omp"]}
+    for sec in ("gate", "cleanup"):
+        if t[sec]:
+            c[sec] = t[sec]
     return c
+
+
+def unit_env(names):
+    """KEY=VALUE set for the UI / run-host units outside paas: systemd drop-ins (Environment=), newest file last"""
+    import glob
+    out = {}
+    for d in ("paas-ui@.service.d", "paas-runner@.service.d"):
+        for f in sorted(glob.glob(os.path.join(UNIT_DIR, d, "*.conf"))):
+            try:
+                text = open(f).read()
+            except OSError:
+                continue
+            for m in re.finditer(r"^\s*Environment\s*=\s*(.+)$", text, re.M):
+                try:
+                    parts = shlex.split(m.group(1))
+                except ValueError:
+                    parts = m.group(1).split()
+                for kv in parts:
+                    k, _, v = kv.partition("=")
+                    if k in names:
+                        out[k] = (v, f)
+    return out
+
+
+def found_tuning():
+    """what this VM has now for the settings of apply_tuning, wherever it was put (engine.env, a systemd drop-in, the
+    team's omp files, gate.env, cleanup.env), as paas.yaml values"""
+    out = {"omp": {}, "gate": {}, "cleanup": {}}
+    env = {k: v for k, (v, _) in unit_env(("OMP_RPC_IDLE_MINUTES", "PI_EDIT_VARIANT", "OMP_PREWARM")).items()}
+    env.update({k: v for k, v in _env_file(ENGINE_ENV).items()})
+    if (env.get("OMP_RPC_IDLE_MINUTES") or "").isdigit():
+        out["omp"]["idle_minutes"] = int(env["OMP_RPC_IDLE_MINUTES"])
+    if env.get("PI_EDIT_VARIANT") in OMP_EDIT_MODES:
+        out["omp"]["edit_mode"] = env["PI_EDIT_VARIANT"]
+    if env.get("OMP_PREWARM") in ("0", "1"):
+        out["omp"]["prewarm"] = env["OMP_PREWARM"] == "1"
+    try:
+        lvl = re.search(r'"defaultThinkingLevel":\s*"([^"]*)"', open(os.path.join(OMP_ETC, "config.yml")).read())
+        if lvl and lvl.group(1) in OMP_EFFORTS and lvl.group(1) != "high":
+            out["omp"]["effort"] = lvl.group(1)     # changed by hand from the installer's high
+    except OSError:
+        pass
+    ge = _env_file(GATE_ENV)
+    for k, (key, dflt) in GATE_KEYS.items():
+        if (ge.get(key) or "").isdigit() and int(ge[key]) != dflt:
+            out["gate"][k] = int(ge[key])
+    cl = _env_file(CLEANUP_ENV)
+    for k, key, dflt in (("report_days", "REPORT_DAYS", 90), ("shared_chat_days", "SHARED_CHAT_DAYS", 180),
+                         ("tmp_days", "TMP_DAYS", 7)):
+        if (cl.get(key) or "").isdigit() and int(cl[key]) != dflt:
+            out["cleanup"][k] = int(cl[key])
+    return out
 
 
 def _env_file(path):
@@ -873,6 +1192,33 @@ def cmd_doctor(a):
             if want != have:
                 rep["config"].append("install.conf differs from paas.yaml (someone ran install.sh with flags): paas apply")
                 bad += 1
+            # Headroom changed with paas-kit directly: the next paas apply would put paas.yaml's value back
+            try:
+                k = json.load(open(KIT_CONF))
+            except (OSError, ValueError):
+                k = None
+            hy = c.get("headroom") if isinstance(c.get("headroom"), dict) else {}
+            ad = c.get("addons") if isinstance(c.get("addons"), dict) else {}
+            if k is not None:
+                if isinstance(ad.get("headroom"), bool) and bool(k.get("headroom")) != ad["headroom"]:
+                    now = "on" if k.get("headroom") else "off"
+                    rep["config"].append(f"Headroom is {now} but paas.yaml says addons.headroom: "
+                                         f"{'on' if ad['headroom'] else 'off'}; paas apply --full would switch it back "
+                                         f"(to keep it {now}: paas headroom {now})")
+                want = (hy.get("upstream") or (c.get("model") or {}).get("base_url") or "").rstrip("/")
+                if want and k.get("upstream") and k["upstream"].rstrip("/") != want:
+                    rep["config"].append(f"Headroom forwards to {k['upstream']} but paas.yaml gives {want}; the next "
+                                         f"installer run would change it (to keep it: paas headroom upstream {k['upstream']})")
+            # settings put on the VM by hand, outside paas.yaml: each one can move into it
+            o = c.get("omp") if isinstance(c.get("omp"), dict) else {}
+            names = {"OMP_RPC_IDLE_MINUTES": "omp.idle_minutes", "PI_EDIT_VARIANT": "omp.edit_mode",
+                     "OMP_PREWARM": "omp.prewarm"}
+            for k, (v, f) in unit_env(tuple(names)).items():
+                key = names[k].split(".")[1]
+                if o.get(key) is None:
+                    val = ("on" if v == "1" else "off") if k == "OMP_PREWARM" else v
+                    rep["config"].append(f"{k}={v} is set in {f}, outside paas.yaml: paas config set {names[k]} {val}"
+                                         f" (then paas apply; the drop-in can go)")
     ad = (c or {}).get("addons") or {}
     units = ["paas-gate.service", "paas-apply.timer"]
     if ad.get("schedule", True):
@@ -1170,6 +1516,8 @@ def dig(c, path):
 
 def put(c, path, value, remove=False):
     for k in path[:-1]:
+        if k == "omp" and isinstance(c.get(k), bool):
+            c[k] = {"enabled": c[k]}                # omp: on, then omp.effort: the switch stays
         if not isinstance(c.get(k), dict):
             c[k] = {}
         c = c[k]
@@ -1210,22 +1558,32 @@ def cmd_config(a):
             return 1
         write_text(text)
         print(json.dumps({"ok": True}))
+    elif sub == "keys":                               # every setting paas.yaml takes
+        for sec, keys in SCHEMA.items():
+            for k, t in keys.items():
+                print(f"{sec}.{k:22} {_tname(t)}")
     elif sub == "get" and len(a) == 2:
         v = dig(load(), a[1].split("."))
         print(json.dumps(v) if isinstance(v, (dict, list, bool)) or v is None else v)
-    elif sub in ("set", "unset") and len(a) == (3 if sub == "set" else 2):
+    elif (sub == "set" and len(a) >= 3 and len(a) % 2 == 1) or (sub == "unset" and len(a) >= 2):
+        # several at once (paas config set omp.url URL omp.model NAME): checked together, so settings that need each
+        # other can be given in one go
         need_root()
         c = load() if os.path.exists(CONFIG) else {}
-        path = a[1].split(".")
-        if sub == "set":
-            put(c, path, parse_value(a[2]))
-        else:
-            put(c, path, None, remove=True)
+        keys = a[1::2] if sub == "set" else a[1:]
+        for i, k in enumerate(keys):
+            if sub == "set":
+                put(c, k.split("."), parse_value(a[2 + 2 * i]))
+            else:
+                put(c, k.split("."), None, remove=True)
         errs = validate(c)
         if errs:
-            die("not saved:\n  " + "\n  ".join(errs))
+            die("not saved:\n  " + "\n  ".join(errs)
+                + ("\n  (settings that need each other go in one call: paas config set omp.url URL omp.model NAME)"
+                   if sub == "set" else ""))
         write_config(c)
-        print(f"{a[1]} {'set' if sub == 'set' else 'removed'}; it takes effect at the next paas apply (or within 15 min)")
+        print(f"{', '.join(keys)} {'set' if sub == 'set' else 'removed'}; it takes effect at the next paas apply "
+              "(or within 15 min)")
     elif sub == "import":
         need_root()
         if os.path.exists(CONFIG) and "--force" not in a:
@@ -1237,9 +1595,106 @@ def cmd_config(a):
         write_config(c)
         print(f"wrote {CONFIG}; check it, then: paas apply")
     else:
-        die("usage: paas config show | check [-] | path | import [--force] | get KEY | set KEY VALUE | unset KEY | "
-            "write -")
+        die("usage: paas config show | check [-] | path | import [--force] | get KEY | set KEY VALUE [KEY VALUE ...] | "
+            "unset KEY [KEY ...] | write - | keys")
     return 0
+
+
+def as_person(name, cmd):
+    """cmd run as one person, in their home with their HOME (root's view of their omp, model, rtk savings ...)"""
+    need_root()
+    try:
+        pw = pwd.getpwnam(name)
+    except KeyError:
+        die(f"no account {name}")
+    os.chdir(pw.pw_dir if os.path.isdir(pw.pw_dir) else "/")
+    env = ["env", f"HOME={pw.pw_dir}", f"USER={name}", f"LOGNAME={name}",
+           "PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:" + BIN]
+    os.execvp("runuser", ["runuser", "-u", name, "--", *env, *cmd])
+
+
+def people_names():
+    d = os.path.join(ETC, "users")
+    return sorted(f[:-4] for f in os.listdir(d) if f.endswith(".env")) if os.path.isdir(d) else []
+
+
+# `paas headroom <verb> ...` changes kept in paas.yaml too, so paas apply and the timer keep them (and never undo them)
+HEADROOM_KEEP = {"on": ("addons", "headroom", True), "off": ("addons", "headroom", False),
+                 "upstream": ("headroom", "upstream", None), "openai-upstream": ("headroom", "openai_upstream", None),
+                 "profile": ("headroom", "profile", None), "ca": ("headroom", "ca", None)}
+
+
+def keep_in_yaml(changes):
+    """[(section, key, value)] into paas.yaml (when there is one), with install.conf and the apply state moved along,
+    so the timer sees nothing left to do: the change is live already"""
+    if not os.path.exists(CONFIG) or os.environ.get("PAAS_NO_KEEP"):
+        return
+    c = load()
+    for sec, key, val in changes:
+        if not isinstance(c.get(sec), dict):
+            c[sec] = {}
+        c[sec][key] = val
+    if validate(c):
+        note("not kept in paas.yaml (it would not validate): " + "; ".join(validate(c)))
+        return
+    write_config(c)
+    st = load_state()
+    text = install_conf_text(render_install_conf(c))
+    if st:
+        if st.get("install_conf") == hashlib.sha256(install_conf_text(read_install_conf()).encode()).hexdigest():
+            with open(INSTALL_CONF, "w") as f:
+                f.write(text)
+            st["install_conf"] = hashlib.sha256(text.encode()).hexdigest()
+        st["yaml"] = yaml_hash()
+        with open(STATE, "w") as f:
+            json.dump(st, f)
+    note(f"kept in {CONFIG}: " + ", ".join(f"{s_}.{k}" for s_, k, _ in changes))
+
+
+def cmd_tool(cmd, a):
+    """paas <noun> <verb> ...: the platform's tool for that noun, with the same verbs. --as <person> runs it as them
+    (root: their omp, model profile, rtk savings ...); paas omp sync --all runs it for everyone"""
+    who = None
+    if "--as" in a:
+        i = a.index("--as")
+        if i + 1 >= len(a):
+            die("--as needs a person's name")
+        who, a = a[i + 1], a[:i] + a[i + 2:]
+    name, pre = SHORT.get(cmd, (TOOLS.get(cmd), []))
+    if cmd == "headroom" and a[:1] in ([], ["status"]):
+        pre, a = ["status"], a[1:]
+    if cmd == "omp" and a[:1] == ["prompt-report"]:
+        name, a = "omp-prompt-report", a[1:]
+        if not who and os.geteuid() == 0 and not os.environ.get("PAAS_TEST"):
+            die("paas omp prompt-report --as <person> (what that person's chats send; root has no chats)")
+    t = tool(name)
+    if not t:
+        hint = " (paas apply --full installs the add-ons paas.yaml turns on)" if name in ("paas-kit", "paas-omp", "omp-prompt-report") else ""
+        die(f"{name} is not installed{hint}")
+    argv = [t, *pre, *a]
+    if cmd == "omp" and a[:1] == ["sync"] and "--all" in a:
+        need_root()
+        rest = [x for x in a if x != "--all"]
+        bad = 0
+        for u in people_names():
+            r = subprocess.run(["runuser", "-u", u, "--", "env", f"HOME={pwd.getpwnam(u).pw_dir}", t, *rest],
+                               capture_output=True, text=True, cwd="/")
+            print(f"{u}: {(r.stdout + r.stderr).strip() or ('ok' if r.returncode == 0 else 'failed')}")
+            bad += r.returncode != 0
+        return 1 if bad else 0
+    if who:
+        as_person(who, argv)
+    ha = a if pre == ["headroom"] else a[1:] if name == "paas-kit" and a[:1] == ["headroom"] else None
+    if ha:                                           # a Headroom change: kept in paas.yaml once paas-kit took it
+        r = subprocess.run(argv)
+        verb = ha[0]
+        if r.returncode == 0 and verb in HEADROOM_KEEP and (verb in ("on", "off") or len(ha) > 1):
+            sec, key, val = HEADROOM_KEEP[verb]
+            keep_in_yaml([(sec, key, val if val is not None else ha[1])])
+        elif r.returncode == 0 and verb == "omp" and ha[1:2] in (["on"], ["off"]):
+            keep_in_yaml([("headroom", "omp", ha[1] == "on")])
+        return r.returncode
+    os.execv(t, argv)
 
 
 def main(argv):
@@ -1248,11 +1703,8 @@ def main(argv):
         print(__doc__.strip())
         return 0
     cmd, a = argv[0], argv[1:]
-    if cmd in TOOLS:
-        t = tool(TOOLS[cmd])
-        if not t:
-            die(f"{TOOLS[cmd]} is not installed")
-        os.execv(t, [t, *a])
+    if cmd in TOOLS or cmd in SHORT:
+        return cmd_tool(cmd, a)
     if cmd == "install":
         cmd_install(a)
     elif cmd == "apply":

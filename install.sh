@@ -149,6 +149,7 @@ install -m 755 "$HERE/tools/claude-tools/paas-library" "$P/bin/paas-library"
 install -m 755 "$HERE/market/paas_market.py" "$P/bin/paas-market"; ln -sfn "$P/bin/paas-market" /usr/local/bin/paas-market
 ln -sfn "$P/bin/paas-user" /usr/local/sbin/paas-user
 install -m 755 "$HERE/server/paas" "$P/bin/paas"; ln -sfn "$P/bin/paas" /usr/local/sbin/paas   # one admin command, paas.yaml
+ln -sfn "$P/bin/paas" /usr/local/bin/paas   # and for everyone (paas brain list, paas model use): sbin is not on every PATH
 [ "$HERE" != "$P/source" ] && ln -sfn "$HERE" "$P/source"                                   # where paas apply finds these files again
 ln -sfn "$P/bin/paas-brain" /usr/local/bin/paas-brain
 ln -sfn "$P/bin/paas-omp" /usr/local/bin/paas-omp
@@ -218,7 +219,7 @@ for d in paas-ui@.service paas-runner@.service paas-.slice; do
     echo "CPUWeight=${PAAS_CPU_WEIGHT:-100}"
     echo "TasksMax=${PAAS_TASKS_MAX:-512}"; } > "/etc/systemd/system/$d.d/limits.conf"
 done
-[ ! -f /etc/systemd/system/paas-ui@.service.d/context.conf ] || cp /etc/systemd/system/paas-ui@.service.d/context.conf /etc/systemd/system/paas-runner@.service.d/   # paas-user context: the engine reads it too
+[ ! -f /etc/systemd/system/paas-ui@.service.d/context.conf ] || cp /etc/systemd/system/paas-ui@.service.d/context.conf /etc/systemd/system/paas-runner@.service.d/   # paas user context: the engine reads it too
 systemctl daemon-reload
 
 say "[4/11] shared tools, plugins, docs library, Marketplace"
@@ -337,7 +338,7 @@ PAAS_SANDBOX=$SB PAAS_SANDBOX_HOSTS="$GIT_HOST" python3 "$HERE/server/managed_se
 # it later and stay changed (the marker keeps this line from putting it back).
 if [ ! -f "$ETC/.context-default" ]; then
   if [ -z "$("$P/bin/paas-user" context --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tokens") or "")' 2>/dev/null)" ]; then
-    "$P/bin/paas-user" context 524288 >/dev/null && note "Claude Code context window: 524288 tokens (paas-user context to change)"
+    "$P/bin/paas-user" context 524288 >/dev/null && note "Claude Code context window: 524288 tokens (paas user context to change)"
   fi
   : > "$ETC/.context-default"
 fi
@@ -354,7 +355,7 @@ elif [ -n "$GIT_HOST" ]; then
   if [ -s "$ETC/git/$GIT_HOST.token" ]; then note "token for $GIT_HOST: already stored"
   elif [ -t 0 ]; then "$P/bin/paas-user" git-token "$GIT_HOST" >/dev/null && note "token for $GIT_HOST: stored"
   else todo "paas-user git-token $GIT_HOST   (a token that can read the brains' repositories)"; fi
-else note "no --git-host: public or local brains only (paas-user git-token <host> adds a token later)"; fi
+else note "no --git-host: public or local brains only (paas user git-token <host> adds a token later)"; fi
 # the people who may sign in read the API key and git tokens through ACLs (an AD account is in no local group)
 for g in $(grep -v '^#' "$ETC/allowed-groups" | sed 's/[[:blank:]]*$//; s/^[[:blank:]]*//' | grep -v '^$' | grep -vx paas-users || true); do
   getent group "$g" >/dev/null 2>&1 || continue
@@ -372,7 +373,7 @@ done
 if [ -n "$MARKET_GIT" ]; then
   if PAAS_MARKET="$P/marketplace" "$P/bin/paas-market" git setup "$MARKET_GIT" ${MARKET_BRANCH:+--branch "$MARKET_BRANCH"} </dev/null >/dev/null 2>"$ETC/market/git-setup.log"
   then note "Marketplace in git: $MARKET_GIT (outside the VM: /plugin marketplace add $MARKET_GIT)"
-  else todo "Marketplace in git: $(tail -n1 "$ETC/market/git-setup.log")   (fix it, then: paas-market git sync)"; fi
+  else todo "Marketplace in git: $(tail -n1 "$ETC/market/git-setup.log")   (fix it, then: paas market git sync)"; fi
 fi
 
 say "[8/11] brains"
@@ -380,13 +381,13 @@ for b in $BRAINS; do
   n=${b%%=*}; u=${b#*=}
   if [ -d "$P/brains/$n" ]; then set -- update "$n"; else set -- add "$n" "$u"; fi
   if out=$("$P/bin/paas-brain" "$@" 2>&1); then printf '%s\n' "$out" | sed 's/^/   /'
-  else printf '%s\n' "$out" | sed 's/^/   /'; todo "brain $n: $1 failed (url, network, or a token: paas-user git-token <host>)"; fi
+  else printf '%s\n' "$out" | sed 's/^/   /'; todo "brain $n: $1 failed (url, network, or a token: paas user git-token <host>)"; fi
 done
 for n in $DEFAULTS; do [ -d "$P/brains/$n" ] && "$P/bin/paas-brain" set "$n" --default >/dev/null && note "$n: default"; done
 for n in $REQUIRED; do [ -d "$P/brains/$n" ] && "$P/bin/paas-brain" set "$n" --required >/dev/null && note "$n: required"; done
 for x in $BRAIN_GROUPS; do n=${x%%=*}; [ -d "$P/brains/$n" ] && "$P/bin/paas-brain" set "$n" --groups "${x#*=}" >/dev/null && note "$n: for groups ${x#*=}"; done
 "$P/bin/paas-brain" managed
-[ -n "$("$P/bin/paas-brain" list 2>/dev/null | grep -v '^no brains')" ] || note "no brains yet: add one with --brain <name>=<git url>, paas-brain add, or root's Brain tab"
+[ -n "$("$P/bin/paas-brain" list 2>/dev/null | grep -v '^no brains')" ] || note "no brains yet: add one with --brain <name>=<git url>, paas brain add, or root's Brain tab"
 
 say "[9/11] the sign-in gate"
 sh "$HERE/server/install-gate.sh" | sed 's/^/   /'
@@ -491,7 +492,7 @@ note "web UIs: $(printf '%s\n' "$RF" | grep -c 'restarted') restarted on this ve
 GP=$(sed -n 's/^GATE_PORT=//p' "$ETC/gate.env" 2>/dev/null | head -1); GP=${GP:-3001}
 echo
 echo "done. Sign in: https://$FQ:$GP (a Linux or directory account in an allowed group; root always)."
-echo "Add people: paas-user add <name>   (or root's Users tab).  Add brains: paas-brain add <name> <git url>   (or root's Brain tab)."
+echo "Add people: paas user add <name>   (or root's Users tab).  Add brains: paas brain add <name> <git url>   (or root's Brain tab)."
 echo "Settings: /etc/paas/paas.yaml, then paas apply   (paas config import writes it from this install; paas doctor checks)"
 echo "Update later: git pull && paas apply"
 [ -z "$TODO" ] || { echo; echo "left for you:$TODO"; }

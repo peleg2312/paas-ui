@@ -2,11 +2,11 @@
 """Root helper: keep a person's own git sign-in (their VM / AD username and password) for the team's git server, so the
 git commands their brain runs (a SessionStart git sync, a push from a chat, a schedule) pull and push as them.
 
-  paas-git-login set <user>     the password on stdin (one line; never on the command line or in the environment).
+  paas git-login set <user>     the password on stdin (one line; never on the command line or in the environment).
                                 The gate runs it after a sign-in it accepted.
-  paas-git-login clear <user>   forget it now (the gate's sign-out; paas-user lock / remove)
-  paas-git-login hosts          the hosts the sign-in is given to (one per line)
-  paas-git-login status <user>  whether one is kept, for which hosts and until when (never the password)
+  paas git-login clear <user>   forget it now (the gate's sign-out; paas user lock / remove)
+  paas git-login hosts          the hosts the sign-in is given to (one per line)
+  paas git-login status <user>  whether one is kept, for which hosts and until when (never the password)
 
 Where: /run/paas/git-login/<uid>, a file of the person's own (mode 600) in a folder only root can list (mode 711).
 /run is memory (tmpfs): nothing reaches the disk, and a reboot forgets every sign-in. It is good for GIT_LOGIN_HOURS
@@ -155,7 +155,7 @@ def main(argv):
     if os.geteuid() != 0:
         die("run as root")
     if len(argv) != 2:
-        die("usage: paas-git-login set|clear|status <user>", 2)
+        die("usage: paas git-login set|clear|status <user>", 2)
     pw = account(argv[1])
     if cmd == "set":
         data = sys.stdin.buffer.read(8194).decode("utf-8", "replace")

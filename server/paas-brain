@@ -8,22 +8,22 @@ person's Claude Code, imports its CLAUDE.md rules, sets the settings root gave i
 Nothing in a brain's repository is ever written except untracked, git-excluded files that describe its shape.
 
 Root (the VM):
-  paas-brain add <name> <git url | directory> [--default] [--required] [--groups g1,g2]
+  paas brain add <name> <git url | directory> [--default] [--required] [--groups g1,g2]
                                   clone it into /opt/paas/brains/<name>; --default: on for new people;
                                   --required: on for everyone and cannot be switched off (a guard, the house rules);
                                   --groups: only for members of these Linux / AD groups: --default picks it as their
                                   one team brain at sign-in, --required makes it their team brain; nobody else sees it
-  paas-brain set <name> [--default|--no-default] [--required|--no-required] [--groups g1,g2|--no-groups]
-  paas-brain update [<name> ...]  pull every brain (or the named ones); people get it at their next sign-in / provision
-  paas-brain remove <name>        off for everyone, then deleted from the VM
-  paas-brain env <name> [KEY=VALUE ...] [KEY=]   settings the brain's plugins read (server addresses, tokens), put into
+  paas brain set <name> [--default|--no-default] [--required|--no-required] [--groups g1,g2|--no-groups]
+  paas brain update [<name> ...]  pull every brain (or the named ones); people get it at their next sign-in / provision
+  paas brain remove <name>        off for everyone, then deleted from the VM
+  paas brain env <name> [KEY=VALUE ...] [KEY=]   settings the brain's plugins read (server addresses, tokens), put into
                                   each person's settings.json "env" while the brain is on; no pairs: the names set
 Everyone:
-  paas-brain list [--json]        the brains on this VM, which are on for you
-  paas-brain show <name> [--json] what a brain holds: plugins, skills, agents, commands, MCP servers, rules, tabs
-  paas-brain use <name>             one brain at a time: switch to it, the others go off (required ones stay)
-  paas-brain on <name> | off <name>
-  paas-brain sync                 re-apply the brains you have on (after an update); people new to the VM get the defaults
+  paas brain list [--json]        the brains on this VM, which are on for you
+  paas brain show <name> [--json] what a brain holds: plugins, skills, agents, commands, MCP servers, rules, tabs
+  paas brain use <name>             one brain at a time: switch to it, the others go off (required ones stay)
+  paas brain on <name> | off <name>
+  paas brain sync                 re-apply the brains you have on (after an update); people new to the VM get the defaults
 
 A brain may describe itself in paas-brain.json at its root (all optional):
   {"title": "...", "description": "...", "rules": "CLAUDE.md", "tabs": "paas/tabs", "plugin": "."}
@@ -257,7 +257,7 @@ def normalize(n):
 def describe(n):
     d = brain_dir(n)
     if not os.path.isdir(d):
-        die(f"no brain '{n}' on this VM (paas-brain list)")
+        die(f"no brain '{n}' on this VM (paas brain list)")
     m, reg = meta(n), registry().get(n, {})
     mkt, plugins = normalize(n)
     out = []
@@ -342,7 +342,7 @@ def load_env(n):
             if sep and ENVKEY.match(k):
                 env[k] = v
     except PermissionError:                                # kept by apply_on: never read as "no settings" and wiped
-        print(f"note: cannot read {env_path(n)} (its settings are not applied; root: paas-brain env {n} KEY=VALUE again)",
+        print(f"note: cannot read {env_path(n)} (its settings are not applied; root: paas brain env {n} KEY=VALUE again)",
               file=sys.stderr)
         return None
     except OSError:
@@ -500,12 +500,12 @@ def version(d):
 def cmd_add(a):
     need_root()
     if len(a) < 2:
-        die("usage: paas-brain add <name> <git url | directory> [--default] [--required] [--groups g1,g2]")
+        die("usage: paas brain add <name> <git url | directory> [--default] [--required] [--groups g1,g2]")
     n, src = check_name(a[0]), a[1]
     reg = registry()
     d = brain_dir(n)
     if os.path.exists(d):
-        die(f"'{n}' is already on this VM (paas-brain update {n}, or remove it first)")
+        die(f"'{n}' is already on this VM (paas brain update {n}, or remove it first)")
     os.makedirs(BRAINS, exist_ok=True)
     fetch(n, src, d)
     reg[n] = {"url": src if not os.path.isdir(src) else os.path.abspath(src)}
@@ -522,13 +522,13 @@ def cmd_add(a):
           f"{', rules' if i['rules'] else ''}{', tabs ' + ' '.join(i['tabs']) if i['tabs'] else ''}"
           f"{' (default for new people)' if i['default'] else ''}{' (required for everyone)' if i['required'] else ''}"
           f"{' (only for groups ' + ','.join(i['groups']) + ')' if i['groups'] else ''}")
-    print("people switch it on in the Brain tab (or: paas-brain on " + n + "); paas-user provision --all applies defaults")
+    print("people switch it on in the Brain tab (or: paas brain on " + n + "); paas user provision --all applies defaults")
 
 
 def cmd_set(a):
     need_root()
     if not a:
-        die("usage: paas-brain set <name> [--default|--no-default] [--required|--no-required] [--groups g1,g2|--no-groups]")
+        die("usage: paas brain set <name> [--default|--no-default] [--required|--no-required] [--groups g1,g2|--no-groups]")
     n = check_name(a[0])
     reg = registry()
     if n not in reg and not os.path.isdir(brain_dir(n)):
@@ -596,7 +596,7 @@ def people():
 
 
 def switch_off_everywhere(n):
-    """Switch brain n off for every person who has it on, as that person (as paas-user does), before it leaves the VM."""
+    """Switch brain n off for every person who has it on, as that person (as paas user does), before it leaves the VM."""
     me = "/opt/paas/bin/paas-brain"                            # people can run the installed one (not root's checkout)
     me = me if os.path.isfile(me) else os.path.abspath(__file__)
     done = []
@@ -606,7 +606,7 @@ def switch_off_everywhere(n):
             continue
         env = {**os.environ}
         env.pop("CLAUDE_HOME", None)
-        try:                                                   # the claude this person's UI uses (paas-user does the same)
+        try:                                                   # the claude this person's UI uses (paas user does the same)
             for line in open(f"/etc/paas/users/{u}.env"):
                 if line.startswith("CLAUDE_CLI_PATH="):
                     env["CLAUDE_CLI_PATH"] = line.strip().split("=", 1)[1]
@@ -873,7 +873,7 @@ def apply_off(n, st):
 def cmd_on(a):
     n = check_name(a[0] if a else "")
     if not os.path.isdir(brain_dir(n)):
-        die(f"no brain '{n}' on this VM (paas-brain list)")
+        die(f"no brain '{n}' on this VM (paas brain list)")
     if not is_root() and not for_me(registry().get(n, {})):
         die(f"{n} is only for members of {', '.join(registry()[n]['groups'])}")
     st = state()
@@ -891,7 +891,7 @@ def cmd_off(a):
     r = registry().get(n, {})
     if r.get("required") and for_me(r) and not is_root():     # with groups: required for its members only
         die(f"{n} is required {'for your team' if r.get('groups') else 'on this VM'}: only root can change that "
-            f"(paas-brain set {n} --no-required)")
+            f"(paas brain set {n} --no-required)")
     st = state()
     if n not in st["on"]:
         print(f"{n}: already off")
@@ -906,7 +906,7 @@ def cmd_use(a):
     """one brain at a time: switch to <name>, every other brain this person has on goes off (required ones stay)"""
     n = check_name(a[0] if a else "")
     if not os.path.isdir(brain_dir(n)):
-        die(f"no brain '{n}' on this VM (paas-brain list)")
+        die(f"no brain '{n}' on this VM (paas brain list)")
     st, reg = state(), registry()
     r = reg.get(n, {})
     if r.get("groups") and not for_me(r):
@@ -992,7 +992,7 @@ def cmd_list(a):
         print(json.dumps({"ok": True, "root": is_root(), "brains": rows}))
         return
     if not rows:
-        print("no brains on this VM yet (root: paas-brain add <name> <git url>)")
+        print("no brains on this VM yet (root: paas brain add <name> <git url>)")
     for r in rows:
         print(f"{'on ' if r['on'] else 'off'}  {r['name']:<20} {'required ' if r['required'] else ''}{'default ' if r['default'] else ''}"
               f"{'groups=' + ','.join(r['groups']) + (' (you) ' if r['for_me'] else ' ') if r['groups'] else ''}{r['url']}")
