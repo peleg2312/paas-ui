@@ -11,7 +11,7 @@ Flash) through the LiteLLM proxy, next to Claude Code, with the same brains, ski
    Versions are pinned in the script (`OMP_VERSION`, `BUN_VERSION`); `OMP_PREBUILT=<dir with node_modules>` reuses a
    ready install, `BUN_BIN=<linux-x64 bun>` is used when the Bun release cannot be downloaded.
 2. On the VM, as root: `sh install.sh --omp-url http://litellm:4000/v1 --omp-model deepseek-flash
-   [--omp-name "DeepSeek V4.1 Flash"] [--omp-context 262144] [--omp-compat auto|deepseek|none]` (remembered in `/etc/paas/install.conf`; `--no-omp`
+   [--omp-name "DeepSeek V4.1 Flash"] [--omp-context 524288] [--omp-compat auto|deepseek|none]` (remembered in `/etc/paas/install.conf`; `--no-omp`
    leaves it out). It runs `addons/omp/install.sh`, which can also be run alone (`--help`).
    With paas.yaml (docs/ADMIN.md) the same is `omp: on` (LiteLLM's address `model.base_url` + `/v1`, model
    `model.name`) or a block `omp: {url, model, name, context, compat}`, then `paas apply`; `omp: off` leaves it out.
@@ -281,8 +281,10 @@ Why each setting:
   before the error shows (measured with a 503 stand-in). Headroom makes one upstream attempt per request
   (`HEADROOM_RETRY_MAX_ATTEMPTS=1`, set by paas-kit) since both engines retry by themselves. In the web UI a
   retried attempt leaves no error card; only the last failure shows (docs/CHAT-EVENTS.md).
-- **Context (262K).** `compaction.thresholdPercent: 80` compacts at ~210K, leaving room for a long answer and keeping
-  the model out of the range where long-context recall degrades. `methodOrder: [shake, handoff, soft]`: shake first
+- **Context (512K).** omp's window is 524288 tokens (`--omp-context` / paas.yaml `omp.context` or `model.context`),
+  the same as Claude Code's (`paas-user context`, set to 524288 at install). `compaction.thresholdPercent: 80`
+  compacts at ~419K, leaving ~105K for a long answer (64K max output) and tool output. Set it to what LiteLLM's
+  backend really serves (vLLM `--max-model-len`): a window larger than that ends in a 400 instead of a compaction. `methodOrder: [shake, handoff, soft]`: shake first
   (elides old tool results and large blocks without a model call, so the conversation itself stays word for word),
   a handoff summary only when that is not enough; it drops methods that need another service (`remote`,
   `spotlight`) or image input (`snapcompact`); `idleEnabled: false` stops
