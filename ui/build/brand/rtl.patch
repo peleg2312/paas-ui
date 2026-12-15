@@ -1,0 +1,471 @@
+diff --git a/src/index.css b/src/index.css
+index f52f550..f700b2a 100644
+--- a/src/index.css
++++ b/src/index.css
+@@ -1472,3 +1472,14 @@ body > .bg-gray-900.pointer-events-none { background: #15161f; color: #f3f3f6; b
+    transcript's global break-all wrap that splits words mid-way */
+ .chat-message .paas-code-block pre, .chat-message .paas-code-block pre code { white-space: pre !important; word-break: normal; overflow-wrap: normal; }
+ .chat-message .paas-code-block pre { overflow-x: auto; -webkit-overflow-scrolling: touch; }
++
++/* paas rtl: Hebrew (or Arabic) output of a command, one line at a time in its own reading order, still
++   left-aligned like the rest of the card. English lines render as before (no strong letter: left to right). */
++.paas-bidi-lines { unicode-bidi: plaintext; text-align: left; }
++/* A right-to-left block in a reply keeps to the right edge of the reading column (the 72ch measure above
++   would otherwise park it at the left). */
++.paas-reply > :where(p, div.mb-2, ul, ol, blockquote, h1, h2, h3, h4, h5, h6):dir(rtl) { margin-left: auto; }
++/* Table cells order their own text by its first letter (unicode-bidi: plaintext) but line up with the
++   table's direction, so a column of codes and numbers stays aligned under its header. */
++.paas-md-table:dir(rtl) :where(th, td) { text-align: right; }
++.paas-md-table:dir(ltr) :where(th, td) { text-align: left; }
+diff --git a/src/modules/chat/composer/ChatComposer.tsx b/src/modules/chat/composer/ChatComposer.tsx
+index 2754eac..07ba3dd 100644
+--- a/src/modules/chat/composer/ChatComposer.tsx
++++ b/src/modules/chat/composer/ChatComposer.tsx
+@@ -45,6 +45,7 @@ import ComposerBrainMenu from '@/modules/chat/composer/ComposerBrainMenu';
+ import PaasLiveShare from '@/modules/chat/composer/PaasLiveShare';
+ import ComposerSendMenu from '@/modules/chat/composer/ComposerSendMenu';
+ import '@/modules/chat/composer/composer.css';
++import { firstStrongDirection } from '@/modules/chat/utils/textDirection';
+ 
+ type MentionableFile = {
+   name: string;
+@@ -488,14 +489,17 @@ export default function ChatComposer({
+ 
+           <PromptInputBody>
+             <div ref={inputHighlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
+-              <div className="chat-input-placeholder block w-full whitespace-pre-wrap break-words px-4 py-2 text-sm leading-6 text-transparent">
++              {/* same dir as the textarea, so @mention highlights stay under right-to-left text */}
++              <div dir="auto" className="chat-input-placeholder block w-full whitespace-pre-wrap break-words px-4 py-2 text-sm leading-6 text-transparent">
+                 {renderInputWithMentions(input)}
+               </div>
+             </div>
+ 
+             <PromptInputTextarea
+               ref={textareaRef}
+-              dir="auto"
++              // Empty, the box takes the placeholder's direction (a Hebrew interface's placeholder reads right
++              // to left); once there is text, the text's own (dir="auto").
++              dir={input ? 'auto' : (firstStrongDirection(placeholder) ?? 'auto')}
+               value={input}
+               onChange={onInputChange}
+               onClick={onTextareaClick}
+diff --git a/src/modules/chat/composer/QueuedMessageCard.tsx b/src/modules/chat/composer/QueuedMessageCard.tsx
+index 21682e9..f31c6a8 100644
+--- a/src/modules/chat/composer/QueuedMessageCard.tsx
++++ b/src/modules/chat/composer/QueuedMessageCard.tsx
+@@ -39,6 +39,7 @@ export default function QueuedMessageCard({
+               can also be scrolled from the keyboard. */}
+           <p
+             tabIndex={0}
++            dir="auto"
+             className="mt-0.5 max-h-28 overflow-y-auto whitespace-pre-wrap break-words rounded-sm text-sm leading-5 text-foreground/90"
+           >
+             {content}
+diff --git a/src/modules/chat/tests/rtlDirection.test.tsx b/src/modules/chat/tests/rtlDirection.test.tsx
+new file mode 100644
+index 0000000..58ddde2
+--- /dev/null
++++ b/src/modules/chat/tests/rtlDirection.test.tsx
+@@ -0,0 +1,87 @@
++import assert from 'node:assert/strict';
++
++import { render } from '@testing-library/react';
++import { test, vi } from 'vitest';
++
++import { Markdown } from '@/modules/chat/transcript/Markdown';
++import QueuedMessageCard from '@/modules/chat/composer/QueuedMessageCard';
++import { blockDirection, firstStrongDirection, splitPaths } from '@/modules/chat/utils/textDirection';
++
++vi.mock('@/modules/command-palette', () => ({
++  usePaletteOps: () => ({ openFileInEditor: vi.fn(), openDirectory: vi.fn() }),
++}));
++
++const HEBREW = [
++  '## סיכום',
++  '',
++  'עדכנתי את `src/app.ts` והקובץ נמצא ב-/home/me/app.ts, שורה 4.',
++  '',
++  'English paragraph stays left to right.',
++  '',
++  '- פריט ראשון עם `npm test`',
++  '  - פריט מקונן',
++  '',
++  '> הערה חשובה',
++  '',
++  '| משתנה | תיאור |',
++  '|---|---|',
++  '| `PORT` | הפורט |',
++  '',
++  '```ts',
++  'const port = 3000; // הערה',
++  '```',
++].join('\n');
++
++test('Hebrew blocks get dir="auto" or rtl; code stays ltr', () => {
++  const { container } = render(<Markdown>{HEBREW}</Markdown>);
++  const paragraphs = Array.from(container.querySelectorAll('div.mb-2'));
++  assert.ok(paragraphs.length >= 2);
++  for (const p of paragraphs) assert.equal(p.getAttribute('dir'), 'auto');
++  assert.equal(container.querySelector('h2')?.getAttribute('dir'), 'auto');
++  for (const li of Array.from(container.querySelectorAll('li'))) assert.equal(li.getAttribute('dir'), 'auto');
++  // containers: decided from their text, since dir="auto" would skip their dir="auto" children
++  for (const ul of Array.from(container.querySelectorAll('ul'))) assert.equal(ul.getAttribute('dir'), 'rtl');
++  assert.equal(container.querySelector('blockquote')?.getAttribute('dir'), 'rtl');
++  assert.equal(container.querySelector('table')?.getAttribute('dir'), 'auto');
++  // inline code and code blocks: always left to right
++  for (const code of Array.from(container.querySelectorAll('code:not(pre code)'))) {
++    if (!code.closest('.paas-code-block')) assert.equal(code.getAttribute('dir'), 'ltr');
++  }
++  assert.equal(container.querySelector('.paas-code-block')?.getAttribute('dir'), 'ltr');
++  // a path inside a Hebrew sentence is one isolated left-to-right run
++  const bdi = container.querySelector('bdi');
++  assert.equal(bdi?.getAttribute('dir'), 'ltr');
++  assert.equal(bdi?.textContent, '/home/me/app.ts');
++});
++
++test('an English-only reply gets no rtl and no path isolation', () => {
++  const { container } = render(<Markdown>{'Read /home/me/app.ts\n\n- one\n- two\n\n> quote'}</Markdown>);
++  assert.equal(container.querySelector('bdi'), null);
++  assert.equal(container.querySelector('ul')?.hasAttribute('dir'), false);
++  assert.equal(container.querySelector('blockquote')?.hasAttribute('dir'), false);
++});
++
++test('the queued message follows its own direction', () => {
++  const { container } = render(<QueuedMessageCard content="מה ההבדל בין `npm ci` ל-`npm install`?" onEdit={() => {}} onDelete={() => {}} />);
++  assert.equal(container.querySelector('p')?.getAttribute('dir'), 'auto');
++});
++
++test('direction helpers', () => {
++  assert.equal(firstStrongDirection('  123 שלום world'), 'rtl');
++  assert.equal(firstStrongDirection('(Hello) שלום'), 'ltr');
++  assert.equal(firstStrongDirection('123 ...'), undefined);
++  // the Hebrew composer placeholder starts with a slash: still right to left
++  assert.equal(firstStrongDirection('/ לפקודות, @ לקבצים'), 'rtl');
++  assert.equal(blockDirection({ type: 'element', tagName: 'ul', children: [
++    { type: 'element', tagName: 'code', children: [{ type: 'text', value: 'npm' }] },
++    { type: 'text', value: ' מריץ' },
++  ] }), 'rtl');
++  assert.equal(blockDirection({ type: 'text', value: 'English only' }), undefined);
++  assert.deepEqual(splitPaths('הקובץ ב-src/app.ts, ושם.'), [
++    { text: 'הקובץ ב-' }, { text: 'src/app.ts', path: true }, { text: ', ושם.' },
++  ]);
++  assert.deepEqual(splitPaths('ראו /tmp ו-~/notes.md.'), [
++    { text: 'ראו ' }, { text: '/tmp', path: true }, { text: ' ו-' }, { text: '~/notes.md', path: true }, { text: '.' },
++  ]);
++  assert.deepEqual(splitPaths('הריצו ./run.sh'), [{ text: 'הריצו ' }, { text: './run.sh', path: true }]);
++});
+diff --git a/src/modules/chat/tools/BashCommandDisplay.tsx b/src/modules/chat/tools/BashCommandDisplay.tsx
+index 5084bd8..1afec72 100644
+--- a/src/modules/chat/tools/BashCommandDisplay.tsx
++++ b/src/modules/chat/tools/BashCommandDisplay.tsx
+@@ -120,7 +120,7 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
+       <div className="overflow-hidden rounded-md border border-border/70 bg-muted/40 dark:bg-black/20">
+         {(description || command.includes('\n') || command.length > 80) && (
+           <div className="border-b border-border/60 px-3 py-1.5">
+-            {description && <div className="text-[11.5px] text-muted-foreground">{description}</div>}
++            {description && <div className="paas-bidi-lines text-[11.5px] text-muted-foreground">{description}</div>}
+             {/* Not a <code>: the global `.chat-message code` rule would force its own wrapping. */}
+             <div className="paas-mono-block whitespace-pre-wrap break-all font-mono text-[12px] text-foreground/90">
+               <span className="select-none text-emerald-600 dark:text-emerald-400">$ </span>
+@@ -133,7 +133,7 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
+           <>
+             <pre
+               className={cn(
+-                'paas-mono-block max-h-[28rem] overflow-auto whitespace-pre-wrap break-all px-3 py-2 font-mono text-[12px] leading-[1.55]',
++                'paas-mono-block paas-bidi-lines max-h-[28rem] overflow-auto whitespace-pre-wrap break-all px-3 py-2 font-mono text-[12px] leading-[1.55]',
+                 isFailed ? 'text-red-700 dark:text-red-300' : 'text-foreground/80',
+               )}
+             >
+diff --git a/src/modules/chat/transcript/ChatErrorCard.tsx b/src/modules/chat/transcript/ChatErrorCard.tsx
+index 4c769ae..06f8985 100644
+--- a/src/modules/chat/transcript/ChatErrorCard.tsx
++++ b/src/modules/chat/transcript/ChatErrorCard.tsx
+@@ -72,7 +72,7 @@ export function ChatErrorCard({ content, onRetry }: ChatErrorCardProps) {
+             )}
+           </div>
+           {showDetail && info.detail && (
+-            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/60 px-2.5 py-2 font-mono text-xs text-muted-foreground">
++            <pre dir="auto" className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/60 px-2.5 py-2 font-mono text-xs text-muted-foreground">
+               {info.detail}
+             </pre>
+           )}
+diff --git a/src/modules/chat/transcript/Markdown.tsx b/src/modules/chat/transcript/Markdown.tsx
+index c7c4f59..211bfad 100644
+--- a/src/modules/chat/transcript/Markdown.tsx
++++ b/src/modules/chat/transcript/Markdown.tsx
+@@ -20,6 +20,7 @@ import { PAAS_DOWNLOADABLE, downloadChatFile } from '@/modules/chat/transcript/p
+ import { buildSyntaxClassCss, buildSyntaxTheme } from '@/modules/chat/utils/syntaxHighlightTheme';
+ import type { PrismStyleSheet } from '@/modules/chat/utils/syntaxHighlightTheme';
+ import { isQuoteAttribution, parseQuoteSourceHref } from '@/modules/chat/utils/quoteReply';
++import { blockDirection, hasRtlText, remarkIsolatePaths } from '@/modules/chat/utils/textDirection';
+ import type { QuoteReference } from '@/shared/types';
+ import { useTranscriptSessionId } from '@/modules/chat/context/TranscriptSessionContext';
+ import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
+@@ -180,12 +181,13 @@ const remarkTableBreaks = () => (tree: Root) => {
+ 
+ type SourceLinkedQuoteProps = {
+   children?: React.ReactNode;
++  dir?: 'rtl' | 'ltr';
+   onQuoteClick: (reference: QuoteReference) => void;
+ };
+ 
+ // A blockquote in one of the user's own turns: a quote taken from the
+ // transcript, which leads back to the reply it came from when activated.
+-const SourceLinkedQuote = ({ children, onQuoteClick }: SourceLinkedQuoteProps) => {
++const SourceLinkedQuote = ({ children, dir, onQuoteClick }: SourceLinkedQuoteProps) => {
+   const { t } = useTranslation('chat');
+ 
+   const openQuoteSource = (
+@@ -217,7 +219,8 @@ const SourceLinkedQuote = ({ children, onQuoteClick }: SourceLinkedQuoteProps) =
+       title={t('quote.goToSource')}
+       // Not `cursor-pointer`: on small screens the app makes everything with
+       // that class unselectable, and the text of a quote is still text to copy.
+-      className="my-3 border-l-2 border-primary/50 pl-4 italic text-muted-foreground transition-colors [cursor:pointer] hover:border-primary hover:text-foreground focus-visible:border-primary focus-visible:text-foreground focus-visible:outline-none"
++      dir={dir}
++      className="my-3 border-s-2 border-primary/50 ps-4 italic text-muted-foreground transition-colors [cursor:pointer] hover:border-primary hover:text-foreground focus-visible:border-primary focus-visible:text-foreground focus-visible:outline-none"
+       onClick={openQuoteSource}
+       onKeyDown={(event) => {
+         // Only for the quote itself: a key pressed on a button or a link
+@@ -268,6 +271,7 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
+   if (shouldInline) {
+     return (
+       <code
++        dir="ltr"
+         className={`whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[0.875em] text-foreground ${className || ''
+           }`}
+         {...props}
+@@ -299,7 +303,7 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
+   };
+ 
+   return (
+-    <div ref={blockRef} data-code-lines={lineCount} className="paas-code-block group my-3 overflow-hidden rounded-xl border border-border bg-muted/50 shadow-sm dark:bg-zinc-900">
++    <div ref={blockRef} dir="ltr" data-code-lines={lineCount} className="paas-code-block group my-3 overflow-hidden rounded-xl border border-border bg-muted/50 shadow-sm dark:bg-zinc-900">
+       {/* Label row shares the block's background — no divider, ChatGPT-style */}
+       <div className="flex items-center justify-between px-4 pt-2">
+         <span className="select-none text-xs text-muted-foreground">{languageLabel}</span>
+@@ -449,6 +453,8 @@ type MarkdownTableCellProps = {
+   style?: React.CSSProperties;
+ };
+ 
++type BlockProps = { node?: Parameters<typeof blockDirection>[0]; children?: React.ReactNode };
++
+ const markdownComponents = {
+   code: CodeBlock,
+   // Workspace image paths are fetched through the authenticated files route;
+@@ -465,24 +471,34 @@ const markdownComponents = {
+     }
+     return <>{children}</>;
+   },
+-  blockquote: ({ children }: { children?: React.ReactNode }) => (
+-    <blockquote className="my-3 border-l-2 border-primary/50 pl-4 italic text-muted-foreground">
++  // lists and quotes take the direction of their text (blockDirection): their items carry dir="auto"
++  // themselves, which a dir="auto" here would skip, so it would always come out left to right
++  blockquote: ({ node, children }: BlockProps) => (
++    <blockquote dir={blockDirection(node)} className="my-3 border-s-2 border-primary/50 ps-4 italic text-muted-foreground">
+       {children}
+     </blockquote>
+   ),
+   hr: () => <hr className="my-4 border-t border-border" />,
+-  p: ({ children }: { children?: React.ReactNode }) => <div className="mb-2 last:mb-0">{children}</div>,
+-  ul: ({ children }: { children?: React.ReactNode }) => (
+-    <ul className="mb-2 list-outside list-disc space-y-1 pl-5 marker:text-current last:mb-0">{children}</ul>
++  // dir="auto" per block: a Hebrew (or Arabic) paragraph reads right to left on its own, an English one next to it
++  // stays left to right, whatever the reply started with
++  p: ({ children }: { children?: React.ReactNode }) => <div dir="auto" className="mb-2 last:mb-0">{children}</div>,
++  h1: ({ children }: { children?: React.ReactNode }) => <h1 dir="auto">{children}</h1>,
++  h2: ({ children }: { children?: React.ReactNode }) => <h2 dir="auto">{children}</h2>,
++  h3: ({ children }: { children?: React.ReactNode }) => <h3 dir="auto">{children}</h3>,
++  h4: ({ children }: { children?: React.ReactNode }) => <h4 dir="auto">{children}</h4>,
++  h5: ({ children }: { children?: React.ReactNode }) => <h5 dir="auto">{children}</h5>,
++  h6: ({ children }: { children?: React.ReactNode }) => <h6 dir="auto">{children}</h6>,
++  ul: ({ node, children }: BlockProps) => (
++    <ul dir={blockDirection(node)} className="mb-2 list-outside list-disc space-y-1 ps-5 marker:text-current last:mb-0">{children}</ul>
+   ),
+-  ol: ({ children }: { children?: React.ReactNode }) => (
+-    <ol className="mb-2 list-outside list-decimal space-y-1 pl-5 marker:text-current last:mb-0">{children}</ol>
++  ol: ({ node, children }: BlockProps) => (
++    <ol dir={blockDirection(node)} className="mb-2 list-outside list-decimal space-y-1 ps-5 marker:text-current last:mb-0">{children}</ol>
+   ),
+-  li: ({ children }: { children?: React.ReactNode }) => <li className="[&>div:last-child]:mb-0 [&>div]:mb-1">{children}</li>,
++  li: ({ children }: { children?: React.ReactNode }) => <li dir="auto" className="[&>div:last-child]:mb-0 [&>div]:mb-1">{children}</li>,
+   table: ({ children }: { children?: React.ReactNode }) => (
+     <div className="my-3 min-w-0 max-w-full overflow-x-auto rounded-lg border border-border">
+       {/* Keep content-based column sizing; readable cell minimums overflow only this wrapper. */}
+-      <table className="my-0 w-full table-auto border-collapse text-sm [&_code]:[overflow-wrap:anywhere]">{children}</table>
++      <table dir="auto" className="paas-md-table my-0 w-full table-auto border-collapse text-sm [&_code]:[overflow-wrap:anywhere]">{children}</table>
+     </div>
+   ),
+   thead: ({ children }: { children?: React.ReactNode }) => <thead className="bg-muted/60">{children}</thead>,
+@@ -490,10 +506,10 @@ const markdownComponents = {
+     <tr className="[&:last-child>td]:border-b-0">{children}</tr>
+   ),
+   th: ({ children, align, style }: MarkdownTableCellProps) => (
+-    <th style={{ ...style, textAlign: align || style?.textAlign }} className="min-w-32 border-b border-border px-3 py-2 text-left font-semibold text-foreground [overflow-wrap:anywhere]">{children}</th>
++    <th style={{ ...style, textAlign: align || style?.textAlign }} className="min-w-32 border-b border-border px-3 py-2 font-semibold text-foreground [overflow-wrap:anywhere] [unicode-bidi:plaintext]">{children}</th>
+   ),
+   td: ({ children, align, style }: MarkdownTableCellProps) => (
+-    <td style={{ ...style, textAlign: align || style?.textAlign }} className="min-w-32 border-b border-border/60 px-3 py-2 align-top [overflow-wrap:anywhere]">{children}</td>
++    <td style={{ ...style, textAlign: align || style?.textAlign }} className="min-w-32 border-b border-border/60 px-3 py-2 align-top [overflow-wrap:anywhere] [unicode-bidi:plaintext]">{children}</td>
+   ),
+ };
+ 
+@@ -513,6 +529,9 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
+   // render, and almost no assistant message contains math. Only wire the two
+   // plugins up when the text has a delimiter they could act on.
+   const hasMath = useMemo(() => MATH_DELIMITER.test(content), [content]);
++  // Hebrew or Arabic in the reply: paths in its sentences are isolated (remarkIsolatePaths). Off for
++  // English-only text, which renders exactly as it did.
++  const hasRtl = useMemo(() => hasRtlText(content), [content]);
+   const remarkPlugins = useMemo(
+     () => {
+       const plugins: unknown[] = [remarkGfm, remarkTableBreaks];
+@@ -522,9 +541,12 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
+       if (breaks) {
+         plugins.push(remarkBreaks);
+       }
++      if (hasRtl) {
++        plugins.push(remarkIsolatePaths);
++      }
+       return plugins as any;
+     },
+-    [breaks, hasMath],
++    [breaks, hasMath, hasRtl],
+   );
+   const rehypePlugins = useMemo(() => (hasMath ? [rehypeKatex] : EMPTY_PLUGINS), [hasMath]);
+   const { openFileInEditor, openDirectory } = usePaletteOps();
+@@ -535,8 +557,8 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
+     () => ({
+       ...markdownComponents,
+       ...(onQuoteClick ? {
+-        blockquote: ({ children: quoteChildren }: { children?: React.ReactNode }) => (
+-          <SourceLinkedQuote onQuoteClick={onQuoteClick}>{quoteChildren}</SourceLinkedQuote>
++        blockquote: ({ node, children: quoteChildren }: BlockProps) => (
++          <SourceLinkedQuote dir={blockDirection(node)} onQuoteClick={onQuoteClick}>{quoteChildren}</SourceLinkedQuote>
+         ),
+       } : {}),
+       a: ({ href, children: linkChildren }: { href?: string; children?: React.ReactNode }) => {
+diff --git a/src/modules/chat/transcript/MessageComponent.tsx b/src/modules/chat/transcript/MessageComponent.tsx
+index 2054b4a..5ffb1f2 100644
+--- a/src/modules/chat/transcript/MessageComponent.tsx
++++ b/src/modules/chat/transcript/MessageComponent.tsx
+@@ -510,7 +510,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+                   <Reasoning className="mb-3" defaultOpen={false}>
+                     <ReasoningTrigger preview={message.reasoning} />
+                     <ReasoningContent>
+-                      <div className="whitespace-pre-wrap">
++                      <div dir="auto" className="whitespace-pre-wrap">
+                         {message.reasoning}
+                       </div>
+                     </ReasoningContent>
+@@ -565,7 +565,7 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+                       )}
+                     </>
+                   ) : (
+-                    <div className="whitespace-pre-wrap">
++                    <div dir="auto" className="whitespace-pre-wrap">
+                       {content}
+                     </div>
+                   );
+diff --git a/src/modules/chat/utils/textDirection.ts b/src/modules/chat/utils/textDirection.ts
+new file mode 100644
+index 0000000..a2dfcc0
+--- /dev/null
++++ b/src/modules/chat/utils/textDirection.ts
+@@ -0,0 +1,97 @@
++import type { Nodes as MdastNodes, Root as MdastRoot } from 'mdast';
++
++/**
++ * Right-to-left text (Hebrew, Arabic, ...) in an otherwise English chat. Leaf blocks (paragraphs, list
++ * items, headings, the composer) use dir="auto", which the browser decides from their first strong
++ * letter. Containers (lists, quotes, tables) are decided here from their text instead: dir="auto" skips
++ * every descendant that has a dir of its own, and their paragraphs and items all do.
++ */
++
++// Hebrew, Arabic, Syriac, Thaana, NKo, Samaritan, Mandaic and their presentation forms
++const RTL_LETTER = /[֐-ࣿיִ-﷿ﹰ-﻿]/;
++const STRONG_LETTER = /[A-Za-zÀ-ɏͰ-ϿЀ-ӿ֐-ࣿיִ-﷿ﹰ-﻿぀-ヿ一-鿿가-힯]/;
++
++/** True when the text has any right-to-left letter. */
++export const hasRtlText = (text: string): boolean => RTL_LETTER.test(text);
++
++/** The direction of the text's first strong letter (what dir="auto" picks), or undefined when it has none. */
++export function firstStrongDirection(text: string): 'rtl' | 'ltr' | undefined {
++  const match = STRONG_LETTER.exec(text);
++  if (!match) return undefined;
++  return RTL_LETTER.test(match[0]) ? 'rtl' : 'ltr';
++}
++
++type HastLike = { type?: string; tagName?: string; value?: string; children?: HastLike[] };
++
++// The text a hast block reads as, without its code: code is always left to right and isolated, so (as
++// with dir="auto") it says nothing about which way the sentence around it runs.
++const proseText = (node: HastLike | undefined, out: string[] = []): string[] => {
++  if (!node) return out;
++  if (node.type === 'text' && typeof node.value === 'string') out.push(node.value);
++  if (node.type === 'element' && (node.tagName === 'code' || node.tagName === 'pre')) return out;
++  node.children?.forEach((child) => proseText(child, out));
++  return out;
++};
++
++/**
++ * The dir for a container block (ul, ol, blockquote) rendered from a hast node: 'rtl' when its prose
++ * starts with a right-to-left letter. Undefined otherwise, so an English reply's lists and quotes get
++ * no dir at all and render exactly as before.
++ */
++export function blockDirection(node: HastLike | undefined): 'rtl' | 'ltr' | undefined {
++  const text = proseText(node).join('');
++  if (!hasRtlText(text)) return undefined;
++  return firstStrongDirection(text);
++}
++
++// A path or file reference inside prose: src/app.ts, /home/me/x, ~/notes.md, ./run.sh. In a Hebrew
++// sentence its slashes (neutral characters) take the sentence's direction, and the leading "/" ends up
++// at the wrong end; isolated as one left-to-right run, it reads as written.
++const PATH_RE = /(?:(?:~|\.{1,2})?\/[\w.@+-]+(?:\/[\w.@+-]+)*|[\w.@+-]+(?:\/[\w.@+-]+)+)\/?/g;
++const TRIM_START = /^-+/;
++const TRIM_END = /[.,;:!?)]+$/;
++
++/** Splits text into plain parts and path parts (marked `path: true`). */
++export function splitPaths(text: string): Array<{ text: string; path?: boolean }> {
++  const parts: Array<{ text: string; path?: boolean }> = [];
++  let last = 0;
++  for (const match of text.matchAll(PATH_RE)) {
++    let start = match.index ?? 0;
++    let value = match[0];
++    const lead = TRIM_START.exec(value)?.[0].length ?? 0;
++    start += lead; value = value.slice(lead);
++    value = value.replace(TRIM_END, '');
++    if (!value.includes('/') || !/[A-Za-z0-9]/.test(value)) continue;
++    if (start > last) parts.push({ text: text.slice(last, start) });
++    parts.push({ text: value, path: true });
++    last = start + value.length;
++  }
++  if (last < text.length) parts.push({ text: text.slice(last) });
++  return parts;
++}
++
++/**
++ * remark plugin, used by Markdown only when the text has right-to-left letters: every path in prose
++ * becomes <bdi dir="ltr">, so "הקובץ נמצא ב-/home/me/app.ts" keeps the path whole and in order.
++ */
++export const remarkIsolatePaths = () => (tree: MdastRoot) => {
++  const visit = (node: MdastNodes) => {
++    if (!('children' in node)) return;
++    const children = node.children as MdastNodes[];
++    for (let i = 0; i < children.length; i++) {
++      const child = children[i];
++      if (child.type === 'text') {
++        const parts = splitPaths(child.value);
++        if (!parts.some((part) => part.path)) continue;
++        const replaced = parts.map((part) => (part.path
++          ? { type: 'bidiIsolate', data: { hName: 'bdi', hProperties: { dir: 'ltr' } }, children: [{ type: 'text', value: part.text }] }
++          : { type: 'text', value: part.text })) as unknown as MdastNodes[];
++        children.splice(i, 1, ...replaced);
++        i += replaced.length - 1;
++      } else if (child.type !== 'code' && child.type !== 'inlineCode') {
++        visit(child);
++      }
++    }
++  };
++  visit(tree);
++};

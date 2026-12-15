@@ -783,4 +783,12 @@ if _sl.returncode:
 _rl = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "reliability.patch")], cwd=SRC, capture_output=True, text=True)
 if _rl.returncode:
     sys.exit(f"brand: reliability.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_rl.stderr}")
+# Hebrew / Arabic in the chat (after reliability.patch): each paragraph, list item, heading, table, quote, user
+# bubble, queued message and the composer takes its own direction (dir="auto"; lists and quotes from their text),
+# so right-to-left text reads right to left inside the English UI; code, inline code and code blocks stay left to
+# right, paths in a Hebrew sentence are isolated, command output orders each line by its own first letter.
+# English-only chats render as before. Test: src/modules/chat/tests/rtlDirection.test.tsx.
+_rt = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "rtl.patch")], cwd=SRC, capture_output=True, text=True)
+if _rt.returncode:
+    sys.exit(f"brand: rtl.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_rt.stderr}")
 print(f"branded {SRC} as {NAME}")
