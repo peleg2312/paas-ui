@@ -56,12 +56,17 @@ else
   [ "$have" = "$SUM" ] || { echo "omp install: the bundle parts do not match SHA256SUMS (incomplete copy?)"; exit 1; }
   parent=$(dirname "$D"); mkdir -p "$parent"
   T=$(mktemp -d "$parent/.omp.XXXXXX")
-  if cat "$B"/omp-*.part-* | xz -dc | tar -xf - -C "$T" && [ -x "$T/omp/bun" ]; then
+  # xz is not on a minimal RHEL 9 (and a dark site has no dnf): python3's lzma unpacks the same stream
+  unxz() {
+    if command -v xz >/dev/null 2>&1; then xz -dc
+    else python3 -c 'import lzma, shutil, sys; shutil.copyfileobj(lzma.open(sys.stdin.buffer), sys.stdout.buffer, 1 << 20)'; fi
+  }
+  if cat "$B"/omp-*.part-* | unxz | tar -xf - -C "$T" && [ -x "$T/omp/bun" ]; then
     echo "$SUM" > "$T/omp/.bundle-sha256"
     rm -rf "$D.old"; [ ! -d "$D" ] || mv "$D" "$D.old"; mv "$T/omp" "$D"; rm -rf "$T" "$D.old"
     chmod -R a+rX "$D"; chmod 755 "$D/bun"
     echo "omp $(cat "$D/VERSION"): unpacked into $D"
-  else rm -rf "$T"; echo "omp install: unpacking failed (disk space? xz installed?); the installed one is kept"; exit 1; fi
+  else rm -rf "$T"; echo "omp install: unpacking failed (disk space?); the installed one is kept"; exit 1; fi
 fi
 # The command runs omp's TypeScript sources, which ship in the package, not its 21 MB single-file dist/cli.js:
 # Bun then parses only the modules a run uses. ~280 MB instead of ~420 MB per omp process, the person's omp

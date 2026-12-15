@@ -4,8 +4,9 @@
 # together. Exit 0 when every one loaded, 1 when any did not (each failure is named with omp's error), 2 on bad usage.
 #   sh check-extensions.sh [--json] [--omp <omp command>] <extension.ts>...
 # install.sh runs it on /etc/paas/omp/extensions after each install; `paas-omp status` can run it on a person's
-# ~/.omp/agent/extensions/paas-*.ts. It runs omp with a throwaway HOME (the team's config.yml copied in, so no network
-# probes) and empty Claude config dirs, so no one's hooks, settings or MCP servers run. ~1-2 s per file.
+# ~/.omp/agent/extensions/paas-*.ts. It runs omp with a throwaway HOME (the team's config.yml and models.yml copied in:
+# no network probes, and a default model so omp starts) and empty Claude config dirs, so no one's hooks, settings or
+# MCP servers run. ~1-2 s per file.
 # Env: PAAS_OMP_ETC (default /etc/paas/omp), PAAS_OMP_CHECK_TIMEOUT (seconds per omp run, default 60).
 set -u
 JSON=0; OMP=""
@@ -13,7 +14,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --json) JSON=1; shift ;;
     --omp) OMP=${2:?--omp wants a command}; shift 2 ;;
-    -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --) shift; break ;;
     -*) echo "check-extensions: unknown option $1"; exit 2 ;;
     *) break ;;
@@ -26,7 +27,9 @@ TO=${PAAS_OMP_CHECK_TIMEOUT:-60}
 T=$(mktemp -d "${TMPDIR:-/tmp}/omp-extcheck.XXXXXX") || exit 2
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/home/.omp/agent" "$T/claude-managed" "$T/claude"
-[ ! -f "$ETC/config.yml" ] || cp "$ETC/config.yml" "$T/home/.omp/agent/config.yml"
+# the team's config.yml (no network probes) and models.yml: omp >= 19 will not start without a default model
+# ("No default model selected"), so without it every extension would look broken. No model call is made.
+for f in config.yml models.yml; do [ ! -f "$ETC/$f" ] || cp "$ETC/$f" "$T/home/.omp/agent/$f"; done
 
 # probe <out-prefix> <file>...: one headless omp with these files as its only extensions
 probe() {

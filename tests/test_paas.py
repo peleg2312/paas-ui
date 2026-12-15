@@ -232,6 +232,80 @@ class Paas(unittest.TestCase):
         j = json.loads(self.paas("doctor", "--json", ok=False).stdout)
         self.assertIn("install.conf differs", j["config"][0])
 
+    def test_omp_flags_in_install_conf_survive_an_apply_that_says_nothing_about_omp(self):
+        # darksite F5: install.sh --omp-url/--omp-model, then `sh install.sh` (= paas install) must not wipe them
+        with open(os.path.join(self.etc, "install.conf"), "w") as f:
+            f.write("PEOPLE='4'\nOMP_URL='http://litellm.lab:4000/v1'\nOMP_MODEL='deepseek-v4.1-flash'\n"
+                    "OMP_NAME='DeepSeek Flash'\nOMP_CONTEXT='131072'\nOMP_COMPAT='deepseek'\nNO_OMP=''\n")
+        self.write("site: {people_at_once: 7}\n")
+        self.paas("apply")
+        c = self.conf()
+        self.assertEqual((c["OMP_URL"], c["OMP_MODEL"], c["OMP_NAME"], c["OMP_CONTEXT"], c["OMP_COMPAT"], c["NO_OMP"]),
+                         ("http://litellm.lab:4000/v1", "deepseek-v4.1-flash", "DeepSeek Flash", "131072", "deepseek", ""))
+        self.assertEqual(open(self.log + ".conf").read(), open(os.path.join(self.etc, "install.conf")).read(),
+                         "the installer saw them")
+        j = json.loads(self.paas("doctor", "--json", ok=False).stdout)
+        self.assertEqual(j["config"], [], "no drift: paas.yaml says nothing about omp")
+        # paas config import keeps them too
+        self.paas("config", "import", "--force")
+        y = yaml.safe_load(open(os.path.join(self.etc, "paas.yaml")))
+        self.assertEqual(y["omp"], {"url": "http://litellm.lab:4000/v1", "model": "deepseek-v4.1-flash",
+                                    "name": "DeepSeek Flash", "compat": "deepseek", "context": 131072})
+
+    def test_omp_on_takes_address_and_model_from_model(self):
+        self.write("""
+            model: {base_url: "https://litellm.lab/", name: deepseek-v4.1-flash}
+            omp: on
+            """)
+        out = self.paas("apply").stdout
+        c = self.conf()
+        self.assertEqual((c["OMP_URL"], c["OMP_MODEL"], c["NO_OMP"]), ("https://litellm.lab/v1", "deepseek-v4.1-flash", ""))
+        self.assertIn("omp: litellm/deepseek-v4.1-flash at https://litellm.lab/v1", out)
+        self.assertNotIn("once it is merged", out)
+        j = json.loads(self.paas("doctor", "--json", ok=False).stdout)
+        self.assertEqual(j["config"], [])
+
+    def test_omp_block_and_off(self):
+        self.write("""
+            model: {base_url: "https://litellm.lab", name: claude-alias}
+            omp: {url: "http://litellm:4000/v1", model: deepseek-flash, name: Flash, context: 262144, compat: auto}
+            """)
+        self.paas("apply")
+        c = self.conf()
+        self.assertEqual((c["OMP_URL"], c["OMP_MODEL"], c["OMP_NAME"], c["OMP_CONTEXT"], c["OMP_COMPAT"]),
+                         ("http://litellm:4000/v1", "deepseek-flash", "Flash", "262144", "auto"))
+        self.write("omp: off\n")
+        out = self.paas("apply").stdout
+        c = self.conf()
+        self.assertEqual((c["NO_OMP"], c["OMP_URL"], c["OMP_MODEL"]), ("1", "http://litellm:4000/v1", "deepseek-flash"),
+                         "off leaves it out but remembers it")
+        self.assertIn("omp: off", out)
+        self.write("addons: {omp: on}\n")                 # the older spelling: on again, as it was
+        self.paas("apply")
+        self.assertEqual((self.conf()["NO_OMP"], self.conf()["OMP_MODEL"]), ("", "deepseek-flash"))
+
+    def test_omp_problems_are_reported(self):
+        self.write("omp: {url: litellm:4000, compat: qwen, context: big}\n")
+        r = self.paas("config", "check", ok=False)
+        for want in ("omp.compat: should be one of auto, deepseek, none", "omp.url: should start with http",
+                     "omp.context: should be a number", "omp.model: needed"):
+            self.assertIn(want, r.stderr)
+        self.write("omp: on\n")
+        self.assertIn("omp.url: needed", self.paas("config", "check", ok=False).stderr)
+        self.write("omp: maybe\n")
+        self.assertIn("omp: should be a block", self.paas("config", "check", ok=False).stderr)
+        self.assertNotIn("omp.url", self.paas("config", "check", ok=False).stderr)
+        self.write("site: {people_at_once: 2}\n")
+        self.paas("config", "set", "omp", "off")              # paas config set works on it
+        self.assertEqual(self.paas("config", "get", "omp").stdout.strip(), "false")
+        r = self.paas("config", "set", "omp.enabled", "on", ok=False)   # on, but with no address anywhere: refused
+        self.assertIn("omp.url: needed", r.stderr)
+        self.paas("config", "write", "-", stdin="omp: {url: 'http://litellm:4000/v1', model: deepseek-flash}\n")
+        self.paas("config", "set", "omp.context", "131072")
+        self.assertEqual(yaml.safe_load(open(os.path.join(self.etc, "paas.yaml")))["omp"],
+                         {"url": "http://litellm:4000/v1", "model": "deepseek-flash", "context": 131072})
+        self.paas("config", "check")
+
     def test_backup_holds_settings_not_homes(self):
         self.secret("k", "v")
         self.write("site: {people_at_once: 3}\n")
