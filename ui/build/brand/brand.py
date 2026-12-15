@@ -752,4 +752,10 @@ if _lz.returncode:
 _ou = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "omp-ux.patch")], cwd=SRC, capture_output=True, text=True)
 if _ou.returncode:
     sys.exit(f"brand: omp-ux.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_ou.stderr}")
+# send-later while the UI is stopped (darksite F18): the UI keeps the time its next scheduled message is due in
+# ~/.cloudcli/paas-next-scheduled-message, and root's paas-schedule timer (every minute) starts paas-ui@<user> a minute
+# before it (ui/tabs/paas-schedule/server.js --tick); the dispatcher sends due messages when it starts.
+_sl = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "sendlater.patch")], cwd=SRC, capture_output=True, text=True)
+if _sl.returncode:
+    sys.exit(f"brand: sendlater.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_sl.stderr}")
 print(f"branded {SRC} as {NAME}")

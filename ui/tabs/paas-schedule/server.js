@@ -308,6 +308,37 @@ function loadAs(home, uid) {
   } catch { return []; }
 }
 
+// (root) when the person's next send-later chat message is due: the UI writes it to ~/.cloudcli/paas-next-scheduled-message
+// (one ISO time; no file when none is pending). The same checks as loadAs: a real directory and file of theirs, small.
+const NEXT_MESSAGE = path.join('.cloudcli', 'paas-next-scheduled-message');
+function nextMessageAs(home, uid) {
+  try {
+    const st = fs.lstatSync(path.join(home, '.cloudcli'));
+    if (!st.isDirectory() || st.uid !== Number(uid)) return null;
+    const fd = fs.openSync(path.join(home, NEXT_MESSAGE), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    try {
+      const f = fs.fstatSync(fd);
+      if (!f.isFile() || f.uid !== Number(uid) || f.size > 100) return null;
+      const t = new Date(fs.readFileSync(fd, 'utf8').trim());
+      return Number.isNaN(t.getTime()) ? null : t;
+    } finally { fs.closeSync(fd); }
+  } catch { return null; }
+}
+// Wake the UI for a message due within the next minute (it sends due messages at start and every 30 s), or one missed
+// in the last day (the UI was stopped when it came due). Older times are a stale file, not a reason to start every minute.
+const WAKE_AHEAD_MS = 60 * 1000;
+const WAKE_STALE_MS = 24 * 60 * 60 * 1000;
+const shouldWake = (due, now) => Boolean(due) && due.getTime() - now.getTime() <= WAKE_AHEAD_MS && now.getTime() - due.getTime() <= WAKE_STALE_MS;
+function wakeUi(u) {
+  const systemctl = process.env.PAAS_SCHEDULE_SYSTEMCTL || 'systemctl';   // tests: a stand-in
+  if (!process.env.PAAS_SCHEDULE_SYSTEMCTL && (!fs.existsSync('/run/systemd/system') || process.env.PAAS_SCHEDULE_NO_SYSTEMD === '1')) return false;
+  try { execFileSync(systemctl, ['is-active', '--quiet', `paas-ui@${u}.service`], { stdio: 'ignore' }); return false; } catch { /* not running */ }
+  try { execFileSync(systemctl, ['start', '--no-block', `paas-ui@${u}.service`], { stdio: 'ignore', timeout: 10000 }); return true; } catch (e) {
+    console.error(`${u}: could not start paas-ui@${u} for a scheduled message: ${e.message}`);
+    return false;
+  }
+}
+
 // --tick (root): each person with a UI account (/etc/paas/users/<user>.env, not locked) and due jobs gets their run, as themselves
 function tick() {
   const dir = usersDir();
@@ -319,6 +350,8 @@ function tick() {
     if (!pw) continue;
     const [, , uid, , , home] = pw;
     if (!home || Number(uid) === 0) continue;
+    const next = nextMessageAs(home, uid);
+    if (shouldWake(next, new Date()) && wakeUi(u)) console.log(`${u}: starting the web UI for a scheduled message (due ${next.toISOString()})`);
     const list = due(loadAs(home, uid));
     for (const { job, slot } of list) {
       console.log(`${u}: starting "${job.name}" (planned ${slot.toISOString()})`);
@@ -472,6 +505,29 @@ if (argv[0] === '--self-test') {          // node server.js --self-test: the sch
     eq(loadAs(h, process.getuid()).length, 1);
     eq(loadAs(h, process.getuid() + 1).length, 0);                                // not the person's file
     fs.rmSync(h, { recursive: true, force: true });
+  }
+  {                                                                               // send-later wake: the UI's next-due file
+    const h = fs.mkdtempSync(path.join(os.tmpdir(), 'sched-'));
+    const me = process.getuid();
+    eq(nextMessageAs(h, me), null);                                               // no ~/.cloudcli
+    fs.mkdirSync(path.join(h, '.cloudcli'));
+    eq(nextMessageAs(h, me), null);                                               // nothing pending
+    fs.writeFileSync(path.join(h, NEXT_MESSAGE), '2026-10-27T07:00:00.000Z\n');
+    eq(nextMessageAs(h, me).toISOString(), '2026-10-27T07:00:00.000Z');
+    eq(nextMessageAs(h, me + 1), null);                                           // not the person's file
+    fs.writeFileSync(path.join(h, NEXT_MESSAGE), 'garbage');
+    eq(nextMessageAs(h, me), null);
+    fs.writeFileSync(path.join(h, 'other'), '2026-10-27T07:00:00.000Z');
+    fs.unlinkSync(path.join(h, NEXT_MESSAGE));
+    fs.symlinkSync(path.join(h, 'other'), path.join(h, NEXT_MESSAGE));
+    eq(nextMessageAs(h, me), null);                                               // a link: not followed
+    fs.rmSync(h, { recursive: true, force: true });
+    const d = at('2026-10-27T07:00:00Z');
+    eq(shouldWake(d, at('2026-10-27T06:58:59Z')), false);                         // too early
+    eq(shouldWake(d, at('2026-10-27T06:59:00Z')), true);                          // a minute ahead
+    eq(shouldWake(d, at('2026-10-27T09:00:00Z')), true);                          // missed while stopped: still sent
+    eq(shouldWake(d, at('2026-10-28T07:00:01Z')), false);                         // a day old: a stale file
+    eq(shouldWake(null, d), false);
   }
   console.log('schedule self-test ok');
   process.exit(0);
