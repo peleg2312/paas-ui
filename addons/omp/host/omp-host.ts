@@ -11,7 +11,8 @@
 // stdin, one JSON object per line ("sid" names a chat; for a new chat it becomes omp's session id, a lowercase
 // UUID as for `--session-id`):
 //   {"type":"open","sid":S,"cwd":"/abs","model":"provider/id"?,"thinking":"high"?,"approval":"write"?}
-//   {"type":"prompt","sid":S,"id":"msg-1","message":"...","plan":true?}   plan: omp's plan mode on/off from this prompt on
+//   {"type":"prompt","sid":S,"id":"msg-1","message":"...","plan":true?,"editFrom":E?}   plan: omp's plan mode on/off from
+//                                     this prompt on; editFrom: the user entry this message replaces (rewound past first)
 //   {"type":"abort","sid":S}
 //   {"type":"set_thinking_level","sid":S,"level":"high"}
 //   {"type":"close","sid":S}
@@ -577,6 +578,25 @@ async function proposePlan(chat: Chat, title: string): Promise<any> {
 	};
 }
 
+/**
+ * An edited message: the session's leaf moves past the edited user entry (omp's navigateTree on a user message goes
+ * to its parent, so the conversation continues from just before it; the old turn stays in the file as a branch).
+ * A failure answers the prompt with an error and the new text is not sent.
+ */
+async function rewindPast(chat: Chat, id: string, entryId: string): Promise<boolean> {
+	try {
+		const entry = chat.session.sessionManager?.getEntry?.(entryId);
+		if (entry?.type !== "message" || entry.message?.role !== "user") throw new Error(`no user message ${entryId} in this chat`);
+		const result = await chat.session.navigateTree(entryId, { requireIdle: true });
+		if (result?.cancelled) throw new Error("the rewind was cancelled");
+		return true;
+	} catch (error) {
+		const message = `Could not edit the message: ${error instanceof Error ? error.message : String(error)}`;
+		write({ type: "prompt_result", sid: chat.sid, id, status: "error", error: { message } });
+		return false;
+	}
+}
+
 async function runPrompt(chat: Chat, id: string, message: string) {
 	setBusy(1);
 	try {
@@ -643,7 +663,8 @@ async function handle(factory: Factory, cmd: Json) {
 				write({ type: "prompt_result", sid, id, status: "error", error: { message: `chat ${sid} is not open` } });
 				return;
 			}
-			const run = chat.queue.then(() => {
+			const run = chat.queue.then(async () => {
+				if (typeof cmd.editFrom === "string" && cmd.editFrom && !(await rewindPast(chat, id, cmd.editFrom))) return;
 				if (typeof cmd.plan === "boolean") setPlanMode(chat, cmd.plan);
 				return runPrompt(chat, id, String(cmd.message ?? ""));
 			});
