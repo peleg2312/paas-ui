@@ -141,7 +141,7 @@ getent group paas-users >/dev/null || groupadd paas-users
 mkdir -p "$P/bin" "$P/brains" "$P/teams" "$ETC/users" "$ETC/tls" "$ETC/brains" "$ETC/git" /etc/claude-code
 chmod 755 "$P" "$P/bin" "$P/brains" "$ETC/brains" "$ETC/git"; chmod 700 "$ETC/users"
 chgrp paas-users "$P/teams"; chmod 750 "$P/teams"            # team repositories (Brain tab, Team section; paas-team)
-for t in paas-user paas-brain paas-omp paas-open paas-git-credential paas-model; do install -m 755 "$HERE/server/$t" "$P/bin/$t"; done
+for t in paas-user paas-brain paas-omp paas-open paas-git-credential paas-git-login paas-model; do install -m 755 "$HERE/server/$t" "$P/bin/$t"; done
 install -d -m 750 -o root -g paas-users "$ETC/models"     # model profiles (paas-model): <name>.env, <name>.key, default
 install -m 755 "$HERE/tools/claude-tools/paas-team" "$P/bin/paas-team"; ln -sfn "$P/bin/paas-team" /usr/local/bin/paas-team
 install -m 755 "$HERE/tools/claude-tools/paas-library" "$P/bin/paas-library"

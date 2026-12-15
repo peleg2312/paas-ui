@@ -49,7 +49,16 @@ paasGitCredentials.post('/git-credentials', async (req, res) => {
   const secret = String(password || '');
   if (!user || !secret || /[\r\n]/.test(user + secret) || secret.length > 4096) { res.status(400).json({ error: 'Username and token (or password) are needed' }); return; }
   try {
-    await git(['config', '--global', 'credential.helper', 'store']);
+    // added beside the VM's helper (paas-git-credential), never over it: a plain "config credential.helper store"
+    // fails once the account has two helpers ("cannot overwrite multiple values")
+    const helpers = await new Promise<string>((resolve) => {
+      const p = spawn('git', ['config', '--global', '--get-all', 'credential.helper']);
+      let out = '';
+      p.stdout.on('data', (d) => { out += d; });
+      p.on('error', () => resolve(''));
+      p.on('close', () => resolve(out));
+    });
+    if (!helpers.split('\n').includes('store')) await git(['config', '--global', '--add', 'credential.helper', 'store']);
     await git(['credential', 'approve'], `protocol=${u.protocol.slice(0, -1)}\nhost=${u.host}\nusername=${user}\npassword=${secret}\n\n`);
     res.json({ ok: true, credentials: list() });
   } catch (e) { res.status(500).json({ error: (e as Error).message }); }

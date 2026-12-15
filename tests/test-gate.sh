@@ -26,6 +26,7 @@ D=$(pw); useradd -m -G paas-users dana;  echo "dana:$D"  | chpasswd
 E=$(pw); useradd -m eve;                 echo "eve:$E"   | chpasswd
 form() { printf 'username=%s&password=%s' "$1" "$2" > "/tmp/$3.form"; }
 form peleg "$P" peleg; form dana "$D" dana; form eve "$E" eve; form root "$R" root; form peleg wrong-password bad
+mkdir -p /etc/paas/git; echo gitlab.test > /etc/paas/git/login-hosts   # a team git host: the gate keeps each git sign-in
 G=https://127.0.0.1:3001; FAIL=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2', want '$3'"; FAIL=1; fi; }
 # signin <form> <jar> -> status; the page lands in /tmp/<form>.out
@@ -84,6 +85,13 @@ check "10 shell tab runs as peleg"       "$(ws "wss://127.0.0.1:3001/shell?token
   '{"type":"init","projectPath":"/home/peleg","isPlainShell":true,"initialCommand":"id -un","cols":80,"rows":24}')" match
 PID=$(systemctl show -p MainPID --value paas-ui@peleg)
 check "11 peleg's UI (and the Claude it starts) runs as peleg" "$(ps -o user= -p "$PID")" peleg
+# 19: the person's own git sign-in, kept by the gate for the team's git host (theirs, 600; git answers with it)
+GL=/run/paas/git-login/$(id -u peleg)
+check "19 git sign-in kept: peleg's, 600" "$(stat -c %a%U "$GL" 2>&1)" 600peleg
+check "19 git answers with it for the team host only" "$(printf 'protocol=https\nhost=gitlab.test\n\n' | runuser -u peleg -- /opt/paas/bin/paas-git-credential get | sed -n 's/^username=//p') \
+$(printf 'protocol=https\nhost=gitlab.test\n\n' | runuser -u peleg -- /opt/paas/bin/paas-git-credential get | grep -c "^password=$P\$") \
+$(printf 'protocol=https\nhost=other.test\n\n' | runuser -u peleg -- /opt/paas/bin/paas-git-credential get | grep -c .)" "peleg 1 0"
+check "19 dana cannot read it"           "$(runuser -u dana -- cat "$GL" >/dev/null 2>&1; echo $?)" 1
 # 13
 IP=$(hostname -I | awk '{print $1}')
 for port in $(sed -n 's/^SERVER_PORT=//p' /etc/paas/users/*.env); do
@@ -129,6 +137,7 @@ check "   root signs in, own instance"   "$(signin root rj) $(sed -n 's/^SERVER_
 # 14
 curl -ks -o /dev/null -c /tmp/pj.jar -b /tmp/pj.jar -H "Authorization: Bearer $TP" -X POST $G/api/auth/logout
 check "14 sign-out clears the cookie"    "$(has_cookie pj) $(apicode pj "$TP" /api/projects)" "0 401"
+sleep 1; check "19 sign-out forgets the git sign-in" "$([ -e "$GL" ] && echo kept || echo gone)" gone
 # 12
 for i in 1 2 3 4 5; do signin bad x >/dev/null; done
 check "12 locked after 5 wrong"          "$(signin peleg x)" 429

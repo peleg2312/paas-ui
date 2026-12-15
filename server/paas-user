@@ -299,6 +299,7 @@ remove_user() {     # <name> <delete-home 0|1>: everything this VM keeps for the
   uid=$(id -u "$u" 2>/dev/null || true); h=$(home_of "$u")
   local_account "$u" && dir=0 || dir=1
   stop_ui "$u" disable --now; removed="$removed, UI service and run host"
+  [ ! -x "$P/bin/paas-git-login" ] || ! "$P/bin/paas-git-login" clear "$u" 2>/dev/null | grep -q forgotten || removed="$removed, kept git sign-in"
   if [ -n "$uid" ]; then
     removed="$removed, $(stop_schedules "$uid") running schedule(s)"
     kill_user "$u"
@@ -386,6 +387,7 @@ case "$cmd" in
     u=${1:-}; valid "$u"; [ "$u" != root ] || die "root cannot be locked here"
     usermod -L "$u" 2>/dev/null || echo "note: $u is a directory account: the gate's marker locks them here, the directory account itself stays as it is"
     touch "$ETC/$u.locked"                                     # the gate drops a live cookie of a locked user
+    [ ! -x "$P/bin/paas-git-login" ] || "$P/bin/paas-git-login" clear "$u" >/dev/null 2>&1 || true   # their kept git sign-in
     stop_ui "$u" stop; kill_user "$u"; echo "locked $u" ;;
   unlock)
     u=${1:-}; valid "$u"; usermod -U "$u" 2>/dev/null || true; rm -f "$ETC/$u.locked"; start_ui "$u"; echo "unlocked $u" ;;

@@ -153,6 +153,12 @@ A person's UI is `paas-ui@<name>.service`; the sign-in gate is `paas-gate`.
 
 The journal is capped at 1 GB (`/etc/systemd/journald.conf.d/paas.conf`, `SystemMaxUse=1G`).
 
+### Each person's git sign-in
+
+At sign-in the gate keeps the person's username and password, in memory, for the team's https git host only, so the
+git their brain runs pulls and pushes as them. `paas-git-login status dana`; turn off with a line `off` in
+`/etc/paas/git/login-hosts`. Details, and what to do when GitLab is SSO only: [GIT-SIGN-IN.md](GIT-SIGN-IN.md).
+
 ### Lock or offboard someone
 
 ```sh
