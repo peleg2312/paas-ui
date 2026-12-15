@@ -129,6 +129,18 @@ export class OmpLiveStream {
     return tool ? { toolName: tool.toolName, toolInput: tool.toolInput, toolId: tool.toolId } : null;
   }
 
+  /** omp asks to approve a plan: its card (the newest unfinished `propose`) shows the plan. */
+  showPlan(plan: string): { toolName: string; toolInput: unknown; toolId: string } | null {
+    const calls = [...this.toolsById.values()].filter((tool) => !tool.ended && tool.toolName === 'ExitPlanMode');
+    const tool = calls[calls.length - 1];
+    if (!tool) {
+      return null;
+    }
+    tool.toolInput = { ...(readObjectRecord(tool.toolInput) ?? {}), plan };
+    this.sendTool(tool, 'in_progress');
+    return { toolName: tool.toolName, toolInput: tool.toolInput, toolId: tool.toolId };
+  }
+
   /** Ends the run: reasoning still marked as streaming stops, and a call that never finished says so. */
   finish(aborted: boolean): void {
     for (const block of this.thinking.values()) {

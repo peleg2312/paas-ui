@@ -292,8 +292,13 @@ Why each setting:
   task, wait (and lsp when a language server is installed; started lazily). Fewer, familiar tools help a mid-size model
   pick the right one.
 - **Approvals: `tools.approvalMode: yolo`** (omp's own default, written out so it is visible): tools run without
-  approval prompts, as Claude Code in bypass; the web UI's Plan and Accept edits modes still give omp
-  `always-ask` / `write` per chat. Hooks' "ask" in yolo: see "Hooks" above.
+  approval prompts, as Claude Code in bypass; the web UI's Accept edits and Default modes still give omp
+  `write` / `always-ask` per chat. Hooks' "ask" in yolo: see "Hooks" above.
+- **Plan mode** (the web UI's Plan, with omp-host): omp's own plan mode, switched per message. omp keeps every tool
+  read-only except its plan file (`local://<slug>-plan.md`), adds its plan prompt, and the model submits the plan with
+  `propose <slug>`. The chat shows the plan card (Build / Revise). Build ends plan mode and omp builds the plan in the
+  same turn, without approval prompts; Revise keeps plan mode on for the next message. Approved plans are journaled in
+  the session, so a reload shows the card with its plan. Without omp-host (`OMP_HOST=0`) Plan is still `always-ask`.
 - **Edit format: `replace`** (`old_string`/`new_string`, as in Claude Code). omp's default `sloppy` is its own patch
   language and `hashline` addresses lines by hash; omp itself switches DeepSeek (and Kimi, MiniMax, ...) from hashline to
   replace, and open models are trained on str_replace-style edits.
