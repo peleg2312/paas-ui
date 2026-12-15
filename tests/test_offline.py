@@ -43,6 +43,19 @@ def write(p, text, mode=None):
         os.chmod(p, mode)
 
 
+# ---- the merge used when the VM has neither git nor diff3
+sys.path.insert(0, OFF)
+import paas_offline as po  # noqa: E402
+L = lambda xs: "".join(x + "\n" for x in xs).encode()  # noqa: E731
+b0 = L([f"l{i}" for i in range(20)])
+r, bad = po.merge3_py(L([f"l{i}" if i != 3 else "mine" for i in range(20)]), b0,
+                      L([f"l{i}" if i != 15 else "new" for i in range(20)] + ["tail"]))
+ok(not bad and b"mine" in r and b"new" in r and r.endswith(b"tail\n"), "python merge: edits in different places merge")
+r, bad = po.merge3_py(L([f"l{i}" if i != 3 else "mine" for i in range(20)]), b0, L([f"l{i}" if i != 3 else "new" for i in range(20)]))
+ok(bad and r.count(b"<<<<<<< yours") == 1, "python merge: the same line on both sides is a conflict")
+r, bad = po.merge3_py(L(["a", "x", "b"]), L(["a", "b"]), L(["b"]))
+ok(bad, "python merge: an edit right beside the other side's is a conflict (as git)")
+
 # ---- a repository with two releases
 g = os.path.join(T, "repo")
 os.makedirs(g)

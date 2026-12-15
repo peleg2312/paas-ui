@@ -249,8 +249,54 @@ def merge3(mine, base, new):
             r = subprocess.run(["diff3", "-m", "-L", "yours", "-L", "base", "-L", "new", fm, fb, fn], capture_output=True)
             if r.returncode in (0, 1):
                 return r.stdout, r.returncode == 1
-    return (b"<<<<<<< yours\n" + mine + (b"" if mine.endswith(b"\n") else b"\n") + b"=======\n" + new +
-            (b"" if new.endswith(b"\n") else b"\n") + b">>>>>>> new\n"), True
+    return merge3_py(mine, base, new)
+
+
+def merge3_py(mine, base, new):
+    """a line-based three-way merge (as diff3 -m) for a VM without git or diffutils"""
+    b, m, n = (x.splitlines(True) for x in (base, mine, new))
+
+    def hunks(other):
+        return [(i1, i2, other[j1:j2]) for op, i1, i2, j1, j2 in
+                difflib.SequenceMatcher(None, b, other, autojunk=False).get_opcodes() if op != "equal"]
+    hm, hn = hunks(m), hunks(n)
+    out, i, bad, x, y = [], 0, False, 0, 0
+    while x < len(hm) or y < len(hn):
+        # the next group of hunks that touch each other, from either side
+        cand = [h for h in (hm[x] if x < len(hm) else None, hn[y] if y < len(hn) else None) if h]
+        lo = min(h[0] for h in cand)
+        hi = lo
+        gm, gn = [], []
+        grew = True
+        while grew:
+            grew = False
+            # touching counts as overlapping (as git does): an edit right beside the other side's is a conflict
+            while x < len(hm) and hm[x][0] <= hi:
+                gm.append(hm[x]); hi = max(hi, hm[x][1]); x += 1; grew = True
+            while y < len(hn) and hn[y][0] <= hi:
+                gn.append(hn[y]); hi = max(hi, hn[y][1]); y += 1; grew = True
+        out += b[i:lo]
+
+        def side(g):
+            r, k = [], lo
+            for i1, i2, rep_ in g:
+                r += b[k:i1] + rep_
+                k = i2
+            return r + b[k:hi]
+        sm, sn = side(gm), side(gn)
+        if not gn:
+            out += sm
+        elif not gm:
+            out += sn
+        elif sm == sn:
+            out += sm
+        else:
+            bad = True
+            end = lambda L: L if not L or L[-1].endswith(b"\n") else L[:-1] + [L[-1] + b"\n"]  # noqa: E731
+            out += [b"<<<<<<< yours\n"] + end(sm) + [b"=======\n"] + end(sn) + [b">>>>>>> new\n"]
+        i = hi
+    out += b[i:]
+    return b"".join(out), bad
 
 
 def plan_merge(src_new, new_files, base_files, mine_files, src_dir, blobs, edits):

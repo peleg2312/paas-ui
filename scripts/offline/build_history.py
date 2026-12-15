@@ -81,7 +81,8 @@ with gzip.open(os.path.join(out, "manifests.json.gz"), "wt") as f:
     json.dump({"rev": rev, "commits": entries}, f, separators=(",", ":"))
 if also:
     name, frepo, frev = also
-    ftrees, fentries = history(frepo, frev, want)
+    fwant = {}
+    ftrees, fentries = history(frepo, frev, fwant)
     with gzip.open(os.path.join(out, f"manifests-{name}.json.gz"), "wt") as f:
         json.dump({"rev": frev, "commits": fentries}, f, separators=(",", ":"))
     head = trees[entries[-1]["sha"]]
@@ -112,6 +113,11 @@ if also:
                     pmap[p] = q
                 break
     json.dump(pmap, open(os.path.join(out, f"pathmap-{name}.json"), "w"), indent=0, sort_keys=True)
+    # only the versions of files that moved here can be merged: the rest of that repository is not needed
+    for t in ftrees.values():
+        for p, b in t.items():
+            if p in pmap and b in fwant:
+                want[b] = 1
     print(f"{name}: {len(fentries)} commits, {len(pmap)} files mapped to their place here")
 # the blobs, text only
 readers = [subprocess.Popen(["git", "-C", r, "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
