@@ -234,8 +234,23 @@ start_ui() {        # the UI, and the socket of its run host (systemd starts the
 stop_ui() { u=$1; shift; systemctl "$@" "paas-ui@$u" "paas-runner@$u.socket" "paas-runner@$u.service" >/dev/null 2>&1 || true; }
 
 # a Claude Code or omp of <name> is running (the gate's idle sweep asks the same): a chat turn, background work, a claude in
-# the Shell tab. pgrep exit 1 = none; any other failure counts as running
-engine_running() { pgrep -u "$1" -f '(^|/)(claude|omp)( |$)|claude-code/cli\.js' >/dev/null 2>&1; [ $? -ne 1 ]; }
+# the Shell tab. pgrep exit 1 = none; any other failure counts as running. Or omp-host (web-UI omp chats) replying: it stays
+# up idle, so only its busy marker counts (omp_busy)
+engine_running() {
+  pgrep -u "$1" -f '(^|/)(claude|omp)( |$)|claude-code/cli\.js' >/dev/null 2>&1; [ $? -ne 1 ] && return 0
+  omp_busy "$(home_of "$1")/.omp/run" "$(id -u "$1" 2>/dev/null)"
+}
+# <dir> <uid> [proc]: omp-host (addons/omp/host/omp-host.ts) keeps <dir>/busy-<pid> while a prompt runs; only a live
+# omp-host of <uid> counts (a crashed host's marker or a reused pid does not). The gate's ompBusy is the same check
+omp_busy() {
+  [ -n "$2" ] && [ -d "$1" ] || return 1
+  for f in "$1"/busy-*; do
+    pid=${f##*/busy-}; case $pid in ''|*[!0-9]*) continue ;; esac
+    d=${3:-/proc}/$pid; [ -d "$d" ] && [ "$(stat -c %u "$d" 2>/dev/null)" = "$2" ] || continue
+    tr '\0' '\n' < "$d/cmdline" 2>/dev/null | grep -q -E '(^|/)omp-host(\.ts)?$' && return 0
+  done
+  return 1
+}
 # the unit runs from older files: its working folder is not in the current release (ui/install-ui.sh), or was deleted
 stale_files() {
   pid=$(systemctl show -p MainPID --value "$1" 2>/dev/null); [ "${pid:-0}" != 0 ] || return 1
