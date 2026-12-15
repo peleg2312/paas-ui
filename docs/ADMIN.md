@@ -136,6 +136,7 @@ are kept), applies, then checks that the sign-in gate and the apply timer still 
 | Upgrade a git checkout | `paas upgrade` (git pull, backup, `paas apply --full`) |
 | Upgrade the dark site | on a PC with git: `sh scripts/update-pack.sh <the VM's commit>`; carry the .tar.gz over; on the VM: `paas upgrade paas-ui-update-<a>-<b>.tar.gz` |
 | Undo the last upgrade | `paas rollback` |
+| Upgrade or move the dark site in one package, keeping the VM's own changes | on a PC: `sh scripts/make-offline-installer.sh` (or Actions → Offline installer); on the VM: `sh install.sh plan`, `sh install.sh` ([OFFLINE-INSTALL.md](OFFLINE-INSTALL.md)) |
 
 `paas doctor` also warns when `install.conf` no longer matches paas.yaml (someone ran `install.sh` with flags):
 run `paas apply`, or put the change into paas.yaml.

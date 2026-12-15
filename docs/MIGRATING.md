@@ -25,6 +25,9 @@ Changes in behaviour:
 
 ## Steps (test on a copy of the VM first)
 
+An air-gapped VM installed from the `test_temp` zips: use the offline installer instead ([OFFLINE-INSTALL.md](OFFLINE-INSTALL.md)). It does
+the steps below, finds your own changes in the old copy and carries them over, and backs up and rolls back.
+
 This path was tested in a container, not on your VM. The paths in `/etc/paas` are the same as before, so accounts,
 ports, the API key, the certificate and the gate's settings carry over.
 
