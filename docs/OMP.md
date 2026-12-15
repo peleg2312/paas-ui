@@ -190,8 +190,9 @@ only the prompt omp built (`before_agent_start`), per group:
   or more, or 3 KB or more). A plugin's `docs/` and `references/` files are searchable too (they were never inlined).
 - **Shortened:** each MCP server's instructions (omp puts them under "MCP Server Instructions", up to 4,000 characters
   per server) when they are longer than `smart-picker.instructions-max` (800 characters): the first paragraph (cut at
-  ~300 characters) and every line that reads as a rule or warning (never, must, do not, always, only, confirm, warning,
-  destructive, ...; Hebrew lines too) stay, with a pointer line; the full text is found with `catalog_search` (kind
+  ~300 characters) and the lines that read as a rule or warning (never, must, do not, always, only, confirm, warning,
+  destructive, ...; Hebrew lines too), up to `instructions-max` characters of them, stay, with a pointer line; the
+  same for omp's notice of instructions from a server that connected after the prompt was built; the full text is found with `catalog_search` (kind
   "doc", group = the server). `smart-picker.instructions = off` keeps them whole. Ten servers with long instructions
   were ~11K tokens of every request on a person's VM.
 - **Stays in full:** every context file (`AGENTS.md`, the person's `~/.claude/CLAUDE.md`, each brain's `CLAUDE.md` or

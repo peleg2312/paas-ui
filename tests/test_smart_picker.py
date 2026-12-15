@@ -95,6 +95,9 @@ out.noSearch = P.build([block0, block1], tools, active.filter(t => t !== P.TOOL)
 out.bigMin = P.build([block0, block1], tools, active, skills, { ...settings, minGroup: 100 }).blocks.slice(0, 1)[0] === block0;
 out.settingsDefault = P.settings().on;
 out.instrSearch = P.renderResults(b.index.rank("quota magic word", "doc", "nas"), 1, 4000, "quota magic word");
+out.instrNotice = P.shortenServerSections("<system-notice id=\"mcp-instructions\">\nMCP server instructions changed.\n\n### nas\n" + nasInstr + "</system-notice>", new Set(["nas"]), 800);
+const manyRules = "Rules server.\n\n" + Array.from({ length: 60 }, (_, i) => `- Never touch volume vol${i} without a ticket.`).join("\n");
+out.ruleCap = P.shortenServerSections("### nas\n" + manyRules, new Set(["nas"]), 800).text;
 out.instrOff = P.build([block0, block1], tools, active, skills, { ...settings, instructions: false }).blocks[1].includes("Volume field 39");
 fs.rmSync(skillsDir, { recursive: true, force: true });
 console.log(JSON.stringify(out));
@@ -155,6 +158,10 @@ def main():
     ok("Volume field 39" not in b1 and "QZ-7731" not in b1, "long nas instructions still inlined")
     ok('[More of nas\'s instructions: `catalog_search` {"query": "<what you need>", "group": "nas"}]' in b1, "no search pointer for nas instructions")
     ok("QZ-7731" in o["instrSearch"], "instructions not found by search: " + o["instrSearch"][:200])
+    ok("Volume field 39" not in o["instrNotice"]["text"] and "Never delete a snapshot" in o["instrNotice"]["text"] and len(o["instrNotice"]["docs"]) == 1,
+       "omp's instructions notice not shortened")
+    ok(len(o["ruleCap"]) < 1400 and "vol0 " in o["ruleCap"] and "vol59" not in o["ruleCap"] and "More rules and details" in o["ruleCap"],
+       f"rule lines not capped ({len(o['ruleCap'])} chars)")
     ok(o["instrOff"], "smart-picker.instructions = off still cut the instructions")
     ok("`lsp` — LSP" in b0, "omp's own command lost")
     # skills: docs (3) grouped, kube (1) listed
