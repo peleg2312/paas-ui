@@ -7,6 +7,9 @@
 #   --storage DIR   a clone of storage-mcp-servers (default: a cached copy from GitHub, made here). With it the package
 #                   also moves a VM that runs the older web UI from the test_temp zips and keeps the changes made there
 #   --no-storage    leave that out (a VM that already runs paas-ui)
+#   --delta-from <old>   a small package for a VM that runs paas-ui <old> (installed by this installer): only the
+#                   files changed since <old>; the VM's <old> copy gives the rest, and any other VM is refused
+#                   (paas-ui-offline-<rev>-from-<old>.tar; implies --no-storage)
 #
 # Holds: the whole repository at <rev> (UI bundle, omp, Claude Code, paas-kit add-ons included), every earlier version
 # of its text files (to find and merge the VM's own changes) and the installer (scripts/offline/). Needs a full clone
@@ -15,10 +18,10 @@
 # docs/OFFLINE-INSTALL.md
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-STALE=0; REV=""; OUT=$PWD; STORAGE=""; NO_STORAGE=0
+STALE=0; REV=""; OUT=$PWD; STORAGE=""; NO_STORAGE=0; DELTA=""
 while [ $# -gt 0 ]; do
-  case "$1" in --allow-stale-ui) STALE=1 ;; --no-storage) NO_STORAGE=1 ;; --storage) STORAGE=$2; shift ;;
-  -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  case "$1" in --allow-stale-ui) STALE=1 ;; --no-storage) NO_STORAGE=1 ;; --storage) STORAGE=$2; shift ;; --delta-from) DELTA=$2; NO_STORAGE=1; shift ;;
+  -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) if [ -z "$REV" ] && git -C "$ROOT" rev-parse -q --verify "$1^{commit}" >/dev/null; then REV=$1; else OUT=$1; fi ;; esac
   shift
 done
@@ -41,12 +44,21 @@ if [ "$SRC" != "$BUILT" ]; then
   [ "$STALE" = 1 ] || exit 1
 fi
 NAME=paas-ui-offline-$SHORT
+if [ -n "$DELTA" ]; then
+  BSHA=$(git rev-parse "$DELTA^{commit}"); BSHORT=$(git rev-parse --short=7 "$BSHA"); NAME=$NAME-from-$BSHORT
+  STORAGE=""
+fi
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/$NAME/src"
 echo "1/4 the repository at $SHORT"
 git archive "$SHA" | tar -x -C "$W/$NAME/src"
 echo "2/4 checksums"
 (cd "$W/$NAME/src" && find . -type f | sed 's#^\./##' | LC_ALL=C sort | tr '\n' '\0' | xargs -0 sha256sum) > "$W/$NAME/SHA256SUMS"
+if [ -n "$DELTA" ]; then   # leave out what <old> already has (DELTA.json lists it); the web UI as its changed files
+  python3 -I "$ROOT/scripts/offline/make_delta.py" "$ROOT" "$BSHA" "$SHA" "$W/$NAME"
+  find "$W/$NAME/src" -depth -type d -empty -delete
+  mkdir -p "$W/$NAME/src"
+fi
 echo "3/4 earlier versions (to keep the VM's own changes)"
 if [ -n "$STORAGE" ]; then
   SREV=$(git -C "$STORAGE" rev-parse -q --verify main 2>/dev/null || git -C "$STORAGE" rev-parse HEAD)
@@ -59,7 +71,7 @@ python3 -I - "$W/$NAME/REV.json" <<PY
 import json, subprocess, sys
 f = lambda x: subprocess.run(["git", "-C", "$ROOT", "show", "-s", "--format=" + x, "--date=short", "$SHA"], capture_output=True, text=True).stdout.strip()
 json.dump({"sha": "$SHA", "short": "$SHORT", "date": f("%ad"), "subject": f("%s"),
-           "ui": open("$W/$NAME/src/ui/bundle/VERSION").read().strip()}, open(sys.argv[1], "w"), indent=1)
+           "ui": subprocess.run(["git", "-C", "$ROOT", "show", "$SHA:ui/bundle/VERSION"], capture_output=True, text=True).stdout.strip()}, open(sys.argv[1], "w"), indent=1)
 PY
 echo "4/4 the package"
 mkdir -p "$OUT"

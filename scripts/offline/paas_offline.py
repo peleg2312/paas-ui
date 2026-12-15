@@ -22,6 +22,10 @@ git does: a file only you changed stays yours, a file only the new version chang
 is merged line by line. Files edited by hand in /opt/paas (bin, gate, ui-tabs, tools) count as your changes too. When
 a merge has conflicts nothing is installed: the new copy holds the conflict markers, you fix them, run it again.
 
+A small package (paas-ui-offline-<new>-from-<old>.tar, scripts/make-offline-installer.sh --delta-from <old>) holds
+only the files that changed since <old>; it takes the others from the <old> copy the VM runs (/opt/paas/source) and
+refuses a VM that runs another version.
+
 Nothing outside the new copy changes before the backup is made. docs/OFFLINE-INSTALL.md has the whole procedure.
 """
 import difflib
@@ -88,6 +92,162 @@ def package():
     src = os.path.join(HERE, "src")
     rev = json.load(open(os.path.join(HERE, "REV.json")))
     return src, rev
+
+
+DELTA_FILE = os.path.join(HERE, "DELTA.json")
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def assemble(a):
+    """A small package: fill src/ with the files that did not change since its base, from the base copy on the VM
+    (only where that copy still has the base's version; else the base's text from history/blobs). Once."""
+    if not os.path.exists(DELTA_FILE):
+        return
+    src, rev = package()
+    done = os.path.join(HERE, ".delta-assembled")
+    if os.path.exists(done):
+        return
+    d = json.load(open(DELTA_FILE))
+    full = f"paas-ui-offline-{rev['short']}.tar"
+    cur = current_source(a)
+    if not cur:
+        die(f"this small package only adds what changed since paas-ui {d['base_short']}, and this VM has no paas-ui "
+            f"copy at /opt/paas/source to take the rest from: use the full package {full}")
+    ok = os.path.basename(cur.rstrip("/")) == d["base_short"]
+    try:
+        ok = ok or json.load(open(os.path.join(cur, ".offline-merge.json"))).get("rev") == d["base"]
+    except (OSError, ValueError):
+        pass
+    if not ok:
+        die(f"this small package upgrades paas-ui {d['base_short']} only, and this VM runs {cur}: use the full "
+            f"package {full}")
+    want = {}
+    for line in open(os.path.join(HERE, "SHA256SUMS")):
+        h, rel = line.rstrip("\n").split("  ", 1)
+        want[rel] = h
+    say(f"small package: the {len(d['take'])} files unchanged since {d['base_short']} come from {cur}")
+    blobs, missing, from_blobs = None, [], 0
+    for path, gb in sorted(d["take"].items()):
+        out = os.path.join(src, path)
+        if os.path.lexists(out):
+            continue
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        mine = os.path.join(cur, path)
+        if os.path.isfile(mine) and not os.path.islink(mine) and sha256_of(mine) == want.get(path):
+            shutil.copyfile(mine, out)
+        else:
+            if blobs is None:
+                blobs = Blobs()
+            data = blobs.get(gb)
+            if data is None or hashlib.sha256(data).hexdigest() != want.get(path):
+                if path.startswith("ui/bundle/paas-ui-") and ui_release_ready(cur):
+                    open(out, "w").close()    # a stand-in, as the small package that put this UI in left it
+                    continue
+                missing.append(path)
+                continue
+            with open(out, "wb") as f:
+                f.write(data)
+            from_blobs += 1
+        os.chmod(out, 0o755 if d["modes"].get(path) == "100755" else 0o644)
+    if missing:
+        die(f"{len(missing)} file(s) are changed or gone in {cur} and are not in this small package, e.g. "
+            f"{', '.join(missing[:5])}: use the full package {full}")
+    if from_blobs:
+        note(f"{from_blobs} of them were changed in {cur}: the {d['base_short']} version from history is used "
+             f"(your changes are merged in as usual)")
+    with open(done, "w") as f:
+        f.write(d["base"] + "\n")
+
+
+UI_RELEASES = R("/opt/paas/ui-releases")
+
+
+def ui_release_ready(cur):
+    """the UI release of the bundle in copy <cur> is installed (unpacked, same checksum)"""
+    try:
+        sums = open(os.path.join(cur, "ui", "bundle", "SHA256SUMS")).read()
+        return open(os.path.join(UI_RELEASES, sums[:12], ".bundle-sum")).read() == sums
+    except OSError:
+        return False
+
+
+def ui_stage():
+    """A small package with a new web UI: its release folder, made from the old one plus the changed files and checked
+    file by file against the new bundle's list, so ui/install-ui.sh finds it in place and unpacks nothing."""
+    if not os.path.exists(DELTA_FILE):
+        return
+    u = json.load(open(DELTA_FILE)).get("ui")
+    if not u:
+        return
+    new_id, old_id = u["new_sum"][:12], u["old_sum"][:12]
+    t = os.path.join(UI_RELEASES, new_id)
+    try:
+        if open(os.path.join(t, ".bundle-sum")).read() == u["new_sum"]:
+            return
+    except OSError:
+        pass
+    old = os.path.join(UI_RELEASES, old_id)
+    if not os.path.isdir(old):
+        die(f"the web UI this small package builds on is not in {old}: use the full package")
+    say(f"web UI: the new release {new_id} from {old_id} and the {len(u['files'])} files' list")
+    tmp = os.path.join(UI_RELEASES, ".offline-" + new_id)
+    shutil.rmtree(tmp, ignore_errors=True)
+    if subprocess.run(["cp", "-a", old, tmp]).returncode != 0:
+        shutil.rmtree(tmp, ignore_errors=True)
+        die(f"could not copy {old}")
+    if subprocess.run(["tar", "--no-same-owner", "-xzf", os.path.join(HERE, "ui-delta.tar.gz"), "-C", tmp]).returncode:
+        shutil.rmtree(tmp, ignore_errors=True)
+        die("could not unpack ui-delta.tar.gz: copy the package again")
+    files = u["files"]
+    for d, dirs, fs in os.walk(tmp, topdown=True):
+        for x in list(dirs) + fs:
+            full = os.path.join(d, x)
+            rel = os.path.relpath(full, tmp)
+            if rel == ".bundle-sum":
+                continue
+            if rel not in files:
+                if os.path.isdir(full) and not os.path.islink(full):
+                    shutil.rmtree(full)
+                    dirs.remove(x)
+                else:
+                    os.remove(full)
+    bad = []
+    for rel, (kind, mode, val) in files.items():
+        full = os.path.join(tmp, rel)
+        if kind == "d":
+            if not os.path.isdir(full):
+                bad.append(rel)
+        elif kind == "l":
+            if not os.path.islink(full) or os.readlink(full) != val:
+                bad.append(rel)
+        elif kind == "h":
+            tgt = files.get(val) or ["", 0, ""]
+            if os.path.islink(full) or not os.path.isfile(full) or sha256_of(full) != tgt[2]:
+                bad.append(rel)
+            else:
+                os.chmod(full, mode)
+        elif os.path.islink(full) or not os.path.isfile(full) or sha256_of(full) != val:
+            bad.append(rel)
+        else:
+            os.chmod(full, mode)
+    if bad:
+        shutil.rmtree(tmp, ignore_errors=True)
+        die(f"the web UI made from {old} does not match the new bundle ({len(bad)} files, e.g. {', '.join(bad[:4])}): "
+            f"use the full package")
+    with open(os.path.join(tmp, ".bundle-sum"), "w") as f:
+        f.write(u["new_sum"])
+    shutil.rmtree(t, ignore_errors=True)
+    os.rename(tmp, t)
+    if shutil.which("restorecon"):
+        subprocess.run(["restorecon", "-R", t], capture_output=True)
+    note(f"web UI release {new_id} ready (every file checked)")
 
 
 def load_history(name=""):
@@ -1098,6 +1258,8 @@ def wait_running(dst):
 def cmd_install(a, resume=False):
     need_root()
     src, rev = package()
+    if not os.path.exists(MARK) or resume:
+        ui_stage()      # a small package's new web UI, made and checked before anything else changes
     if os.path.exists(MARK):
         m = json.load(open(MARK))
         if not resume:
@@ -1274,10 +1436,13 @@ def parse(argv):
 
 
 def main():
+    os.umask(0o022)   # the new copy is code root runs: never group- or world-writable, whatever the shell's umask
     a = parse(sys.argv[1:])
     if a.get("no_source"):
         global current_source
         current_source = lambda _a: None  # noqa: E731
+    if a["cmd"] in ("plan", "install", "resume"):
+        assemble(a)
     if a["cmd"] == "plan":
         src, rev = package()
         verify_package(src, rev)

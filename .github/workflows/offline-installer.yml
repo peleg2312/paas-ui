@@ -10,6 +10,10 @@ on:
         description: 'Branch, tag or commit to package (default main)'
         required: false
         default: 'main'
+      delta_from:
+        description: 'Small package for a VM on this older version (e.g. c9f680b): only what changed since it'
+        required: false
+        default: ''
       publish:
         description: 'Also publish it as a release (offline-<rev>): a download with no GitHub sign-in'
         type: boolean
@@ -29,7 +33,15 @@ jobs:
       - name: The quick test of the installer
         run: python3 tests/test_offline.py
       - name: Build the package
-        run: sh scripts/make-offline-installer.sh HEAD "$RUNNER_TEMP/out"
+        env:
+          DELTA_FROM: ${{ github.event.inputs.delta_from }}
+        run: |
+          if [ -n "$DELTA_FROM" ]; then
+            sh scripts/make-offline-installer.sh --delta-from "$DELTA_FROM" HEAD "$RUNNER_TEMP/out"
+          else
+            sh scripts/make-offline-installer.sh HEAD "$RUNNER_TEMP/out"
+          fi
+          ls "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@v4
         with:
           name: paas-ui-offline-installer

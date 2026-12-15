@@ -259,6 +259,43 @@ ok(os.path.isdir(f"{root2}/opt/paas/ui") and not os.path.islink(f"{root2}/opt/pa
 ok("deny" in open(f"{root2}/etc/claude-code/managed-settings.json").read(), "move: rollback puts the managed settings back")
 ok("statusLine" in open(f"{root2}/home/alice/.claude/settings.json").read(), "move: rollback puts a person's settings back")
 
+# ---- a small package (--delta-from): v2 -> v3, only what changed; the rest from the VM's v2 copy
+write(f"{g}/install.sh", "#!/bin/sh\necho install v3\n", 0o755)
+write(f"{g}/server/v3.txt", "new in v3\n")
+sh("git", "-C", g, "add", "-A")
+sh("git", "-C", g, "commit", "-qm", "v3")
+V3 = sh("git", "-C", g, "rev-parse", "HEAD").stdout.strip()
+pk3 = os.path.join(T, "pkg3")
+os.makedirs(f"{pk3}/src")
+sh("sh", "-c", f"git -C {g} archive {V3} | tar -x -C {pk3}/src")
+sh("sh", "-c", f"cd {pk3}/src && find . -type f | sed 's#^\\./##' | sort | xargs sha256sum > ../SHA256SUMS")
+sh(sys.executable, "-I", f"{OFF}/make_delta.py", g, V2, V3, pk3)
+sh(sys.executable, "-I", f"{OFF}/build_history.py", g, V3, f"{pk3}/history")
+for f in ("install.sh", "paas_offline.py"):
+    shutil.copy2(f"{OFF}/{f}", pk3)
+json.dump({"sha": V3, "short": V3[:7], "date": "2026-01-02", "subject": "v3", "ui": "2.0"}, open(f"{pk3}/REV.json", "w"))
+ok(not os.path.exists(f"{pk3}/src/server/both.txt") and os.path.exists(f"{pk3}/src/server/v3.txt"),
+   "delta: the small package holds only what changed")
+env = dict(os.environ, PAAS_OFFLINE_ROOT=root, PAAS_OFFLINE_FAKE_INSTALL=fake)
+
+
+def run3(*a):
+    return subprocess.run([sys.executable, f"{pk3}/paas_offline.py"] + list(a), env=env, capture_output=True, text=True)
+
+
+r = run3("plan")        # the VM runs v1 (rolled back above): refused
+ok(r.returncode != 0 and "upgrades paas-ui " + V2[:7] + " only" in r.stderr, "delta: a VM on another version is refused")
+ok(not os.path.exists(f"{pk3}/src/server/both.txt"), "delta: nothing is filled in when refused")
+os.remove(f"{root}/opt/paas/source")
+os.symlink(f"/opt/paas-ui/releases/{V2[:7]}", f"{root}/opt/paas/source")   # the VM runs the merged v2 copy
+r = run3("plan")
+out = r.stdout + r.stderr
+ok(r.returncode == 0 and f"it came from {V2[:7]}" in out, "delta: plan on the v2 VM works" + ("" if r.returncode == 0 else ": " + out[-600:]))
+ok(open(f"{pk3}/src/server/both.txt").read() == lines.replace("line 25\n", "line 25 new\n"),
+   "delta: a file I changed in the v2 copy is filled in with the pristine v2 version (from history)")
+ok(os.stat(f"{pk3}/src/server/paas-user").st_mode & 0o111, "delta: a filled-in file gets its mode")
+ok("server/paas-user" in out and "your change" in out, "delta: my changes are still found and kept")
+
 shutil.rmtree(T, ignore_errors=True) if not os.environ.get("KEEP") else print(T)
 print(f"{'FAIL' if fails else 'ok'}: offline installer, {fails} failure(s)")
 sys.exit(1 if fails else 0)
