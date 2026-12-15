@@ -65,6 +65,9 @@ import {
 	requestRpcSelect,
 } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
 
+// paas-claude-hooks: runs SessionStart once per web chat (when the session gets the chat's id), not for spares
+process.env.PAAS_OMP_HOST = "1";
+
 type Json = Record<string, any>;
 type Factory = (cwd: string, options?: { interactivePrompts?: boolean }) => Promise<any>;
 type Output = (frame: Json) => void;
