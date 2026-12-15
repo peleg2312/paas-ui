@@ -13,6 +13,13 @@ Everyone:
                                               --engine omp (omp's models.yml apiKey): the key of the profile
                                               `env --engine omp` names; an ENGINE=omp profile only ever its own key
   paas-model check <name> [--json]            compatibility test: one forced tool call, plain and streamed
+  paas-model cache-check [--engine claude|omp|both] [--tokens N] [--json]
+                                              is the model server's prefix cache working for me? Four real
+                                              requests through my engine (as a chat would send them): a new chat
+                                              with N (12000) tokens of text no server has seen, a 2nd and 3rd turn
+                                              of that chat, and a new chat with the same text. Compares the time to
+                                              the first token and the cached tokens the server reports. Exit 0 =
+                                              the second turn was served from cache. docs/PREFIX-CACHE.md
 Root:
   paas-model add <name> --base-url URL --model M [--small-model M] [--context N] [--effort low|high|max]
                  [--label TEXT] [--engine claude|omp] [--tool-search true|false] [--extra-env "K=V K2=V2"]
@@ -841,6 +848,246 @@ def cmd_check(a):
     return 0 if r.get("ok") else 2
 
 
+# ---- cache-check: is the model server's prefix cache working? ---------------------------------------------------------
+# A chat resends its whole conversation every turn. A model server with prefix caching (vLLM: on by default) keeps the
+# work it did for the start of the last request, so the next turn only pays for what is new. That only happens when
+# the start of the request is byte for byte the same and the request reaches the same model server. This runs three
+# real requests through the person's own engine, so it goes the way a chat goes (managed settings, key helper,
+# Headroom, gateway, LiteLLM): a new chat with text no server has seen (cold), a second turn of that chat (should be a
+# cache hit), and a new chat with the same text (a hit only when new chats reach the same server).
+
+_WORDS = ("volume aggregate snapshot quota export lun mapping path array node controller disk shelf raid pool tier "
+          "replica schedule retention policy alert latency throughput iops capacity threshold owner team host port "
+          "fabric zone switch initiator target session cluster failover takeover giveback vserver namespace").split()
+
+
+def _cache_text(tokens, nonce):
+    """About `tokens` tokens of plain sentences that no model server has seen (the nonce is in every line)."""
+    import random
+    rnd = random.Random(nonce)
+    lines, n = [], 0
+    while n < tokens:
+        words = " ".join(rnd.choice(_WORDS) for _ in range(14))
+        lines.append(f"Note {nonce}-{len(lines)}: {words}.")
+        n += 22                                         # ~22 tokens a line for DeepSeek / Claude style tokenizers
+    return "Reference notes for a cache test (ignore their content):\n" + "\n".join(lines) + "\n\n"
+
+
+def _run_lines(cmd, stdin_text, cwd, env, timeout):
+    """Run an engine that prints JSON lines; return [(seconds since start, event)], exit code, stderr tail."""
+    t0 = time.monotonic()
+    try:
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+    except OSError as e:
+        return [], 127, str(e)
+    import threading
+    err = []
+    threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True).start()
+    try:
+        p.stdin.write(stdin_text or "")
+        p.stdin.close()
+    except OSError:
+        pass
+    out = []
+    timer = threading.Timer(timeout, p.kill)
+    timer.start()
+    try:
+        for line in p.stdout:
+            try:
+                out.append((time.monotonic() - t0, json.loads(line)))
+            except ValueError:
+                pass
+        rc = p.wait()
+    finally:
+        timer.cancel()
+    return out, rc, ("".join(err) or "").strip()[-400:]
+
+
+def _claude_turns(events):
+    """One measured request of `claude -p --output-format stream-json --include-partial-messages`."""
+    r = {"session": None, "ttft": None, "prompt": None, "cached": None, "error": None}
+    start = None
+    for t, e in events:
+        if e.get("type") == "system" and e.get("subtype") == "init":
+            r["session"] = e.get("session_id")
+            start = t
+        elif e.get("type") == "stream_event" and r["ttft"] is None and start is not None:
+            ev = e.get("event") or {}
+            if ev.get("type") == "content_block_delta":            # first thinking or text token: prefill is done
+                r["ttft"] = round(t - start, 3)
+        elif e.get("type") == "result":
+            u = e.get("usage") or {}
+            cached = u.get("cache_read_input_tokens") or 0
+            r["prompt"] = (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0) + cached
+            r["cached"] = cached
+            if e.get("is_error"):
+                r["error"] = str(e.get("result") or e.get("subtype"))[:300]
+    return r
+
+
+def _omp_turns(events):
+    """Each turn of `omp -p --mode json`: time from turn_start to the first streamed token, and its usage."""
+    turns, cur = [], None
+    for t, e in events:
+        ty = e.get("type")
+        if ty == "turn_start":
+            cur = {"start": t, "ttft": None, "prompt": None, "cached": None, "error": None}
+        elif cur and ty == "message_update" and cur["ttft"] is None:
+            cur["ttft"] = round(t - cur["start"], 3)
+        elif cur and ty == "message_end" and (e.get("message") or {}).get("role") == "assistant":
+            m = e["message"]
+            u = m.get("usage") or {}
+            cur["prompt"] = (u.get("input") or 0) + (u.get("cacheRead") or 0) + (u.get("cacheWrite") or 0)
+            cur["cached"] = u.get("cacheRead") or 0
+            if m.get("stopReason") == "error":
+                cur["error"] = str(m.get("errorMessage"))[:300]
+        elif cur and ty == "turn_end":
+            cur.pop("start", None)
+            turns.append(cur)
+            cur = None
+    return turns
+
+
+def _cache_runs_claude(text, cwd, timeout):
+    exe = shutil.which("claude") or "/usr/local/bin/claude"
+    # --append-system-prompt: gateways that admit only Claude Code's own prompt (the UI sends it the same way)
+    base = [exe, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+            "--strict-mcp-config", "--append-system-prompt", "paas-model cache-check: answer in one word."]
+    env = dict(os.environ)
+    runs, sessions = {}, []
+    ev, rc, err = _run_lines(base, text + "Reply with the single word OK.", cwd, env, timeout)
+    runs["cold"] = _claude_turns(ev)
+    if not ev:
+        runs["cold"]["error"] = runs["cold"]["error"] or f"claude exited {rc}: {err}"
+    sid = runs["cold"]["session"]
+    sessions.append(sid)
+    if sid and not runs["cold"]["error"]:
+        ev, rc, err = _run_lines(base + ["--resume", sid], "Reply with the single word OK again.", cwd, env, timeout)
+        runs["turn2"] = _claude_turns(ev)
+        ev, rc, err = _run_lines(base + ["--resume", sid], "Reply with the single word OK once more.", cwd, env, timeout)
+        runs["turn3"] = _claude_turns(ev)
+        ev, rc, err = _run_lines(base, text + "Reply with the single word OK.", cwd, env, timeout)
+        runs["newchat"] = _claude_turns(ev)
+        sessions.append(runs["newchat"]["session"])
+    # the test chats are not the person's: take their files away again
+    proj = os.path.join(CLAUDE, "projects")
+    for sid in filter(None, sessions):
+        for f in glob.glob(os.path.join(proj, "*", sid + ".jsonl")) + glob.glob(os.path.join(proj, "*", sid)):
+            shutil.rmtree(f, ignore_errors=True) if os.path.isdir(f) else os.remove(f)
+            d = os.path.dirname(f)                            # the test folder's project: gone when it holds no file
+            if not any(fs for _, _, fs in os.walk(d)):
+                shutil.rmtree(d, ignore_errors=True)
+    return runs
+
+
+def _cache_runs_omp(text, cwd, timeout):
+    exe = shutil.which("omp") or "/usr/local/bin/omp"
+    base = [exe, "-p", "--mode", "json", "--no-session", "--no-title"]
+    env = dict(os.environ)
+    ev, rc, err = _run_lines(base + ["--", text + "Reply with the single word OK.", "Reply with the single word OK again.",
+                                     "Reply with the single word OK once more."], "", cwd, env, timeout)
+    turns = _omp_turns(ev)
+    runs = {"cold": turns[0] if turns else {"ttft": None, "prompt": None, "cached": None,
+                                              "error": f"omp exited {rc}: {err}"}}
+    for k, t in zip(("turn2", "turn3"), turns[1:]):
+        runs[k] = t
+    if turns and not turns[0]["error"]:
+        ev, rc, err = _run_lines(base + ["--", text + "Reply with the single word OK."], "", cwd, env, timeout)
+        t = _omp_turns(ev)
+        if t:
+            runs["newchat"] = t[0]
+    return runs
+
+
+def cache_verdict(runs, tokens):
+    """Read the runs (cold, turn2, turn3, newchat) the way docs/PREFIX-CACHE.md explains them."""
+    cold, t2, t3, nc = (runs.get(k) or {} for k in ("cold", "turn2", "turn3", "newchat"))
+    err = next((r["error"] for r in (cold, t2, t3, nc) if r and r.get("error")), None)
+    if err or not t2:
+        return {"ok": False, "state": "error", "say": f"the test requests failed: {err or 'no second turn'}"}
+    reports = any((r.get("cached") or 0) > 0 for r in (cold, t2, t3, nc))
+
+    def hit(r):
+        if not r:
+            return None
+        if reports:                                           # the server says how much it read from its cache
+            # a hit leaves only the new words uncached; a miss leaves at least the new text (the engine's own
+            # system prompt may still be cached from earlier chats, so the cached count alone says little)
+            return (r.get("prompt") or 0) - (r.get("cached") or 0) < 0.25 * tokens
+        if r.get("ttft") is None or cold.get("ttft") is None:
+            return None
+        return r["ttft"] <= 0.6 * cold["ttft"]               # no numbers: judge by the time to the first token
+    h2, h3, hn = hit(t2), hit(t3), hit(nc)
+    how = "the server's cached-token counts" if reports else "the time to the first token"
+    fast = cold.get("ttft") is not None and cold["ttft"] < 0.4
+    if h2 != h3 and h3 is not None:
+        say = ("PARTLY working: one later turn of the chat came from the cache and one did not, so turns of one chat "
+               "reach different model servers. Ask the LiteLLM admin for session_affinity (docs/PREFIX-CACHE.md).")
+        state = "partly"
+    elif h2:
+        say = f"working: the second turn of a chat was served from the prefix cache (judged by {how})."
+        if hn is False:
+            say += (" A new chat with the same text was not: new chats reach another model server (several "
+                    "servers behind LiteLLM). Fine for chats; sticky routing per person (LiteLLM deployment_affinity) "
+                    "would also keep the shared system prompt warm.")
+        state = "ok"
+    elif not reports and fast:
+        say = (f"cannot tell: the first token came after {cold['ttft']} s even for new text, too fast to see a "
+               "difference. Run again with --tokens 60000.")
+        state = "unclear"
+    else:
+        say = (f"NOT working: the second turn of a chat re-read the whole prompt (judged by {how}). Ask the model "
+               "server's admin to check docs/PREFIX-CACHE.md: prefix caching on, one chat reaching one server "
+               "(LiteLLM session_affinity), nothing between the engine and the server rewriting the start of requests.")
+        state = "miss"
+    if not reports:
+        say += (" No request reported cached tokens: either the server does not report them (vLLM does with "
+                "--enable-prompt-tokens-details, and LiteLLM passes them on) or nothing was cached.")
+    return {"ok": state == "ok", "state": state, "say": say, "server_reports_cached": reports}
+
+
+def cmd_cache_check(a):
+    import tempfile
+    engine, tokens, timeout = "claude", 12000, 600
+    it = iter(a)
+    for x in it:
+        if x == "--engine":
+            engine = next(it, "")
+        elif x == "--tokens":
+            tokens = int(next(it, "12000"))
+        elif x == "--timeout":
+            timeout = int(next(it, "600"))
+        elif x != "--json":
+            die(f"cache-check: unknown option {x}")
+    if engine not in ("claude", "omp", "both"):
+        die("cache-check: --engine claude, omp or both")
+    nonce = f"{int(time.time())}{os.getpid()}"
+    text = _cache_text(tokens, nonce)
+    cwd = tempfile.mkdtemp(prefix="paas-cache-check-")
+    out = {}
+    try:
+        for e in (("claude", "omp") if engine == "both" else (engine,)):
+            runs = (_cache_runs_claude if e == "claude" else _cache_runs_omp)(text, cwd, timeout)
+            out[e] = {"runs": runs, **cache_verdict(runs, tokens)}
+    finally:
+        shutil.rmtree(cwd, ignore_errors=True)
+    if "--json" in a:
+        print(json.dumps({"tokens": tokens, **out}, indent=1))
+    else:
+        for e, r in out.items():
+            print(f"{e}: {tokens:,} tokens of new text")
+            for k, label in (("cold", "new chat, new text  "), ("turn2", "same chat, 2nd turn "),
+                             ("turn3", "same chat, 3rd turn "), ("newchat", "new chat, same text ")):
+                x = r["runs"].get(k)
+                if x:
+                    print(f"  {label} first token {x.get('ttft') if x.get('ttft') is not None else '?'} s   "
+                          f"prompt {x.get('prompt') or '?'}   cached {x.get('cached') if x.get('cached') is not None else '?'}"
+                          + (f"   ERROR {x['error']}" if x.get("error") else ""))
+            print(f"  -> {r['say']}")
+    return 0 if all(r["ok"] for r in out.values()) else 2
+
+
 # ---- self-test ------------------------------------------------------------------------------------------------------
 
 def self_test():
@@ -922,6 +1169,8 @@ def main(argv):
         cmd_env(a)
     elif cmd == "check":
         return cmd_check(a)
+    elif cmd == "cache-check":
+        return cmd_cache_check(a)
     elif cmd in ("add", "set"):
         cmd_add(a, cmd == "add")
     elif cmd == "key":

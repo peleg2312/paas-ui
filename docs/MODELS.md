@@ -90,6 +90,9 @@ to the VM key. The omp adapter reads `paas-model env --engine omp --json`: `base
 
 ## The check
 
+`paas-model cache-check [--engine claude|omp|both]` (any person) checks the model server's prefix cache through
+that person's own engine: see [PREFIX-CACHE.md](PREFIX-CACHE.md).
+
 `paas-model check <name>` (Status tab and Users tab: Check) sends, with the profile's key, a tiny tool definition and
 `tool_choice` forcing it, once plain and once with `stream: true`, 30 s each. It reports the latency, whether a
 `tool_use` block came back with valid JSON input, whether the SSE stream parsed (`message_start` ...
@@ -106,7 +109,8 @@ are not used unless `PAAS_MODEL_PROXY=1`.
   thinking blocks through. `paas-model check` covers the first tool call; if multi-turn chats fail with HTTP 400 about
   `reasoning_content`, upgrade LiteLLM.
 - `cache_control`, `top_k` and tool_result `is_error` are ignored by DeepSeek; caching is automatic: keep system
-  prompts and tool lists stable.
+  prompts and tool lists stable. `paas-model cache-check` shows whether the model server's prefix cache works for a
+  person, and [PREFIX-CACHE.md](PREFIX-CACHE.md) is the guide for the vLLM / LiteLLM admin (sticky routing).
 - If the server rejects `tool_reference` blocks (tool search), set `--tool-search false`.
 
 ## Unattended runs
