@@ -756,12 +756,19 @@ def check(src, quiet=False):
     elif src:
         ok.append(f"/opt/paas/source -> {src}")
     if src:
-        diff = []
+        diff, soft = [], []
         for s, d in deployed_pairs(src):
             a, b = os.path.join(src, s), os.path.join(OPT, d)
             if os.path.isfile(a) and not os.path.islink(a):
-                if not os.path.isfile(b) or read_entry(a) != read_entry(b):
-                    diff.append(d)
+                if not os.path.isfile(b):
+                    diff.append(d + " (missing)")
+                elif read_entry(a) != read_entry(b):
+                    # /opt/paas/tools is everyone's ~/.claude/tools (a link): a person's session, a brain hook or an
+                    # older kit can write there after the installer copied it. Reported, never a reason to roll back
+                    (soft if d.startswith("tools/") else diff).append(d)
+        for d in soft:
+            ok.append(f"note: /opt/paas/{d} differs from the new copy (changed after the install: compare with "
+                      f"diff {os.path.join(src, 'tools/claude-tools', d[6:])} /opt/paas/{d})")
         if diff:
             bad.append(f"{len(diff)} installed file(s) differ from the new copy (install cut off?): " + ", ".join(diff[:6]))
         else:
