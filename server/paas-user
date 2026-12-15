@@ -19,6 +19,7 @@
 #                                 host (a group token) or for one repository (a project token); every account's git and
 #                                 paas-brain pull with it (https urls)
 #   paas-user list [--json]       everyone, with port, locked and running
+#   paas-user brain-sync [--json] everyone's brains: synced lately, behind, the last sync failure (git sign-in, unreachable)
 #   paas-user refresh [<name>|--all|--pending]   restart the UIs (and run hosts) an update left on older files or settings:
 #                                 at once for a person with no claude / omp running, later for the others (the gate retries
 #                                 every 10 s while /run/paas/restart-pending has names). install.sh runs it; a UI that is
@@ -450,6 +451,49 @@ case "$cmd" in
     RESTARTED=0
     for n in $(printf '%s\n' "$@" | sort -u); do valid "$n"; refresh_one "$n"; done
     [ $RESTARTED = 0 ] || { sleep 1; gc_releases; } ;;
+  brain-sync)
+    # is everyone's brain really in step with git: each person's team brain (paas-team sync-status, read from their clone,
+    # no network) and the VM brains they have on (paas-brain sync-status), as that person
+    json=0; [ "${1:-}" = --json ] && json=1
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    for f in "$ETC"/*.env; do
+      [ -f "$f" ] || continue
+      u=$(basename "$f" .env); id "$u" >/dev/null 2>&1 || continue
+      for t in team brain; do
+        b="$P/bin/paas-$t"; [ -x "$b" ] || continue
+        timeout 30 runuser -u "$u" -- sh -c 'cd "$HOME" 2>/dev/null || cd /; exec "$@"' sh python3 "$b" sync-status --json \
+          > "$tmp/$u.$t" 2>/dev/null || true
+      done
+      : > "$tmp/$u.seen"
+    done
+    python3 - "$tmp" "$json" <<'EOP'
+import json, os, sys, time
+tmp, js = sys.argv[1], sys.argv[2] == "1"
+def rd(p):
+    try:
+        return json.loads(open(p).read().strip().splitlines()[-1])
+    except (OSError, ValueError, IndexError):
+        return None
+rows = []
+for f in sorted(os.listdir(tmp)):
+    if not f.endswith(".seen"):
+        continue
+    u = f[:-5]
+    team, vm = rd(os.path.join(tmp, u + ".team")), rd(os.path.join(tmp, u + ".brain"))
+    rows.append({"name": u, "team": team, "brains": (vm or {}).get("brains", [])})
+if js:
+    print(json.dumps({"ok": True, "users": rows}))
+else:
+    ago = lambda t: f"{int((time.time() - t) // 3600)} h ago" if t else "never"
+    for r in rows:
+        bits = []
+        t = r["team"] or {}
+        if t.get("state") not in (None, "none"):
+            bits.append(f"team {t.get('team')}: {t['state']} (synced {ago(t.get('last_sync'))})" + (f" {t['error']['kind']}" if t.get("error") else ""))
+        bits += [f"{b['name']}: {b['state']}" for b in r["brains"]]
+        print(f"{r['name']:<20} " + ("; ".join(bits) or "no brain"))
+EOP
+    ;;
   list)
     json=0; [ "${1:-}" = --json ] && json=1
     if [ $json = 1 ]; then printf '['; fi
