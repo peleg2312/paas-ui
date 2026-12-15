@@ -2,17 +2,24 @@ import { readFile } from 'node:fs/promises';
 
 import spawn from 'cross-spawn';
 
+import { type ConfiguredModel, readAgentJson, readConfiguredModels } from '@/modules/providers/list/omp/omp-config.js';
 import { findOmpSessionFile } from '@/modules/providers/list/omp/omp-paths.js';
 import { buildOmpEnv, resolveOmpBinary } from '@/modules/providers/list/omp/omp-runtime.provider.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
+  AnyRecord,
   ProviderCurrentActiveModel,
   ProviderModelOption,
   ProviderModelsDefinition,
 } from '@/shared/types.js';
 import { buildDefaultProviderCurrentActiveModel, readObjectRecord, readOptionalString } from '@/shared/utils.js';
 
-const DEFAULT_OPTION: ProviderModelOption = { value: 'default', label: 'Default (omp config)' };
+/** When omp's models cannot be read: its configured default, with the efforts the UI offers omp (capabilities). */
+const DEFAULT_OPTION: ProviderModelOption = {
+  value: 'default',
+  label: 'Default (omp config)',
+  effort: { values: ['off', 'low', 'high', 'max'].map((value) => ({ value })) },
+};
 
 /** Used when `omp models --json` cannot run: omp then picks its configured default. */
 export const OMP_FALLBACK_MODELS: ProviderModelsDefinition = {
@@ -60,6 +67,84 @@ const runOmpModelsJson = (): Promise<string | null> => new Promise((resolve) => 
   child.on('close', (code) => finish(code === 0 ? stdout : null));
 });
 
+/** omp's thinking levels, least to most; `off` is not one (no --thinking off is sent as no reasoning). */
+const OMP_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+/** What omp offers a reasoning model that declares no ladder of its own. */
+const OMP_DEFAULT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh'];
+
+/**
+ * The effort menu of one model: `off`, then one entry per level the model really tells apart. A DeepSeek model
+ * behind LiteLLM (compat.reasoningEffortMap: minimal/low -> low, medium/high/xhigh -> high, max -> max) gets
+ * off/low/high, and max too once its models.yml entry declares DeepSeek's ladder (thinking.efforts low/high/max,
+ * which install.sh writes): five levels that reach the model as two would be five choices for two behaviours.
+ * Undefined for a model without reasoning. Exported for tests.
+ */
+export function ompEffortFor(model: AnyRecord, defaultLevel?: string): ProviderModelOption['effort'] {
+  if (model.reasoning !== true) {
+    return undefined;
+  }
+  const thinking = model.thinking;
+  const declared = Array.isArray(thinking)
+    ? thinking
+    : Array.isArray(readObjectRecord(thinking)?.efforts) ? (readObjectRecord(thinking)?.efforts as unknown[]) : null;
+  const levels = (declared ?? OMP_DEFAULT_LEVELS)
+    .filter((level): level is string => typeof level === 'string' && OMP_LEVELS.includes(level));
+  const map = readObjectRecord(readObjectRecord(model.compat)?.reasoningEffortMap);
+  const wireOf = (level: string) => (map && typeof map[level] === 'string' ? (map[level] as string) : level);
+  // one level per distinct wire value; the level named like its wire value stands for the group when there is one
+  const byWire = new Map<string, string>();
+  for (const level of levels) {
+    const wire = wireOf(level);
+    const current = byWire.get(wire);
+    if (!current || (current !== wire && level === wire)) {
+      byWire.set(wire, level);
+    }
+  }
+  const values = ['off', ...byWire.values()];
+  const declaredDefault = readOptionalString(readObjectRecord(thinking)?.defaultLevel);
+  const preferred = [defaultLevel, declaredDefault, 'high'].find((level) => level && values.includes(level));
+  // behind LiteLLM with no way to turn thinking off (no compat.reasoningDisableMode), omp sends its lowest tier
+  const offIsLowest = Boolean(map) && !readOptionalString(readObjectRecord(model.compat)?.reasoningDisableMode);
+  return {
+    default: preferred,
+    values: values.map((value) => (value === 'off' && offIsLowest
+      ? { value, description: 'The least thinking this model allows (it cannot be switched off here)' }
+      : { value })),
+  };
+}
+
+/**
+ * The catalog from the person's omp config files: the models in models.yml (what this site actually serves; omp's
+ * own listing also names catalog models nobody can reach here), with "<model> (default)" first, config.yml's
+ * default model and offering its effort menu (the composer only offers effort for the model it has selected, and
+ * "Default" is selected in a new chat). Null when the files name no model. Exported for tests.
+ */
+export function buildOmpCatalogFromConfig(models: AnyRecord | null, config: AnyRecord | null): ProviderModelsDefinition | null {
+  const configured = readConfiguredModels(models);
+  if (!configured.length) {
+    return null;
+  }
+  const defaultLevel = readOptionalString(config?.defaultThinkingLevel);
+  const defaultSelector = readOptionalString(readObjectRecord(config?.modelRoles)?.default);
+  const defaultModel = configured.find((entry) => entry.selector === defaultSelector) ?? configured[0];
+  const label = (entry: ConfiguredModel) => readOptionalString(entry.model.name) ?? readOptionalString(entry.model.id) ?? entry.selector;
+  const describe = (entry: ConfiguredModel) => {
+    const context = typeof entry.model.contextWindow === 'number' ? entry.model.contextWindow : null;
+    return context ? `${entry.selector}, ${context.toLocaleString('en-US')} tokens` : entry.selector;
+  };
+  const options: ProviderModelOption[] = [{
+    value: 'default',
+    // the chip shows the label without its "(...)": the model's name
+    label: `${label(defaultModel)} (default)`,
+    description: describe(defaultModel),
+    effort: ompEffortFor(defaultModel.model, defaultLevel),
+  }];
+  for (const entry of configured) {
+    options.push({ value: entry.selector, label: label(entry), description: describe(entry), effort: ompEffortFor(entry.model, defaultLevel) });
+  }
+  return { OPTIONS: options, DEFAULT: 'default' };
+}
+
 /** Turns `omp models --json` output into the app's model catalog. Exported for tests. */
 export function parseOmpModelsJson(output: string): ProviderModelsDefinition | null {
   let parsed: unknown;
@@ -96,20 +181,11 @@ export function parseOmpModelsJson(output: string): ProviderModelsDefinition | n
     seen.add(selector);
 
     const contextWindow = typeof model.contextWindow === 'number' ? model.contextWindow : null;
-    const thinking = Array.isArray(model.thinking)
-      ? model.thinking.filter((level: unknown): level is string => typeof level === 'string' && level !== 'off')
-      : [];
-
     options.push({
       value: selector,
       label: readOptionalString(model.name) ?? id ?? selector,
       description: contextWindow ? `${selector}, ${contextWindow} tokens` : selector,
-      effort: model.reasoning === true
-        ? {
-          default: thinking.includes('high') ? 'high' : undefined,
-          values: ['off', ...thinking].map((value) => ({ value })),
-        }
-        : undefined,
+      effort: ompEffortFor(model),
     });
   }
 
@@ -117,6 +193,12 @@ export function parseOmpModelsJson(output: string): ProviderModelsDefinition | n
 }
 
 async function loadOmpModels(): Promise<ProviderModelsDefinition> {
+  // the person's own config first: no omp process (its start probes providers and runs the launcher's route
+  // check), and only the models this site serves
+  const fromConfig = buildOmpCatalogFromConfig(readAgentJson('models.yml'), readAgentJson('config.yml'));
+  if (fromConfig) {
+    return fromConfig;
+  }
   const output = await runOmpModelsJson();
   return (output && parseOmpModelsJson(output)) || OMP_FALLBACK_MODELS;
 }

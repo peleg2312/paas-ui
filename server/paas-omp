@@ -157,10 +157,13 @@ def build_files(url, model, label=None, context=None):
         base = dict(team["models"][0])
     except (KeyError, IndexError, TypeError):
         base = {}
-    entry = {"reasoning": True, "maxTokens": 65536, **base, "id": model, "name": label or model,
+    # the team file's name (install.sh --name, or "DeepSeek" for a Claude-style alias) unless a profile names it
+    named = base.get("name") if base.get("id") == model and base.get("name") not in (None, "", model) else None
+    entry = {"reasoning": True, "maxTokens": 65536, **base, "id": model, "name": label or named or model,
              "contextWindow": context or base.get("contextWindow", 524288)}
     if "compat" in entry and looks_deepseek(base.get("id")) and not looks_deepseek(model):
         entry.pop("compat")             # chosen for a DeepSeek id by the install; not for another model
+        entry.pop("thinking", None)     # DeepSeek's low/high/max ladder, which goes with that compat
     provider = {"type": "litellm", "discovery": {"type": "litellm"}, **team,
                 "baseUrl": url, "apiKey": f"!{PAAS_MODEL} api-key --engine omp", "models": [entry]}
     models = {"providers": {"litellm": provider}}

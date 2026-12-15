@@ -1,5 +1,13 @@
 import { readFile } from 'node:fs/promises';
 
+import {
+  type ConfiguredModel,
+  readAgentJson,
+  readConfiguredModels,
+  readOmpContextWindow,
+  readOmpModelName,
+} from '@/modules/providers/list/omp/omp-config.js';
+import { isBlankOmpText } from '@/modules/providers/list/omp/omp-live-stream.js';
 import { findOmpSessionFile } from '@/modules/providers/list/omp/omp-paths.js';
 import { mapOmpToolCall, ompPartId, readOmpContentText, refineOmpToolInput } from '@/modules/providers/list/omp/omp-tool-mapping.js';
 import { parseFilesInputTag, parseImagesInputTag } from '@/shared/image-attachments.js';
@@ -123,7 +131,11 @@ export function readOmpTokenUsage(branch: AnyRecord[]): AnyRecord | null {
     const input = Number(usage.input || 0) + Number(usage.cacheRead || 0) + Number(usage.cacheWrite || 0);
     const output = Number(usage.output || 0);
     if (input + output > 0) {
-      return { used: input + output, inputTokens: input, outputTokens: output, breakdown: { input, output } };
+      const selector = readOptionalString(message?.provider) && readOptionalString(message?.model)
+        ? `${message?.provider}/${message?.model}`
+        : null;
+      const total = readOmpContextWindow(selector);
+      return { used: input + output, ...(total ? { total } : {}), inputTokens: input, outputTokens: output, breakdown: { input, output } };
     }
   }
   return null;
@@ -257,6 +269,8 @@ export class OmpSessionsProvider implements IProviderSessions {
     const toolUses = new Map<string, NormalizedMessage>();
     /** omp's own tool name per call: the result refines the card by it (todo state, absolute paths). */
     const ompToolNames = new Map<string, string>();
+    /** models.yml, read on the first assistant message (for the reply footer's model name). */
+    let configuredModels: ConfiguredModel[] | undefined;
 
     for (const entry of entries) {
       const message = readObjectRecord(entry.message);
@@ -296,14 +310,14 @@ export class OmpSessionsProvider implements IProviderSessions {
         if (retried && message.stopReason === 'error') {
           continue;
         }
-        const model = readOptionalString(message.model);
+        const model = readOmpModelName(configuredModels ??= readConfiguredModels(readAgentJson('models.yml')), readOptionalString(message.provider), readOptionalString(message.model));
         const parts = Array.isArray(message.content) ? message.content : [];
         parts.forEach((rawPart, index) => {
           const part = readObjectRecord(rawPart);
           const id = rowId(index);
           if (part?.type === 'thinking' && typeof part.thinking === 'string' && part.thinking.trim()) {
             normalized.push(createNormalizedMessage({ ...base, id, kind: 'thinking', content: part.thinking }));
-          } else if (part?.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+          } else if (part?.type === 'text' && typeof part.text === 'string' && !isBlankOmpText(part.text)) {
             normalized.push(createNormalizedMessage({
               ...base,
               id,
