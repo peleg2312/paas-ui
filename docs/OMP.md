@@ -25,6 +25,7 @@ What lands on the VM:
 |---|---|
 | `/opt/paas/omp/` | `bun`, `app/node_modules` (unpacked again only when the bundle's checksum changes) |
 | `/usr/local/bin/omp` | the command: `paas-omp route -q` (Headroom, below; `paas-omp sync -q` instead when the person has no `~/.omp/agent/config.yml` yet, e.g. ssh before the first web sign-in), then `exec /opt/paas/omp/bun .../pi-coding-agent/src/cli.ts "$@"` (omp's sources, not its 21 MB `dist/cli.js`, see "Memory"; `PAAS_OMP_ENTRY=dist` at install keeps the bundle) |
+| `/usr/local/bin/omp-prompt-report`, `/opt/paas/omp/app/omp-prompt-report.ts` | what fills a fresh chat's first request, before and after the smart picker ("What fills the first request", below); read-only |
 | `/usr/local/bin/omp-host`, `/opt/paas/omp/app/omp-host.ts` | all of one person's web-UI chats in one process (`addons/omp/host/omp-host.ts`, "Memory"); also runs `paas-omp route -q` (or `sync -q`) first |
 | `/etc/paas/omp/models.yml` | provider `litellm` (`type: litellm`, `discovery: {type: litellm}`), base URL, the model (reasoning, context, max output, DeepSeek `compat` block, see "Tuning"); key from `!/opt/paas/bin/paas-api-key` (the same `/etc/paas/api-key` Claude Code uses; `addons/omp/install.sh --api-key-cmd` for another) |
 | `/etc/paas/omp/config.yml` | `modelRoles.default: litellm/<model>`, `skills.customDirectories: [~/.claude/skills]`, and the tuned settings below ("Tuning"), one `#` comment per setting |
@@ -211,6 +212,18 @@ the mock A/B ("Compare", below) shows the same pass rate on every set with 30-40
 judge a group line worse than a full list: check with the real-model command there before relying on it for a team,
 and turn it off per person (`smart-picker = off` in `~/.omp/agent/paas-extensions.conf`) or per team
 (`/etc/paas/omp/extensions.conf`).
+
+**What fills the first request.** `omp-prompt-report` builds a fresh chat's session the way `omp render-system` does
+(settings, model, context files, skills, rules, extensions, MCP servers), runs the extensions' `before_agent_start`
+once as a chat's first message does, and prints the token estimate (characters / 4) of the system prompt before and
+after the extensions (the difference is the smart picker), of each part (headings, each context file, each MCP
+server's command lines, the skills list, MCP server instructions) and of each tool schema. Nothing is sent to a model
+and nothing is saved. Run it as the person in the folder their web chats use:
+
+    sudo -u <person> -H omp-prompt-report --cwd /home/<person>/chats      # --json for machines, --show for the text
+
+Without it (an older install), omp's own `omp render-system` prints the prompt before the extensions and
+`omp render-system --tool-prompts` the tool schemas.
 
 **Checked at install.** After installing, `install.sh` runs `check-extensions.sh`, which starts one headless omp per
 extension (`omp --mode rpc --no-session --offline --trusted-extension <file>`). That is omp's own loader, with a

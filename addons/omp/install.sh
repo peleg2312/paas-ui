@@ -12,6 +12,7 @@
 #                            it and omp-host first run `paas-omp route -q`, so omp follows Headroom on or off
 #                            (`paas-omp sync -q` for a person who has no ~/.omp/agent/config.yml yet)
 #   /usr/local/bin/omp-host  all of one person's web-UI chats in one process (host/omp-host.ts)
+#   /usr/local/bin/omp-prompt-report  what fills a chat's first request, before and after the smart picker
 #   /etc/paas/omp/models.yml the team's model: LiteLLM as provider "litellm", key from /opt/paas/bin/paas-api-key,
 #                            DeepSeek compat block (--compat)
 #   /etc/paas/omp/extensions paas's omp extensions (extensions/*.ts), given to each person by paas-omp sync; their
@@ -91,6 +92,13 @@ printf '#!/bin/sh\n%s\nexec %s/bun %s "$@"\n' "$ROUTE" "$D" "$CLI" > "$BIN.new";
 HOSTBIN=$(dirname "$BIN")/omp-host
 cp "$HERE/host/omp-host.ts" "$D/app/omp-host.ts.new"; chmod 644 "$D/app/omp-host.ts.new"; mv "$D/app/omp-host.ts.new" "$D/app/omp-host.ts"
 printf '#!/bin/sh\n%s\nexec %s/bun %s/app/omp-host.ts "$@"\n' "$ROUTE" "$D" "$D" > "$HOSTBIN.new"; chmod 755 "$HOSTBIN.new"; mv "$HOSTBIN.new" "$HOSTBIN"
+
+# omp-prompt-report: what fills a fresh chat's first request (system prompt parts, tool schemas), before and after the
+# smart picker; read-only, no model call (prompt-report.ts). Run as the person: `omp-prompt-report`, or as root
+# `sudo -u <person> -H omp-prompt-report --cwd /home/<person>/chats`.
+REPORTBIN=$(dirname "$BIN")/omp-prompt-report
+cp "$HERE/prompt-report.ts" "$D/app/omp-prompt-report.ts.new"; chmod 644 "$D/app/omp-prompt-report.ts.new"; mv "$D/app/omp-prompt-report.ts.new" "$D/app/omp-prompt-report.ts"
+printf '#!/bin/sh\n%s\nexec %s/bun %s/app/omp-prompt-report.ts "$@"\n' "$ROUTE" "$D" "$D" > "$REPORTBIN.new"; chmod 755 "$REPORTBIN.new"; mv "$REPORTBIN.new" "$REPORTBIN"
 
 # paas's omp extensions: paas-omp sync copies /etc/paas/omp/extensions/* into each person's ~/.omp/agent/extensions
 # and removes the ones paas put there that are gone from here; stale paas files here go first.
