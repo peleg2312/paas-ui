@@ -609,6 +609,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.
 
 const CSS = `
 .paas [hidden]{display:none!important}
+.paas .syncbar{display:flex;flex-direction:column;gap:6px;margin:0 0 var(--s3)}
+.paas .sb{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:var(--fs-sm);line-height:1.4;padding:7px 10px;border:1px solid hsl(var(--border));border-radius:8px;background:hsl(var(--card))}
+.paas .sb.ok{border-color:transparent;background:none;padding:0 2px;color:hsl(var(--muted-foreground))}
+.paas .sb.warn{border-color:color-mix(in srgb,var(--c-warn) 35%,hsl(var(--border)));background:color-mix(in srgb,var(--c-warn) 7%,hsl(var(--card)))}
+.paas .sb.bad{border-color:color-mix(in srgb,var(--c-bad) 35%,hsl(var(--border)));background:color-mix(in srgb,var(--c-bad) 7%,hsl(var(--card)))}
+.paas .sb .dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--c-ok)}
+.paas .sb.warn .dot{background:var(--c-warn)}.paas .sb.bad .dot{background:var(--c-bad)}
+.paas .sb .sbt{flex:1 1 240px;min-width:0}.paas .sb .sbt b{font-weight:600;color:hsl(var(--foreground))}
+.paas .sb details{flex-basis:100%;margin:0 0 0 16px}.paas .sb details code{font-size:12px;word-break:break-word}
 .paas .head .sub{font-variant-numeric:tabular-nums}
 .paas .cap-seg{margin:0 0 var(--s4)}
 .paas .list>.li.cap-row{flex-wrap:nowrap;align-items:center;transition:background-color .12s}
@@ -709,6 +718,7 @@ export function mount(container, api) {
   if (!linked && !firstRunSeen) brainsFirst = api.rpc('GET', 'brains-list').catch((e) => ({ ok: false, out: String(e.message || e) }));
   const noBrainInUse = (r) => !!(r && r.ok && Array.isArray(r.brains) && !r.brains.some((b) => b.on && !b.required));
   container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Brain', 'Loading…')}
+    <div class="syncbar" role="status" aria-live="polite" hidden></div>
     <div class="subtabs tabs" role="tablist" aria-label="Brain sections">${SHOWN.map(([k, l]) =>
       `<button type="button" role="tab" id="brain-tab-${k}" aria-controls="brain-pane" data-k="${k}" aria-selected="${k === shownKey(tab)}" tabindex="${k === shownKey(tab) ? 0 : -1}">${l}</button>`).join('')}</div>
     <div class="guard"></div><div class="pane" id="brain-pane" role="tabpanel" aria-labelledby="brain-tab-${shownKey(tab)}">${skeleton('cards')}</div></div>`;
@@ -796,6 +806,32 @@ export function mount(container, api) {
     }
     render();
   }
+
+  // is the brain in step with git: one line when it is, a warning with the fix when it is not (GET sync-status)
+  const syncBox = container.querySelector('.syncbar');
+  const SYNC_ACT = { sync: 'Sync now', apply: 'Update my copy', pull: 'Pull now' };
+  async function loadSync(fetchIt) {
+    const r = await api.rpc('GET', `sync-status${fetchIt ? '?fetch=1' : ''}`).catch(() => null);
+    if (container.isConnected && r?.ok) paintSync(r);
+  }
+  function paintSync(r) {
+    syncBox.hidden = !r.items.length;
+    syncBox.innerHTML = r.items.map((x, i) => `<div class="sb ${x.level}"><span class="dot" aria-hidden="true"></span>
+      <span class="sbt"><b>${esc(x.title)}</b> · ${esc(x.text)}</span>
+      ${x.action ? `<button type="button" class="btn ${x.level === 'ok' ? 'ghost' : 'tonal'} sm sba" data-i="${i}">${icon('refresh')}${SYNC_ACT[x.action]}</button>` : ''}
+      ${x.detail ? `<details><summary class="sub">Details</summary><code>${esc(x.detail)}</code></details>` : ''}</div>`).join('');
+    syncBox.querySelectorAll('.sba').forEach((b) => b.addEventListener('click', async () => {
+      const x = r.items[+b.dataset.i];
+      const done = busy(b, x.action === 'sync' ? 'Syncing…' : 'Updating…');
+      const res = x.action === 'sync' ? await runSync()
+        : await api.rpc('POST', x.action === 'apply' ? 'brains-sync' : 'brains-update', { name: x.name }).catch((e) => ({ out: String(e.message || e) }));
+      done();
+      if (!res.ok) say(false, `${SYNC_ACT[x.action]}: ${res.out || 'failed'}`);
+      else if (x.action === 'apply') say(true, 'Updated. Start a new chat to use the new version.');
+      loadSync(false);
+    }));
+  }
+  loadSync(false).then(() => loadSync(true));
 
   let capCounts = {};
   // the switch on top of Capabilities: Skills · Agents · MCP & hooks, each with its count (hidden when 0)
@@ -1162,6 +1198,7 @@ export function mount(container, api) {
       const r = await runSync();
       done();
       if (r.ok) st.say(r.out || 'Synced.'); else st.error(`Not synced: ${r.out || 'unknown error'}`);
+      loadSync(false);
     });
     box.querySelector('.tcp')?.addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(cur.remote); st.say('Copied'); } catch { st.say('Could not copy: select the url and copy it by hand.'); }

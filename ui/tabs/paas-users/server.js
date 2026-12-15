@@ -96,6 +96,11 @@ const routes = {
     // the JSON is on stdout; a stray line on stderr (a locale warning, a note) must not turn the page into an error 500
     try { return { ok: true, users: JSON.parse(r.stdout.trim() || '[]') }; } catch { return { ok: false, out: `paas-user list gave no JSON: ${r.out.slice(0, 600)}` }; }
   },
+  // everyone's brain sync: each person's team brain and the VM brains they have on (read from their files, no git call)
+  'GET /brain-sync': async () => {
+    const r = await run(['brain-sync', '--json']);
+    try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { ok: false, out: r.out }; }
+  },
   'POST /add': async (b) => {
     if (!name(b)) return { ok: false, out: 'Name: lower-case letters, digits, . _ - (e.g. dana; a local account cannot start with a digit)' };
     if (pw(b).length < 8 || /[\r\n:]/.test(pw(b))) return { ok: false, out: 'Password: at least 8 characters, no line breaks or colons' };

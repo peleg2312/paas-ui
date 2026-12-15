@@ -633,6 +633,64 @@ const brainRun = (args) => (BRAIN_BIN ? run(BRAIN_BIN, args, 600000) : { ok: fal
 const bnamed = (n, fn) => (BNAME.test(String(n || '')) ? fn(n) : { ok: false, out: 'Brain name: lower-case letters, digits, - and _, starting with a letter' });
 const broot = (fn) => (ROOT ? fn() : { ok: false, out: 'Only root manages the brains of this VM' });
 
+// Is this person's brain really in step with git? The team brain (paas-team sync-status: their clone, last sync, ahead /
+// behind, the last failure; fetch=1 asks the git server first, at most every 5 minutes) and the VM brains they have on
+// (paas-brain sync-status: root's hourly pull, and whether they are on the VM copy's version). Each item carries a
+// level (ok | warn | bad), one plain sentence and the action that fixes it, for the Brain tab and the chat's Brain chip.
+const lastJson = (out) => { try { return JSON.parse(String(out || '').trim().split('\n').pop()); } catch { return null; } };
+const agoText = (t) => {
+  if (!t) return 'never';
+  const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+};
+const FAIL_TEXT = {
+  auth: 'the git server refused your sign-in. Sign out and in again, or add a token in Settings, Git.',
+  unreachable: 'the git server could not be reached. It is tried again at the next chat.',
+  missing: 'the brain\'s git repository was not found (moved, or you have no access). Ask your admin.',
+  conflict: 'your copy and the server\'s have both changed. Click Sync now; if it stays, ask your admin.',
+  local: 'files in your copy were changed by hand, so it was not pulled.',
+};
+function describeSync(x) {
+  const name = x.title || x.name || x.team;
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  if (x.kind === 'team') {
+    const base = { kind: 'team', name: x.team, title: name, state: x.state, last_sync: x.last_sync || null, action: 'sync' };
+    switch (x.state) {
+      case 'ok': return { ...base, level: 'ok', text: `Synced ${agoText(x.last_sync)}`, action: null };
+      case 'ahead': return { ...base, level: 'ok', text: `Synced ${agoText(x.last_sync)}; ${plural(x.ahead, 'save')} of yours not sent yet` };
+      case 'behind': return { ...base, level: 'warn', text: `${plural(x.behind, 'update')} on the server not pulled yet: chats still use the old version` };
+      case 'stale': return { ...base, level: 'warn', text: `Not synced for over ${x.stale_hours || 24} hours (last ${agoText(x.last_sync)}): it may be out of date` };
+      case 'local_changes': return { ...base, level: 'warn', text: `Not pulled: ${FAIL_TEXT.local}` };
+      case 'failed': return { ...base, level: 'bad', text: `Sync failed ${agoText(x.error?.at)}: ${FAIL_TEXT[x.error?.kind] || (x.error?.message || 'unknown error')}`, detail: x.error?.message || '' };
+      case 'no_remote': return { ...base, level: 'ok', text: 'Kept on this VM only (no git server)', action: null };
+      default: return null;
+    }
+  }
+  const base = { kind: 'vm', name: x.name, title: name, state: x.state, last_sync: x.last_sync || null, action: null };
+  switch (x.state) {
+    case 'ok': return { ...base, level: 'ok', text: `Up to date, pulled ${agoText(x.last_sync)}` };
+    case 'local': return { ...base, level: 'ok', text: 'A folder on this VM (no git)' };
+    case 'outdated': return { ...base, level: 'warn', text: 'A newer version is on the VM: you still have the old one', action: 'apply' };
+    case 'stale': return { ...base, level: 'warn', text: `Not pulled from git for over 24 hours (last ${agoText(x.last_sync)}): ask your admin`, action: ROOT ? 'pull' : null };
+    case 'failed': return { ...base, level: 'bad', text: `The VM's copy could not be pulled ${agoText(x.error?.at)}: ask your admin to check its git access`, detail: x.error?.message || '', action: ROOT ? 'pull' : null };
+    case 'missing': return { ...base, level: 'bad', text: 'This brain is gone from the VM: pick another in Brains' };
+    default: return null;
+  }
+}
+async function syncStatus(fetchIt) {
+  const [team, vm] = await Promise.all([
+    TEAM_BIN ? run('python3', [TEAM_BIN, 'sync-status', '--json', ...(fetchIt ? ['--fetch'] : [])], 60000) : null,
+    BRAIN_BIN ? run(BRAIN_BIN, ['sync-status', '--json'], 30000) : null,
+  ]);
+  const t = team && lastJson(team.out);
+  const v = vm && lastJson(vm.out);
+  const items = [t && t.state && t.state !== 'none' ? describeSync({ ...t, kind: 'team' }) : null,
+    ...((v && v.brains) || []).map((b) => describeSync({ ...b, kind: 'vm' }))].filter(Boolean);
+  const rank = { ok: 0, warn: 1, bad: 2 };
+  const worst = items.reduce((w, x) => (rank[x.level] > rank[w] ? x.level : w), 'ok');
+  return { ok: true, items, level: items.length ? worst : null, checked: Math.floor(Date.now() / 1000) };
+}
+
 let marketList = null;   // {pending, at, p}: the last `paas-market list --json`
 const routes = {
   // the Marketplace from inside the Brain tab: what can be added to this person's own Claude, and adding it (paas-market,
@@ -666,6 +724,9 @@ const routes = {
   'POST /brains-set': (_q, b) => broot(() => bnamed(b.name, (n) => brainRun(['set', n, b.default ? '--default' : '--no-default', b.required ? '--required' : '--no-required']))),
   'POST /brains-update': (_q, b) => broot(() => (b.name ? bnamed(b.name, (n) => brainRun(['update', n])) : brainRun(['update']))),
   'POST /brains-remove': (_q, b) => broot(() => bnamed(b.name, (n) => brainRun(['remove', n]))),
+  'GET /sync-status': (q) => syncStatus(q.get('fetch') === '1'),
+  // after a VM brain was updated: this person's copy of it again (plugins, rules), as at sign-in
+  'POST /brains-sync': () => brainRun(['sync']),
   'POST /brains-apply': () => broot(() => (USER_BIN ? run(USER_BIN, ['provision', '--all'], 900000) : { ok: false, out: 'paas-user is not installed' })),
   'GET /overview': () => overview(),
   'GET /search': async (q) => {
