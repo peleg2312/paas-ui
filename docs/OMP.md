@@ -19,8 +19,8 @@ What lands on the VM:
 | Path | What |
 |---|---|
 | `/opt/paas/omp/` | `bun`, `app/node_modules` (unpacked again only when the bundle's checksum changes) |
-| `/usr/local/bin/omp` | the command: `paas-omp route -q` (Headroom, below), then `exec /opt/paas/omp/bun .../pi-coding-agent/src/cli.ts "$@"` (omp's sources, not its 21 MB `dist/cli.js`, see "Memory"; `PAAS_OMP_ENTRY=dist` at install keeps the bundle) |
-| `/usr/local/bin/omp-host`, `/opt/paas/omp/app/omp-host.ts` | all of one person's web-UI chats in one process (`addons/omp/host/omp-host.ts`, "Memory"); also runs `paas-omp route -q` first |
+| `/usr/local/bin/omp` | the command: `paas-omp route -q` (Headroom, below; `paas-omp sync -q` instead when the person has no `~/.omp/agent/config.yml` yet, e.g. ssh before the first web sign-in), then `exec /opt/paas/omp/bun .../pi-coding-agent/src/cli.ts "$@"` (omp's sources, not its 21 MB `dist/cli.js`, see "Memory"; `PAAS_OMP_ENTRY=dist` at install keeps the bundle) |
+| `/usr/local/bin/omp-host`, `/opt/paas/omp/app/omp-host.ts` | all of one person's web-UI chats in one process (`addons/omp/host/omp-host.ts`, "Memory"); also runs `paas-omp route -q` (or `sync -q`) first |
 | `/etc/paas/omp/models.yml` | provider `litellm` (`type: litellm`, `discovery: {type: litellm}`), base URL, the model (reasoning, context, max output, DeepSeek `compat` block, see "Tuning"); key from `!/opt/paas/bin/paas-api-key` (the same `/etc/paas/api-key` Claude Code uses; `addons/omp/install.sh --api-key-cmd` for another) |
 | `/etc/paas/omp/config.yml` | `modelRoles.default: litellm/<model>`, `skills.customDirectories: [~/.claude/skills]`, and the tuned settings below ("Tuning"), one `#` comment per setting |
 | `/opt/paas/bin/paas-omp` | per-person sync (below) |
@@ -51,9 +51,13 @@ would create, update or remove, writes nothing, and exits 1 when something would
 When `paas-model` is installed (model profiles), `paas-omp sync` writes `models.yml` and `config.yml` from
 `paas-model env --engine omp --json` instead of copying `/etc/paas/omp`: the provider and model entry of
 `/etc/paas/omp/models.yml` (discovery, compat, reasoning, max output) with the profile's LiteLLM address (with `/v1`
-added), model id, label and context, and `paas-model api-key` as the key command. A DeepSeek compat block is
+added), model id, label and context, and `paas-model api-key --engine omp` as the key command (the key of that
+same profile; an `ENGINE=omp` profile without a key gets none, never the VM's key). A DeepSeek compat block is
 dropped when the profile switches from a DeepSeek id to one that does not say deepseek. Without paas-model, or with
-no profile in force, the files in `/etc/paas/omp` are used. After `paas-model use <name>` run `paas-omp sync`.
+no profile in force, the files in `/etc/paas/omp` are used. After `paas-model use <name>` run `paas-omp sync`. A
+running omp-host notices the rewritten `models.yml`/`config.yml` (mtime and size) at the next chat it opens or
+prewarms, re-reads them and the key, and drops its spare session: new chats use the new model; chats already
+open keep their model.
 
 ### Brains
 

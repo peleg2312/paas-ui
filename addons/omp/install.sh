@@ -10,6 +10,7 @@
 #   /opt/paas/omp            Bun + the agent (from bundle/omp-<ver>.tar.xz.part-*), unpacked only when the bundle changed
 #   /usr/local/bin/omp       the command (runs omp's TypeScript sources: less memory than its bundled dist/cli.js);
 #                            it and omp-host first run `paas-omp route -q`, so omp follows Headroom on or off
+#                            (`paas-omp sync -q` for a person who has no ~/.omp/agent/config.yml yet)
 #   /usr/local/bin/omp-host  all of one person's web-UI chats in one process (host/omp-host.ts)
 #   /etc/paas/omp/models.yml the team's model: LiteLLM as provider "litellm", key from /opt/paas/bin/paas-api-key,
 #                            DeepSeek compat block (--compat)
@@ -27,7 +28,7 @@ D=${PAAS_OMP_DIR:-/opt/paas/omp}
 ETC=${PAAS_OMP_ETC:-/etc/paas/omp}
 BIN=${PAAS_OMP_BIN:-/usr/local/bin/omp}
 URL=""; MODEL=""; LABEL=""; CTX=262144; MAXOUT=65536; KEYCMD=/opt/paas/bin/paas-api-key; COMPAT=auto
-SYNC=${PAAS_OMP_SYNC:-/opt/paas/bin/paas-omp}    # per-person sync; the launchers run its fast `route -q`
+SYNC=${PAAS_OMP_SYNC:-/opt/paas/bin/paas-omp}    # per-person sync; the launchers run its fast `route -q` (or `sync -q`)
 while [ $# -gt 0 ]; do
   case "$1" in
     --url) URL=${2:?--url wants the LiteLLM address}; shift 2 ;;
@@ -72,7 +73,11 @@ CLI=$PKGDIR/src/cli.ts
 if [ "${PAAS_OMP_ENTRY:-src}" = dist ] || [ ! -f "$CLI" ]; then CLI=$PKGDIR/dist/cli.js; fi
 # Before each start the launchers point the person's models.yml at Headroom or LiteLLM (/etc/paas-kit/route.json):
 # omp takes the address only from models.yml. File reads only (~30 ms); never stops omp from starting.
-ROUTE="[ ! -x $SYNC ] || $SYNC route -q </dev/null >/dev/null 2>&1 || :"
+# A person with no paas config yet (ssh'ed in before their first web sign-in, which provisions it) gets a full
+# `sync` instead: without its config.yml omp probes public model catalogs and finds no key.
+ROUTE="if [ -x $SYNC ]; then
+  if [ -f \"\${OMP_AGENT_DIR:-\$HOME/.omp/agent}/config.yml\" ]; then $SYNC route -q; else $SYNC sync -q; fi </dev/null >/dev/null 2>&1 || :
+fi"
 mkdir -p "$(dirname "$BIN")"
 printf '#!/bin/sh\n%s\nexec %s/bun %s "$@"\n' "$ROUTE" "$D" "$CLI" > "$BIN.new"; chmod 755 "$BIN.new"; mv "$BIN.new" "$BIN"
 

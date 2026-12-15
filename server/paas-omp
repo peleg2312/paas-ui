@@ -164,7 +164,7 @@ def profile_files():
     if "compat" in entry and looks_deepseek(base.get("id")) and not looks_deepseek(model):
         entry.pop("compat")             # chosen for a DeepSeek id by the install; not for another model
     provider = {"type": "litellm", "discovery": {"type": "litellm"}, **team,
-                "baseUrl": url, "apiKey": f"!{PAAS_MODEL} api-key", "models": [entry]}
+                "baseUrl": url, "apiKey": f"!{PAAS_MODEL} api-key --engine omp", "models": [entry]}
     models = {"providers": {"litellm": provider}}
     config = load_marked(os.path.join(ETC, "config.yml"))
     config = {**config, "modelRoles": {**(config.get("modelRoles") or {}), "default": f"litellm/{model}"}}
