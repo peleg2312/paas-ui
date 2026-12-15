@@ -92,6 +92,16 @@ Rollback restores the backup and points /opt/paas/source back (or removes it, fo
 storage-mcp-servers), removes units the new version added and sets aside settings files it wrote (`*.from-new-version`).
 The new copy stays in /opt/paas-ui/releases to look into or delete.
 
+## A small package for a VM already on paas-ui
+
+A VM that runs a paas-ui version this installer put in needs only what changed since then:
+`sh scripts/make-offline-installer.sh --delta-from <its version>` (or Actions -> Offline installer, "delta_from")
+makes `paas-ui-offline-<new>-from-<old>.tar`. Claude Code, the dev tools, plugins and other parts that did not change
+stay out; a new UI bundle is in it when the web UI changed. On the VM the steps are the same (`sh install.sh plan`,
+`sh install.sh`): it first fills itself in from the `<old>` copy at /opt/paas/source (a file you changed there is
+taken from the package's history instead, and your change is merged as usual). A VM on any other version is refused:
+use the full package.
+
 ## Later upgrades
 
 The same: build a new package on the PC, carry it, `sh install.sh plan`, `sh install.sh`. Your changes are found again

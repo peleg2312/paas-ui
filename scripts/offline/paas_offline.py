@@ -22,6 +22,10 @@ git does: a file only you changed stays yours, a file only the new version chang
 is merged line by line. Files edited by hand in /opt/paas (bin, gate, ui-tabs, tools) count as your changes too. When
 a merge has conflicts nothing is installed: the new copy holds the conflict markers, you fix them, run it again.
 
+A small package (paas-ui-offline-<new>-from-<old>.tar, scripts/make-offline-installer.sh --delta-from <old>) holds
+only the files that changed since <old>; it takes the others from the <old> copy the VM runs (/opt/paas/source) and
+refuses a VM that runs another version.
+
 Nothing outside the new copy changes before the backup is made. docs/OFFLINE-INSTALL.md has the whole procedure.
 """
 import difflib
@@ -88,6 +92,75 @@ def package():
     src = os.path.join(HERE, "src")
     rev = json.load(open(os.path.join(HERE, "REV.json")))
     return src, rev
+
+
+DELTA_FILE = os.path.join(HERE, "DELTA.json")
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def assemble(a):
+    """A small package: fill src/ with the files that did not change since its base, from the base copy on the VM
+    (only where that copy still has the base's version; else the base's text from history/blobs). Once."""
+    if not os.path.exists(DELTA_FILE):
+        return
+    src, rev = package()
+    done = os.path.join(HERE, ".delta-assembled")
+    if os.path.exists(done):
+        return
+    d = json.load(open(DELTA_FILE))
+    full = f"paas-ui-offline-{rev['short']}.tar"
+    cur = current_source(a)
+    if not cur:
+        die(f"this small package only adds what changed since paas-ui {d['base_short']}, and this VM has no paas-ui "
+            f"copy at /opt/paas/source to take the rest from: use the full package {full}")
+    ok = os.path.basename(cur.rstrip("/")) == d["base_short"]
+    try:
+        ok = ok or json.load(open(os.path.join(cur, ".offline-merge.json"))).get("rev") == d["base"]
+    except (OSError, ValueError):
+        pass
+    if not ok:
+        die(f"this small package upgrades paas-ui {d['base_short']} only, and this VM runs {cur}: use the full "
+            f"package {full}")
+    want = {}
+    for line in open(os.path.join(HERE, "SHA256SUMS")):
+        h, rel = line.rstrip("\n").split("  ", 1)
+        want[rel] = h
+    say(f"small package: the {len(d['take'])} files unchanged since {d['base_short']} come from {cur}")
+    blobs, missing, from_blobs = None, [], 0
+    for path, gb in sorted(d["take"].items()):
+        out = os.path.join(src, path)
+        if os.path.lexists(out):
+            continue
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        mine = os.path.join(cur, path)
+        if os.path.isfile(mine) and not os.path.islink(mine) and sha256_of(mine) == want.get(path):
+            shutil.copyfile(mine, out)
+        else:
+            if blobs is None:
+                blobs = Blobs()
+            data = blobs.get(gb)
+            if data is None or hashlib.sha256(data).hexdigest() != want.get(path):
+                missing.append(path)
+                continue
+            with open(out, "wb") as f:
+                f.write(data)
+            from_blobs += 1
+        os.chmod(out, 0o755 if d["modes"].get(path) == "100755" else 0o644)
+    if missing:
+        die(f"{len(missing)} file(s) are changed or gone in {cur} and are not in this small package, e.g. "
+            f"{', '.join(missing[:5])}: use the full package {full}")
+    if from_blobs:
+        note(f"{from_blobs} of them were changed in {cur}: the {d['base_short']} version from history is used "
+             f"(your changes are merged in as usual)")
+    with open(done, "w") as f:
+        f.write(d["base"] + "\n")
 
 
 def load_history(name=""):
@@ -1278,6 +1351,8 @@ def main():
     if a.get("no_source"):
         global current_source
         current_source = lambda _a: None  # noqa: E731
+    if a["cmd"] in ("plan", "install", "resume"):
+        assemble(a)
     if a["cmd"] == "plan":
         src, rev = package()
         verify_package(src, rev)
