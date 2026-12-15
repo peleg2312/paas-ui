@@ -29,6 +29,8 @@
  *   smart-picker.top         = 5      results per search
  *   smart-picker.embeddings  = auto   auto | off | <embedding model id>
  *   smart-picker.tools / .skills / .docs = on   what may go behind search
+ *   smart-picker.instructions = on         long MCP server instructions: rule lines and the first paragraph stay,
+ *   smart-picker.instructions-max = 800    the rest is found with catalog_search (over this many characters)
  * /paas-picker shows the state. Off: only that command is registered; no tool, no prompt change.
  * Dependency-free (node:* only).
  */
@@ -84,6 +86,8 @@ export interface Settings {
 	skills: boolean;
 	docs: boolean;
 	skillBodyBytes: number;
+	instructions?: boolean;
+	instructionsMax?: number;
 }
 export function settings(): Settings {
 	const c = readConf();
@@ -96,6 +100,8 @@ export function settings(): Settings {
 		skills: isOn(conf(c, `${NAME}.skills`, "on")),
 		docs: isOn(conf(c, `${NAME}.docs`, "on")),
 		skillBodyBytes: num(c, `${NAME}.skill-body-bytes`, 4000),
+		instructions: isOn(conf(c, `${NAME}.instructions`, "on")),
+		instructionsMax: num(c, `${NAME}.instructions-max`, 800),
 	};
 }
 
@@ -510,6 +516,83 @@ export function rewriteDocs(blocks: string[], groups: Group[]): { blocks: string
 	return { blocks: out.map(b => b.replace(/\n{3,}/g, "\n\n")), removed };
 }
 
+/** A line of MCP server instructions that reads as a rule or a warning: it always stays in the prompt. */
+const RULE_LINE = /\b(never|must|do not|don't|dont|always|only|required|forbidden|not allowed|prohibited|warning|important|caution|careful|confirm|approval|before (you|running|any)|destructive|irreversible)\b|!{1}\s*$|[֐-׿]/i;
+
+type InstrDoc = { path: string; body: string; set: string };
+/** Server sections ("### <server>" lines, `servers` = the MCP server names, so a "### " line inside a server's own
+ * text is not taken for the next server) of a text: each one over `max` characters keeps its first paragraph (cut at
+ * ~300 characters) and the lines that read as a rule or warning (RULE_LINE; Hebrew lines too, which the rule words
+ * cannot judge) up to `max` characters; the rest goes behind search (kind "doc", the server as group). Exported for
+ * tests. */
+export function shortenServerSections(text: string, servers: Set<string>, max: number): { text: string; docs: InstrDoc[] } {
+	const docs: InstrDoc[] = [];
+	const lines = text.split("\n");
+	const outLines: string[] = [];
+	let i = 0;
+	while (i < lines.length) {
+		const h = /^### (.+)$/.exec(lines[i]);
+		if (!h || !servers.has(h[1].trim())) {
+			outLines.push(lines[i++]);
+			continue;
+		}
+		const server = h[1].trim();
+		let j = i + 1;
+		while (j < lines.length && !(/^### (.+)$/.test(lines[j]) && servers.has(lines[j].slice(4).trim()))) j++;
+		const body = lines.slice(i + 1, j).join("\n");
+		outLines.push(lines[i]);
+		if (body.trim().length <= max || body.includes(`\`${TOOL}\` {"query"`)) {
+			outLines.push(...lines.slice(i + 1, j));
+		} else {
+			const paras = body.trim().split(/\n\s*\n/);
+			let first = paras[0].trim();
+			if (first.length > 300) {
+				const cut = first.slice(0, 300);
+				const dot = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(".\n"));
+				first = (dot > 120 ? cut.slice(0, dot + 1) : cut) + " …";
+			}
+			const firstSet = new Set(paras[0].split("\n").map(l => l.trim()));
+			const rules: string[] = [];
+			let used = 0;
+			let more = false;
+			for (const l of body.split("\n")) {
+				if (!l.trim() || firstSet.has(l.trim()) || !RULE_LINE.test(l) || /^\[truncated\]$/.test(l.trim())) continue;
+				if (used + l.length > max) {
+					more = true;
+					continue;
+				}
+				rules.push(l);
+				used += l.length + 1;
+			}
+			outLines.push(
+				first,
+				...rules,
+				`[${more ? "More rules and details" : "More"} of ${server}'s instructions: \`${TOOL}\` {"query": "<what you need>", "group": "${server}"}]`,
+				"",
+			);
+			docs.push({ path: `mcp-instructions:${server}`, body, set: server });
+		}
+		i = j;
+	}
+	return { text: outLines.join("\n"), docs };
+}
+
+/** "## MCP Server Instructions" of the system prompt, shortened per server (shortenServerSections). Exported for
+ * tests. */
+export function rewriteInstructions(blocks: string[], servers: Set<string>, max: number): { blocks: string[]; docs: InstrDoc[] } {
+	const docs: InstrDoc[] = [];
+	const out = blocks.map(b => {
+		const at = b.indexOf("## MCP Server Instructions");
+		if (at < 0) return b;
+		const nextH2 = b.slice(at + 2).search(/\n## (?!#)/);
+		const end = nextH2 < 0 ? b.length : at + 2 + nextH2;
+		const r = shortenServerSections(b.slice(at, end), servers, max);
+		docs.push(...r.docs);
+		return b.slice(0, at) + r.text + b.slice(end);
+	});
+	return { blocks: out, docs };
+}
+
 /** omp's "Tool command inventory changed" notice without the lines of commands that the rewritten prompt lists or
  * that are behind search (omp adds the notice when an extension changed the prompt's first block, and would list every
  * MCP command again). "" when nothing is left to announce. Exported for tests. */
@@ -772,6 +855,16 @@ export function build(blocks: string[], tools: Json[], activeTools: string[], sk
 	const unlisted = mcp.filter(t => !listed.has(t.name));
 	const omittedAllGrouped = unlisted.every(t => toolGroups.some(g => g.name === t.mcpServerName));
 	out = rewriteTools(out, toolGroups, omittedAllGrouped);
+	// long MCP server instructions: rules and the first paragraph stay, the rest behind search
+	if (s.instructions !== false && canSearch) {
+		const ri = rewriteInstructions(out, new Set(byServer.keys()), s.instructionsMax ?? 800);
+		out = ri.blocks;
+		for (const d of ri.docs) {
+			const its = docItems(d).map(it => ({ ...it, title: `${d.set} server instructions` }));
+			items.push(...its);
+			groups.push({ kind: "doc", name: `${d.set} instructions`, items: its, hidden: true });
+		}
+	}
 	// skills
 	const listedSkills = new Set<string>();
 	for (const b of blocks) {
@@ -851,6 +944,7 @@ export default function paasSmartPicker(pi: Json): void {
 	let sig = "";
 	let lastError = "";
 	let mode = "bm25";
+	const noticeDocs = new Map<string, InstrDoc>(); // instructions shortened in omp's notices, found by search too
 	let embedder: Embedder | undefined | null; // null: not detected yet
 	let vecs: { items: Item[]; v: (number[] | undefined)[] } | undefined;
 
@@ -891,7 +985,11 @@ export default function paasSmartPicker(pi: Json): void {
 					const sys = ctx?.getSystemPrompt?.() ?? built?.blocks ?? [];
 					searchIndex = build(sys, all, pi.getActiveTools(), [...(ctx?.skills ?? [])], s).index;
 				} else searchIndex = built.index;
-				const idx = searchIndex;
+				let idx = searchIndex;
+				if (noticeDocs.size) {
+					const extra = [...noticeDocs.values()].flatMap(d => docItems(d).map(it => ({ ...it, title: `${d.set} server instructions` })));
+					idx = new Index([...idx.items.filter(it => !noticeDocs.has(it.group) || it.kind !== "doc" || !it.name.startsWith("mcp-instructions:")), ...extra], idx.groups);
+				}
 				let vectors: { q: number[]; v: (number[] | undefined)[] } | undefined;
 				try {
 					if (embedder === null) embedder = await detectEmbedder(ctx, s); // once per session
@@ -941,10 +1039,28 @@ export default function paasSmartPicker(pi: Json): void {
 	// lines the model does not have yet
 	pi.on("context", async (event: Json) => {
 		try {
-			if (!built?.changed || !Array.isArray(event?.messages)) return;
+			if (!Array.isArray(event?.messages)) return;
 			let changed = false;
 			const out: Json[] = [];
 			for (const m of event.messages) {
+				// instructions of MCP servers that connected after the prompt was built (a web chat's remote servers):
+				// omp announces them in full in a notice; shortened like the prompt's section
+				if (m?.role === "custom" && m.customType === "mcp-instructions-notice" && s.instructions !== false && pi.getActiveTools().includes(TOOL)) {
+					const text = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((c: Json) => c?.text ?? "").join("") : "";
+					const servers = new Set<string>(pi.getAllTools().filter((t: Json) => t?.mcpServerName).map((t: Json) => String(t.mcpServerName)));
+					for (const a of m.details?.announced ?? []) if (typeof a?.server === "string") servers.add(a.server);
+					const r = shortenServerSections(text, servers, s.instructionsMax ?? 800);
+					if (r.docs.length) {
+						for (const d of r.docs) noticeDocs.set(d.set, d);
+						changed = true;
+						out.push({ ...m, content: typeof m.content === "string" ? r.text : [{ type: "text", text: r.text }] });
+						continue;
+					}
+				}
+				if (!built?.changed) {
+					out.push(m);
+					continue;
+				}
 				if (m?.role === "custom" && m.customType === "tool-command-mount-notice") {
 					const text = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((c: Json) => c?.text ?? "").join("") : "";
 					const kept = filterMountNotice(text, built.known);

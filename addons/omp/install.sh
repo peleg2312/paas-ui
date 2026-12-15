@@ -12,6 +12,7 @@
 #                            it and omp-host first run `paas-omp route -q`, so omp follows Headroom on or off
 #                            (`paas-omp sync -q` for a person who has no ~/.omp/agent/config.yml yet)
 #   /usr/local/bin/omp-host  all of one person's web-UI chats in one process (host/omp-host.ts)
+#   /usr/local/bin/omp-prompt-report  what fills a chat's first request, before and after the smart picker
 #   /etc/paas/omp/models.yml the team's model: LiteLLM as provider "litellm", key from /opt/paas/bin/paas-api-key,
 #                            DeepSeek compat block (--compat)
 #   /etc/paas/omp/extensions paas's omp extensions (extensions/*.ts), given to each person by paas-omp sync; their
@@ -84,13 +85,33 @@ ROUTE="if [ -x $SYNC ]; then
   if [ -f \"\${OMP_AGENT_DIR:-\$HOME/.omp/agent}/config.yml\" ]; then $SYNC route -q; else $SYNC sync -q; fi </dev/null >/dev/null 2>&1 || :
 fi"
 mkdir -p "$(dirname "$BIN")"
+# a launcher that is not paas's (a site's own wrapper, e.g. one that adds flags, or an omp installed by hand there) is
+# kept beside it and named, so nobody wonders why omp changed: paas's launcher must be the one that runs (it follows
+# Headroom and the person's model)
+for f in "$BIN" "$(dirname "$BIN")/omp-host"; do
+  if [ -e "$f" ] && ! grep -qs "paas-omp" "$f"; then
+    cp -a "$f" "$f.site-$(date +%Y%m%d%H%M%S)" 2>/dev/null || true
+    echo "note: $f was not paas's launcher ($(head -c 300 "$f" 2>/dev/null | tr '\n' ' ' | cut -c1-160)): replaced, kept as $f.site-*"
+  fi
+done
 printf '#!/bin/sh\n%s\nexec %s/bun %s "$@"\n' "$ROUTE" "$D" "$CLI" > "$BIN.new"; chmod 755 "$BIN.new"; mv "$BIN.new" "$BIN"
+# another omp earlier on the usual PATHs runs instead of this one for whoever types `omp` (paas-omp status lists them)
+for d in /usr/bin; do                       # (/bin is a link to it on RHEL 9)
+  [ -x "$d/omp" ] && [ "$(readlink -f "$d/omp")" != "$(readlink -f "$BIN")" ] && echo "note: $d/omp is another omp, found before $BIN on most PATHs: remove it or make it a link to $BIN"
+done
 
 # omp-host: all of one person's web-UI chats in one process (host/omp-host.ts; the web UI starts it, OMP_HOST=0 there
 # goes back to one `omp --mode rpc` process per chat). It sits next to omp's sources, whose modules it imports.
 HOSTBIN=$(dirname "$BIN")/omp-host
 cp "$HERE/host/omp-host.ts" "$D/app/omp-host.ts.new"; chmod 644 "$D/app/omp-host.ts.new"; mv "$D/app/omp-host.ts.new" "$D/app/omp-host.ts"
 printf '#!/bin/sh\n%s\nexec %s/bun %s/app/omp-host.ts "$@"\n' "$ROUTE" "$D" "$D" > "$HOSTBIN.new"; chmod 755 "$HOSTBIN.new"; mv "$HOSTBIN.new" "$HOSTBIN"
+
+# omp-prompt-report: what fills a fresh chat's first request (system prompt parts, tool schemas), before and after the
+# smart picker; read-only, no model call (prompt-report.ts). Run as the person: `omp-prompt-report`, or as root
+# `runuser -l <person> -c "/usr/local/bin/omp-prompt-report --cwd ~/chats"`.
+REPORTBIN=$(dirname "$BIN")/omp-prompt-report
+cp "$HERE/prompt-report.ts" "$D/app/omp-prompt-report.ts.new"; chmod 644 "$D/app/omp-prompt-report.ts.new"; mv "$D/app/omp-prompt-report.ts.new" "$D/app/omp-prompt-report.ts"
+printf '#!/bin/sh\n%s\nexec %s/bun %s/app/omp-prompt-report.ts "$@"\n' "$ROUTE" "$D" "$D" > "$REPORTBIN.new"; chmod 755 "$REPORTBIN.new"; mv "$REPORTBIN.new" "$REPORTBIN"
 
 # paas's omp extensions: paas-omp sync copies /etc/paas/omp/extensions/* into each person's ~/.omp/agent/extensions
 # and removes the ones paas put there that are gone from here; stale paas files here go first.

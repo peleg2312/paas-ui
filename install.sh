@@ -56,7 +56,7 @@
 # terminal) or read from the --*-file flags; they are never printed.
 set -eu
 umask 022           # what this writes (units, drop-ins, /opt/paas) must never be writable by others, whatever the caller's umask
-HERE=$(cd "$(dirname "$0")" && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd -P)   # the real folder: run from /opt/paas/source (a link), the link below must not point at itself
 # The usual way is paas (server/paas): one settings file, /etc/paas/paas.yaml (docs/ADMIN.md). Run with no flags, this
 # hands over to `paas install`; paas then runs this script itself (PAAS_FROM_APPLY=1). Flags still work as before.
 if [ $# = 0 ] && [ -z "${PAAS_FROM_APPLY:-}" ] && python3 -c 'import yaml' 2>/dev/null; then
@@ -149,13 +149,34 @@ install -m 755 "$HERE/tools/claude-tools/paas-library" "$P/bin/paas-library"
 install -m 755 "$HERE/market/paas_market.py" "$P/bin/paas-market"; ln -sfn "$P/bin/paas-market" /usr/local/bin/paas-market
 ln -sfn "$P/bin/paas-user" /usr/local/sbin/paas-user
 install -m 755 "$HERE/server/paas" "$P/bin/paas"; ln -sfn "$P/bin/paas" /usr/local/sbin/paas   # one admin command, paas.yaml
-ln -sfn "$HERE" "$P/source"                                   # where paas apply finds these files again
+[ "$HERE" != "$P/source" ] && ln -sfn "$HERE" "$P/source"                                   # where paas apply finds these files again
 ln -sfn "$P/bin/paas-brain" /usr/local/bin/paas-brain
 ln -sfn "$P/bin/paas-omp" /usr/local/bin/paas-omp
 ln -sfn "$P/bin/paas-open" /usr/local/bin/paas-open
 printf '#!/bin/sh\n# apiKeyHelper for everyone'"'"'s Claude Code (managed settings): the key root keeps in /etc/paas/api-key\nexec head -n1 /etc/paas/api-key\n' > "$P/bin/paas-api-key"
 chmod 755 "$P/bin/paas-api-key"
 note "tools in $P/bin"
+# sudo on RHEL / Rocky runs commands with its own PATH (secure_path /sbin:/bin:/usr/sbin:/usr/bin), without
+# /usr/local/sbin and /usr/local/bin where paas, paas-user, paas-kit, claude and omp are: `sudo paas apply` and
+# `sudo -u <name> omp` said "command not found". A sudoers drop-in adds those two root-owned folders to the end of the
+# path sudo already uses (checked with visudo first; PAAS_SUDO_PATH=0 leaves sudo as it is).
+SUDO_D=/etc/sudoers.d/50-paas-path
+if [ "${PAAS_SUDO_PATH:-1}" != 0 ] && [ -d /etc/sudoers.d ] && command -v visudo >/dev/null 2>&1; then
+  SP=$(grep -hE '^[[:space:]]*Defaults[[:space:]]+secure_path' /etc/sudoers /etc/sudoers.d/* 2>/dev/null | tail -1 \
+       | sed -E 's/^[^=]*=[[:space:]]*//; s/^"//; s/"[[:space:]]*$//')
+  case ":$SP:" in
+    ::) rm -f "$SUDO_D" ;;                                     # no secure_path: sudo keeps the caller's PATH
+    *) T=$(mktemp); NEW=$SP
+       case ":$NEW:" in *:/usr/local/sbin:*) ;; *) NEW=$NEW:/usr/local/sbin ;; esac
+       case ":$NEW:" in *:/usr/local/bin:*) ;; *) NEW=$NEW:/usr/local/bin ;; esac
+       [ "$NEW" != "$SP" ] || { rm -f "$T"; T=""; }
+       [ -z "$T" ] || printf '# paas install.sh: sudo finds paas, paas-kit, claude and omp (in /usr/local/sbin, /usr/local/bin)\nDefaults secure_path = %s\n' "$NEW" > "$T"
+       if [ -z "$T" ]; then :                                   # it has both already
+       elif visudo -cqf "$T" >/dev/null 2>&1; then install -m 440 -o root -g root "$T" "$SUDO_D"; note "sudo: $NEW ($SUDO_D)"
+       else note "sudo: path not changed (visudo refused $NEW)"; fi
+       [ -z "$T" ] || rm -f "$T" ;;
+  esac
+fi
 
 say "[3/11] the web UI"
 sh "$HERE/ui/install-ui.sh"

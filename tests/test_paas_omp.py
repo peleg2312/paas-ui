@@ -243,7 +243,7 @@ LAUNCH = os.path.join(T, "launcher")
 subprocess.run(["sh", "-c", f'SYNC={STUB}; ROUTE="{m.group(1)}"; printf \'#!/bin/sh\\n%s\\necho started\\n\' "$ROUTE" > {LAUNCH}'],
                check=True, timeout=10)
 os.chmod(LAUNCH, 0o755)
-assert src.count('"$ROUTE"') == 2, "both launchers (omp, omp-host) carry the same first line"
+assert src.count('"$ROUTE"') == 3, "every launcher (omp, omp-host, omp-prompt-report) carries the same first line"
 
 
 def launch(home, **env):
@@ -377,6 +377,58 @@ assert pm("api-key", "--engine", "omp") == "sk-managed"
 os.remove(os.path.join(CC, "managed-settings.json"))
 mine("ompp")
 assert pm("api-key", "--engine", "omp", env={"ANTHROPIC_API_KEY": "sk-env"}) == "sk-ompp"   # an omp profile's own key first
+
+# paas-omp check: one tiny request to the person's address. A gateway that admits only Claude Code is named as such;
+# a working LiteLLM answers; nothing listening is "not reachable"
+import http.server, socket, threading  # noqa: E401,E402
+
+
+class Gw(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        n = int(self.headers.get("content-length") or 0)
+        self.rfile.read(n)
+        only = self.server.server_address[1] == GW_ONLY
+        body = (b'{"type":"error","error":{"type":"permission_error","message":"client not allowed: not_whitelisted"}}'
+                if only else b'{"choices":[{"message":{"content":"p"}}]}')
+        self.send_response(403 if only else 200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+servers = [http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gw) for _ in range(2)]
+for srv in servers:
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+GW_ONLY, GW_OK = servers[0].server_address[1], servers[1].server_address[1]
+s = socket.socket(); s.bind(("127.0.0.1", 0)); DEAD = s.getsockname()[1]; s.close()
+H5 = os.path.join(T, "home5")
+agent5 = os.path.join(H5, ".omp", "agent")
+os.makedirs(agent5)
+for port, rc, want in ((GW_ONLY, 1, "admits only Claude Code"), (GW_OK, 0, "answers"), (DEAD, 1, "NOT REACHABLE")):
+    doc = {"providers": {"litellm": {"type": "litellm", "baseUrl": f"http://127.0.0.1:{port}/v1", "apiKey": "!echo sk-5",
+                                     "models": [{"id": "m"}]}}}
+    open(os.path.join(agent5, "models.yml"), "w").write(MARK + "\n" + json.dumps(doc) + "\n")
+    out = run(H5, "check", rc=rc)
+    assert want in out, out
+j = json.loads(run(H5, "check", "--json", rc=1))
+assert j["kind"] == "unreachable" and j["url"].endswith(f":{DEAD}/v1"), j
+for srv in servers:
+    srv.shutdown()
+
+# status names the omp command that runs: paas's launcher, or a site's own wrapper with the flags it adds
+bin5 = os.path.join(T, "bin5")
+os.makedirs(bin5)
+open(os.path.join(bin5, "omp"), "w").write("#!/bin/sh\nexec /nowhere/bun /nowhere/cli.ts --append-system-prompt x \"$@\"\n")
+os.chmod(os.path.join(bin5, "omp"), 0o755)
+out = run(H5, "status", env={"PATH": bin5 + os.pathsep + os.environ["PATH"]})
+assert "NOT paas's launcher" in out and "adds --append-system-prompt" in out and "MISSING: /nowhere/bun /nowhere/cli.ts" in out, out
+open(os.path.join(bin5, "omp"), "w").write("#!/bin/sh\n/opt/paas/bin/paas-omp route -q\nexec /bin/true \"$@\"\n")
+out = run(H5, "status", env={"PATH": bin5 + os.pathsep + os.environ["PATH"]})
+assert "paas's launcher; runs /bin/true" in out, out
 
 shutil.rmtree(T)
 print("paas-omp ok")
