@@ -29,6 +29,7 @@
 #                                 The 1M model (opus[1m]) keeps its 1M window. New sessions get it; a running chat at its next start
 #   -h, --help                    this text
 set -eu
+umask 022           # files and drop-ins it writes are never writable by others, whatever the caller's umask
 export PATH="/usr/local/sbin:/usr/sbin:/sbin:$PATH"     # useradd / usermod / chpasswd live in sbin; the UI calls this with a short PATH
 [ "$(id -u)" = 0 ] || { echo "paas-user: run as root"; exit 1; }
 P=/opt/paas

@@ -34,7 +34,7 @@ if [ "$SUM" != "$(cat "$T/.bundle-sum" 2>/dev/null || true)" ]; then
   TMP=$REL/.unpack-$ID; rm -rf "$TMP" "$T"; mkdir -p "$TMP"
   cat "$B"/paas-ui-"$V".tar.gz.part-* > "$TMP/paas-ui-$V.tar.gz"
   (cd "$TMP" && sha256sum -c "$B/SHA256SUMS" >/dev/null) || { echo "ui: checksum mismatch"; rm -rf "$TMP"; exit 1; }
-  tar -xzf "$TMP/paas-ui-$V.tar.gz" -C "$TMP" && rm -f "$TMP/paas-ui-$V.tar.gz"
+  tar --no-same-owner -xzf "$TMP/paas-ui-$V.tar.gz" -C "$TMP" && rm -f "$TMP/paas-ui-$V.tar.gz"   # root's tar would keep the build machine's uid
   find "$TMP/paas-ui" -name '._*' -type f -delete
   mv "$TMP/paas-ui" "$T"; rm -rf "$TMP"
   cp "$B/SHA256SUMS" "$T/.bundle-sum"
@@ -43,6 +43,10 @@ if [ "$SUM" != "$(cat "$T/.bundle-sum" 2>/dev/null || true)" ]; then
   command -v restorecon >/dev/null 2>&1 && restorecon -R "$T" 2>/dev/null || true   # SELinux (RHEL 9 enforcing): labels of the place
   chmod -R a+rx "$T/node/bin" 2>/dev/null || true   # every file there is a program
 fi
+# root's, never a person's: a release unpacked before --no-same-owner belonged to uid 1001 (the build machine's user),
+# i.e. whoever got that uid on the VM, who could then change the code paas-ui@root runs
+find "$T" ! -user root -exec chown -h root:root {} + 2>/dev/null || true
+find "$T" ! -type l -perm /022 -exec chmod go-w {} + 2>/dev/null || true
 # user names may start with a digit (AD accounts such as 897xxx): the bundled sign-in check (built before that rule changed)
 # is widened in place, on every run, so an installed bundle gets it without being rebuilt; a no-op once it has the new rule
 # Bypass for every account emulated by the UI (Claude in default mode, every approval allowed by the UI, the read-only

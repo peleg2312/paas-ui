@@ -215,12 +215,38 @@ def validate(p):
             die(f"{k}: no quotes, $, backticks, backslashes or line breaks")
 
 
+def allowed_groups():
+    """Directory (AD) groups that may sign in (/etc/paas/allowed-groups): their members are never in paas-users."""
+    try:
+        with open(os.environ.get("PAAS_ALLOWED_GROUPS", "/etc/paas/allowed-groups")) as f:
+            return [g.strip() for g in f if g.strip() and not g.lstrip().startswith("#")]
+    except OSError:
+        return []
+
+
 def chown_group(path, mode):
     os.chmod(path, mode)
     try:
         os.chown(path, 0, grp.getgrnam(GROUP).gr_gid)
     except (KeyError, PermissionError, OSError):
         pass
+    # the key and profiles must reach directory accounts too, or their Claude Code / omp send an empty key
+    if os.geteuid() == 0 and shutil.which("setfacl"):
+        perm = "rx" if os.path.isdir(path) else "r"
+        for g in allowed_groups():
+            if g != GROUP:
+                subprocess.run(["setfacl", "-m", f"g:{g}:{perm}", path], capture_output=True)
+
+
+def cmd_fix_acl():
+    """Re-apply the group read access on /etc/paas/models and its files (install.sh runs it after allowed-groups changes)."""
+    if not os.path.isdir(DIR):
+        return
+    chown_group(DIR, 0o750)
+    for f in sorted(os.listdir(DIR)):
+        p = os.path.join(DIR, f)
+        if os.path.isfile(p) and not f.endswith(".new"):
+            chown_group(p, os.stat(p).st_mode & 0o777)
 
 
 def ensure_dir():
@@ -567,7 +593,9 @@ def cmd_env(a):
 def cmd_api_key(_a):
     st = load_json(MINE, {})
     n = st.get("applied")
-    p = read_profile(n) if isinstance(n, str) and NAME.fullmatch(n) else None
+    if not (isinstance(n, str) and NAME.fullmatch(n)):
+        n = vm_default()        # a person nothing was applied to yet (new since the last apply timer): the VM's default
+    p = read_profile(n) if isinstance(n, str) and n and NAME.fullmatch(n) else None
     if p and p.get("ENGINE", "claude") == "claude":
         k = read_key(p)
         if k:
@@ -859,6 +887,9 @@ def main(argv):
         cmd_remove(a)
     elif cmd == "default":
         cmd_default(a)
+    elif cmd == "fix-acl":
+        need_root()
+        cmd_fix_acl()
     elif cmd == "apply-all":
         need_root()
         return 1 if apply_all() else 0

@@ -282,7 +282,7 @@ def describe(n):
     return {"name": n, "title": m.get("title") or n, "description": desc[:400], "url": reg.get("url", ""),
             "version": head, "marketplace": mkt, "plugins": out, "rules": rules_file(n) is not None,
             "tabs": [t for t, _ in tabs_of(n)], "default": bool(reg.get("default")), "required": bool(reg.get("required")),
-            "env": sorted(load_env(n)), "groups": reg.get("groups") or [], "for_me": for_me(reg)}
+            "env": sorted(load_env(n) or {}), "groups": reg.get("groups") or [], "for_me": for_me(reg)}
 
 
 def rules_file(n):
@@ -341,9 +341,31 @@ def load_env(n):
             k, sep, v = line.rstrip("\n").partition("=")
             if sep and ENVKEY.match(k):
                 env[k] = v
+    except PermissionError:                                # kept by apply_on: never read as "no settings" and wiped
+        print(f"note: cannot read {env_path(n)} (its settings are not applied; root: paas-brain env {n} KEY=VALUE again)",
+              file=sys.stderr)
+        return None
     except OSError:
         pass
     return env
+
+
+def env_acl(n):
+    """A brain's settings may hold tokens: readable by the brain's groups, or (no groups) by everyone who may sign in:
+    paas-users and the directory (AD) groups of /etc/paas/allowed-groups, who are not in paas-users."""
+    p = env_path(n)
+    if not os.path.exists(p) or not shutil.which("setfacl"):
+        return
+    groups = registry().get(n, {}).get("groups") or []
+    if not groups:
+        try:
+            groups = [g.strip() for g in open("/etc/paas/allowed-groups") if g.strip() and not g.startswith("#")]
+        except OSError:
+            groups = []
+    subprocess.run(["setfacl", "-b", p], capture_output=True)
+    for g in groups:
+        if g != "paas-users":
+            subprocess.run(["setfacl", "-m", f"g:{g}:r", p], capture_output=True)
 
 
 # ---------------------------------------------------------------- root: the VM's brains
@@ -514,6 +536,7 @@ def cmd_set(a):
     reg.setdefault(n, {})
     flags(a[1:], reg[n])
     save(REGISTRY, reg)
+    env_acl(n)
     write_managed()
     print(f"{n}: default {'yes' if reg[n].get('default') else 'no'}, required {'yes' if reg[n].get('required') else 'no'}, "
           f"groups {','.join(reg[n].get('groups') or []) or 'everyone'}")
@@ -621,7 +644,7 @@ def cmd_remove(a):
 
 def cmd_env(a):
     n = check_name(a[0] if a else "")
-    env = load_env(n)
+    env = load_env(n) or {}
     if len(a) == 1:
         print("\n".join(sorted(env)) or f"no settings for {n}")
         return
@@ -640,6 +663,7 @@ def cmd_env(a):
     os.chmod(env_path(n) + ".new", 0o640)
     subprocess.run(["chgrp", "paas-users", env_path(n) + ".new"], capture_output=True)
     os.replace(env_path(n) + ".new", env_path(n))
+    env_acl(n)
     print(f"{n}: {', '.join(sorted(env)) or 'no settings'} (people get them at their next sync / sign-in)")
 
 
@@ -786,6 +810,8 @@ def apply_on(n, st):
                 en.pop(i, None)
         for i in ids:
             en[i] = True
+        if env is None:                                        # unreadable: what the person has stays
+            return
         e = s.setdefault("env", {})
         for k in prev.get("env", []):
             if k not in env:
@@ -808,7 +834,7 @@ def apply_on(n, st):
             shutil.rmtree(os.path.join(UI_PLUGINS, t), ignore_errors=True)
     o, onotes = omp_on(n, d, mkt, ids, prev)
     notes += onotes
-    st["on"][n] = {"head": head, "plugins": ids, "marketplace": mkt, "env": sorted(env), "tabs": tabs}
+    st["on"][n] = {"head": head, "plugins": ids, "marketplace": mkt, "env": sorted(env if env is not None else prev.get("env", [])), "tabs": tabs}
     if o:
         st["on"][n]["omp"] = o
     return notes
@@ -993,6 +1019,7 @@ def main():
     os.umask(os.umask(0o022) | 0o022)                          # nothing written here (or by claude) is writable by others
     cmds = {"add": cmd_add, "set": cmd_set, "update": cmd_update, "remove": cmd_remove, "env": cmd_env,
             "managed": lambda a: (need_root(), write_managed()),          # the installer: required brains into managed settings
+            "env-acl": lambda a: (need_root(), [env_acl(n) for n in registry()]),   # the installer: after allowed-groups changed
 
             "list": cmd_list, "show": cmd_show, "on": cmd_on, "off": cmd_off, "use": cmd_use, "sync": cmd_sync}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:

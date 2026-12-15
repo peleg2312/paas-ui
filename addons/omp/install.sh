@@ -56,7 +56,7 @@ else
   [ "$have" = "$SUM" ] || { echo "omp install: the bundle parts do not match SHA256SUMS (incomplete copy?)"; exit 1; }
   parent=$(dirname "$D"); mkdir -p "$parent"
   T=$(mktemp -d "$parent/.omp.XXXXXX")
-  if cat "$B"/omp-*.part-* | xz -dc | tar -xf - -C "$T" && [ -x "$T/omp/bun" ]; then
+  if cat "$B"/omp-*.part-* | xz -dc | tar --no-same-owner -xf - -C "$T" && [ -x "$T/omp/bun" ]; then
     echo "$SUM" > "$T/omp/.bundle-sha256"
     rm -rf "$D.old"; [ ! -d "$D" ] || mv "$D" "$D.old"; mv "$T/omp" "$D"; rm -rf "$T" "$D.old"
     chmod -R a+rX "$D"; chmod 755 "$D/bun"
