@@ -157,6 +157,7 @@ binary parts. Each extension is dependency-free (`node:*` and Bun only), because
 | `paas-claude-hooks.ts` | on | The person's Claude Code hooks and deny rules ("Hooks" above) | `PAAS_CLAUDE_HOOKS=0` |
 | `paas-lint-on-edit.ts` | **on** | After omp writes or edits a `.sh`/`.bash`/`.ksh` (or a file with an sh/bash/python shebang), `.py`, `.json` or `.yaml`/`.yml` file, it checks that the file still parses: `shellcheck -S warning` if installed, else `bash -n`; Python `ast.parse`; JSON and YAML in process (Helm/Jinja files are skipped). When a check fails, it adds a note to the tool result. It never removes text and stays silent when the file is fine. The idea comes from pi-lens (MIT). | `lint-on-edit = off` |
 | `paas-smart-picker.ts` | **on** | Sessions start with less context: each big group of MCP tools (per server), skills (per plugin or skills folder) and brain reference docs is one line in the prompt (name, count, short summary), and the model finds what it needs with one tool, `catalog_search` (query, kind tool/skill/doc/any), which returns the best matches with their full usage. Rules and guardrails stay in full ("Smart picker" below). | `smart-picker = off` |
+| `paas-loop-guard.ts` | **on** | Stops a model that keeps making the same tool call (same tool, same arguments) in one reply, the "run . run . run ." loop open models fall into. At the 3rd identical call the model gets a note before its next step (the call, its last result, "change your approach or say what blocks you"); at the 6th the reply is stopped and the chat shows why as an error card. Calls taking turns still count. | `loop-guard = off`; `loop-guard.warn = 3`, `loop-guard.stop = 6` (0 = never stop) |
 | `paas-context-prune.ts` | **off** | Once a session has piled up enough output (`batch-bytes`), it hides the middle of big tool outputs that are older than the last `keep-turns` user turns. The first and last 20 lines stay word for word, and the note left in place points to `context_tree_query {"id": ...}`, which returns the full output (with an optional `grep`). It never touches errors, MCP results (including MCP tools run as bash commands), outputs that mention an error, alert, warning, critical, degraded, offline, denied, timeout and similar words, images, or recent turns. The session file keeps everything. This is a port of pi-context-prune (MIT, Arnav Gupta) without its summarizer model. | `context-prune = on` |
 
 **Switches.** Each switch is one `name = on|off` line. The team's file is `/etc/paas/omp/extensions.conf`, which
@@ -165,7 +166,7 @@ it, and the environment wins over both (`PAAS_OMP_CONTEXT_PRUNE=on omp`, `PAAS_O
 are read when omp starts. Tunables use the same files: `context-prune.keep-turns = 4`, `.min-bytes = 8000`,
 `.batch-bytes = 60000`, `.head-lines = 20`, `.tail-lines = 20`, `lint-on-edit.shellcheck = off`, and
 `smart-picker.min-group = 8`, `.top = 5`, `.embeddings = auto|off|<model id>`, `.tools / .skills / .docs = on|off`.
-`/paas-prune`, `/paas-lint` and `/paas-picker` show the state. When context-prune or smart-picker is off, it registers
+`/paas-prune`, `/paas-lint`, `/paas-picker` and `/paas-loop` show the state. When context-prune or smart-picker is off, it registers
 nothing except that command: no tool and no change to the prompt.
 
 **Why context-prune is off.** With prune off, the model always sees alert text, MCP results and command errors whole,
@@ -299,8 +300,12 @@ Why each setting:
   behind LiteLLM it sends `max_completion_tokens`, `store` and no `reasoning_content` on tool-call turns, which DeepSeek
   answers with 400 in thinking mode (checked against a mock LiteLLM: with the block, every id sends `max_tokens`, no
   `tool_choice`, and the reasoning back with each tool call).
-- **Thinking.** `defaultThinkingLevel: high` = `reasoning_effort: high` + `thinking: enabled` on DeepSeek; `off`
-  really turns reasoning off. The UI's effort selector sets it per chat.
+- **Thinking.** `defaultThinkingLevel: high` = `reasoning_effort: high` on DeepSeek. The model also gets DeepSeek's
+  own ladder, `thinking: {mode: effort, efforts: [low, high, max]}`: without it omp offers minimal..xhigh, which all
+  reach DeepSeek as low or high, and clamps `max` down to high. The UI's effort menu (per chat) lists off, low, high
+  and max, read from `~/.omp/agent/models.yml` (no omp process). Checked against a mock LiteLLM with omp 19.6.1:
+  low/high/max send `reasoning_effort` low/high/max; `off` sends `low` (omp's lowest tier: this compat has no way to
+  switch DeepSeek's thinking off).
 - **Parallel tool calls** need nothing: omp runs the tool calls of one answer concurrently, and does not send
   `parallel_tool_calls` (LiteLLM/vLLM default to allowing them).
 - **Load on the shared model.** `task.maxConcurrency: 4` (omp's default 32 subagents at once would queue on one GPU

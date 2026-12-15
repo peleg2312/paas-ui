@@ -10,6 +10,7 @@ import {
   appendImagesInputTag,
 } from '@/shared/image-attachments.js';
 import { createNotificationEvent, notifyRunFailed, notifyRunStopped, notifyUserIfEnabled } from '@/modules/notifications/index.js';
+import { readOmpContextWindow } from '@/modules/providers/list/omp/omp-config.js';
 import { OmpLiveStream } from '@/modules/providers/list/omp/omp-live-stream.js';
 import { mapOmpToolCall, readApprovalToolName } from '@/modules/providers/list/omp/omp-tool-mapping.js';
 import { createCompleteMessage, createNormalizedMessage, stripAnsiSequences } from '@/shared/utils.js';
@@ -196,7 +197,8 @@ export function buildOmpRpcArgs({ providerSessionId, model, effort, permissionMo
   return args;
 }
 
-/** Token use of one assistant message, as the context meter wants it. */
+/** Token use of one assistant message, as the context meter wants it: with the model's window (models.yml) as
+ * `total`, so the meter shows how full it is ("Memory 34%"), not only a count. */
 function readUsage(message) {
   const usage = message && typeof message.usage === 'object' ? message.usage : null;
   if (!usage) {
@@ -207,7 +209,11 @@ function readUsage(message) {
   if (input + output <= 0) {
     return null;
   }
-  return { used: input + output, inputTokens: input, outputTokens: output, breakdown: { input, output } };
+  const selector = typeof message.provider === 'string' && typeof message.model === 'string'
+    ? `${message.provider}/${message.model}`
+    : null;
+  const total = readOmpContextWindow(selector);
+  return { used: input + output, ...(total ? { total } : {}), inputTokens: input, outputTokens: output, breakdown: { input, output } };
 }
 
 /** Splits a byte stream into lines; the last, unfinished line waits for the next chunk. */
@@ -531,6 +537,16 @@ function listPendingOmpDialogs(sessionId) {
 function handleOmpUiRequest(event, reporter, respond) {
   if (event.method === 'cancel') {
     withdrawOmpDialog(event.targetId);
+    return;
+  }
+  // an error notice from one of paas's omp extensions (paas-loop-guard stopping a looping reply) as the chat's error
+  // card; other notices (status lines, /paas-* command output) are not drawn
+  if (event.method === 'notify') {
+    const message = typeof event.message === 'string' ? event.message : '';
+    if (event.notifyType === 'error' && /^paas-[\w-]+: /.test(message) && reporter && !reporter.state.finished) {
+      reporter.state.sawError = true;
+      reporter.send({ kind: 'error', content: message.replace(/^paas-[\w-]+: /, '') });
+    }
     return;
   }
   if (!DIALOG_METHODS.has(event.method) || typeof event.id !== 'string') {

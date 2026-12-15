@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
+import { readOmpContextWindow } from '@/modules/providers/list/omp/omp-config.js';
 import { findOmpSessionFile } from '@/modules/providers/list/omp/omp-paths.js';
 import { mapOmpToolCall, ompPartId, readOmpContentText, refineOmpToolInput } from '@/modules/providers/list/omp/omp-tool-mapping.js';
 import { parseFilesInputTag, parseImagesInputTag } from '@/shared/image-attachments.js';
@@ -123,7 +124,11 @@ export function readOmpTokenUsage(branch: AnyRecord[]): AnyRecord | null {
     const input = Number(usage.input || 0) + Number(usage.cacheRead || 0) + Number(usage.cacheWrite || 0);
     const output = Number(usage.output || 0);
     if (input + output > 0) {
-      return { used: input + output, inputTokens: input, outputTokens: output, breakdown: { input, output } };
+      const selector = readOptionalString(message?.provider) && readOptionalString(message?.model)
+        ? `${message?.provider}/${message?.model}`
+        : null;
+      const total = readOmpContextWindow(selector);
+      return { used: input + output, ...(total ? { total } : {}), inputTokens: input, outputTokens: output, breakdown: { input, output } };
     }
   }
   return null;

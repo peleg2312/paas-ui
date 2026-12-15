@@ -109,7 +109,8 @@ EXTCONF=$ETC/extensions.conf
 [ -f "$EXTCONF" ] || printf '%s\n' "# paas's omp extensions: <name> = on|off (a person's ~/.omp/agent/paas-extensions.conf wins; env PAAS_OMP_<NAME>=on|off wins over both)" > "$EXTCONF"
 for kv in "lint-on-edit = on|after omp writes a shell/Python/JSON/YAML file, add a note when it no longer parses (adds, never hides)" \
           "context-prune = off|hide the middle of big, old, uneventful tool outputs; never errors, alerts or MCP results (changes what the model sees)" \
-          "smart-picker = on|big groups of MCP tools, skills and reference docs as one line each, found with catalog_search (rules stay in full)"; do
+          "smart-picker = on|big groups of MCP tools, skills and reference docs as one line each, found with catalog_search (rules stay in full)" \
+          "loop-guard = on|the same tool call over and over in one reply: a note to the model at 3, the reply stopped at 6"; do
   k=${kv%%|*}; key=$(echo "${k%%=*}" | tr -d ' ')
   grep -Eq "^[[:space:]]*$key[[:space:]]*=" "$EXTCONF" || printf '# %s\n%s\n' "${kv#*|}" "$k" >> "$EXTCONF"
 done
@@ -159,6 +160,9 @@ DEEPSEEK = {
 }
 if compat == "deepseek" or (compat == "auto" and "deepseek" in model.lower()):
     provider["models"][0]["compat"] = DEEPSEEK
+    # DeepSeek's own effort ladder (omp gives it to its built-in deepseek provider only): without it omp offers
+    # minimal..xhigh, all of which reach DeepSeek as low or high, and never max. The UI's effort menu lists these.
+    provider["models"][0]["thinking"] = {"mode": "effort", "efforts": ["low", "high", "max"], "defaultLevel": "high"}
     compat = "deepseek"
 else:
     compat = "none"
