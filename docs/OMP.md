@@ -25,6 +25,7 @@ What lands on the VM:
 |---|---|
 | `/opt/paas/omp/` | `bun`, `app/node_modules` (unpacked again only when the bundle's checksum changes) |
 | `/usr/local/bin/omp` | the command: `paas-omp route -q` (Headroom, below; `paas-omp sync -q` instead when the person has no `~/.omp/agent/config.yml` yet, e.g. ssh before the first web sign-in), then `exec /opt/paas/omp/bun .../pi-coding-agent/src/cli.ts "$@"` (omp's sources, not its 21 MB `dist/cli.js`, see "Memory"; `PAAS_OMP_ENTRY=dist` at install keeps the bundle) |
+| `/usr/local/bin/omp-prompt-report`, `/opt/paas/omp/app/omp-prompt-report.ts` | what fills a fresh chat's first request, before and after the smart picker ("What fills the first request", below); read-only |
 | `/usr/local/bin/omp-host`, `/opt/paas/omp/app/omp-host.ts` | all of one person's web-UI chats in one process (`addons/omp/host/omp-host.ts`, "Memory"); also runs `paas-omp route -q` (or `sync -q`) first |
 | `/etc/paas/omp/models.yml` | provider `litellm` (`type: litellm`, `discovery: {type: litellm}`), base URL, the model (reasoning, context, max output, DeepSeek `compat` block, see "Tuning"); key from `!/opt/paas/bin/paas-api-key` (the same `/etc/paas/api-key` Claude Code uses; `addons/omp/install.sh --api-key-cmd` for another) |
 | `/etc/paas/omp/config.yml` | `modelRoles.default: litellm/<model>`, `skills.customDirectories: [~/.claude/skills]`, and the tuned settings below ("Tuning"), one `#` comment per setting |
@@ -166,7 +167,8 @@ install.sh writes once and later only adds new switches to. A person's `~/.omp/a
 it, and the environment wins over both (`PAAS_OMP_CONTEXT_PRUNE=on omp`, `PAAS_OMP_LINT_ON_EDIT=off omp`). The files
 are read when omp starts. Tunables use the same files: `context-prune.keep-turns = 4`, `.min-bytes = 8000`,
 `.batch-bytes = 60000`, `.head-lines = 20`, `.tail-lines = 20`, `lint-on-edit.shellcheck = off`, and
-`smart-picker.min-group = 8`, `.top = 5`, `.embeddings = auto|off|<model id>`, `.tools / .skills / .docs = on|off`.
+`smart-picker.min-group = 8`, `.top = 5`, `.embeddings = auto|off|<model id>`, `.tools / .skills / .docs = on|off`,
+`.instructions = on|off`, `.instructions-max = 800`.
 `/paas-prune`, `/paas-lint` and `/paas-picker` show the state. When context-prune or smart-picker is off, it registers
 nothing except that command: no tool and no change to the prompt.
 
@@ -188,10 +190,17 @@ only the prompt omp built (`before_agent_start`), per group:
   still works); the files that the context files import (`@path`) from a `docs/`, `doc/`, `reference(s)/`,
   `knowledge/` or `kb/` folder, or that say `smart-picker: search` in their front matter, per brain (when they are 8
   or more, or 3 KB or more). A plugin's `docs/` and `references/` files are searchable too (they were never inlined).
+- **Shortened:** each MCP server's instructions (omp puts them under "MCP Server Instructions", up to 4,000 characters
+  per server) when they are longer than `smart-picker.instructions-max` (800 characters): the first paragraph (cut at
+  ~300 characters) and the lines that read as a rule or warning (never, must, do not, always, only, confirm, warning,
+  destructive, ...; Hebrew lines too), up to `instructions-max` characters of them, stay, with a pointer line; the
+  same for omp's notice of instructions from a server that connected after the prompt was built; the full text is found with `catalog_search` (kind
+  "doc", group = the server). `smart-picker.instructions = off` keeps them whole. Ten servers with long instructions
+  were ~11K tokens of every request on a person's VM.
 - **Stays in full:** every context file (`AGENTS.md`, the person's `~/.claude/CLAUDE.md`, each brain's `CLAUDE.md` or
   `rules/main.md` and whatever it imports from elsewhere: rules, guardrails), any imported file in a `rules/` folder,
   any `CLAUDE.md` / `AGENTS.md` / `main.md`, any file with `always: true` or `smart-picker: always` in its front matter;
-  small groups; omp's own tools; MCP server instructions; hooks (untouched); the session's history.
+  small groups; omp's own tools; short MCP server instructions; hooks (untouched); the session's history.
 - **The search tool:** `catalog_search {"query": "...", "kind": "tool|skill|doc|any", "group": "<server/plugin>"}`
   returns the top 5: an MCP tool's command, description and arguments (`Usage (bash): mcp__x_y -j '{...}'`, so no
   `--help` round trip), a skill's description and `skill://` path (the first skill also with its instructions), a
@@ -213,6 +222,20 @@ the mock A/B ("Compare", below) shows the same pass rate on every set with 30-40
 judge a group line worse than a full list: check with the real-model command there before relying on it for a team,
 and turn it off per person (`smart-picker = off` in `~/.omp/agent/paas-extensions.conf`) or per team
 (`/etc/paas/omp/extensions.conf`).
+
+**What fills the first request.** `omp-prompt-report` builds a fresh chat's session the way `omp render-system` does
+(settings, model, context files, skills, rules, extensions, MCP servers), runs the extensions' `before_agent_start`
+once as a chat's first message does, and prints the token estimate (characters / 4) of the system prompt before and
+after the extensions (the difference is the smart picker), of each part (headings, each context file, each MCP
+server's command lines, the skills list, MCP server instructions) and of each tool schema. Nothing is sent to a model
+and nothing is saved. Run it as the person in the folder their web chats use:
+
+    runuser -l <person> -c "/usr/local/bin/omp-prompt-report --cwd ~/chats"   # --json for machines, --show for the text
+
+(not `sudo -u`: Rocky's sudo PATH leaves out /usr/local/bin)
+
+Without it (an older install), omp's own `omp render-system` prints the prompt before the extensions and
+`omp render-system --tool-prompts` the tool schemas.
 
 **Checked at install.** After installing, `install.sh` runs `check-extensions.sh`, which starts one headless omp per
 extension (`omp --mode rpc --no-session --offline --trusted-extension <file>`). That is omp's own loader, with a

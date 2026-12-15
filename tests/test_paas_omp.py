@@ -243,7 +243,7 @@ LAUNCH = os.path.join(T, "launcher")
 subprocess.run(["sh", "-c", f'SYNC={STUB}; ROUTE="{m.group(1)}"; printf \'#!/bin/sh\\n%s\\necho started\\n\' "$ROUTE" > {LAUNCH}'],
                check=True, timeout=10)
 os.chmod(LAUNCH, 0o755)
-assert src.count('"$ROUTE"') == 2, "both launchers (omp, omp-host) carry the same first line"
+assert src.count('"$ROUTE"') == 3, "every launcher (omp, omp-host, omp-prompt-report) carries the same first line"
 
 
 def launch(home, **env):
