@@ -1,0 +1,371 @@
+diff --git a/server/modules/providers/provider.routes.ts b/server/modules/providers/provider.routes.ts
+index 2a177d1..543e74e 100644
+--- a/server/modules/providers/provider.routes.ts
++++ b/server/modules/providers/provider.routes.ts
+@@ -11,6 +11,7 @@ import { providerTokenUsageService } from '@/modules/providers/services/provider
+ import { providerSkillsService } from '@/modules/providers/services/skills.service.js';
+ import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
+ import { sideQuestionsService } from '@/modules/providers/services/side-questions.service.js';
++import { HISTORY_PAGE_MAX_BYTES } from '@/modules/providers/services/history-page-budget.js';
+ import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+ import type {
+   CustomProviderModelEffort,
+@@ -1157,6 +1158,7 @@ router.get(
+     const result = await sessionsService.fetchHistory(sessionId, {
+       limit,
+       offset,
++      maxBytes: HISTORY_PAGE_MAX_BYTES,
+     });
+     // The session's whole side-question list, on every page: side questions
+     // are not part of the paged transcript, and the client wants to draw
+@@ -1166,6 +1168,23 @@ router.get(
+   }),
+ );
+ 
++// paas: the whole text of one reply that a history page cut short (contentTruncatedFrom).
++router.get(
++  '/sessions/:sessionId/message-content',
++  asyncHandler(async (req: Request, res: Response) => {
++    const sessionId = parseSessionId(req.params.sessionId);
++    const messageId = typeof req.query.id === 'string' ? req.query.id : '';
++    if (!messageId || messageId.length > 512) {
++      throw new AppError('id is required.', { code: 'INVALID_MESSAGE_ID', statusCode: 400 });
++    }
++    const content = await sessionsService.fetchMessageContent(sessionId, messageId);
++    if (content === null) {
++      throw new AppError(`Message "${messageId}" was not found.`, { code: 'MESSAGE_NOT_FOUND', statusCode: 404 });
++    }
++    res.json(createApiSuccessResponse({ id: messageId, content }));
++  }),
++);
++
+ /**
+  * One workflow agent's timeline, read on demand when its row in the workflow
+  * card is opened. History does not carry it: a run can spawn a dozen agents
+diff --git a/server/modules/providers/services/history-page-budget.ts b/server/modules/providers/services/history-page-budget.ts
+new file mode 100644
+index 0000000..a4050f6
+--- /dev/null
++++ b/server/modules/providers/services/history-page-budget.ts
+@@ -0,0 +1,64 @@
++import type { NormalizedMessage } from '@/shared/index.js';
++
++/**
++ * Bytes one history page may carry before it stops adding older messages
++ * (paas: a chat with a few multi-megabyte replies took ~19 s to open because a
++ * page of 20 messages was 25 MB). A page holds at most `limit` messages and at
++ * most about this many bytes, whichever comes first; the client already pages
++ * by the number of messages it got back, so a shorter page only means one
++ * more "load older" round trip.
++ */
++export const HISTORY_PAGE_MAX_BYTES = 256 * 1024;
++
++/** Serialized size of one message, as the API sends it. */
++export function messageWireBytes(message: NormalizedMessage): number {
++  try {
++    return Buffer.byteLength(JSON.stringify(message) ?? '', 'utf8');
++  } catch {
++    return 0;
++  }
++}
++
++/**
++ * Keeps the newest messages of a page (the tail: pages are read backwards from
++ * the end of the transcript) while they fit in `maxBytes`. The newest message
++ * is always kept, whatever its size, so paging always makes progress.
++ */
++export function capPageByBytes<T extends NormalizedMessage>(
++  page: T[],
++  maxBytes: number,
++): { page: T[]; trimmed: boolean } {
++  if (!(maxBytes > 0) || page.length <= 1) return { page, trimmed: false };
++  let bytes = 0;
++  let start = page.length;
++  while (start > 0) {
++    const size = messageWireBytes(page[start - 1]);
++    if (start < page.length && bytes + size > maxBytes) break;
++    bytes += size;
++    start -= 1;
++  }
++  return start === 0 ? { page, trimmed: false } : { page: page.slice(start), trimmed: true };
++}
++
++/**
++ * Longest reply text a history page carries (characters). A longer reply is
++ * sent as its start plus `contentTruncatedFrom`, and the transcript offers to
++ * load the rest: drawing one 5 MB reply as markdown takes seconds and hundreds
++ * of megabytes in the browser, every time the chat is opened.
++ */
++export const HISTORY_TEXT_MAX_CHARS = 64 * 1024;
++
++/** The page with every over-long assistant text cut to `maxChars` (see HISTORY_TEXT_MAX_CHARS). */
++export function truncateLongTexts<T extends NormalizedMessage>(page: T[], maxChars: number): T[] {
++  if (!(maxChars > 0)) return page;
++  let changed = false;
++  const out = page.map((message) => {
++    const content = message.content;
++    if (message.kind !== 'text' || message.role !== 'assistant' || typeof content !== 'string' || content.length <= maxChars) {
++      return message;
++    }
++    changed = true;
++    return { ...message, content: content.slice(0, maxChars), contentTruncatedFrom: content.length };
++  });
++  return changed ? out : page;
++}
+diff --git a/server/modules/providers/services/sessions.service.ts b/server/modules/providers/services/sessions.service.ts
+index 37e420e..dfe7b8c 100644
+--- a/server/modules/providers/services/sessions.service.ts
++++ b/server/modules/providers/services/sessions.service.ts
+@@ -8,6 +8,7 @@ import { providerRegistry } from '@/modules/providers/provider.registry.js';
+ import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
+ import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
+ import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
++import { capPageByBytes, HISTORY_TEXT_MAX_CHARS, truncateLongTexts } from '@/modules/providers/services/history-page-budget.js';
+ import type {
+   BackgroundTaskSummary,
+   ClearedContextSegment,
+@@ -718,7 +719,35 @@ export const sessionsService = {
+     return { sessionId, cleared };
+   },
+ 
++  /**
++   * One page of a session's history. `maxBytes` (paas) also stops a paged read
++   * (a limit given) once it holds that many bytes: the newest messages are
++   * kept and `hasMore` says there is more, so the client's "load older" picks
++   * up from the messages it actually got.
++   */
+   async fetchHistory(
++    sessionId: string,
++    options: Pick<FetchHistoryOptions, 'limit' | 'offset'> & { maxBytes?: number } = {},
++  ): Promise<FetchHistoryResult> {
++    const result = await sessionsService.fetchHistoryPage(sessionId, options);
++    if (!options.maxBytes || options.limit === null || options.limit === undefined) return result;
++    const messages = truncateLongTexts(result.messages, HISTORY_TEXT_MAX_CHARS);
++    const capped = capPageByBytes(messages, options.maxBytes);
++    return { ...result, messages: capped.page, hasMore: result.hasMore || capped.trimmed };
++  },
++
++  /**
++   * The whole text of one message (paas): what a history page cut short with
++   * `contentTruncatedFrom`. Null when the session has no such message (any
++   * more).
++   */
++  async fetchMessageContent(sessionId: string, messageId: string): Promise<string | null> {
++    const full = await sessionsService.fetchHistoryPage(sessionId, { limit: null, offset: 0 });
++    const message = full.messages.find((candidate) => candidate.id === messageId);
++    return typeof message?.content === 'string' ? message.content : null;
++  },
++
++  async fetchHistoryPage(
+     sessionId: string,
+     options: Pick<FetchHistoryOptions, 'limit' | 'offset'> = {},
+   ): Promise<FetchHistoryResult> {
+diff --git a/server/shared/types.ts b/server/shared/types.ts
+index f3e5d0b..2b1cd5d 100644
+--- a/server/shared/types.ts
++++ b/server/shared/types.ts
+@@ -652,6 +652,12 @@ export type NormalizedMessage = {
+    * two parts of a conversation, never read from a provider transcript.
+    */
+   contextCleared?: boolean;
++  /**
++   * paas: a paged history read sent only the start of this row's text (a
++   * multi-megabyte reply); the value is the whole text's length. The client
++   * fetches the whole text on demand.
++   */
++  contentTruncatedFrom?: number;
+   images?: unknown;
+   /** Non-image files attached to a user turn after provider history normalization. */
+   files?: unknown;
+diff --git a/src/modules/chat/hooks/useChatMessages.ts b/src/modules/chat/hooks/useChatMessages.ts
+index 03174d9..cca8d4b 100644
+--- a/src/modules/chat/hooks/useChatMessages.ts
++++ b/src/modules/chat/hooks/useChatMessages.ts
+@@ -411,6 +411,10 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
+       // Set by the provider only on an assistant reply, and only when it knows
+       // which model produced it, so every other row simply carries undefined.
+       model: msg.model,
++      // paas: the history page carried only the start of this reply's text.
++      contentTruncated: msg.contentTruncatedFrom
++        ? { sessionId: msg.sessionId, messageId: msg.id, fullLength: msg.contentTruncatedFrom }
++        : undefined,
+     };
+ 
+     if (appendCompactionRow(msg, converted, sharedMetadata, {
+diff --git a/src/modules/chat/transcript/MessageComponent.tsx b/src/modules/chat/transcript/MessageComponent.tsx
+index f2d5e39..2054b4a 100644
+--- a/src/modules/chat/transcript/MessageComponent.tsx
++++ b/src/modules/chat/transcript/MessageComponent.tsx
+@@ -1,4 +1,4 @@
+-import { memo, useCallback, useMemo, useRef } from 'react';
++import { memo, useCallback, useMemo, useRef, useState } from 'react';
+ import { useTranslation } from 'react-i18next';
+ import { Bot, GitBranchIcon, PencilIcon, RotateCcwIcon, SquareIcon, XIcon } from 'lucide-react';
+ import { useAuth } from '@/modules/auth';
+@@ -12,6 +12,7 @@ import ChatMessageImages from '@/modules/chat/transcript/ChatMessageImages';
+ import ChatMessageFiles from '@/modules/chat/transcript/ChatMessageFiles';
+ import { Markdown } from '@/modules/chat/transcript/Markdown';
+ import StreamingMarkdown from '@/modules/chat/transcript/StreamingMarkdown';
++import TruncatedReplyNotice from '@/modules/chat/transcript/TruncatedReplyNotice';
+ import MessageCopyControl from '@/modules/chat/transcript/MessageCopyControl';
+ import MessageModelLabel from '@/modules/chat/transcript/MessageModelLabel';
+ import MessageSpeakControl from '@/modules/chat/transcript/MessageSpeakControl';
+@@ -101,14 +102,17 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+     });
+   }, [dismissSideQuestion, message.sideQuestion]);
+   const userCopyContent = String(message.content || '');
++  // paas: the whole text of a reply the history page cut short, once loaded
++  const [fullContent, setFullContent] = useState<string | null>(null);
++  const messageContent = fullContent ?? message.content;
+   const formattedMessageContent = useMemo(
+     () => {
+-      const content = formatUsageLimitText(String(message.content || ''));
++      const content = formatUsageLimitText(String(messageContent || ''));
+       return provider === 'codex' && message.type === 'assistant' && !message.isThinking
+         ? stripProposedPlanEnvelope(content)
+         : content;
+     },
+-    [message.content, message.isThinking, message.type, provider]
++    [messageContent, message.isThinking, message.type, provider]
+   );
+   // A failed request the engine wrote up as its reply ("API Error: …") is a
+   // failed turn, drawn like one rather than as prose.
+@@ -550,11 +554,16 @@ const MessageComponent = memo(({ message, prevMessage, createDiff, onFileOpen, s
+                   // One component for both states on purpose: swapping element
+                   // types here remounted the whole reply the instant it finished.
+                   return message.type === 'assistant' ? (
+-                    <StreamingMarkdown
+-                      content={content}
+-                      isStreaming={Boolean(message.isStreaming)}
+-                      className={`prose prose-sm prose-gray max-w-none paas-msg paas-reply dark:prose-invert${message.isStreaming ? ' paas-streaming' : ''}`}
+-                    />
++                    <>
++                      <StreamingMarkdown
++                        content={content}
++                        isStreaming={Boolean(message.isStreaming)}
++                        className={`prose prose-sm prose-gray max-w-none paas-msg paas-reply dark:prose-invert${message.isStreaming ? ' paas-streaming' : ''}`}
++                      />
++                      {message.contentTruncated && fullContent === null && !isExporting && (
++                        <TruncatedReplyNotice truncated={message.contentTruncated} onLoaded={setFullContent} />
++                      )}
++                    </>
+                   ) : (
+                     <div className="whitespace-pre-wrap">
+                       {content}
+diff --git a/src/modules/chat/transcript/TruncatedReplyNotice.tsx b/src/modules/chat/transcript/TruncatedReplyNotice.tsx
+new file mode 100644
+index 0000000..15c2634
+--- /dev/null
++++ b/src/modules/chat/transcript/TruncatedReplyNotice.tsx
+@@ -0,0 +1,61 @@
++import { useCallback, useState } from 'react';
++import { useTranslation } from 'react-i18next';
++import { api } from '@/shared/api';
++import type { TruncatedContent } from '@/shared/types';
++
++function formatSize(chars: number): string {
++  if (chars >= 1_000_000) return `${(chars / 1_000_000).toFixed(1)} MB`;
++  return `${Math.max(1, Math.round(chars / 1000))} KB`;
++}
++
++/**
++ * paas: under a reply the history page cut short (a multi-megabyte answer would
++ * take seconds to draw every time the chat opens). Loads the whole text on
++ * request and hands it to the message, which then draws all of it.
++ */
++export default function TruncatedReplyNotice({
++  truncated,
++  onLoaded,
++}: {
++  truncated: TruncatedContent;
++  onLoaded: (content: string) => void;
++}) {
++  const { t } = useTranslation('chat');
++  const [state, setState] = useState<'idle' | 'loading' | 'error'>('idle');
++  const load = useCallback(async () => {
++    setState('loading');
++    try {
++      const response = await api.providers.sessionMessageContent(truncated.sessionId, truncated.messageId);
++      const body = await response.json();
++      const content = body?.data?.content;
++      if (!response.ok || typeof content !== 'string') throw new Error(`HTTP ${response.status}`);
++      onLoaded(content);
++    } catch (error) {
++      console.error('Failed to load the whole reply:', error);
++      setState('error');
++    }
++  }, [onLoaded, truncated.messageId, truncated.sessionId]);
++
++  return (
++    <div className="paas-truncated-reply mt-2 flex flex-wrap items-center gap-2 rounded-[10px] border border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
++      <span>
++        {state === 'error'
++          ? t('message.truncatedError', { defaultValue: 'Could not load the rest of this reply.' })
++          : t('message.truncated', {
++            defaultValue: 'Showing the start of a long reply ({{size}} in all).',
++            size: formatSize(truncated.fullLength),
++          })}
++      </span>
++      <button
++        type="button"
++        onClick={load}
++        disabled={state === 'loading'}
++        className="rounded-[10px] border border-border bg-card px-2 py-1 font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-60"
++      >
++        {state === 'loading'
++          ? t('message.truncatedLoading', { defaultValue: 'Loading…' })
++          : t('message.truncatedShowAll', { defaultValue: 'Show the whole reply' })}
++      </button>
++    </div>
++  );
++}
+diff --git a/src/shared/api.ts b/src/shared/api.ts
+index d9951f8..3c591bb 100644
+--- a/src/shared/api.ts
++++ b/src/shared/api.ts
+@@ -464,6 +464,9 @@ export const api = {
+       pagination: { limit?: number | null; offset?: number } = {},
+       options: ApiRequestOptions = {},
+     ) => get(sessionMessagesUrl(sessionId, pagination), options),
++    // paas: the whole text of a reply a history page cut short
++    sessionMessageContent: (sessionId: string, messageId: string) =>
++      get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/message-content${query({ id: messageId })}`),
+     sessionTokenUsage: (sessionId: string) =>
+       get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/token-usage`),
+     sessionActiveModel: (provider: string, sessionId: string, options: ApiRequestOptions = {}) =>
+diff --git a/src/shared/types.ts b/src/shared/types.ts
+index 367a932..3a8e328 100644
+--- a/src/shared/types.ts
++++ b/src/shared/types.ts
+@@ -374,6 +374,13 @@ export type SubagentInfo = {
+ };
+ 
+ /** One rendered entry in a chat transcript — user turn, assistant turn, tool call and result, local command output, or subagent container — and the shape the chat message list and message components consume. */
++/** A reply whose text a history page cut short (paas): where to fetch the whole text, and how long it is. */
++export type TruncatedContent = {
++  sessionId: string;
++  messageId: string;
++  fullLength: number;
++};
++
+ export type ChatMessage = {
+   type: string;
+   /** A marker row: the reply above it was stopped by the person (no content of its own). */
+@@ -421,6 +428,8 @@ export type ChatMessage = {
+   compactSummary?: string;
+   /** Set on the row marking where the session's context was cleared, so it is drawn as a divider. */
+   contextCleared?: boolean;
++  /** paas: the reply's text was cut for the history page; the whole text is fetched on demand. */
++  contentTruncated?: TruncatedContent;
+   isSubagentContainer?: boolean;
+   /** The agent this row spawned, when it spawned one. Its presence is what makes a row a subagent container. */
+   subagent?: SubagentInfo;
+@@ -649,6 +658,8 @@ export type NormalizedMessage = {
+   compact?: CompactionInfo;
+   /** Set by the server on the row marking where the session's context was cleared. */
+   contextCleared?: boolean;
++  /** paas: set by the server when a history page carries only the start of this row's text. */
++  contentTruncatedFrom?: number;
+   images?: Array<{ path?: string; data?: string; name?: string }>;
+   files?: Array<{ path?: string; name?: string; mimeType?: string; size?: number }>;
+   toolName?: string;

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """omp per person: the team models.yml addons/omp/install.sh writes (DeepSeek compat block by model id or --compat),
-paas-omp sync (model profiles keep discovery + compat, extensions, --check writes nothing) and paas-omp route
-(Headroom on, off, or in front of another LiteLLM). Standard library only; no omp bundle needed."""
+paas-omp sync (model profiles keep discovery + compat, extensions, --check writes nothing), paas-omp route
+(Headroom on, off, or in front of another LiteLLM), an omp profile's own key (`paas-model api-key --engine omp`) and
+the launchers' first line (a full sync for a person not provisioned yet). Standard library only; no omp bundle needed."""
 import json
 import os
 import re
@@ -46,7 +47,9 @@ assert "compat" not in model_of(team(os.path.join(T, "etc-qwen"), "qwen3-coder")
 assert "compat" in model_of(team(os.path.join(T, "etc-alias"), "team-model", "deepseek"))      # forced for an alias
 assert "compat" not in model_of(team(os.path.join(T, "etc-none"), "deepseek-flash", "none"))
 cfg = open(os.path.join(T, "etc-auto", "config.yml")).read()
-json.loads("".join(l for l in cfg.splitlines(True) if not l.startswith("#")))                  # config.yml parses as JSON
+cfgj = json.loads("".join(l for l in cfg.splitlines(True) if not l.startswith("#")))           # config.yml parses as JSON
+# omp's own retry budget for one in-house gateway (omp 19.6.1 settings retry.maxRetries / retry.baseDelayMs; default 10)
+assert cfgj["retry"] == {"maxRetries": 3, "baseDelayMs": 2000}, cfgj.get("retry")
 
 # a person's sync against the team files
 ETC = os.path.join(T, "etc-auto")
@@ -158,7 +161,7 @@ os.makedirs(H2)
 run(H2, "sync", "-q", env={"PAAS_MODEL_BIN": PM})
 prov = json.loads(open(os.path.join(H2, ".omp", "agent", "models.yml")).read().split("\n", 1)[1])["providers"]["litellm"]
 m = model_of(prov)
-assert prov["discovery"] == {"type": "litellm"} and prov["baseUrl"] == "http://litellm2:4000/v1" and prov["apiKey"] == "!" + PM + " api-key"
+assert prov["discovery"] == {"type": "litellm"} and prov["baseUrl"] == "http://litellm2:4000/v1" and prov["apiKey"] == "!" + PM + " api-key --engine omp"
 assert m["id"] == "deepseek-v4-pro" and m["name"] == "Big" and m["contextWindow"] == 131072 and m["maxTokens"] == 65536
 assert m["compat"]["supportsToolChoice"] is False and m["reasoning"] is True
 json.dump({"omp": {"via_headroom": True, "base_url": HR, "upstream": "http://litellm2:4000"}}, open(ROUTE, "w"))
@@ -173,6 +176,119 @@ run(H2, "sync", "-q", env={"PAAS_MODEL_BIN": PM})
 m = model_of(json.loads(open(os.path.join(H2, ".omp", "agent", "models.yml")).read().split("\n", 1)[1])["providers"]["litellm"])
 assert m["id"] == "qwen3-coder" and "compat" not in m
 
+# F14: an omp model profile's key reaches omp. omp runs models.yml's apiKey command (`paas-model api-key --engine omp`);
+# it prints the profile's own key, never the VM's (the Claude path, `paas-model api-key`, is unchanged)
+PAAS_MODEL = os.path.join(ROOT, "server", "paas-model")
+MD, CH = os.path.join(T, "models"), os.path.join(T, "claude-home")
+os.makedirs(MD)
+os.makedirs(CH)
+open(os.path.join(T, "vm-key"), "w").write("sk-vm\n")
+for n, eng in (("ompp", "omp"), ("cl", "claude")):
+    open(os.path.join(MD, n + ".env"), "w").write(
+        f"ENGINE={eng}\nBASE_URL=http://litellm3:4000\nMODEL=deepseek-omp\nKEY_FILE={os.path.join(MD, n + '.key')}\n")
+    open(os.path.join(MD, n + ".key"), "w").write(f"sk-{n}\n")
+PM_ENV = {"PAAS_MODELS_DIR": MD, "CLAUDE_HOME": CH, "PAAS_API_KEY_BIN": os.path.join(T, "no-helper"),
+          "PAAS_API_KEY_FILE": os.path.join(T, "vm-key"), "PAAS_BRAINS": os.path.join(T, "no-brains"),
+          "PAAS_BRAINS_ETC": os.path.join(T, "no-brains")}
+
+
+def pm(*args, rc=0):
+    e = dict(os.environ, HOME=T, **PM_ENV)
+    r = subprocess.run([sys.executable, PAAS_MODEL, *args], capture_output=True, text=True, timeout=30, env=e)
+    assert r.returncode == rc, (args, r.returncode, r.stdout, r.stderr)
+    return r.stdout.strip()
+
+
+def mine(profile):
+    json.dump({"profile": profile, "applied": profile} if profile else {}, open(os.path.join(CH, "paas-model.json"), "w"))
+
+
+mine("ompp")
+assert pm("api-key", "--engine", "omp") == "sk-ompp"
+assert pm("api-key") == "sk-vm"                                 # Claude Code with an omp profile: the VM's key, as before
+assert pm("api-key", "--engine", "claude") == "sk-vm"
+os.remove(os.path.join(MD, "ompp.key"))
+assert pm("api-key", "--engine", "omp", rc=1) == ""             # no key of its own: none, never the VM's
+open(os.path.join(MD, "ompp.key"), "w").write("sk-ompp\n")
+mine("cl")
+assert pm("api-key") == "sk-cl" and pm("api-key", "--engine", "omp") == "sk-cl"   # omp on a Claude profile: its key
+mine(None)
+assert pm("api-key") == "sk-vm" and pm("api-key", "--engine", "omp") == "sk-vm"   # no profile: the VM's key
+pm("api-key", "--engine", "gpt", rc=1)
+# paas-omp sync with the real paas-model: models.yml's key command prints the omp profile's key
+mine("ompp")
+PMW = os.path.join(T, "paas-model-wrapped")
+with open(PMW, "w") as f:
+    f.write("#!/bin/sh\n" + "".join(f"export {k}='{v}'\n" for k, v in PM_ENV.items()) +
+            f"exec {sys.executable} {PAAS_MODEL} \"$@\"\n")
+os.chmod(PMW, 0o755)
+H3 = os.path.join(T, "home3")
+os.makedirs(H3)
+run(H3, "sync", "-q", env={"PAAS_MODEL_BIN": PMW})
+prov = json.loads(open(os.path.join(H3, ".omp", "agent", "models.yml")).read().split("\n", 1)[1])["providers"]["litellm"]
+assert prov["apiKey"] == "!" + PMW + " api-key --engine omp" and model_of(prov)["id"] == "deepseek-omp", prov
+r = subprocess.run(["sh", "-c", prov["apiKey"][1:]], capture_output=True, text=True, timeout=30, env=dict(os.environ, HOME=T))
+assert r.returncode == 0 and r.stdout.strip() == "sk-ompp", (r.stdout, r.stderr)
+
+# egress #3: the omp and omp-host launchers run a full `paas-omp sync -q` for a person with no config.yml yet (ssh'ed
+# in before their first web sign-in), else the fast `route -q`
+m = re.search(r'^ROUTE="(.*?)"$', src, re.S | re.M)
+assert m, "install.sh: ROUTE= not found"
+LOG = os.path.join(T, "sync.log")
+STUB = os.path.join(T, "sync-stub")
+open(STUB, "w").write(f'#!/bin/sh\necho "$*" >> {LOG}\n')
+os.chmod(STUB, 0o755)
+LAUNCH = os.path.join(T, "launcher")
+subprocess.run(["sh", "-c", f'SYNC={STUB}; ROUTE="{m.group(1)}"; printf \'#!/bin/sh\\n%s\\necho started\\n\' "$ROUTE" > {LAUNCH}'],
+               check=True, timeout=10)
+os.chmod(LAUNCH, 0o755)
+assert src.count('"$ROUTE"') == 2, "both launchers (omp, omp-host) carry the same first line"
+
+
+def launch(home, **env):
+    if os.path.exists(LOG):
+        os.remove(LOG)
+    e = dict(os.environ, HOME=home)
+    e.pop("OMP_AGENT_DIR", None)
+    e.update(env)
+    r = subprocess.run([LAUNCH], capture_output=True, text=True, timeout=10, env=e)
+    assert r.returncode == 0 and r.stdout == "started\n", (r.returncode, r.stdout, r.stderr)
+    return open(LOG).read().strip()
+
+
+NEW = os.path.join(T, "home-new")
+os.makedirs(NEW)
+assert launch(NEW) == "sync -q"
+assert launch(H3) == "route -q"                                  # synced before: config.yml there
+assert launch(NEW, OMP_AGENT_DIR=os.path.join(H3, ".omp", "agent")) == "route -q"
+assert launch(H3, OMP_AGENT_DIR=os.path.join(T, "nowhere")) == "sync -q"
+os.remove(STUB)
+os.remove(LOG)
+r = subprocess.run([LAUNCH], capture_output=True, text=True, timeout=10, env=dict(os.environ, HOME=NEW))
+assert r.returncode == 0 and r.stdout == "started\n" and not os.path.exists(LOG)   # no paas-omp: omp still starts
+# and that sync works for a person without root (when this test runs as root: as nobody, in a home of their own)
+if os.geteuid() == 0:
+    import pwd
+    nobody = pwd.getpwnam("nobody")
+    for d in (T, ETC, os.path.join(ETC, "extensions"), os.path.join(T, "omp")):
+        os.chmod(d, 0o755)
+    for f in os.listdir(ETC):
+        if os.path.isfile(os.path.join(ETC, f)):
+            os.chmod(os.path.join(ETC, f), 0o644)
+    os.chmod(os.path.join(ETC, "extensions", "paas-claude-hooks.ts"), 0o644)
+    NB = os.path.join(T, "home-nobody")
+    os.makedirs(NB)
+    os.chown(NB, nobody.pw_uid, nobody.pw_gid)
+    e = dict(os.environ, HOME=NB, PAAS_OMP_ETC=ETC, PAAS_OMP_DIR=os.path.join(T, "omp"), PAAS_KIT_ROUTE=ROUTE,
+             PAAS_MODEL_BIN=os.path.join(T, "no-paas-model"))
+    for k in ("OMP_AGENT_DIR", "CLAUDE_HOME", "CLAUDE_JSON", "PAAS_OMP_EXT"):
+        e.pop(k, None)
+    r = subprocess.run([sys.executable, PAAS_OMP, "sync", "-q"], capture_output=True, text=True, timeout=30, env=e,
+                       user=nobody.pw_uid, group=nobody.pw_gid, extra_groups=[], cwd="/")
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    cfg = open(os.path.join(NB, ".omp", "agent", "config.yml")).read()
+    assert cfg.startswith(MARK) and "disabledProviders" in cfg
+    assert os.stat(os.path.join(NB, ".omp", "agent", "config.yml")).st_uid == nobody.pw_uid
 # --- addons/omp/install.sh on a minimal VM (no xz, no diffutils) and its extension check (darksite F6, F7) ---------
 # A tiny bundle (xz stream, made with python's lzma) whose "bun" is a stand-in omp: like omp >= 19 it refuses to start
 # without a models.yml in its agent dir ("No default model selected"), else answers ready + the command list.

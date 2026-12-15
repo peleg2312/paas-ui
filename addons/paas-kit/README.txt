@@ -62,6 +62,8 @@ WHAT IS IN IT
                      Offline: Headroom's air-gap switch (HEADROOM_OFFLINE) and the telemetry, beacon, update-check and
                      download switches are set; strace shows no connection but the one to the model address. DeepSeek
                      and GLM token counts are estimated (their tokenizers are not shipped; nothing is downloaded).
+                     One upstream attempt per request (HEADROOM_RETRY_MAX_ATTEMPTS=1; Headroom's default 3): Claude
+                     Code and omp retry by themselves, so Headroom's retries only multiplied the calls in an outage.
                      If Headroom stops, a check every minute sends new sessions straight to the model again.
                      omp (the other coding agent, OpenAI chat/completions to LiteLLM) goes through the same Headroom:
                      /etc/paas-kit/route.json (or: paas-kit route --engine omp) names the base URL a new omp session

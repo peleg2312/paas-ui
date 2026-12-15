@@ -181,6 +181,9 @@ def _sandbox_block():
             "allowWrite": ["~", "/tmp"],    # + the folder Claude was started in and $TMPDIR (always writable)
             # files that run or configure things outside the sandbox later (login shell, git's helpers / hooks)
             "denyWrite": ["~/.bashrc", "~/.bash_profile", "~/.gitconfig"],
+            # the person's git sign-in the gate keeps (paas-git-login): only git's own network commands (excluded
+            # above, they run outside) read it, never a sandboxed command the model typed
+            "denyRead": ["/run/paas/git-login"],
         },
         "network": {"allowManagedDomainsOnly": True, "allowedDomains": hosts,
                     "allowAllUnixSockets": False, "allowLocalBinding": False},

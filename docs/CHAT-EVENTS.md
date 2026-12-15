@@ -69,6 +69,47 @@ reply is stored with its "Stopped" marker.
 Events without `partId`/`offset` (older engines) still work for text. They are appended in arrival order and
 dropped from the buffer at `stream_end` or at the final `text`.
 
+## Model status rows (retries, no reply)
+
+Two `status` events tell the client that the turn waits on a failing or silent model server. They are live only
+(never in history), replayed like any event, and drawn as one amber row under the spinner instead of "Thinking…".
+Any other event of the run after them puts the row back to normal; `complete` removes it.
+
+| `text` | extra field | sent when | the row says |
+|---|---|---|---|
+| `model_retry` | `retry: {attempt, maxRetries, delayMs, errorStatus, error}` | the engine retries a failed request by itself: Claude Code `system/api_retry`, omp `auto_retry_start` | `Gateway error 503 · retrying (2/10) in 8s` (429: `Rate limited`, 529: `Model overloaded`, no status: `Gateway unreachable`, no headers: `No answer from the gateway`) |
+| `model_wait` | `wait: {phase, silentMs, limitMs}` | the no-reply watchdog saw nothing from the model for `PAAS_MODEL_WAIT_NOTICE_MS` | `No reply from the model for 40s · giving up in 2m 20s` |
+
+- `errorStatus` is the failed attempt's HTTP status, or `null` when no answer came (refused, reset, no headers).
+  `error` is the engine's word for it (`server_error`, `rate_limit`, `overloaded`, `no_response`) or omp's message.
+  `maxRetries` may be `null`. `delayMs` is the wait before the next attempt (the client counts down from arrival).
+- When the engine's retries run out, its usual failure (Claude: an `API Error: …` reply; omp: an `error` row) is
+  drawn as the error card, as before.
+
+### No-reply watchdog (server, where the engine runs)
+
+`server/modules/providers/shared/run-host/run-watchdog.ts` wraps every chat run's writer, in the run host (or in the
+UI process when the host is off), so it works for any engine. It times only waits on the model: from the turn's
+start, a tool's result or an announced retry (plus its delay) to the model's first output, and the silence between
+two pieces of output after that. A running tool (until its `tool_result`; omp's growing results while the card says
+`in_progress` do not count), a pending approval and a compaction (own limit) are not timed. Every event restarts the
+clock, so a model that keeps streaming (a long thinking stream) is never cut off.
+
+At the limit it sends an `error` (`watchdog: {phase, silentMs}`, text starting `No reply from the model server` or
+`The model server stopped answering`, drawn as the "stopped answering" card with Retry) and the terminal `complete`
+(`exitCode: 1`), so the session takes a new message at once, then stops the engine and drops whatever it still sends.
+
+| env (UI and run host) | default | |
+|---|---|---|
+| `PAAS_MODEL_WAIT_NOTICE_MS` | 20000 | silence before the `model_wait` row |
+| `PAAS_MODEL_FIRST_TOKEN_TIMEOUT_MS` | 180000 | longest wait for a request's first output |
+| `PAAS_MODEL_STALL_TIMEOUT_MS` | 120000 | longest silence once the output started |
+| `PAAS_MODEL_COMPACT_TIMEOUT_MS` | 600000 | longest silence while the engine compacts |
+| `PAAS_MODEL_WATCHDOG` | on | `0` turns the watchdog off; `0` in any limit turns that limit off |
+
+A gateway's raw SSE error body (Headroom answers a refused upstream with HTTP 502 and `event: error` / `data: {…}`,
+which Claude Code prints verbatim) is never drawn as a reply: it is an error card, and its details read as words.
+
 ## Not streamed, and why
 
 Shell output while a command runs: Claude Code 2.1.346 and Agent SDK 0.3.311 expose no live output for a Bash

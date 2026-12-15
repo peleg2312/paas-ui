@@ -233,6 +233,22 @@ const MAX_IP_BUSY = Math.max(1, Number(process.env.GATE_MAX_IP_BUSY || 16) || 16
 const BUSY_WAIT_MS = 20000;
 const FAIL_MS = 3500; // every failed sign-in answers after at least this long: unknown user looks like a wrong password
 const BAD = 'Wrong username or password';
+/** The person's own git sign-in for the team's git server (paas-git-login: in memory under /run/paas, their file only,
+ *  https brain hosts only), so the git their brain runs pulls and pushes as them. The password goes on stdin, never in
+ *  argv or the environment, and is never logged. Never fatal: without it git falls back to root's team token. */
+const GIT_LOGIN = process.env.PAAS_GIT_LOGIN_BIN || '/opt/paas/bin/paas-git-login';
+function gitLogin(user, password) {
+  if (!fs.existsSync(GIT_LOGIN)) return Promise.resolve();
+  if (password !== null && /[\r\n\0]/.test(password)) password = null; // git cannot take one: an old one is forgotten
+  return new Promise((resolve) => {
+    const p = execFile(GIT_LOGIN, password === null ? ['clear', user] : ['set', user], { timeout: 15000 }, (err, _out, errOut) => {
+      if (err) log(`git sign-in of ${user} not ${password === null ? 'cleared' : 'kept'}: ${String(errOut || err.message).trim().split('\n').pop()}`);
+      resolve();
+    });
+    p.stdin.on('error', () => {});
+    p.stdin.end(password === null ? '' : `${password}\n`);
+  });
+}
 const lockedUser = (min) => `Too many wrong passwords for this username from this computer. Try again in ${min} minute${min === 1 ? '' : 's'}.`;
 const lockedIp = (min) => `Too many sign-in attempts from this computer or network. Wait ${min} minute${min === 1 ? '' : 's'} and try again.`;
 const minutesLeft = (list) => Math.max(1, Math.ceil(((list[0] || Date.now()) + WINDOW_MS - Date.now()) / 60000));
@@ -601,7 +617,7 @@ async function revokeIfGone(user) {
   log(`${user} is no longer allowed to sign in (account gone or in no allowed group): locking, stopping paas-ui@${user}`);
   try { fs.writeFileSync(`${ETC}/users/${user}.locked`, `${AUTO_LOCK}\n`); } catch (e) { log(`cannot lock ${user}: ${e.message}`); }
   for (const s of openSockets.get(user) || []) try { s.socket?.destroy(); } catch { /* gone */ }
-  if (fs.existsSync('/opt/paas/bin/paas-git-login')) await run('/opt/paas/bin/paas-git-login', ['clear', user], 15000); // a kept git password is forgotten
+  await gitLogin(user, null); // a kept git password is forgotten
   await run('systemctl', ['stop', `paas-ui@${user}`, `paas-runner@${user}.socket`, `paas-runner@${user}.service`], 30000);
   lastSeen.delete(user);
   owned.delete(user);
@@ -817,6 +833,7 @@ async function login(req, res, asJson) {
   if (autoLocked(username)) { // locked by the allowed-check sweep, allowed again now
     try { fs.unlinkSync(`${ETC}/users/${username}.locked`); log(`${username} is allowed again: auto lock removed`); } catch { /* gone */ }
   }
+  await gitLogin(username, password); // refreshed at every sign-in (a password changed in AD is picked up here)
   const first = !fs.existsSync(envPath(username));
   const home = first ? null : await homeOf(username);
   if (first || !home || !fs.existsSync(`${home}/.claude/.paas-provisioned`)) await provisionUser(username);
@@ -1312,7 +1329,7 @@ async function handle(req, res) {
   const user = sessionUser(req);
   if ((post && path === '/api/auth/logout') || (req.method === 'GET' && path === '/paas-gate/logout')) {
     res.setHeader('set-cookie', CLEAR);
-    if (user) log(`sign-out user=${user} ip=${clientIp(req)}`);
+    if (user) { log(`sign-out user=${user} ip=${clientIp(req)}`); gitLogin(user, null); } // their git sign-in is forgotten too
     if (user && post) return proxy(req, res, user); // the instance's own sign-out answer; the UI then shows sign-in
     return sendPage(res, 200);
   }

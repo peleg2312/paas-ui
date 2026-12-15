@@ -1,0 +1,116 @@
+diff --git a/server/modules/database/repositories/scheduled-messages.db.ts b/server/modules/database/repositories/scheduled-messages.db.ts
+index 20fba2c..f46ba65 100644
+--- a/server/modules/database/repositories/scheduled-messages.db.ts
++++ b/server/modules/database/repositories/scheduled-messages.db.ts
+@@ -57,6 +57,14 @@ export const scheduledMessagesDb = {
+       .all(userId, sessionId) as ScheduledMessageRow[];
+   },
+ 
++  /** paas: when the earliest pending message is due (ISO), or null when nothing is pending. */
++  nextPendingDue(): string | null {
++    const row = getConnection()
++      .prepare(`SELECT MIN(scheduled_for) AS due FROM scheduled_messages WHERE status = 'pending'`)
++      .get() as { due: string | null } | undefined;
++    return row?.due ?? null;
++  },
++
+   listPendingForUser(userId: number): ScheduledMessageRow[] {
+     return getConnection()
+       .prepare(
+diff --git a/server/modules/scheduled-messages/services/next-due-marker.service.ts b/server/modules/scheduled-messages/services/next-due-marker.service.ts
+new file mode 100644
+index 0000000..3026726
+--- /dev/null
++++ b/server/modules/scheduled-messages/services/next-due-marker.service.ts
+@@ -0,0 +1,50 @@
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++
++import { scheduledMessagesDb } from '@/modules/database/index.js';
++
++/**
++ * paas: a scheduled ("send later") message is sent by this process, which the
++ * gate stops after an idle hour. So the UI leaves the time the next one is due
++ * in ~/.cloudcli/paas-next-scheduled-message (one ISO time, no file when none
++ * is pending), and root's paas-schedule timer (every minute) starts this
++ * person's UI unit shortly before that time; the dispatcher sends it on start.
++ */
++export const NEXT_DUE_MARKER = 'paas-next-scheduled-message';
++
++let lastWritten: string | null | undefined;
++
++export function nextDueMarkerPath(home: string = os.homedir()): string {
++  return path.join(home, '.cloudcli', NEXT_DUE_MARKER);
++}
++
++/** Writes (or removes) the marker when the next due time changed. Never throws. */
++export function refreshNextDueMarker(file: string = nextDueMarkerPath()): void {
++  let due: string | null;
++  try {
++    due = scheduledMessagesDb.nextPendingDue();
++  } catch (error) {
++    console.error('[ScheduledMessages] Could not read the next due time', { error: String(error) });
++    return;
++  }
++  if (due === lastWritten) return;
++  try {
++    if (due === null) {
++      fs.rmSync(file, { force: true });
++    } else {
++      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
++      const tmp = `${file}.${process.pid}.tmp`;
++      fs.writeFileSync(tmp, `${new Date(due).toISOString()}\n`, { mode: 0o644 });
++      fs.renameSync(tmp, file);
++    }
++    lastWritten = due;
++  } catch (error) {
++    console.error('[ScheduledMessages] Could not write the next due time', { file, error: String(error) });
++  }
++}
++
++/** For tests: forget what was written last. */
++export function resetNextDueMarkerCache(): void {
++  lastWritten = undefined;
++}
+diff --git a/server/modules/scheduled-messages/services/scheduled-message-dispatcher.service.ts b/server/modules/scheduled-messages/services/scheduled-message-dispatcher.service.ts
+index caca730..3f81baa 100644
+--- a/server/modules/scheduled-messages/services/scheduled-message-dispatcher.service.ts
++++ b/server/modules/scheduled-messages/services/scheduled-message-dispatcher.service.ts
+@@ -4,6 +4,7 @@ import { announceScheduledMessagesChanged } from '@/modules/scheduled-messages/s
+ import { chatRunRegistry, onRunSettled, runDetachedChatTurn } from '@/modules/websocket/index.js';
+ import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
+ import { readQueuedChatMessage } from '@/shared/utils.js';
++import { refreshNextDueMarker } from '@/modules/scheduled-messages/services/next-due-marker.service.js';
+ 
+ /**
+  * How often due messages are looked for.
+@@ -241,7 +242,7 @@ export function initializeScheduledMessageDispatcher(runtime: ProviderRuntimeGat
+   }
+ 
+   const poll = () => {
+-    void runDispatchPass(runtime);
++    void runDispatchPass(runtime).finally(() => refreshNextDueMarker());
+   };
+ 
+   pollTimer = setInterval(poll, POLL_INTERVAL_MS);
+diff --git a/server/modules/scheduled-messages/services/scheduled-messages.service.ts b/server/modules/scheduled-messages/services/scheduled-messages.service.ts
+index bf03967..a206f8e 100644
+--- a/server/modules/scheduled-messages/services/scheduled-messages.service.ts
++++ b/server/modules/scheduled-messages/services/scheduled-messages.service.ts
+@@ -2,6 +2,7 @@ import { scheduledMessagesDb, sessionsDb } from '@/modules/database/index.js';
+ import type { ScheduledMessageRow } from '@/modules/database/index.js';
+ import { WS_OPEN_STATE, connectedClients } from '@/modules/websocket/index.js';
+ import { AppError } from '@/shared/utils.js';
++import { refreshNextDueMarker } from '@/modules/scheduled-messages/services/next-due-marker.service.js';
+ 
+ /** How far ahead a message may be scheduled. Beyond this it is almost certainly a mistake. */
+ const MAX_SCHEDULE_AHEAD_MS = 365 * 24 * 60 * 60 * 1000;
+@@ -48,6 +49,7 @@ function readOptions(raw: string): Record<string, unknown> {
+  * after claiming messages it still has to send.
+  */
+ export function announceScheduledMessagesChanged(sessionId: string): void {
++  refreshNextDueMarker();
+   const frame = JSON.stringify({
+     kind: 'scheduled_messages_changed',
+     sessionId,
