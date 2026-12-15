@@ -812,7 +812,7 @@ export function mount(container, api) {
   const SYNC_ACT = { sync: 'Sync now', apply: 'Update my copy', pull: 'Pull now' };
   async function loadSync(fetchIt) {
     const r = await api.rpc('GET', `sync-status${fetchIt ? '?fetch=1' : ''}`).catch(() => null);
-    if (container.isConnected && r?.ok) paintSync(r);
+    if (container.isConnected && r?.ok && Array.isArray(r.items)) paintSync(r);
   }
   function paintSync(r) {
     syncBox.hidden = !r.items.length;
