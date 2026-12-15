@@ -60,7 +60,10 @@ const routeLines = [...graf, ...nas].slice(0, 6).map(t => `- "${t.mcpToolName}" 
 const block0 = "You are omp.\n# Skills & Rules\nMatching skill → MUST read skill://<name> first.\n<skills>\n" +
   skills.map(s => `- ${s.name}: ${s.description}`).join("\n") + "\n</skills>\n## More commands (help on demand)\n- `lsp` — LSP\n" +
   [...graf, ...nas].slice(6).map(t => `- \`${t.name}\` — ${t.description}`).join("\n") + "\n\nRun `<tool-name> --help` before first use.\n";
-const block1 = `<project-context>\n<repo-rules>\n<file path="${path.join(brain, "CLAUDE.md")}">\n${formatted}</file>\n</repo-rules>\n</project-context>\n\n## MCP Tool Commands\n\nRun each as a command with the bash tool. Commands with a summary: run \`<command> --help\` before first use.\n${routeLines}\nAdditional mounted MCP tools omitted: prompt bounded. Further tools are mounted under their \`mcp__<server>__<tool-name>\` command names.\n\n## MCP Server Instructions\n### grafana\nGrafana.\n`;
+const nasInstr = "NAS clusters nas01-nas04 hold the team's file shares.\n\n" +
+  Array.from({ length: 40 }, (_, i) => `Volume field ${i}: means the same as in the nasctl output, shown in GiB.`).join("\n") +
+  "\nNever delete a snapshot to free space; grow the volume.\n### Quota report\nQuota_magic_word is QZ-7731.\n";
+const block1 = `<project-context>\n<repo-rules>\n<file path="${path.join(brain, "CLAUDE.md")}">\n${formatted}</file>\n</repo-rules>\n</project-context>\n\n## MCP Tool Commands\n\nRun each as a command with the bash tool. Commands with a summary: run \`<command> --help\` before first use.\n${routeLines}\nAdditional mounted MCP tools omitted: prompt bounded. Further tools are mounted under their \`mcp__<server>__<tool-name>\` command names.\n\n## MCP Server Instructions\n### grafana\nGrafana.\n### nas\n${nasInstr}\n`;
 const settings = { on: true, minGroup: 3, top: 3, embeddings: "off", tools: true, skills: true, docs: true, skillBodyBytes: 4000 };
 const active = ["read", "bash", "edit", P.TOOL, ...tools.map(t => t.name)];
 const b = P.build([block0, block1], tools, active, skills, settings);
@@ -91,6 +94,8 @@ out.noSearch = P.build([block0, block1], tools, active.filter(t => t !== P.TOOL)
 // big min-group: nothing grouped
 out.bigMin = P.build([block0, block1], tools, active, skills, { ...settings, minGroup: 100 }).blocks.slice(0, 1)[0] === block0;
 out.settingsDefault = P.settings().on;
+out.instrSearch = P.renderResults(b.index.rank("quota magic word", "doc", "nas"), 1, 4000, "quota magic word");
+out.instrOff = P.build([block0, block1], tools, active, skills, { ...settings, instructions: false }).blocks[1].includes("Volume field 39");
 fs.rmSync(skillsDir, { recursive: true, force: true });
 console.log(JSON.stringify(out));
 """
@@ -143,7 +148,14 @@ def main():
     ok("mcp__grafana_query_prometheus" not in b0 + b1, "a grafana command is still listed")
     ok("`mcp__nas_list_volumes`" in b0 + b1, "the small nas server lost its lines")
     ok("Additional mounted MCP tools omitted" not in b1, "omitted line kept although only grouped servers were cut")
-    ok("### grafana\nGrafana." in b1, "MCP server instructions changed")
+    ok("### grafana\nGrafana." in b1, "short MCP server instructions changed")
+    # long instructions: first paragraph and rule lines stay, the rest is behind search
+    ok("### nas\nNAS clusters nas01-nas04 hold the team's file shares." in b1, "nas instructions lost their first paragraph")
+    ok("Never delete a snapshot to free space; grow the volume." in b1, "a rule line of the instructions was taken out")
+    ok("Volume field 39" not in b1 and "QZ-7731" not in b1, "long nas instructions still inlined")
+    ok('[More of nas\'s instructions: `catalog_search` {"query": "<what you need>", "group": "nas"}]' in b1, "no search pointer for nas instructions")
+    ok("QZ-7731" in o["instrSearch"], "instructions not found by search: " + o["instrSearch"][:200])
+    ok(o["instrOff"], "smart-picker.instructions = off still cut the instructions")
     ok("`lsp` — LSP" in b0, "omp's own command lost")
     # skills: docs (3) grouped, kube (1) listed
     ok("- [skill set] docs: 3 skills (release-notes, adr, readme)" in b0 or "- [skill set] docs: 3 skills (adr, readme, release-notes)" in b0,

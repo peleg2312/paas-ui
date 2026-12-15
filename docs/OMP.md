@@ -165,7 +165,8 @@ install.sh writes once and later only adds new switches to. A person's `~/.omp/a
 it, and the environment wins over both (`PAAS_OMP_CONTEXT_PRUNE=on omp`, `PAAS_OMP_LINT_ON_EDIT=off omp`). The files
 are read when omp starts. Tunables use the same files: `context-prune.keep-turns = 4`, `.min-bytes = 8000`,
 `.batch-bytes = 60000`, `.head-lines = 20`, `.tail-lines = 20`, `lint-on-edit.shellcheck = off`, and
-`smart-picker.min-group = 8`, `.top = 5`, `.embeddings = auto|off|<model id>`, `.tools / .skills / .docs = on|off`.
+`smart-picker.min-group = 8`, `.top = 5`, `.embeddings = auto|off|<model id>`, `.tools / .skills / .docs = on|off`,
+`.instructions = on|off`, `.instructions-max = 800`.
 `/paas-prune`, `/paas-lint` and `/paas-picker` show the state. When context-prune or smart-picker is off, it registers
 nothing except that command: no tool and no change to the prompt.
 
@@ -187,10 +188,16 @@ only the prompt omp built (`before_agent_start`), per group:
   still works); the files that the context files import (`@path`) from a `docs/`, `doc/`, `reference(s)/`,
   `knowledge/` or `kb/` folder, or that say `smart-picker: search` in their front matter, per brain (when they are 8
   or more, or 3 KB or more). A plugin's `docs/` and `references/` files are searchable too (they were never inlined).
+- **Shortened:** each MCP server's instructions (omp puts them under "MCP Server Instructions", up to 4,000 characters
+  per server) when they are longer than `smart-picker.instructions-max` (800 characters): the first paragraph (cut at
+  ~300 characters) and every line that reads as a rule or warning (never, must, do not, always, only, confirm, warning,
+  destructive, ...; Hebrew lines too) stay, with a pointer line; the full text is found with `catalog_search` (kind
+  "doc", group = the server). `smart-picker.instructions = off` keeps them whole. Ten servers with long instructions
+  were ~11K tokens of every request on a person's VM.
 - **Stays in full:** every context file (`AGENTS.md`, the person's `~/.claude/CLAUDE.md`, each brain's `CLAUDE.md` or
   `rules/main.md` and whatever it imports from elsewhere: rules, guardrails), any imported file in a `rules/` folder,
   any `CLAUDE.md` / `AGENTS.md` / `main.md`, any file with `always: true` or `smart-picker: always` in its front matter;
-  small groups; omp's own tools; MCP server instructions; hooks (untouched); the session's history.
+  small groups; omp's own tools; short MCP server instructions; hooks (untouched); the session's history.
 - **The search tool:** `catalog_search {"query": "...", "kind": "tool|skill|doc|any", "group": "<server/plugin>"}`
   returns the top 5: an MCP tool's command, description and arguments (`Usage (bash): mcp__x_y -j '{...}'`, so no
   `--help` round trip), a skill's description and `skill://` path (the first skill also with its instructions), a

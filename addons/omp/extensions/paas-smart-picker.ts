@@ -29,6 +29,8 @@
  *   smart-picker.top         = 5      results per search
  *   smart-picker.embeddings  = auto   auto | off | <embedding model id>
  *   smart-picker.tools / .skills / .docs = on   what may go behind search
+ *   smart-picker.instructions = on         long MCP server instructions: rule lines and the first paragraph stay,
+ *   smart-picker.instructions-max = 800    the rest is found with catalog_search (over this many characters)
  * /paas-picker shows the state. Off: only that command is registered; no tool, no prompt change.
  * Dependency-free (node:* only).
  */
@@ -84,6 +86,8 @@ export interface Settings {
 	skills: boolean;
 	docs: boolean;
 	skillBodyBytes: number;
+	instructions?: boolean;
+	instructionsMax?: number;
 }
 export function settings(): Settings {
 	const c = readConf();
@@ -96,6 +100,8 @@ export function settings(): Settings {
 		skills: isOn(conf(c, `${NAME}.skills`, "on")),
 		docs: isOn(conf(c, `${NAME}.docs`, "on")),
 		skillBodyBytes: num(c, `${NAME}.skill-body-bytes`, 4000),
+		instructions: isOn(conf(c, `${NAME}.instructions`, "on")),
+		instructionsMax: num(c, `${NAME}.instructions-max`, 800),
 	};
 }
 
@@ -510,6 +516,61 @@ export function rewriteDocs(blocks: string[], groups: Group[]): { blocks: string
 	return { blocks: out.map(b => b.replace(/\n{3,}/g, "\n\n")), removed };
 }
 
+/** A line of MCP server instructions that reads as a rule or a warning: it always stays in the prompt. */
+const RULE_LINE = /\b(never|must|do not|don't|dont|always|only|required|forbidden|not allowed|prohibited|warning|important|caution|careful|confirm|approval|before (you|running|any)|destructive|irreversible)\b|!{1}\s*$|[֐-׿]/i;
+
+/** "## MCP Server Instructions": each server's instructions over `max` characters keep their first paragraph (cut at
+ * ~300 characters) and every line that reads as a rule (RULE_LINE; Hebrew lines too, which the rule words cannot
+ * judge); the rest goes behind search (kind "doc", the server as group). `servers` are the MCP server names, so
+ * a "### " line inside a server's own text is not taken for the next server. Exported for tests. */
+export function rewriteInstructions(
+	blocks: string[],
+	servers: Set<string>,
+	max: number,
+): { blocks: string[]; docs: { path: string; body: string; set: string }[] } {
+	const docs: { path: string; body: string; set: string }[] = [];
+	const out = blocks.map(b => {
+		const at = b.indexOf("## MCP Server Instructions");
+		if (at < 0) return b;
+		const rest = b.slice(at);
+		const nextH2 = rest.slice(2).search(/\n## (?!#)/);
+		const end = nextH2 < 0 ? b.length : at + 2 + nextH2;
+		const lines = b.slice(at, end).split("\n");
+		const outLines: string[] = [];
+		let i = 0;
+		while (i < lines.length) {
+			const h = /^### (.+)$/.exec(lines[i]);
+			if (!h || !servers.has(h[1].trim())) {
+				outLines.push(lines[i++]);
+				continue;
+			}
+			const server = h[1].trim();
+			let j = i + 1;
+			while (j < lines.length && !(/^### (.+)$/.test(lines[j]) && servers.has(lines[j].slice(4).trim()))) j++;
+			const body = lines.slice(i + 1, j).join("\n");
+			outLines.push(lines[i]);
+			if (body.trim().length <= max) {
+				outLines.push(...lines.slice(i + 1, j));
+			} else {
+				const paras = body.trim().split(/\n\s*\n/);
+				let first = paras[0].trim();
+				if (first.length > 300) {
+					const cut = first.slice(0, 300);
+					const dot = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(".\n"));
+					first = (dot > 120 ? cut.slice(0, dot + 1) : cut) + " …";
+				}
+				const firstSet = new Set(paras[0].split("\n").map(l => l.trim()));
+				const rules = body.split("\n").filter(l => l.trim() && !firstSet.has(l.trim()) && RULE_LINE.test(l) && !/^\[truncated\]$/.test(l.trim()));
+				outLines.push(first, ...rules, `[More of ${server}'s instructions: \`${TOOL}\` {"query": "<what you need>", "group": "${server}"}]`, "");
+				docs.push({ path: `mcp-instructions:${server}`, body, set: server });
+			}
+			i = j;
+		}
+		return b.slice(0, at) + outLines.join("\n") + b.slice(end);
+	});
+	return { blocks: out, docs };
+}
+
 /** omp's "Tool command inventory changed" notice without the lines of commands that the rewritten prompt lists or
  * that are behind search (omp adds the notice when an extension changed the prompt's first block, and would list every
  * MCP command again). "" when nothing is left to announce. Exported for tests. */
@@ -772,6 +833,16 @@ export function build(blocks: string[], tools: Json[], activeTools: string[], sk
 	const unlisted = mcp.filter(t => !listed.has(t.name));
 	const omittedAllGrouped = unlisted.every(t => toolGroups.some(g => g.name === t.mcpServerName));
 	out = rewriteTools(out, toolGroups, omittedAllGrouped);
+	// long MCP server instructions: rules and the first paragraph stay, the rest behind search
+	if (s.instructions !== false && canSearch) {
+		const ri = rewriteInstructions(out, new Set(byServer.keys()), s.instructionsMax ?? 800);
+		out = ri.blocks;
+		for (const d of ri.docs) {
+			const its = docItems(d).map(it => ({ ...it, title: `${d.set} server instructions` }));
+			items.push(...its);
+			groups.push({ kind: "doc", name: `${d.set} instructions`, items: its, hidden: true });
+		}
+	}
 	// skills
 	const listedSkills = new Set<string>();
 	for (const b of blocks) {
