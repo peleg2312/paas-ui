@@ -250,6 +250,12 @@ Why each setting:
   between requests, so vLLM/SGLang behind LiteLLM reuse the cached prefix every turn (omp only turns this on by itself
   for loopback addresses). `providers.cacheWarming: off`: vLLM's cache does not expire, so omp's one-token keep-alive
   requests are pure load.
+- **Retries: `retry.maxRetries: 3`, `retry.baseDelayMs: 2000`** (omp's defaults: 10 and 500 ms). Each try of a
+  failing model call is already up to 6 requests in omp's transport (not a setting in 19.6.1), so omp's default sent
+  66 requests and took ~230 s for one message while LiteLLM answered 503; with 4 tries it is 24 requests and ~76 s
+  before the error shows (measured with a 503 stand-in). Headroom makes one upstream attempt per request
+  (`HEADROOM_RETRY_MAX_ATTEMPTS=1`, set by paas-kit) since both engines retry by themselves. In the web UI a
+  retried attempt leaves no error card; only the last failure shows (docs/CHAT-EVENTS.md).
 - **Context (262K).** `compaction.thresholdPercent: 80` compacts at ~210K, leaving room for a long answer and keeping
   the model out of the range where long-context recall degrades. `methodOrder: [shake, handoff, soft]`: shake first
   (elides old tool results and large blocks without a model call, so the conversation itself stays word for word),

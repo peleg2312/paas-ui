@@ -262,6 +262,10 @@ def main():
                "LITELLM_LOCAL_MODEL_COST_MAP": "True"}
         good &= check("run-headroom: offline environment", all(env.get(k) == v for k, v in off.items()),
                       {k: env.get(k) for k in off})
+        # one upstream attempt: the engines retry themselves (retry x retry hammered LiteLLM in an outage)
+        good &= check("run-headroom: one upstream attempt (both profiles)",
+                      env.get("HEADROOM_RETRY_MAX_ATTEMPTS") == "1" and env2.get("HEADROOM_RETRY_MAX_ATTEMPTS") == "1",
+                      (env.get("HEADROOM_RETRY_MAX_ATTEMPTS"), env2.get("HEADROOM_RETRY_MAX_ATTEMPTS")))
         good &= check("run-headroom: headroom-site on PYTHONPATH",
                       f"{e.tmp}/opt/kit/headroom-site" in env.get("PYTHONPATH", "").split(os.pathsep), env.get("PYTHONPATH"))
         good &= site_fix(e.tmp)

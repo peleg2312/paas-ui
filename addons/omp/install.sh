@@ -205,6 +205,9 @@ config = mark + commented([
     ("compaction", {"thresholdPercent": 80, "idleEnabled": False, "methodOrder": ["shake", "handoff", "soft"]},
      "compact at 80% of the window (210K of 262K); no idle compaction; only methods that run on the team model; shake "
      "first (elides old tool results and large blocks, no model call: the conversation itself stays), then a handoff summary"),
+    ("retry", {"maxRetries": 3, "baseDelayMs": 2000},
+     "a failing model call is tried 4 times (backoff ~2, 4, 8 s), not omp's 11: one in-house gateway, and each try "
+     "is already up to 6 requests in omp's transport; an outage shows its error after ~1 min, not ~4"),
     ("task", {"maxConcurrency": 4},
      "at most 4 subagents at once against the shared model (omp's default is 32)"),
     ("recap", {"enabled": False},
