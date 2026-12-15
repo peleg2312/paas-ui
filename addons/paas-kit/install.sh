@@ -77,7 +77,16 @@ except (OSError, ValueError):
     c = {}
 fresh = not c
 if up:
-    c["upstream"] = up.rstrip("/")
+    up = up.rstrip("/")
+    cur = (c.get("upstream") or "").rstrip("/")
+    # an address changed by hand since an install wrote it (paas headroom upstream) is kept: an update or a repair must
+    # not undo it. installed_upstream = what the last install wrote (kits before it: any address there is kept)
+    by_hand = cur and cur != up and cur != (c.get("installed_upstream") or "").rstrip("/")
+    if by_hand:
+        print(f"model address: kept {cur} (set by hand; the install was given {up}: paas headroom upstream {up} to use it)")
+    else:
+        c["upstream"] = up
+    c["installed_upstream"] = up
 elif not c.get("upstream"):
     c["upstream"] = subprocess.run(["python3", "/opt/paas-kit/bin/paas-kit", "detect-upstream"],
                                    capture_output=True, text=True).stdout.strip()

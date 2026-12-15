@@ -438,6 +438,33 @@ def source_dir():
     return None
 
 
+def newer_paas():
+    """the source's server/paas when it differs from the one running (a git pull or an update pack brought a new one):
+    the new code is then applied by its own paas, which knows its own paas.yaml settings, not by the old one"""
+    if os.environ.get("PAAS_REEXEC"):
+        return None
+    src = source_dir()
+    new = os.path.join(src, "server", "paas") if src else None
+    me = os.path.realpath(__file__)
+    if not new or os.path.realpath(new) == me:
+        return None
+    try:
+        if open(new, "rb").read() == open(me, "rb").read():
+            return None
+    except OSError:
+        return None
+    return new
+
+
+def run_newer(args):
+    """args run by the source's newer paas (None when this one is current)"""
+    new = newer_paas()
+    if not new:
+        return None
+    note(f"the update brought a new paas: {new} {' '.join(args)}")
+    return subprocess.run([sys.executable, new, *args], env={**os.environ, "PAAS_REEXEC": "1"}).returncode
+
+
 def source_rev(src):
     r = subprocess.run(["git", "-C", src, "rev-parse", "HEAD"], capture_output=True, text=True)
     if r.returncode == 0:
@@ -519,7 +546,8 @@ def adopt_hand_settings(c, st, dry):
         k = {}
     up = (k.get("upstream") or "").rstrip("/")
     model_same = (st.get("sections") or {}).get("model") in (None, section_hash(c, "model"))
-    if up and m.get("base_url") and not hr.get("upstream") and up != m["base_url"].rstrip("/") and model_same:
+    given = (render_install_conf(c).get("KIT_UPSTREAM") or "").rstrip("/")   # what the installer would give paas-kit
+    if up and given and not hr.get("upstream") and up != given and model_same:
         c.setdefault("headroom", {})
         c["headroom"] = {**(c["headroom"] or {}), "upstream": up}
         got.append(f"headroom.upstream {up}")
@@ -1445,7 +1473,13 @@ def cmd_upgrade(a):
         die("usage: paas upgrade [update-pack.tar.gz]")
     cmd_backup([os.path.join(snap, "backup.tar.gz")])
     _keep_last()
-    apply(c, full=True)
+    rc = run_newer(["apply", "--full"])
+    if rc is None:
+        apply(c, full=True)
+    elif rc:
+        log(f"paas apply --full of the new code failed ({rc}): rolling back")
+        _rollback(snap)
+        die("the upgrade was undone: paas apply --full of the new code failed (its output is above)")
     bad = healthy_after(c)
     if bad and "--no-rollback" not in a:
         log("upgrade check failed (" + "; ".join(bad) + "): rolling back")
@@ -1705,6 +1739,10 @@ def main(argv):
     cmd, a = argv[0], argv[1:]
     if cmd in TOOLS or cmd in SHORT:
         return cmd_tool(cmd, a)
+    if cmd in ("install", "apply") and os.geteuid() == 0:
+        rc = run_newer(argv)                     # git pull && paas apply: the new code's own paas applies it
+        if rc is not None:
+            return rc
     if cmd == "install":
         cmd_install(a)
     elif cmd == "apply":

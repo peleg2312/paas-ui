@@ -85,6 +85,23 @@ K0=$(sum /etc/paas/api-key); PORT0=$(sed -n 's/^SERVER_PORT=//p' /etc/paas/users
 CONF0=$(. /etc/paas/install.conf; echo $BRAINS / $DEFAULTS)      # unquoted: spacing may differ
 UID0=$(id -u alice); ETC0=$(cd /etc/paas && find . -type f | sort)
 
+# a VM tuned by hand before paas.yaml had these settings (how the dark-site VM was): a Headroom address set with
+# paas-kit, omp's idle time in a systemd drop-in, the gate's idle time in gate.env
+mkdir -p /etc/paas-kit /etc/systemd/system/paas-runner@.service.d
+python3 - <<'EOP'
+import json
+p = "/etc/paas-kit/kit.json"
+try:
+    c = json.load(open(p))
+except (OSError, ValueError):
+    c = {}
+c["upstream"] = "https://gw.example.test"
+json.dump(c, open(p, "w"), indent=2)
+EOP
+printf '[Service]\nEnvironment=OMP_RPC_IDLE_MINUTES=45\n' > /etc/systemd/system/paas-runner@.service.d/omp-idle.conf
+sed -i 's/^GATE_IDLE_MINUTES=.*/GATE_IDLE_MINUTES=240/' /etc/paas/gate.env
+systemctl daemon-reload
+
 # the upgrade: the new code into the same checkout (git pull), then paas apply (install.sh with no flags without paas.yaml)
 find $S -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 cp -R /new/. $S/ && chmod -R a+rX $S
@@ -114,6 +131,29 @@ check "/etc/paas: API key unchanged"        "$(sum /etc/paas/api-key) $(stat -c 
 check "/etc/paas: alice's port"             "$(sed -n 's/^SERVER_PORT=//p' /etc/paas/users/alice.env)" "$PORT0"
 check "/etc/paas: brains remembered"        "$(. /etc/paas/install.conf; echo $BRAINS / $DEFAULTS)" "$CONF0"
 yaml && check "paas.yaml after the upgrade" "$(grep -c '^brains:' /etc/paas/paas.yaml 2>/dev/null)" 1
+# settings made by hand: kept, and reachable through paas (the first apply after the pull runs the new paas)
+if yaml; then
+  paas apply > /tmp/apply1.log 2>&1         # (the timer's or the admin's next apply: from c9f680b the pull's own apply is the old paas)
+  check "paas apply with the new paas"      "$?" 0
+  check "hand-set Headroom address kept"    "$(paas config get headroom.upstream) $(. /etc/paas/install.conf; echo $KIT_UPSTREAM)" "https://gw.example.test https://gw.example.test"
+  check "kit.json not reset"                "$(python3 -c 'import json; print(json.load(open("/etc/paas-kit/kit.json"))["upstream"])')" "https://gw.example.test"
+  check "doctor names the drop-in"          "$(paas doctor | grep -c 'paas config set omp.idle_minutes 45')" 1
+  paas config set omp.idle_minutes 30 omp.effort low gate.idle_minutes 90 cleanup.tmp_days 3 > /tmp/set.log 2>&1
+  check "paas config set (several)"         "$?" 0
+  paas apply > /tmp/apply2.log 2>&1
+  check "paas apply after config set"       "$?" 0
+  check "engine.env"                        "$(grep -c '^OMP_RPC_IDLE_MINUTES=30$' /etc/paas/engine.env)" 1
+  check "the UI units read engine.env"      "$(systemctl cat paas-ui@alice paas-runner@alice 2>/dev/null | grep -c 'EnvironmentFile=-/etc/paas/engine.env')" 2
+  check "run host: engine.env over the drop-in" "$(systemctl show paas-runner@alice -p EnvironmentFiles --value | grep -c engine.env)" 1
+  check "gate.env"                          "$(sed -n 's/^GATE_IDLE_MINUTES=//p' /etc/paas/gate.env) $(systemctl is-active paas-gate)" "90 active"
+  check "cleanup.env"                       "$(sed -n 's/^TMP_DAYS=//p' /etc/paas/cleanup.env)" 3
+  check "paas omp / paas user / paas config keys" "$(paas omp status >/dev/null 2>&1; echo $?) $(paas user list >/dev/null; echo $?) $(paas config keys | grep -c '^omp.effort')" "0 0 1"
+  check "a person runs paas brain list"     "$(runuser -u alice -- sh -c 'cd; paas brain list >/dev/null 2>&1; echo $?')" 0
+  if command -v sudo >/dev/null; then
+    check "sudo paas finds paas"            "$(sudo paas config path)" /etc/paas/paas.yaml
+  fi
+  check "doctor quiet about the drop-in once paas.yaml has it" "$(paas doctor | grep -c 'outside paas.yaml')" 0
+fi
 # the services and the gate
 check "services after the upgrade"          "$(systemctl is-active paas-gate paas-ui@root | sort -u)" active
 printf 'username=alice&password=%s' "$PW" > /tmp/alice.form
