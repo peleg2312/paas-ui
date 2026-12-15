@@ -23,7 +23,18 @@ type Throttled = { lastSentAt: number; timer: ReturnType<typeof setTimeout> | nu
 type ThinkingBlock = Throttled & { id: string; timestamp: string; content: string; ended: boolean };
 
 /** A reply text block being streamed: its id (the part id) and how much of it was sent. */
-type TextBlock = { id: string; sent: number };
+/** `held`: what the block said before it said anything (whitespace, a lone "."), not shown until it does. */
+type TextBlock = { id: string; sent: number; held: string };
+
+/**
+ * Text that is no reply: empty, whitespace, or a few marks with no letter or digit. DeepSeek through LiteLLM writes
+ * such a text block (often "\n\n" or ".") beside most tool calls; shown, each one is an empty row with a dot between
+ * the steps of a turn. Live and history alike.
+ */
+export function isBlankOmpText(text: string): boolean {
+  const trimmed = text.trim();
+  return !trimmed || (trimmed.length <= 3 && !/[\p{L}\p{N}]/u.test(trimmed));
+}
 
 type ToolCallState = {
   toolId: string;
@@ -177,8 +188,18 @@ export class OmpLiveStream {
         if (delta) {
           // A live part (docs/CHAT-EVENTS.md): its pieces carry the part id and where they start
           const text = this.textBlock(event.contentIndex);
-          this.emit({ kind: 'stream_delta', content: delta, partId: text.id, offset: text.sent });
-          text.sent += delta.length;
+          let piece = delta;
+          if (text.sent === 0) {
+            // nothing shown until the block says something: a blank one never becomes a row
+            text.held += delta;
+            if (isBlankOmpText(text.held)) {
+              return true;
+            }
+            piece = text.held;
+            text.held = '';
+          }
+          this.emit({ kind: 'stream_delta', content: piece, partId: text.id, offset: text.sent });
+          text.sent += piece.length;
         }
         return true;
       }
@@ -187,10 +208,13 @@ export class OmpLiveStream {
         this.texts.delete(this.blockKey(event.contentIndex));
         const content = typeof event.content === 'string' ? event.content : '';
         // The final message takes the live row's place under the transcript's id, then the part ends
-        if (content.trim()) {
+        if (!isBlankOmpText(content)) {
           this.emit({ id: text.id, kind: 'text', role: 'assistant', content });
         }
-        this.emit({ kind: 'stream_end', partId: text.id, partKind: 'text' });
+        // a part that never started (a blank block) has nothing to end
+        if (text.sent > 0 || !isBlankOmpText(content)) {
+          this.emit({ kind: 'stream_end', partId: text.id, partKind: 'text' });
+        }
         return true;
       }
       case 'thinking_start':
@@ -278,7 +302,7 @@ export class OmpLiveStream {
     const key = this.blockKey(contentIndex);
     let text = this.texts.get(key);
     if (!text) {
-      text = { id: this.partId(contentIndex), sent: 0 };
+      text = { id: this.partId(contentIndex), sent: 0, held: '' };
       this.texts.set(key, text);
     }
     return text;

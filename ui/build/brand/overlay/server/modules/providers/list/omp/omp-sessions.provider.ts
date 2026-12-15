@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import { readOmpContextWindow } from '@/modules/providers/list/omp/omp-config.js';
+import { isBlankOmpText } from '@/modules/providers/list/omp/omp-live-stream.js';
 import { findOmpSessionFile } from '@/modules/providers/list/omp/omp-paths.js';
 import { mapOmpToolCall, ompPartId, readOmpContentText, refineOmpToolInput } from '@/modules/providers/list/omp/omp-tool-mapping.js';
 import { parseFilesInputTag, parseImagesInputTag } from '@/shared/image-attachments.js';
@@ -308,7 +309,7 @@ export class OmpSessionsProvider implements IProviderSessions {
           const id = rowId(index);
           if (part?.type === 'thinking' && typeof part.thinking === 'string' && part.thinking.trim()) {
             normalized.push(createNormalizedMessage({ ...base, id, kind: 'thinking', content: part.thinking }));
-          } else if (part?.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+          } else if (part?.type === 'text' && typeof part.text === 'string' && !isBlankOmpText(part.text)) {
             normalized.push(createNormalizedMessage({
               ...base,
               id,

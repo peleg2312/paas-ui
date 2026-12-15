@@ -38,13 +38,13 @@ const write = (name: string, value: unknown) =>
 
 const values = (option: { effort?: { values: { value: string }[] } } | undefined) => option?.effort?.values.map((v) => v.value);
 
-test('menu: Default names the configured model and offers its efforts', async () => {
+test('menu: Default is named after the configured model and offers its efforts', async () => {
   const { buildOmpCatalogFromConfig } = await import('@/modules/providers/list/omp/omp-models.provider.js');
   const catalog = buildOmpCatalogFromConfig(models(), config);
   assert.ok(catalog);
   assert.equal(catalog.DEFAULT, 'default');
   assert.deepEqual(catalog.OPTIONS.map((o) => o.value), ['default', 'litellm/claude-sonnet-site']);
-  assert.equal(catalog.OPTIONS[0].label, 'Default (Site model)');
+  assert.equal(catalog.OPTIONS[0].label, 'Site model (default)');
   // five omp levels that reach DeepSeek as two: two choices, plus off
   assert.deepEqual(values(catalog.OPTIONS[0]), ['off', 'low', 'high']);
   assert.equal(catalog.OPTIONS[0].effort?.default, 'high');
@@ -62,7 +62,7 @@ test('menu: read from the files, without running omp', async () => {
   write('config.yml', config);
   const { OmpProviderModels } = await import('@/modules/providers/list/omp/omp-models.provider.js');
   const catalog = await new OmpProviderModels().getSupportedModels();
-  assert.equal(catalog.OPTIONS[0].label, 'Default (Site model)');
+  assert.equal(catalog.OPTIONS[0].label, 'Site model (default)');
   assert.deepEqual(values(catalog.OPTIONS[0]), ['off', 'low', 'high', 'max']);
 });
 

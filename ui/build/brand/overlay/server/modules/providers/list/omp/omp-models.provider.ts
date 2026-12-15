@@ -115,7 +115,7 @@ export function ompEffortFor(model: AnyRecord, defaultLevel?: string): ProviderM
 
 /**
  * The catalog from the person's omp config files: the models in models.yml (what this site actually serves; omp's
- * own listing also names catalog models nobody can reach here), with "Default" first, named after config.yml's
+ * own listing also names catalog models nobody can reach here), with "<model> (default)" first, config.yml's
  * default model and offering its effort menu (the composer only offers effort for the model it has selected, and
  * "Default" is selected in a new chat). Null when the files name no model. Exported for tests.
  */
@@ -134,7 +134,8 @@ export function buildOmpCatalogFromConfig(models: AnyRecord | null, config: AnyR
   };
   const options: ProviderModelOption[] = [{
     value: 'default',
-    label: `Default (${label(defaultModel)})`,
+    // the chip shows the label without its "(...)": the model's name
+    label: `${label(defaultModel)} (default)`,
     description: describe(defaultModel),
     effort: ompEffortFor(defaultModel.model, defaultLevel),
   }];
