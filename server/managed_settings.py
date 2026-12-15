@@ -66,6 +66,14 @@ else:
     env.setdefault("ENABLE_TOOL_SEARCH", "true")
 for k in ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER"):
     env.setdefault(k, "1")
+# a dark site: a stalled git server (GitLab hung behind a load balancer) gives up after 30 s instead of holding every chat
+# whose brain syncs in a SessionStart hook until Claude Code's 600 s hook timeout; pip and npm in Claude's Bash fail in
+# seconds instead of minutes when there is no internet (a site mirror in pip.conf / .npmrc still works)
+for k, v in (("GIT_HTTP_LOW_SPEED_LIMIT", "1000"), ("GIT_HTTP_LOW_SPEED_TIME", "30"),
+             ("PIP_DEFAULT_TIMEOUT", "10"), ("PIP_RETRIES", "1"),
+             ("npm_config_fetch_retries", "1"), ("npm_config_fetch_timeout", "15000"),
+             ("npm_config_fetch_retry_maxtimeout", "15000")):
+    env.setdefault(k, v)
 env.pop("CLAUDE_CODE_DISABLE_1M_CONTEXT", None)                # opus[1m] stays selectable (paas-user context sets the window)
 allow = s.setdefault("permissions", {}).setdefault("allow", [])
 for rule in ("mcp__plugin_chrome-devtools_chrome-devtools", "mcp__plugin_presentations_deck"):   # Marketplace plugins' tools

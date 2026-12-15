@@ -10,6 +10,8 @@ StartLimitBurst=5
 User=%i
 EnvironmentFile=/etc/paas/users/%i.env
 Environment=HOST=127.0.0.1 NODE_ENV=production
+# the VM's CA store (update-ca-trust): LiteLLM, GitLab and MCP pods behind the site's own CA, from the UI and its tab servers
+Environment=NODE_USE_SYSTEM_CA=1
 # UI chats labelled "paas-ui", not the SDK's "sdk-ts": Claude Code hides sdk-* chats from `claude --resume`
 # ("cli" does not work: without a terminal Claude Code turns it into "sdk-cli")
 Environment=CLAUDE_CODE_ENTRYPOINT=paas-ui

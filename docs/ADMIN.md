@@ -168,8 +168,24 @@ paas user remove dana                # account, UI service, what they shared in 
 paas user remove dana --delete-home  # the home too (cannot be undone)
 ```
 
-A directory (AD) account: lock here, and take them out of the sign-in group in the directory. Chats they shared stay
-readable until they expire or `paas-cleanup` removes them.
+A directory (AD) account: taking them out of every sign-in group in the directory (or deleting the account) is
+enough. Within 5 minutes the gate locks them the same way (`/etc/paas/users/<name>.locked`, starting `auto:`): their
+open page stops working, their UI stops, and their schedules and webhooks no longer run. If they are added back to a
+group, signing in again removes that automatic lock. While the directory does not answer, nobody is locked. Chats they
+shared stay readable until they expire or `paas-cleanup` removes them.
+
+### Sign-in settings (`/etc/paas/gate.env`, then `systemctl restart paas-gate`)
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `GATE_IDLE_MINUTES` | 60 | an unused UI is stopped after this long (0 = never) |
+| `GATE_MAX_IP_BUSY` | 16 | password checks at once from one address; more wait up to 20 s for a slot (a VDI farm or proxy brings everyone from one address) |
+| `GATE_MAX_IP_FAILURES` | 30 | wrong passwords from one address (any names) in 10 minutes before that address waits; `systemctl restart paas-gate` clears it |
+| `GATE_ALLOWED_CHECK_S` | 300 | how often accounts are checked against the directory and the sign-in groups (`GATE_ALLOWED_CHECK=0` turns it off) |
+
+AD names: the gate takes short names (`john.smith`). With `realm join`, sssd defaults to `name@domain`, so set
+`use_fully_qualified_names = False` in `/etc/sssd/sssd.conf` and restart sssd. The gate log shows the name that was
+typed when it is not a valid short name.
 
 ### Rotate keys and tokens
 

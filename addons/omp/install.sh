@@ -62,7 +62,7 @@ else
     if command -v xz >/dev/null 2>&1; then xz -dc
     else python3 -c 'import lzma, shutil, sys; shutil.copyfileobj(lzma.open(sys.stdin.buffer), sys.stdout.buffer, 1 << 20)'; fi
   }
-  if cat "$B"/omp-*.part-* | unxz | tar -xf - -C "$T" && [ -x "$T/omp/bun" ]; then
+  if cat "$B"/omp-*.part-* | unxz | tar --no-same-owner -xf - -C "$T" && [ -x "$T/omp/bun" ]; then
     echo "$SUM" > "$T/omp/.bundle-sha256"
     rm -rf "$D.old"; [ ! -d "$D" ] || mv "$D" "$D.old"; mv "$T/omp" "$D"; rm -rf "$T" "$D.old"
     chmod -R a+rX "$D"; chmod 755 "$D/bun"

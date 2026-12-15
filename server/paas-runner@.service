@@ -13,6 +13,8 @@ EnvironmentFile=/etc/paas/users/%i.env
 # the engine environment of the UI unit (paas-ui@.service): the engine runs here now. Limits: the same drop-in as the UI
 # (paas-runner@.service.d/limits.conf), and both share the person's slice (paas-<name>.slice, paas-user)
 Environment=HOST=127.0.0.1 NODE_ENV=production
+# the VM's CA store (update-ca-trust): LiteLLM, GitLab and MCP pods behind the site's own CA, from the UI and its tab servers
+Environment=NODE_USE_SYSTEM_CA=1
 Environment=CLAUDE_CODE_ENTRYPOINT=paas-ui
 Environment=PAAS_RUNNER_ROLE=host PAAS_RUNNER=socket PAAS_RUNNER_SOCKET=/run/paas-runner/%i.sock
 # the UI unit's process tuning (see paas-ui@.service): the same providers, the same per-person compile cache (shared

@@ -897,7 +897,7 @@ const routes = {
     return extPropose(eb, rel, text, title);
   },
   'POST /team-sync': async () => (TEAM_BIN ? run('python3', [TEAM_BIN, 'sync']) : { ok: false, out: 'Teams are not installed on this VM' }),
-  'GET /mcp-status': () => run('claude', ['mcp', 'list'], 90000),
+  'GET /mcp-status': () => run('claude', ['mcp', 'list'], 90000, { MCP_TIMEOUT: process.env.PAAS_MCP_CHECK_MS || '8000' }), // 12 pods, some hung: 8 s each, 3 at a time, so it ends before the 90 s cut-off
 };
 
 routes['POST /hooks'] = async (_q, b) => {
