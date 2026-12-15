@@ -203,7 +203,7 @@ NOXZ = os.path.join(T, "noxz-bin")
 os.makedirs(NOXZ)
 for d in (os.path.dirname(sys.executable), "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"):
     for n in (os.listdir(d) if os.path.isdir(d) else []):
-        if n in ("xz", "unxz", "xzcat", "cmp") or os.path.exists(os.path.join(NOXZ, n)):
+        if n in ("xz", "unxz", "xzcat", "cmp") or os.path.lexists(os.path.join(NOXZ, n)):
             continue
         os.symlink(os.path.join(d, n), os.path.join(NOXZ, n))
 W = os.path.join(T, "omp-vm")
