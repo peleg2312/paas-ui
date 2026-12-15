@@ -11,7 +11,7 @@
 // stdin, one JSON object per line ("sid" names a chat; for a new chat it becomes omp's session id, a lowercase
 // UUID as for `--session-id`):
 //   {"type":"open","sid":S,"cwd":"/abs","model":"provider/id"?,"thinking":"high"?,"approval":"write"?}
-//   {"type":"prompt","sid":S,"id":"msg-1","message":"..."}
+//   {"type":"prompt","sid":S,"id":"msg-1","message":"...","plan":true?}   plan: omp's plan mode on/off from this prompt on
 //   {"type":"abort","sid":S}
 //   {"type":"set_thinking_level","sid":S,"level":"high"}
 //   {"type":"close","sid":S}
@@ -51,6 +51,7 @@ import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
 import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
 import { resolveResumeTarget } from "@oh-my-pi/pi-coding-agent/session/session-listing";
 import { cfgToolsApprovalMode } from "@oh-my-pi/pi-coding-agent/tools/settings";
+import { readPlanFile } from "@oh-my-pi/pi-coding-agent/plan-mode/plan-files";
 import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-init";
 import { RpcSessionEventForwarder } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-session-events";
 import {
@@ -124,6 +125,9 @@ interface Chat {
 	/** Its dialogs waiting for an extension_ui_response. */
 	dialogs: RpcPendingExtensionRequests;
 	ui: { askDialogEnabled: boolean };
+	output: Output;
+	/** Plan mode was on before in this chat (omp words its plan prompt for a re-entry). */
+	planEntered?: boolean;
 }
 const chats = new Map<string, Chat>();
 /** Opens in flight, so a prompt sent right after `open` waits for it. */
@@ -444,7 +448,7 @@ async function openChat(factory: Factory, cmd: Json): Promise<Chat | undefined> 
 		const forwarder = new RpcSessionEventForwarder(output as any);
 		const events = cmd.events === null ? null : Array.isArray(cmd.events) ? cmd.events.map(String) : DEFAULT_EVENTS;
 		forwarder.setFilter(events, cmd.messageUpdates === "full" ? "full" : "delta");
-		const chat: Chat = { sid, session, queue: Promise.resolve(), unsubscribe: () => {}, closing: false, dialogs, ui };
+		const chat: Chat = { sid, session, queue: Promise.resolve(), unsubscribe: () => {}, closing: false, dialogs, ui, output };
 		chat.unsubscribe = session.subscribe((event: Json) => forwarder.forward(event as any));
 		chats.set(sid, chat);
 		write({ type: "opened", sid, sessionId: session.sessionId, sessionFile: session.sessionFile, resumed });
@@ -493,6 +497,82 @@ try {
 		}
 	}
 } catch {}
+
+/**
+ * omp's own plan mode, per prompt ("plan": true|false on the prompt), as omp's ACP mode runs it: tools are read-only
+ * except the plan file (omp's plan guard), the plan prompt is added to the turn, and the model submits its plan with
+ * `propose <slug>`. The plan is then shown to the person as a select dialog that carries the plan
+ * ({"method":"select","plan":{title,content,path},"options":[PLAN_APPROVE, PLAN_REFINE]}), which the web UI draws as
+ * its plan card. Approved: plan mode ends, omp gets the plan as its reference and builds it in the same turn. Anything
+ * else (keep planning, closed, aborted) keeps plan mode on, with the person's note, if any, for the next draft.
+ */
+const PLAN_APPROVE = "Approve and build";
+const PLAN_REFINE = "Keep planning";
+const PLAN_FILE_DEFAULT = "local://PLAN.md";
+
+function setPlanMode(chat: Chat, on: boolean) {
+	const { session } = chat;
+	if (typeof session.setPlanModeState !== "function") return;
+	const current = session.getPlanModeState?.();
+	if (on) {
+		if (current?.enabled) return;
+		const planFilePath = current?.planFilePath ?? PLAN_FILE_DEFAULT;
+		session.setPlanModeState({ enabled: true, planFilePath, workflow: current?.workflow ?? "parallel", reentry: chat.planEntered === true });
+		session.setPlanProposalHandler?.((title: string) => proposePlan(chat, title));
+		session.sessionManager?.appendModeChange?.("plan", { planFilePath });
+		chat.planEntered = true;
+	} else if (current?.enabled) {
+		session.setPlanProposalHandler?.(null);
+		session.setPlanModeState(undefined);
+		session.sessionManager?.appendModeChange?.("none");
+	}
+}
+
+async function proposePlan(chat: Chat, title: string): Promise<any> {
+	const { session } = chat;
+	// omp's own check: plan mode on, and the plan file the slug names (or the newest one) exists
+	const prepared = await session.preparePlanForReview(title);
+	const { planFilePath, title: planTitle } = prepared.details;
+	const content =
+		(await readPlanFile(planFilePath, {
+			localProtocolOptions: {
+				getArtifactsDir: () => session.sessionManager.getArtifactsDir(),
+				getSessionId: () => session.sessionManager.getSessionId(),
+			},
+			cwd: session.sessionManager.getCwd(),
+		})) ?? "";
+	const answer: { approved: boolean; note: string } = await requestRpcDialog(
+		chat.dialogs,
+		chat.output,
+		undefined,
+		{ approved: false, note: "" },
+		{ method: "select", title: `Plan: ${planTitle}`, options: [PLAN_APPROVE, PLAN_REFINE], plan: { title: planTitle, content, path: planFilePath } },
+		(response: any) => ({
+			approved: response?.cancelled !== true && response?.value === PLAN_APPROVE,
+			note: typeof response?.note === "string" ? response.note.trim() : "",
+		}),
+	);
+	// details (not sent to the model) carry the plan, so the chat history can draw the card again
+	const details = { planFilePath, title: planTitle, planExists: true, planContent: content, approved: answer.approved };
+	if (!answer.approved) {
+		const current = session.getPlanModeState?.();
+		if (current?.enabled && current.planFilePath !== planFilePath) {
+			session.setPlanModeState({ ...current, planFilePath });
+			session.sessionManager?.appendModeChange?.("plan", { planFilePath });
+		}
+		const note = answer.note ? ` The user's note: ${answer.note}` : "";
+		const text = `Plan not approved yet; plan mode stays on.${note} Update ${planFilePath} and submit ${planTitle} with \`propose\` again when ready, or answer the user if they asked something.`;
+		return { content: [{ type: "text", text }], details };
+	}
+	session.setPlanReferencePath?.(planFilePath);
+	session.setPlanProposalHandler?.(null);
+	session.setPlanModeState(undefined);
+	session.sessionManager?.appendModeChange?.("none", { approvedPlanFilePath: planFilePath });
+	return {
+		content: [{ type: "text", text: `Plan approved at ${planFilePath}. Plan mode exited; proceed with the implementation.` }],
+		details,
+	};
+}
 
 async function runPrompt(chat: Chat, id: string, message: string) {
 	setBusy(1);
@@ -560,7 +640,10 @@ async function handle(factory: Factory, cmd: Json) {
 				write({ type: "prompt_result", sid, id, status: "error", error: { message: `chat ${sid} is not open` } });
 				return;
 			}
-			const run = chat.queue.then(() => runPrompt(chat, id, String(cmd.message ?? "")));
+			const run = chat.queue.then(() => {
+				if (typeof cmd.plan === "boolean") setPlanMode(chat, cmd.plan);
+				return runPrompt(chat, id, String(cmd.message ?? ""));
+			});
 			chat.queue = run.catch(() => {});
 			return;
 		}

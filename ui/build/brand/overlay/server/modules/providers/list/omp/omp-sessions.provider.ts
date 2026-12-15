@@ -9,7 +9,13 @@ import {
 } from '@/modules/providers/list/omp/omp-config.js';
 import { isBlankOmpText } from '@/modules/providers/list/omp/omp-live-stream.js';
 import { findOmpSessionFile } from '@/modules/providers/list/omp/omp-paths.js';
-import { mapOmpToolCall, ompPartId, readOmpContentText, refineOmpToolInput } from '@/modules/providers/list/omp/omp-tool-mapping.js';
+import {
+  mapOmpToolCall,
+  ompPartId,
+  ompPlanFileName,
+  readOmpContentText,
+  refineOmpToolInput,
+} from '@/modules/providers/list/omp/omp-tool-mapping.js';
 import { parseFilesInputTag, parseImagesInputTag } from '@/shared/image-attachments.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type {
@@ -247,6 +253,7 @@ export class OmpSessionsProvider implements IProviderSessions {
       const normalizedOffset = Math.max(0, offset);
       const normalizedLimit = limit === null ? null : Math.max(0, limit);
       const { page, hasMore } = sliceTailPage(normalized, normalizedLimit, normalizedOffset);
+      await fillOmpPlanCards(page, filePath);
 
       return {
         messages: page,
@@ -391,5 +398,31 @@ export class OmpSessionsProvider implements IProviderSessions {
     }
 
     return normalized;
+  }
+}
+
+/**
+ * Plan cards of a page whose plan omp-host did not record (a `propose` sent as a bash command keeps only its text
+ * result): the plan file from the session's `local` folder, next to the transcript (omp's `local://` root).
+ */
+export async function fillOmpPlanCards(messages: NormalizedMessage[], sessionFile: string): Promise<void> {
+  if (!sessionFile.endsWith('.jsonl')) {
+    return;
+  }
+  const localDir = `${sessionFile.slice(0, -'.jsonl'.length)}/local`;
+  for (const message of messages) {
+    if (message.kind !== 'tool_use' || message.toolName !== 'ExitPlanMode') {
+      continue;
+    }
+    const input = (message.toolInput ?? {}) as AnyRecord;
+    const name = typeof input.plan === 'string' && input.plan ? null : ompPlanFileName(input);
+    if (!name) {
+      continue;
+    }
+    try {
+      message.toolInput = { ...input, plan: await readFile(`${localDir}/${name}`, 'utf8') };
+    } catch {
+      // the plan file is gone: the card keeps its name only
+    }
   }
 }

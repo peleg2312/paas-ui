@@ -134,6 +134,15 @@ function resolveOmpApprovalMode(permissionMode) {
   }
 }
 
+/**
+ * omp-host runs Plan as omp's own plan mode (a prompt with plan: true): omp keeps tools read-only except the plan
+ * file and asks for approval of the plan itself, so tools run without a prompt, as in bypass; once the plan is
+ * approved it is built without asking. One process per chat (no host) keeps the always-ask stand-in.
+ */
+function resolveHostApprovalMode(permissionMode) {
+  return permissionMode === 'plan' ? 'yolo' : resolveOmpApprovalMode(permissionMode);
+}
+
 const OMP_THINKING_LEVELS = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 
 function validThinkingLevel(effort) {
@@ -411,7 +420,21 @@ function openOmpDialog(event, reporter, respond) {
   let input;
   let toAnswer;
 
-  if (event.method === 'select' && event.approval) {
+  if (event.method === 'select' && event.plan && typeof event.plan === 'object') {
+    // omp-host's plan approval (omp's plan mode): the chat's plan card with Build / Revise
+    const plan = typeof event.plan.content === 'string' ? event.plan.content : '';
+    const options = (Array.isArray(event.options) ? event.options : []).map(String);
+    const call = reporter.live.showPlan?.(plan);
+    toolName = 'ExitPlanMode';
+    input = call?.toolInput ?? { plan };
+    toAnswer = (decision) => {
+      if (decision?.allow && options[0]) {
+        return { value: options[0] };
+      }
+      const note = typeof decision?.message === 'string' ? decision.message : '';
+      return options[1] ? { value: options[1], ...(note ? { note } : {}) } : { cancelled: true };
+    };
+  } else if (event.method === 'select' && event.approval) {
     const ompName = readApprovalToolName(event.title);
     const call = reporter.live.pendingToolCall(ompName);
     toolName = call?.toolName ?? mapOmpToolCall(ompName, {}).toolName;
@@ -1024,7 +1047,7 @@ class OmpHostChat {
     if (this.thinkingLevel) {
       open.thinking = this.thinkingLevel;
     }
-    const approval = resolveOmpApprovalMode(permissionMode);
+    const approval = resolveHostApprovalMode(permissionMode);
     if (approval) {
       open.approval = approval;
     }
@@ -1081,10 +1104,10 @@ class OmpHostChat {
     }
   }
 
-  run(message, { reporter, effort, appSessionId }) {
+  run(message, { reporter, effort, appSessionId, plan }) {
     this.pending++;
     const result = this.queue
-      .then(() => this.runNow(message, { reporter, effort, appSessionId }))
+      .then(() => this.runNow(message, { reporter, effort, appSessionId, plan }))
       .finally(() => {
         this.pending--;
       });
@@ -1092,7 +1115,7 @@ class OmpHostChat {
     return result;
   }
 
-  runNow(message, { reporter, effort, appSessionId }) {
+  runNow(message, { reporter, effort, appSessionId, plan }) {
     clearTimeout(this.idleTimer);
     this.lastUsedAt = Date.now();
     const id = `msg-${++this.turnCounter}`;
@@ -1114,7 +1137,8 @@ class OmpHostChat {
           this.host.write({ type: 'set_thinking_level', sid: this.providerSessionId, level });
           this.thinkingLevel = level;
         }
-        if (this.host.write({ type: 'prompt', sid: this.providerSessionId, id, message })) {
+        // omp's own plan mode, per message (omp-host's setPlanMode)
+        if (this.host.write({ type: 'prompt', sid: this.providerSessionId, id, message, plan: plan === true })) {
           this.turn.sent = true;
         } else {
           this.endTurn(1, this.host.exitError || 'omp-host is not running');
@@ -1204,7 +1228,7 @@ function enforceHostChatCap() {
 
 /** The chat's session in the host, opened (again) when it has none or its folder, model or approval changed. */
 function acquireHostChat(owner, { providerSessionId, cwd, model, effort, permissionMode, fresh }) {
-  const fingerprint = JSON.stringify([cwd, model || 'default', resolveOmpApprovalMode(permissionMode) || '']);
+  const fingerprint = JSON.stringify([cwd, model || 'default', resolveHostApprovalMode(permissionMode) || '']);
   const existing = hostChats.get(providerSessionId);
   if (existing && !existing.exited && existing.host === owner && existing.fingerprint === fingerprint) {
     return existing;
@@ -1328,7 +1352,7 @@ async function runOmp(command, options = {}, ws, context) {
     reporter.finish(1, error instanceof Error ? error.message : String(error));
     throw error;
   }
-  const running = worker.run(message, { reporter, effort, appSessionId: reporter.appSessionId });
+  const running = worker.run(message, { reporter, effort, appSessionId: reporter.appSessionId, plan: permissionMode === 'plan' });
   // Over the cap, idle chats make room for this one
   if (worker instanceof OmpHostChat) {
     enforceHostChatCap();

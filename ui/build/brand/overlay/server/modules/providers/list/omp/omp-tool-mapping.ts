@@ -209,13 +209,34 @@ export function mcpCommandCall(command: string): MappedTool | null {
   return { toolName, toolInput: args };
 }
 
+/** `propose <slug>` (omp's plan submit, as a bash command or a tool): the plan card, filled in once omp asks. */
+const PROPOSE_COMMAND = /^\s*propose\s+(?:--title[= ])?["']?([A-Za-z0-9_-]+)["']?\s*$/;
+
+export function ompPlanCard(slug: string, plan = ''): MappedTool {
+  const name = slug.replace(/-plan$/, '');
+  return { toolName: 'ExitPlanMode', toolInput: { plan, planFile: `local://${name}-plan.md` } };
+}
+
+/** The plan file a card names, as a file name in the session's `local` folder (null when it names none). */
+export function ompPlanFileName(toolInput: unknown): string | null {
+  const planFile = readString(readObjectRecord(toolInput)?.planFile);
+  const name = planFile?.startsWith('local://') ? planFile.slice('local://'.length) : '';
+  return /^[A-Za-z0-9_-]+\.md$/.test(name) ? name : null;
+}
+
 /** One omp tool call (its name and arguments, possibly still partial) as the UI's tool. */
 export function mapOmpToolCall(name: string | undefined, rawArgs: unknown): MappedTool {
   const toolName = name || 'Tool';
   const args = readObjectRecord(rawArgs) ?? {};
   switch (toolName) {
+    case 'propose':
+      return ompPlanCard(readString(args.title) ?? '');
     case 'bash': {
       const command = readString(args.command) ?? '';
+      const proposed = PROPOSE_COMMAND.exec(command);
+      if (proposed) {
+        return ompPlanCard(proposed[1]);
+      }
       return mcpCommandCall(command) ?? { toolName: 'Bash', toolInput: { command } };
     }
     case 'grep':
@@ -260,6 +281,10 @@ export function refineOmpToolInput(name: string | undefined, toolInput: unknown,
     return null;
   }
   const input = readObjectRecord(toolInput) ?? {};
+  // omp-host's plan answer keeps the plan it showed (details are not sent to the model)
+  if (readString(details.planContent) && (name === 'propose' || name === 'bash') && 'planFile' in input) {
+    return { ...input, plan: details.planContent };
+  }
   if (name === 'todo') {
     const todos = ompPhasesToTodos(details.phases);
     return todos ? { todos } : null;
