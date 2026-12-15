@@ -28,6 +28,7 @@ SMALL_MODEL, CONTEXT, EFFORT, TOOL_SEARCH, EXTRA_ENV, KEY_FILE. The key: <name>.
 paas-brain.json names a "model", else the VM default. Python 3.9 standard library.
 """
 import grp
+import glob
 import json
 import os
 import pwd
@@ -574,6 +575,7 @@ def cmd_api_key(_a):
             die("--engine claude|omp")
         if eng == "omp":
             omp_api_key()
+            claude_env_key()
     st = load_json(MINE, {})
     n = st.get("applied")
     p = read_profile(n) if isinstance(n, str) and NAME.fullmatch(n) else None
@@ -599,6 +601,21 @@ def cmd_api_key(_a):
     except OSError:
         die("no key: no profile with a key, and no /etc/paas/api-key")
     return 0
+
+
+def claude_env_key():
+    """For omp: the key Claude Code itself would take before its apiKeyHelper, by Claude Code's names:
+    ANTHROPIC_AUTH_TOKEN, then ANTHROPIC_API_KEY, from the process env, ~/.claude/settings.json env and the managed
+    settings env (managed wins). Returns when none is set: the apiKeyHelper chain decides."""
+    env = dict(os.environ)
+    for f in [SETTINGS, MANAGED] + sorted(glob.glob(os.path.join(os.path.dirname(MANAGED), "managed-settings.d", "*.json"))):
+        e = load_json(f, {}).get("env")
+        if isinstance(e, dict):
+            env.update({k: v for k, v in e.items() if isinstance(v, str)})
+    for k in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"):
+        if (env.get(k) or "").strip():
+            print(env[k].strip())
+            sys.exit(0)
 
 
 def omp_api_key():

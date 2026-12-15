@@ -61,7 +61,7 @@ ROUTE = os.path.join(T, "route.json")
 
 def run(home, *args, env=None, rc=0):
     e = dict(os.environ, HOME=home, PAAS_OMP_ETC=ETC, PAAS_OMP_DIR=os.path.join(T, "omp"), PAAS_KIT_ROUTE=ROUTE,
-             PAAS_MODEL_BIN=os.path.join(T, "no-paas-model"))
+             PAAS_MODEL_BIN=os.path.join(T, "no-paas-model"), PAAS_CLAUDE_MANAGED=os.path.join(T, "cc", "managed-settings.json"))
     for k in ("OMP_AGENT_DIR", "CLAUDE_HOME", "CLAUDE_JSON", "PAAS_OMP_EXT"):
         e.pop(k, None)
     e.update(env or {})
@@ -189,11 +189,12 @@ for n, eng in (("ompp", "omp"), ("cl", "claude")):
     open(os.path.join(MD, n + ".key"), "w").write(f"sk-{n}\n")
 PM_ENV = {"PAAS_MODELS_DIR": MD, "CLAUDE_HOME": CH, "PAAS_API_KEY_BIN": os.path.join(T, "no-helper"),
           "PAAS_API_KEY_FILE": os.path.join(T, "vm-key"), "PAAS_BRAINS": os.path.join(T, "no-brains"),
-          "PAAS_BRAINS_ETC": os.path.join(T, "no-brains")}
+          "PAAS_BRAINS_ETC": os.path.join(T, "no-brains"), "PAAS_MANAGED_SETTINGS": os.path.join(T, "cc", "managed-settings.json")}
 
 
-def pm(*args, rc=0):
-    e = dict(os.environ, HOME=T, **PM_ENV)
+def pm(*args, rc=0, env=None):
+    e = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")}
+    e.update(HOME=T, **PM_ENV, **(env or {}))
     r = subprocess.run([sys.executable, PAAS_MODEL, *args], capture_output=True, text=True, timeout=30, env=e)
     assert r.returncode == rc, (args, r.returncode, r.stdout, r.stderr)
     return r.stdout.strip()
@@ -334,6 +335,48 @@ os.remove(os.path.join(W, "etc", "models.yml"))
 r = subprocess.run(["sh", os.path.join(A, "check-extensions.sh"), "--omp", env["PAAS_OMP_BIN"],
                     os.path.join(W, "etc", "extensions", "paas-claude-hooks.ts")], env=env, capture_output=True, text=True, timeout=60)
 assert r.returncode == 1 and "NOT LOADED" in r.stdout, r.stdout + r.stderr
+
+# Claude Code's names drive omp too. Without a model profile, paas-omp takes the gateway and model from Claude Code's
+# settings env (ANTHROPIC_BASE_URL, ANTHROPIC_MODEL), managed over the person's own; paas-kit's Headroom drop-in and an
+# alias are skipped. `paas-model api-key --engine omp` takes ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY before the
+# apiKeyHelper chain, as Claude Code does.
+CC = os.path.join(T, "cc")
+os.makedirs(os.path.join(CC, "managed-settings.d"), exist_ok=True)
+H4 = os.path.join(T, "home4")
+os.makedirs(os.path.join(H4, ".claude"))
+json.dump({"env": {"ANTHROPIC_BASE_URL": "http://mine:4000", "ANTHROPIC_MODEL": "my-model"}}, open(os.path.join(H4, ".claude", "settings.json"), "w"))
+run(H4, "sync", "-q")
+prov = json.loads(open(os.path.join(H4, ".omp", "agent", "models.yml")).read().split("\n", 1)[1])["providers"]["litellm"]
+assert prov["baseUrl"] == "http://mine:4000/v1" and model_of(prov)["id"] == "my-model", prov
+cfg4 = json.loads(open(os.path.join(H4, ".omp", "agent", "config.yml")).read().split("\n", 1)[1])
+assert cfg4["modelRoles"]["default"] == "litellm/my-model"
+json.dump({"env": {"ANTHROPIC_BASE_URL": "https://litellm.site/", "ANTHROPIC_MODEL": "deepseek-v4.1-flash[1m]"}},
+          open(os.path.join(CC, "managed-settings.json"), "w"))
+json.dump({"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:8787"}}, open(os.path.join(CC, "managed-settings.d", "60-paas-kit.json"), "w"))
+run(H4, "sync", "-q")
+prov = json.loads(open(os.path.join(H4, ".omp", "agent", "models.yml")).read().split("\n", 1)[1])["providers"]["litellm"]
+m = model_of(prov)
+assert prov["baseUrl"] == "https://litellm.site/v1" and m["id"] == "deepseek-v4.1-flash" and "compat" in m, prov
+json.dump({"env": {"ANTHROPIC_MODEL": "sonnet"}}, open(os.path.join(CC, "managed-settings.d", "10-alias.json"), "w"))
+run(H4, "sync", "-q")                                           # an alias is Claude Code's, LiteLLM can't resolve it
+assert model_of(json.loads(open(os.path.join(H4, ".omp", "agent", "models.yml")).read().split("\n", 1)[1])["providers"]["litellm"])["id"] == "deepseek-flash"
+os.remove(os.path.join(CC, "managed-settings.d", "10-alias.json"))
+run(H4, "sync", "-q", env={"PAAS_MODEL_BIN": PM})               # a model profile still wins over Claude's settings
+assert model_of(json.loads(open(os.path.join(H4, ".omp", "agent", "models.yml")).read().split("\n", 1)[1])["providers"]["litellm"])["id"] == "qwen3-coder"
+os.remove(os.path.join(CC, "managed-settings.json"))
+os.remove(os.path.join(H4, ".claude", "settings.json"))
+run(H4, "sync", "-q")                                           # nothing in Claude's settings: the team's file
+assert base_url(H4) == LITELLM, base_url(H4)
+
+mine(None)
+assert pm("api-key", "--engine", "omp", env={"ANTHROPIC_API_KEY": "sk-env"}) == "sk-env"
+assert pm("api-key", "--engine", "omp", env={"ANTHROPIC_API_KEY": "sk-env", "ANTHROPIC_AUTH_TOKEN": "sk-tok"}) == "sk-tok"
+assert pm("api-key", env={"ANTHROPIC_API_KEY": "sk-env"}) == "sk-vm"             # the Claude path: unchanged
+json.dump({"env": {"ANTHROPIC_AUTH_TOKEN": "sk-managed"}}, open(os.path.join(CC, "managed-settings.json"), "w"))
+assert pm("api-key", "--engine", "omp") == "sk-managed"
+os.remove(os.path.join(CC, "managed-settings.json"))
+mine("ompp")
+assert pm("api-key", "--engine", "omp", env={"ANTHROPIC_API_KEY": "sk-env"}) == "sk-ompp"   # an omp profile's own key first
 
 shutil.rmtree(T)
 print("paas-omp ok")

@@ -9,8 +9,10 @@
 
 sync:
   ~/.omp/agent/models.yml, config.yml  the person's model profile when paas-model is installed (`paas-model env
-                                       --engine omp --json`), else copied from /etc/paas/omp/ (the team's model through
-                                       LiteLLM); written when missing, or while the person's copy still starts with the
+                                       --engine omp --json`), else Claude Code's own settings by Claude Code's names
+                                       (ANTHROPIC_BASE_URL + ANTHROPIC_MODEL in ~/.claude/settings.json env, managed
+                                       settings and managed-settings.d on top), else copied from /etc/paas/omp/ (the
+                                       team's model through LiteLLM); written when missing, or while the person's copy still starts with the
                                        paas marker line. The provider's discovery block and the model's compat
                                        block (DeepSeek wire settings) come from /etc/paas/omp/models.yml either way;
                                        baseUrl follows the Headroom route (see route)
@@ -27,7 +29,7 @@ Does nothing when omp is not installed. Python 3.9 standard library; runs as the
 route: /etc/paas-kit/route.json {"omp": {"via_headroom": bool, "base_url": "<Headroom>/v1", "upstream": "<LiteLLM>/v1"}}.
   When via_headroom and upstream is the LiteLLM address this person's models.yml would get (compared without a trailing
   "/" or "/v1"), baseUrl is base_url; otherwise the LiteLLM address. Only a file that starts with the marker line.
-Env (tests): PAAS_KIT_ROUTE (route.json), PAAS_OMP_ETC, PAAS_OMP_EXT (default $PAAS_OMP_ETC/extensions), PAAS_OMP_DIR, OMP_AGENT_DIR, CLAUDE_HOME, CLAUDE_JSON, PAAS_MODEL_BIN.
+Env (tests): PAAS_KIT_ROUTE (route.json), PAAS_CLAUDE_MANAGED (managed-settings.json), PAAS_OMP_ETC, PAAS_OMP_EXT (default $PAAS_OMP_ETC/extensions), PAAS_OMP_DIR, OMP_AGENT_DIR, CLAUDE_HOME, CLAUDE_JSON, PAAS_MODEL_BIN.
 """
 import json
 import os
@@ -48,6 +50,10 @@ EXT_MARK = "// " + MARK[2:]
 MIRROR = os.path.join(AGENT, "paas-mirror.json")
 PAAS_MODEL = os.environ.get("PAAS_MODEL_BIN", "/opt/paas/bin/paas-model")
 ROUTE_FILE = os.environ.get("PAAS_KIT_ROUTE") or "/etc/paas-kit/route.json"
+MANAGED = os.environ.get("PAAS_CLAUDE_MANAGED") or "/etc/claude-code/managed-settings.json"
+CLAUDE_ALIASES = {"default", "best", "opus", "sonnet", "haiku", "opusplan", "opus[1m]", "sonnet[1m]"}
+HEADROOM_LOCAL = re.compile(r"https?://(127\.0\.0\.1|localhost):8787(/|$)")
+MANAGED_D = os.path.join(os.path.dirname(MANAGED), "managed-settings.d")
 BLOCK = re.compile(r"\n?# >>> paas\n.*?# <<< paas\n", re.S)
 
 
@@ -137,6 +143,29 @@ def looks_deepseek(model_id):
     return "deepseek" in (model_id or "").lower()
 
 
+def build_files(url, model, label=None, context=None):
+    """models.yml and config.yml text for one LiteLLM root `url` and model id."""
+    url = norm(url) + "/v1"              # LiteLLM serves OpenAI at /v1 beside Anthropic's /v1/messages
+    # the team file's provider and model entry (discovery, compat, reasoning, maxTokens ...), with this address, key,
+    # model id, name and context
+    team = provider_of(load_marked(os.path.join(ETC, "models.yml"))) or {}
+    try:
+        base = dict(team["models"][0])
+    except (KeyError, IndexError, TypeError):
+        base = {}
+    entry = {"reasoning": True, "maxTokens": 65536, **base, "id": model, "name": label or model,
+             "contextWindow": context or base.get("contextWindow", 262144)}
+    if "compat" in entry and looks_deepseek(base.get("id")) and not looks_deepseek(model):
+        entry.pop("compat")             # chosen for a DeepSeek id by the install; not for another model
+    provider = {"type": "litellm", "discovery": {"type": "litellm"}, **team,
+                "baseUrl": url, "apiKey": f"!{PAAS_MODEL} api-key --engine omp", "models": [entry]}
+    models = {"providers": {"litellm": provider}}
+    config = load_marked(os.path.join(ETC, "config.yml"))
+    config = {**config, "modelRoles": {**(config.get("modelRoles") or {}), "default": f"litellm/{model}"}}
+    config.setdefault("skills", {"customDirectories": ["~/.claude/skills"]})
+    return {"models.yml": dump_models(models), "config.yml": json.dumps(config, indent=2) + "\n"}
+
+
 def profile_files():
     """models.yml and config.yml text from the person's model profile, or None without paas-model or a profile."""
     if not os.access(PAAS_MODEL, os.X_OK):
@@ -151,25 +180,52 @@ def profile_files():
     url, model = (prof.get("base_url") or "").rstrip("/"), prof.get("model") or ""
     if not prof.get("profile") or not url or not model:
         return None
-    url = norm(url) + "/v1"              # profiles name the LiteLLM root; omp speaks OpenAI at /v1
-    # the team file's provider and model entry (discovery, compat, reasoning, maxTokens ...), with the profile's
-    # address, key, model id, name and context
-    team = provider_of(load_marked(os.path.join(ETC, "models.yml"))) or {}
-    try:
-        base = dict(team["models"][0])
-    except (KeyError, IndexError, TypeError):
-        base = {}
-    entry = {"reasoning": True, "maxTokens": 65536, **base, "id": model, "name": prof.get("label") or model,
-             "contextWindow": prof.get("context") or base.get("contextWindow", 262144)}
-    if "compat" in entry and looks_deepseek(base.get("id")) and not looks_deepseek(model):
-        entry.pop("compat")             # chosen for a DeepSeek id by the install; not for another model
-    provider = {"type": "litellm", "discovery": {"type": "litellm"}, **team,
-                "baseUrl": url, "apiKey": f"!{PAAS_MODEL} api-key --engine omp", "models": [entry]}
-    models = {"providers": {"litellm": provider}}
-    config = load_marked(os.path.join(ETC, "config.yml"))
-    config = {**config, "modelRoles": {**(config.get("modelRoles") or {}), "default": f"litellm/{model}"}}
-    config.setdefault("skills", {"customDirectories": ["~/.claude/skills"]})
-    return {"models.yml": dump_models(models), "config.yml": json.dumps(config, indent=2) + "\n"}
+    return build_files(url, model, prof.get("label"), prof.get("context"))
+
+
+def claude_env():
+    """The model env Claude Code gets from settings, by the names Claude Code reads: ~/.claude/settings.json, then the
+    managed settings and managed-settings.d/*.json on top (managed wins, as in Claude Code). paas-kit's drop-in and any
+    value that is Headroom's local address are skipped: route() adds Headroom for omp itself."""
+    import glob
+    c = load(ROUTE_FILE, {}).get("claude")
+    local = str(c.get("base_url") or "").rstrip("/") if isinstance(c, dict) and c.get("via_headroom") else ""
+    files = [os.path.join(CLAUDE, "settings.json"), MANAGED]
+    files += sorted(f for f in glob.glob(os.path.join(MANAGED_D, "*.json")) if "paas-kit" not in os.path.basename(f))
+    env = {}
+    for f in files:
+        e = load(f, {}).get("env")
+        if not isinstance(e, dict):
+            continue
+        for k, v in e.items():
+            if not isinstance(v, str) or not v:
+                continue
+            if k == "ANTHROPIC_BASE_URL" and ((local and v.rstrip("/") == local) or HEADROOM_LOCAL.match(v)):
+                continue
+            env[k] = v
+    return env
+
+
+def claude_files():
+    """models.yml and config.yml from Claude Code's own settings (ANTHROPIC_BASE_URL, ANTHROPIC_MODEL or
+    ANTHROPIC_DEFAULT_SONNET_MODEL), so one config drives both engines; None when those don't name a gateway. The model
+    falls back to the team file's when Claude's settings name only the address."""
+    e = claude_env()
+    url = e.get("ANTHROPIC_BASE_URL", "")
+    model = ""
+    for k in ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL"):
+        m = re.sub(r"\[[^\]]*\]$", "", e.get(k) or "")       # "deepseek-flash[1m]": Claude Code's context marker
+        if m and m.lower() not in CLAUDE_ALIASES:                # an alias is resolved by Claude Code, not by LiteLLM
+            model = m
+            break
+    if not model:
+        try:
+            model = provider_of(load_marked(os.path.join(ETC, "models.yml")))["models"][0]["id"]
+        except (TypeError, KeyError, IndexError):
+            model = ""
+    if not url.startswith(("http://", "https://")) or not model:
+        return None
+    return build_files(url, model)
 
 
 def sync_file(name, profile=None):
@@ -328,7 +384,7 @@ def cmd_sync(a):
         return
     if not DRY:
         os.makedirs(AGENT, exist_ok=True)
-    profile = profile_files()
+    profile = profile_files() or claude_files()
     out = [sync_file("models.yml", profile), sync_file("config.yml", profile), sync_agents_md(), sync_extensions(), sync_mcp()]
     if DRY:
         if "--json" in a:
