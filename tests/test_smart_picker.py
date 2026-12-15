@@ -99,6 +99,16 @@ out.instrNotice = P.shortenServerSections("<system-notice id=\"mcp-instructions\
 const manyRules = "Rules server.\n\n" + Array.from({ length: 60 }, (_, i) => `- Never touch volume vol${i} without a ticket.`).join("\n");
 out.ruleCap = P.shortenServerSections("### nas\n" + manyRules, new Set(["nas"]), 800).text;
 out.instrOff = P.build([block0, block1], tools, active, skills, { ...settings, instructions: false }).blocks[1].includes("Volume field 39");
+out.lookup = {
+  which: P.mcpLookupAnswer("which mcp__grafana_query_prometheus", tools),
+  cmdv: P.mcpLookupAnswer("command -v mcp__nas_list_volumes 2>/dev/null", tools),
+  unknown: P.mcpLookupAnswer("type mcp__nope_thing", tools),
+  find: P.mcpLookupAnswer("find / -name 'mcp__*' 2>/dev/null | head", tools),
+  lsgrep: P.mcpLookupAnswer("ls /usr/local/bin | grep mcp__", tools),
+  run: P.mcpLookupAnswer("mcp__nas_list_volumes -j '{\"host\":\"nas01\"}'", tools),
+  plain: P.mcpLookupAnswer("which python3", tools),
+};
+out.lookupDefault = P.settings().lookupHint;
 fs.rmSync(skillsDir, { recursive: true, force: true });
 console.log(JSON.stringify(out));
 """
@@ -190,6 +200,13 @@ def main():
     ok(o["noSearch"] is False, "without the search tool the prompt must stay as omp made it")
     ok(o["bigMin"] is True, "min-group above every group must leave block 0 alone")
     ok(o["settingsDefault"] is True, "smart-picker is on by default (no switch in any file)")
+    lk = o["lookup"]
+    ok("Usage (bash): mcp__grafana_query_prometheus -j" in (lk["which"] or "") and "not files" in lk["which"], f"which lookup: {lk['which']!r}")
+    ok("Usage (bash): mcp__nas_list_volumes" in (lk["cmdv"] or ""), f"command -v lookup: {lk['cmdv']!r}")
+    ok("no MCP tool command `mcp__nope_thing`" in (lk["unknown"] or ""), f"unknown lookup: {lk['unknown']!r}")
+    ok("catalog_search" in (lk["find"] or "") and "catalog_search" in (lk["lsgrep"] or ""), "find / ls | grep lookups not answered")
+    ok(lk["run"] is None and lk["plain"] is None, "a real run or another command was answered as a lookup")
+    ok(o["lookupDefault"] is False, "lookup-hint must stay off until the A/B shows it")
     for f in fails:
         print("FAIL", f)
     print(f"smart picker: {'FAILED' if fails else 'ok'} ({o['note']})")
