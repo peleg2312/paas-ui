@@ -49,7 +49,7 @@
 # when it is not found by itself. --no-kit: leave it out (--kit brings it back).
 # omp (addons/omp: the Oh My Pi coding agent, a second engine beside Claude Code) with a self-hosted model behind LiteLLM:
 # --omp-url URL       LiteLLM's OpenAI-compatible address, e.g. http://litellm:4000/v1 (key: /etc/paas/api-key)
-# --omp-model ID      the model id LiteLLM serves, e.g. deepseek-flash; --omp-name LABEL, --omp-context TOKENS (262144)
+# --omp-model ID      the model id LiteLLM serves, e.g. deepseek-flash; --omp-name LABEL, --omp-context TOKENS (524288)
 # --omp-compat MODE   DeepSeek wire settings in omp's models.yml: auto (when the model id says deepseek), deepseek, none
 # --no-omp            leave it out (--omp brings it back). Needs addons/omp/bundle (sh addons/omp/build-bundle.sh). docs/OMP.md
 # Flags are remembered in /etc/paas/install.conf, so later runs need none. Secrets are asked once when missing (with a
@@ -311,6 +311,15 @@ if [ "$SANDBOX" = on ]; then
   else SB=on; note "Bash sandbox: on (bwrap $(bwrap --version 2>/dev/null | awk '{print $2}'))"; fi
 fi
 PAAS_SANDBOX=$SB PAAS_SANDBOX_HOSTS="$GIT_HOST" python3 "$HERE/server/managed_settings.py" /etc/claude-code/managed-settings.json "$P"
+# Claude Code's window for the gateway's model: 512K by default (DeepSeek V4.1 Flash; omp gets the same, --omp-context).
+# Set once, the first time this install sees no window: `paas-user context <tokens>|default` or Users > Settings change
+# it later and stay changed (the marker keeps this line from putting it back).
+if [ ! -f "$ETC/.context-default" ]; then
+  if [ -z "$("$P/bin/paas-user" context --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tokens") or "")' 2>/dev/null)" ]; then
+    "$P/bin/paas-user" context 524288 >/dev/null && note "Claude Code context window: 524288 tokens (paas-user context to change)"
+  fi
+  : > "$ETC/.context-default"
+fi
 # settings drift: paas-settings checks every person against the layers (VM, team brain, model, omp) and re-applies;
 # it re-runs the platform's managed-settings writer on a copy to find VM pieces that went missing (docs/SETTINGS.md)
 install -m 755 "$HERE/server/managed_settings.py" "$P/bin/paas-managed-settings"

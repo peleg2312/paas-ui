@@ -154,7 +154,7 @@ def build_files(url, model, label=None, context=None):
     except (KeyError, IndexError, TypeError):
         base = {}
     entry = {"reasoning": True, "maxTokens": 65536, **base, "id": model, "name": label or model,
-             "contextWindow": context or base.get("contextWindow", 262144)}
+             "contextWindow": context or base.get("contextWindow", 524288)}
     if "compat" in entry and looks_deepseek(base.get("id")) and not looks_deepseek(model):
         entry.pop("compat")             # chosen for a DeepSeek id by the install; not for another model
     provider = {"type": "litellm", "discovery": {"type": "litellm"}, **team,
