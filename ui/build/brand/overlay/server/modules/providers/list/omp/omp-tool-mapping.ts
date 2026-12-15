@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 import type { AnyRecord } from '@/shared/types.js';
 import { readObjectRecord, readOptionalString } from '@/shared/utils.js';
 
@@ -5,6 +9,9 @@ import { readObjectRecord, readOptionalString } from '@/shared/utils.js';
  * omp's tools on the tools the chat UI already draws: `bash` as Claude's Bash command row, `edit`/`write` as the
  * Edit/Write diff cards, `todo` as the TodoWrite checklist, `task` as the subagent card, `read` as the Read row.
  * The live stream and history reload both go through here, so a chat looks the same before and after a reload.
+ * `grep`/`glob` as the Grep/Glob search rows, and a bash line that only runs one MCP tool command (omp mounts MCP tools
+ * as commands: `mcp__grafana_query_range -j '{"query":"..."}'`) as that MCP tool's own card, named
+ * `mcp__<server>__<tool>` like Claude's, with its arguments laid out.
  * Anything else keeps omp's own name and arguments (the generic tool card).
  */
 
@@ -106,13 +113,115 @@ function taskInputFromArgs(args: AnyRecord): AnyRecord {
   };
 }
 
+// --- MCP tool commands -----------------------------------------------------------------------------------------------
+/** omp's name part for a server (mcp/tool-bridge.ts sanitizeMCPToolNamePart): lower case, other runs as one "_". */
+function ompNamePart(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+}
+
+let serverCache: { at: number; names: string[] } | null = null;
+/** MCP server names omp knows: ~/.omp/agent/mcp.json and the .mcp.json of the plugins omp installed (brains), longest
+ * first; read again after a minute. Exported for tests (reset with `null`). */
+export function ompMcpServers(reset?: null): string[] {
+  if (reset === null) { serverCache = null; return []; }
+  if (serverCache && Date.now() - serverCache.at < 60_000) return serverCache.names;
+  const names = new Set<string>();
+  const readJson = (p: string): AnyRecord | null => { try { return readObjectRecord(JSON.parse(fs.readFileSync(p, 'utf8'))); } catch { return null; } };
+  const addFrom = (cfg: AnyRecord | null) => { for (const n of Object.keys(readObjectRecord(cfg?.mcpServers) ?? {})) names.add(ompNamePart(n)); };
+  const home = os.homedir();
+  addFrom(readJson(path.join(home, '.omp', 'agent', 'mcp.json')));
+  const installed = readObjectRecord(readJson(path.join(home, '.omp', 'plugins', 'installed_plugins.json'))?.plugins) ?? {};
+  for (const entry of Object.values(installed)) {
+    for (const rec of Array.isArray(entry) ? entry : [entry]) {
+      const dir = readOptionalString(readObjectRecord(rec)?.installPath);
+      if (dir) addFrom(readJson(path.join(dir, '.mcp.json')));
+    }
+  }
+  serverCache = { at: Date.now(), names: [...names].filter(Boolean).sort((a, b) => b.length - a.length) };
+  return serverCache.names;
+}
+
+/** Shell words of one simple command line ('' and "" quotes, backslash escapes); null for anything more (a pipe, `;`,
+ * `&&`, a redirect, a second line, a subshell), so only a line that runs one command becomes an MCP card. */
+export function shellWords(line: string): string[] | null {
+  const words: string[] = [];
+  let cur = '';
+  let has = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "'") {
+      const j = line.indexOf("'", i + 1);
+      if (j < 0) return null;
+      cur += line.slice(i + 1, j); i = j; has = true;
+    } else if (c === '"') {
+      let j = i + 1;
+      for (; j < line.length && line[j] !== '"'; j++) {
+        if (line[j] === '\\' && j + 1 < line.length) { cur += line[++j]; continue; }
+        if (line[j] === '$' || line[j] === '`') return null;
+        cur += line[j];
+      }
+      if (j >= line.length) return null;
+      i = j; has = true;
+    } else if (c === '\\' && i + 1 < line.length) {
+      cur += line[++i]; has = true;
+    } else if (/\s/.test(c)) {
+      if (c === '\n') return null;
+      if (has) { words.push(cur); cur = ''; has = false; }
+    } else if ('|;&<>()`$'.includes(c)) {
+      return null;
+    } else {
+      cur += c; has = true;
+    }
+  }
+  if (has) words.push(cur);
+  return words;
+}
+
+const MCP_COMMAND = /^mcp__[a-z0-9_]+$/;
+const parseValue = (v: string): unknown => { try { return JSON.parse(v); } catch { return v; } };
+
+/** A bash line that runs one mounted MCP tool: the tool as `mcp__<server>__<tool>` and its arguments (from `-j` /
+ * `--json` JSON and `--name value` flags); null for anything else (also `--help`). Exported for tests. */
+export function mcpCommandCall(command: string): MappedTool | null {
+  const words = shellWords(command.trim());
+  if (!words || !words.length || !MCP_COMMAND.test(words[0])) return null;
+  const args: AnyRecord = {};
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if (w === '-h' || w === '--help') return null;
+    if (w === '-j' || w === '--json' || w.startsWith('--json=')) {
+      const raw = w.startsWith('--json=') ? w.slice(7) : words[++i];
+      const obj = readObjectRecord(parseValue(raw ?? ''));
+      if (!obj) return null;
+      Object.assign(args, obj);
+    } else if (w.startsWith('--') && w.length > 2) {
+      const eq = w.indexOf('=');
+      if (eq > 2) args[w.slice(2, eq)] = parseValue(w.slice(eq + 1));
+      else if (i + 1 < words.length && !words[i + 1].startsWith('--')) args[w.slice(2)] = parseValue(words[++i]);
+      else args[w.slice(2)] = true;
+    } else {
+      return null;                                     // a positional word: not a call this card can show faithfully
+    }
+  }
+  const rest = words[0].slice('mcp__'.length);
+  const server = ompMcpServers().find((n) => rest.startsWith(`${n}_`) && rest.length > n.length + 1);
+  const toolName = server ? `mcp__${server}__${rest.slice(server.length + 1)}` : `mcp__mcp__${rest}`;
+  return { toolName, toolInput: args };
+}
+
 /** One omp tool call (its name and arguments, possibly still partial) as the UI's tool. */
 export function mapOmpToolCall(name: string | undefined, rawArgs: unknown): MappedTool {
   const toolName = name || 'Tool';
   const args = readObjectRecord(rawArgs) ?? {};
   switch (toolName) {
-    case 'bash':
-      return { toolName: 'Bash', toolInput: { command: readString(args.command) ?? '' } };
+    case 'bash': {
+      const command = readString(args.command) ?? '';
+      return mcpCommandCall(command) ?? { toolName: 'Bash', toolInput: { command } };
+    }
+    case 'grep':
+      return { toolName: 'Grep', toolInput: { pattern: readString(args.pattern) ?? '', ...(readString(args.path) ? { path: args.path } : {}) } };
+    case 'glob':
+      return { toolName: 'Glob', toolInput: { pattern: readString(args.pattern) ?? '', ...(readString(args.path) ? { path: args.path } : {}) } };
     case 'read':
       return { toolName: 'Read', toolInput: { file_path: readString(args.path) ?? '' } };
     case 'edit':

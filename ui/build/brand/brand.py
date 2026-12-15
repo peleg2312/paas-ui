@@ -801,4 +801,9 @@ if _rt.returncode:
 _os = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "omp-steps.patch")], cwd=SRC, capture_output=True, text=True)
 if _os.returncode:
     sys.exit(f"brand: omp-steps.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_os.stderr}")
+# tool rows (after omp-steps.patch): Claude's ToolSearch and omp's catalog_search read "Tool search"; omp's MCP command
+# lines, grep and glob are mapped in the overlay (omp-tool-mapping.ts)
+_tr = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "toolrows.patch")], cwd=SRC, capture_output=True, text=True)
+if _tr.returncode:
+    sys.exit(f"brand: toolrows.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_tr.stderr}")
 print(f"branded {SRC} as {NAME}")

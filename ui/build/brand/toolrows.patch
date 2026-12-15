@@ -1,0 +1,14 @@
+diff --git a/src/modules/chat/tools/configs/toolConfigs.ts b/src/modules/chat/tools/configs/toolConfigs.ts
+index 77288d05..86bcaca6 100644
+--- a/src/modules/chat/tools/configs/toolConfigs.ts
++++ b/src/modules/chat/tools/configs/toolConfigs.ts
+@@ -139,6 +139,9 @@ const UNIFIED_TOOL_LABELS: Record<string, string> = {
+   TodoWrite: 'Checklist',
+   TodoRead: 'Checklist',
+   AskUserQuestion: 'Question',
++  // finding a tool: Claude Code's deferred-tool loader and omp's catalog_search (paas smart picker)
++  ToolSearch: 'Tool search',
++  catalog_search: 'Tool search',
+ };
+ 
+ export function formatToolDisplayName(toolName: string): string {
