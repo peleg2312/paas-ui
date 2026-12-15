@@ -14,8 +14,7 @@ root only:
   paas-kit headroom profile safe | full   safe (default): JSON tables made compact, nothing ever left out
                                           full: also Headroom's other compressors; long logs shortened, the rest
                                           fetched back on request (lossy: not recommended)
-  paas-kit headroom upstream <url>        the model address Headroom forwards to (found at install; an http address
-                                          that does not answer while https does becomes https)
+  paas-kit headroom upstream <url>        the model address Headroom forwards to (found at install)
   paas-kit headroom ca <file.pem> | auto  the site's CA for an https model address (auto: the NODE_EXTRA_CA_CERTS
                                           Claude Code is given on this VM); added to the VM's own list for Headroom
   paas-kit headroom omp on | off          omp (OpenAI chat/completions) through Headroom too (default on)
@@ -171,11 +170,11 @@ def detect_upstream():
     found += sorted(votes, key=votes.get, reverse=True)
     for u in found:
         if u and not u.startswith(LOCAL) and "127.0.0.1:%d" % PORT not in u and "localhost:%d" % PORT not in u:
-            return answering_scheme(u.rstrip("/"))
+            return u.rstrip("/")
     return ""
 
 
-# ---------------------------------------------------------------- the site's CA and the scheme the model answers on
+# ---------------------------------------------------------------- the site's CA
 def _env_values(name):
     """every value of env var `name` that Claude Code could get on this VM: managed settings (+ .d), /etc/environment,
     /etc/profile.d, root's and people's ~/.claude/settings.json"""
@@ -266,26 +265,6 @@ def answers(url, timeout=6):
         return "tls"
     except Exception:
         return "no"
-
-
-def answering_scheme(url, quiet=False):
-    """An http:// model address that does not answer while the same address over https does: the https one. A
-    gateway that listens only on https (with the site's CA) made Headroom forward over http into a timeout, and every
-    Claude and omp request through it hung. Anything else is kept as given."""
-    if os.environ.get("PAAS_KIT_NO_PROBE") or not url.startswith("http://"):
-        return url
-    if answers(url) == "ok":
-        return url
-    alt = "https://" + url[len("http://"):]
-    a = answers(alt)
-    if a == "ok":
-        quiet or print(f"paas-kit: {url} does not answer, {alt} does: using {alt}", file=sys.stderr)
-        return alt
-    if a == "tls":
-        quiet or print(f"paas-kit: {url} does not answer; {alt} does, but its certificate is not trusted here. Give the "
-                       f"site's CA: paas-kit headroom ca <file.pem> (or add it to the VM: /etc/pki/ca-trust/source/anchors/, "
-                       f"update-ca-trust), then: paas-kit headroom upstream {alt}", file=sys.stderr)
-    return url
 
 
 # ---------------------------------------------------------------- Claude settings for everyone
@@ -488,7 +467,7 @@ def headroom_cmd(rest):
     elif rest[0] == "upstream" and len(rest) > 1:
         if rest[1].startswith(LOCAL):
             sys.exit("paas-kit: that is Headroom itself; give the model's own address")
-        c["upstream"] = answering_scheme(rest[1].rstrip("/"))
+        c["upstream"] = rest[1].rstrip("/")
     elif rest[0] == "ca" and len(rest) > 1:
         if rest[1] == "auto":
             c.pop("ca", None)
@@ -501,7 +480,7 @@ def headroom_cmd(rest):
     elif rest[0] == "openai-upstream" and len(rest) > 1:
         if rest[1].startswith(LOCAL):
             sys.exit("paas-kit: that is Headroom itself; give the model's own address")
-        c["openai_upstream"] = "" if rest[1] == "same" else answering_scheme(rest[1].rstrip("/"))
+        c["openai_upstream"] = "" if rest[1] == "same" else rest[1].rstrip("/")
     else:
         sys.exit("usage: paas-kit headroom on | off | profile full|safe | upstream <url> | ca <file.pem>|auto | omp on|off | openai-upstream <url>|same")
     save(c)
@@ -628,8 +607,6 @@ def main():
         route_cmd(rest)
     elif cmd == "detect-upstream":
         print(detect_upstream())
-    elif cmd == "answering-scheme" and len(sys.argv) > 2:        # install.sh: the scheme a saved address answers on
-        print(answering_scheme(sys.argv[2].rstrip("/")))
     else:
         print(__doc__.strip())
         sys.exit(0 if cmd in ("-h", "--help", "help") else 1)

@@ -154,11 +154,11 @@ What one dark-site VM hit, and what paas does about it now:
   terminal: `claude -p "..." --append-system-prompt .`. omp cannot pass such a gateway at all:
   `paas-omp check` (as the person) says so, and an omp chat's error names it; give omp an OpenAI-style LiteLLM address
   (`paas-kit headroom openai-upstream <url>`, or `omp.url` in paas.yaml).
-- **The gateway answers only on https, with the site's own CA.** An `http://` model address that does not answer while
-  the same address over `https://` does is saved as https (`paas-kit headroom upstream`, and at install / `paas apply`
-  for an address saved before). Headroom trusts the VM's list plus the site's CA: the `NODE_EXTRA_CA_CERTS` file
-  Claude Code is given on the VM, or `paas-kit headroom ca <file.pem>`. `paas-kit status` shows whether the address
-  answers. omp-host follows Headroom on or off at the next chat (it used to keep the old address until it was killed).
+- **The gateway answers only on https, with the site's own CA.** Give Headroom the https address
+  (`paas-kit headroom upstream https://...`). Headroom trusts the VM's list plus the site's CA: the
+  `NODE_EXTRA_CA_CERTS` file Claude Code is given on the VM, or `paas-kit headroom ca <file.pem>`. `paas-kit status`
+  shows whether the address answers. omp-host follows Headroom on or off at the next chat (it used to keep the old
+  address until it was killed).
 - **`sudo paas ...` or `sudo -u <name> omp` says "command not found"**: sudo on RHEL / Rocky uses its own PATH without
   `/usr/local/sbin` and `/usr/local/bin`. The installer adds them in `/etc/sudoers.d/50-paas-path` (checked with
   visudo; `PAAS_SUDO_PATH=0` leaves sudo alone). As root, `runuser -l <name> -c '<command>'` runs a command as a person

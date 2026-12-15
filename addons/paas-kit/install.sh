@@ -76,18 +76,11 @@ try:
 except (OSError, ValueError):
     c = {}
 fresh = not c
-kit = lambda *a: subprocess.run(["python3", "/opt/paas-kit/bin/paas-kit", *a], capture_output=True, text=True)
 if up:
     c["upstream"] = up.rstrip("/")
 elif not c.get("upstream"):
-    c["upstream"] = kit("detect-upstream").stdout.strip()
-# an http address that does not answer while https does (a gateway on https only, with the site's CA): https, also for
-# an address an earlier install saved (Headroom forwarded over http and every request through it hung)
-for k in ("upstream", "openai_upstream"):
-    if (c.get(k) or "").startswith("http://"):
-        r = kit("answering-scheme", c[k])
-        sys.stderr.write(r.stderr)
-        c[k] = r.stdout.strip() or c[k]
+    c["upstream"] = subprocess.run(["python3", "/opt/paas-kit/bin/paas-kit", "detect-upstream"],
+                                   capture_output=True, text=True).stdout.strip()
 if fresh or not hr:
     c["headroom"] = hr and bool(c.get("upstream"))
 c.setdefault("profile", "safe")

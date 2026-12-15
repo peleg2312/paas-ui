@@ -84,9 +84,8 @@ def check(name, cond, detail=""):
 
 
 def scheme_and_ca(e):
-    """A gateway on https only, with the site's own CA (the dark-site VM): an http address that does not answer becomes
-    https when https answers with a trusted certificate (the site's CA from kit.json "ca"); untrusted, it stays as given
-    and says what to do; an http address that answers is kept. Headroom is given the VM's list plus the site's CA."""
+    """A gateway on https only, with the site's own CA (the dark-site VM): status says the address answers when the site
+    CA (kit.json "ca") is trusted; addresses are kept as given; Headroom is given the VM's list plus the site's CA."""
     import ssl
     d = os.path.join(e.tmp, "tls")
     os.makedirs(d)
@@ -113,21 +112,14 @@ def scheme_and_ca(e):
     threading.Thread(target=plain.serve_forever, daemon=True).start()
     ok = True
     try:
-        url = f"http://127.0.0.1:{port}"
-        e.conf(upstream=url, headroom=True)
-        r = e.run("answering-scheme", url)
-        ok &= check("scheme: https only, CA not trusted: kept as given, says how to fix",
-                    r.stdout.strip() == url and "paas-kit headroom ca" in r.stderr, (r.stdout, r.stderr))
-        e.conf(upstream=url, headroom=True, ca=os.path.join(d, "ca.pem"))
-        r = e.run("answering-scheme", url)
-        ok &= check("scheme: http does not answer, https does with the site CA: https",
-                    r.stdout.strip() == f"https://127.0.0.1:{port}", (r.stdout, r.stderr))
-        r = e.run("answering-scheme", f"http://127.0.0.1:{plain.server_address[1]}")
-        ok &= check("scheme: an http address that answers is kept",
-                    r.stdout.strip() == f"http://127.0.0.1:{plain.server_address[1]}", (r.stdout, r.stderr))
-        e.run("headroom", "upstream", url)
+        e.conf(upstream=f"https://127.0.0.1:{port}", headroom=True, ca=os.path.join(d, "ca.pem"))
+        r = e.run("status")
+        ok &= check("status: the https address answers with the site CA", f"https://127.0.0.1:{port} (answers)" in r.stdout, r.stdout)
+        e.conf(upstream=f"http://127.0.0.1:{plain.server_address[1]}", headroom=True)
+        r = e.run("headroom", "upstream", f"http://127.0.0.1:{port}")
         c = json.load(open(f"{e.tmp}/etc/kit.json"))
-        ok &= check("headroom upstream <http>: saved as https", c["upstream"] == f"https://127.0.0.1:{port}", c)
+        ok &= check("headroom upstream: kept as given (no scheme switch)", c["upstream"] == f"http://127.0.0.1:{port}", c)
+        e.conf(upstream=f"https://127.0.0.1:{port}", headroom=True, ca=os.path.join(d, "ca.pem"))
         for k in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):      # the service has neither (a site's own setting wins)
             e.env.pop(k, None)
         out = e.run("run-headroom").stdout.splitlines()
