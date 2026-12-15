@@ -64,6 +64,22 @@ running omp-host notices the rewritten `models.yml`/`config.yml` (mtime and size
 prewarms, re-reads them and the key, and drops its spare session: new chats use the new model; chats already
 open keep their model.
 
+### Same settings as Claude Code
+
+omp reads Claude Code's names, so one configuration drives both engines. Without a model profile, `paas-omp sync`
+takes the gateway and model from Claude Code's settings env:
+
+| Claude Code | omp gets |
+|---|---|
+| `ANTHROPIC_BASE_URL` (`~/.claude/settings.json` env, then managed settings and `managed-settings.d/*.json` on top) | `baseUrl` = that address + `/v1` (LiteLLM serves OpenAI there beside Anthropic's `/v1/messages`); Headroom is added by `paas-omp route`, so paas-kit's own `127.0.0.1:8787` is skipped |
+| `ANTHROPIC_MODEL`, else `ANTHROPIC_DEFAULT_SONNET_MODEL` | the model id, without Claude Code's `[1m]` marker; an alias (`sonnet`, `opus`, …) is skipped, since only Claude Code resolves it |
+| `ANTHROPIC_AUTH_TOKEN`, then `ANTHROPIC_API_KEY` (process env, user and managed settings env) | the key, before the apiKeyHelper chain |
+| `apiKeyHelper` (managed: `paas-model api-key` → profile key → `/etc/paas/models/site-helper`, e.g. an SSO per-person key → `/etc/paas/api-key`) | the same chain, through `paas-model api-key --engine omp` |
+
+Order: an omp model profile, then a Claude model profile, then Claude Code's settings, then `/etc/paas/omp` (root's
+`omp:` in paas.yaml). omp runs the key command once and keeps the key until LiteLLM answers 401; then it runs the command
+again and retries the request, so an expiring SSO key is renewed without an error in the chat.
+
 ### Brains
 
 `paas-brain on <brain>` adds the brain's marketplace to omp too (`omp plugin marketplace add <dir>`,
