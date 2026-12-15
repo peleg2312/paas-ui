@@ -31,6 +31,9 @@
 //                        notices, as in `omp --mode rpc`; dialogs wait for the chat's extension_ui_response
 //   {"type":"prompt_result","sid":S,"id":..,"status":"completed"|"error","error":{"message":..}?}
 //   {"type":"closed","sid":S}
+// While any prompt runs, the host keeps a busy marker, $OMP_HOST_BUSY_DIR (default ~/.omp/run)/busy-<pid>, so the
+// gate's idle stop and `paas-user refresh` (server/gate.js, server/paas-user) wait for the reply instead of killing it;
+// an idle (prewarmed) host has none, so it does not keep the web UI awake. They check that the pid is alive.
 // Prompts of different chats run concurrently; a chat's own prompts run one after another. Each chat has its own
 // UI context, so a dialog of one chat never blocks another; closing or aborting a chat cancels its open dialogs.
 // stdin closing ends the process after every session is flushed.
@@ -39,6 +42,7 @@
 // them (settings, model registry, the key commands' cached results) and drops the spare, so the chat opened next
 // uses the new model and key. Chats already open keep the session (and model) they have.
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
@@ -393,7 +397,46 @@ async function openChat(factory: Factory, cmd: Json): Promise<Chat | undefined> 
 	}
 }
 
+/**
+ * The busy marker: present while at least one prompt runs. Each prompt holds it from start to result; the file goes
+ * with the last one, and on exit. A marker left by a host that crashed names a dead pid, which the readers ignore.
+ */
+const BUSY_DIR = process.env.OMP_HOST_BUSY_DIR || path.join(process.env.HOME || os.homedir(), ".omp", "run");
+const BUSY_FILE = path.join(BUSY_DIR, `busy-${process.pid}`);
+let promptsRunning = 0;
+function setBusy(delta: number) {
+	promptsRunning = Math.max(0, promptsRunning + delta);
+	try {
+		if (delta > 0 && promptsRunning === 1) {
+			fs.mkdirSync(BUSY_DIR, { recursive: true, mode: 0o700 });
+			fs.writeFileSync(BUSY_FILE, `${process.pid}\n`);
+		} else if (promptsRunning === 0) {
+			fs.rmSync(BUSY_FILE, { force: true });
+		}
+	} catch (error) {
+		process.stderr.write(`omp-host: busy marker ${BUSY_FILE}: ${error instanceof Error ? error.message : error}\n`);
+	}
+}
+process.on("exit", () => {
+	try {
+		fs.rmSync(BUSY_FILE, { force: true });
+	} catch {}
+});
+// markers of hosts that are gone (crash, kill -9): removed at start so the folder does not fill up
+try {
+	for (const name of fs.readdirSync(BUSY_DIR)) {
+		const pid = Number(/^busy-(\d+)$/.exec(name)?.[1]);
+		if (!pid || pid === process.pid) continue;
+		try {
+			process.kill(pid, 0);
+		} catch (error: any) {
+			if (error?.code === "ESRCH") fs.rmSync(path.join(BUSY_DIR, name), { force: true });
+		}
+	}
+} catch {}
+
 async function runPrompt(chat: Chat, id: string, message: string) {
+	setBusy(1);
 	try {
 		// omp writes a new chat's file only once a reply is complete; written now, a reload during the first reply
 		// (or after a first reply that failed) still shows the question
@@ -409,6 +452,8 @@ async function runPrompt(chat: Chat, id: string, message: string) {
 			status: "error",
 			error: { message: error instanceof Error ? error.message : String(error) },
 		});
+	} finally {
+		setBusy(-1);
 	}
 }
 

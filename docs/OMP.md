@@ -328,6 +328,10 @@ What changed:
    the host exits 10 minutes after its last chat closed. `OMP_HOST=0` in the server's environment goes back to one
    `omp --mode rpc` per chat (`OMP_RPC_IDLE_MINUTES`, `OMP_RPC_MAX_PROCESSES`; `OMP_RPC=0`: one process per message);
    a host that cannot start does the same by itself for 10 minutes.
+   While a prompt runs the host keeps `~/.omp/run/busy-<pid>` (`OMP_HOST_BUSY_DIR`): the gate's idle stop and
+   `paas-user refresh` wait while it names a live omp-host, so they no longer kill a reply in progress. An idle,
+   prewarmed host has no marker and does not keep the UI awake. The host still runs in the UI's own unit
+   (`paas-ui@`), not the run host, so a restart of the UI (crash, `systemctl restart`) still ends a running omp reply.
 
 Limits of the host: all of a person's chats share one JavaScript thread (the model's streaming and tool I/O are
 asynchronous, but a CPU-heavy step in one chat, e.g. a very large grep result, delays the others' events for that
