@@ -173,5 +173,51 @@ run(H2, "sync", "-q", env={"PAAS_MODEL_BIN": PM})
 m = model_of(json.loads(open(os.path.join(H2, ".omp", "agent", "models.yml")).read().split("\n", 1)[1])["providers"]["litellm"])
 assert m["id"] == "qwen3-coder" and "compat" not in m
 
+# --- addons/omp/install.sh on a minimal VM (no xz, no diffutils) and its extension check (darksite F6, F7) ---------
+# A tiny bundle (xz stream, made with python's lzma) whose "bun" is a stand-in omp: like omp >= 19 it refuses to start
+# without a models.yml in its agent dir ("No default model selected"), else answers ready + the command list.
+import io, lzma, tarfile  # noqa: E401,E402
+A = os.path.join(T, "addon")
+shutil.copytree(os.path.join(ROOT, "addons", "omp"), A, ignore=shutil.ignore_patterns("bundle"))
+os.makedirs(os.path.join(A, "bundle"))
+FAKE_OMP = """#!/bin/sh
+[ "$1" = --version ] && { echo 19.6.1; exit 0; }
+[ -f "$OMP_AGENT_DIR/models.yml" ] || { echo "No default model selected. Or create $OMP_AGENT_DIR/models.yml" >&2; exit 1; }
+read -r line
+echo '{"type":"ready"}'
+echo '{"id":"paas-probe","success":true,"data":{"commands":[]}}'
+"""
+buf = io.BytesIO()
+with tarfile.open(fileobj=buf, mode="w") as tf:
+    for name, data, mode in (("omp/bun", FAKE_OMP, 0o755), ("omp/VERSION", "19.6.1\n", 0o644),
+                             ("omp/app/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js", "", 0o644)):
+        ti = tarfile.TarInfo(name)
+        ti.size, ti.mode = len(data.encode()), mode
+        tf.addfile(ti, io.BytesIO(data.encode()))
+blob = lzma.compress(buf.getvalue(), format=lzma.FORMAT_XZ)
+open(os.path.join(A, "bundle", "omp-19.6.1.tar.xz.part-aa"), "wb").write(blob)
+import hashlib  # noqa: E402
+open(os.path.join(A, "bundle", "SHA256SUMS"), "w").write(hashlib.sha256(blob).hexdigest() + "  omp-19.6.1.tar.xz\n")
+# a PATH without xz (and without cmp): every tool of the host but those
+NOXZ = os.path.join(T, "noxz-bin")
+os.makedirs(NOXZ)
+for d in (os.path.dirname(sys.executable), "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"):
+    for n in (os.listdir(d) if os.path.isdir(d) else []):
+        if n in ("xz", "unxz", "xzcat", "cmp") or os.path.exists(os.path.join(NOXZ, n)):
+            continue
+        os.symlink(os.path.join(d, n), os.path.join(NOXZ, n))
+W = os.path.join(T, "omp-vm")
+env = {**os.environ, "PATH": NOXZ, "PAAS_OMP_DIR": os.path.join(W, "opt", "omp"), "PAAS_OMP_ETC": os.path.join(W, "etc"),
+       "PAAS_OMP_BIN": os.path.join(W, "bin", "omp"), "PAAS_OMP_SYNC": "/nonexistent"}
+r = subprocess.run(["sh", os.path.join(A, "install.sh"), "--url", "http://127.0.0.1:9/v1", "--model", "deepseek-x",
+                    "--api-key-cmd", "echo sk"], env=env, capture_output=True, text=True, timeout=120)
+assert r.returncode == 0, r.stdout + r.stderr                   # unpacked with python3's lzma, every extension loaded
+assert "unpacked into" in r.stdout and "NOT LOADED" not in r.stdout and "loaded: paas-claude-hooks.ts" in r.stdout, r.stdout
+# without the team's models.yml the stand-in refuses to start, and the check says so (it is a real check)
+os.remove(os.path.join(W, "etc", "models.yml"))
+r = subprocess.run(["sh", os.path.join(A, "check-extensions.sh"), "--omp", env["PAAS_OMP_BIN"],
+                    os.path.join(W, "etc", "extensions", "paas-claude-hooks.ts")], env=env, capture_output=True, text=True, timeout=60)
+assert r.returncode == 1 and "NOT LOADED" in r.stdout, r.stdout + r.stderr
+
 shutil.rmtree(T)
 print("paas-omp ok")
