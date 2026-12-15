@@ -1,5 +1,6 @@
 # The offline installer for air-gapped VMs (scripts/make-offline-installer.sh), built only when asked:
 # Actions -> Offline installer -> Run workflow. Download it from the run's page (Artifacts), carry it to the VM.
+# "publish": also attach it to a GitHub release (tag offline-<rev>), which anyone downloads without signing in.
 # It refuses a main whose ui/bundle is older than ui/build: run the UI bundle workflow first. docs/OFFLINE-INSTALL.md
 name: Offline installer
 on:
@@ -9,8 +10,13 @@ on:
         description: 'Branch, tag or commit to package (default main)'
         required: false
         default: 'main'
+      publish:
+        description: 'Also publish it as a release (offline-<rev>): a download with no GitHub sign-in'
+        type: boolean
+        required: false
+        default: false
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -30,3 +36,19 @@ jobs:
           path: ${{ runner.temp }}/out/
           compression-level: 0
           retention-days: 14
+      - name: Publish as a release (no sign-in needed to download)
+        if: github.event.inputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/out"
+          tar=$(ls paas-ui-offline-*.tar); rev=${tar#paas-ui-offline-}; rev=${rev%.tar}
+          notes="Offline install, upgrade or move for an air-gapped VM (docs/OFFLINE-INSTALL.md). On the VM, as root:
+            sha256sum -c $tar.sha256 && tar -xf $tar && cd paas-ui-offline-$rev && sh install.sh plan && sh install.sh"
+          if gh release view "offline-$rev" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "offline-$rev" "$tar" "$tar.sha256" --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "offline-$rev" "$tar" "$tar.sha256" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Offline installer $rev" --notes "$notes"
+          fi
+          echo "https://github.com/$GITHUB_REPOSITORY/releases/download/offline-$rev/$tar" >> "$GITHUB_STEP_SUMMARY"
