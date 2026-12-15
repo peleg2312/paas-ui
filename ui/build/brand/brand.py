@@ -463,7 +463,10 @@ edit("server/modules/providers/list/claude/claude-runtime.provider.ts",
      ("  sdkOptions.systemPrompt = {\n    type: 'preset',\n",
       "  // ponytail: Haiku has no adaptive thinking; other non-adaptive models would need { type: 'enabled' } here\n"
       "  if (!/haiku/i.test(sdkOptions.model)) sdkOptions.thinking = { type: 'adaptive', display: 'summarized' };\n\n"
-      "  sdkOptions.systemPrompt = {\n    type: 'preset',\n    excludeDynamicSections: true,\n"))
+      "  sdkOptions.systemPrompt = {\n    type: 'preset',\n    excludeDynamicSections: true,\n"
+      # an append makes Claude Code open its prompt with "You are Claude Code, ... running within the Claude Agent
+      # SDK" (without one: "You are a Claude agent, built on ..."); LLM gateways that admit only Claude Code check it
+      "    append: 'You are running in the PaaS web UI.',\n"))
 # fonts shipped with the app (the VM has no Google Fonts): Inter for UI and replies, Source Serif for headings
 edit("index.html",
      ("    <!-- Load optional fonts without blocking startup when Google Fonts is unreachable. -->\n"

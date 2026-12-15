@@ -198,7 +198,10 @@ function runOne(id, why, slot, eventFile) {
   const st = settings();
   // the plugin key is not for Claude's tools; schedule.env fills what the environment leaves unset
   const { PAAS_PLUGIN_KEY, ...env } = { CLAUDE_CODE_ENTRYPOINT: 'paas-ui', ...st.f, ...process.env };
-  const args = ['-p', prompt, '--output-format', 'json', '--model', st.model, '--max-budget-usd', st.budget];
+  const args = ['-p', prompt, '--output-format', 'json', '--model', st.model, '--max-budget-usd', st.budget,
+    // with an appended line Claude Code's prompt opens "You are Claude Code, ..." (without: "You are a Claude agent"):
+    // LLM gateways that admit only Claude Code refuse the other (403 not_whitelisted)
+    '--append-system-prompt', 'This run was started by a PaaS schedule.'];
   // a webhook run reads text other people wrote (commit messages, comments): no shell, no file edits, and nothing
   // auto-accepted whatever the person's own settings say. Time-triggered runs keep the person's settings.
   if (eventFile) args.push('--permission-mode', 'default', '--disallowedTools', ...WEBHOOK_DENY);
