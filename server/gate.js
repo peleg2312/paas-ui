@@ -29,6 +29,23 @@ function idleUsers(now, lastSeen, sockets, running, idleMs) {
   return [...lastSeen].filter(([u, t]) => now - t > idleMs && !(sockets.get(u) > 0) && !running.has(u)).map(([u]) => u);
 }
 
+/** A busy omp-host (addons/omp/host/omp-host.ts) of uid: it keeps <home>/.omp/run/busy-<pid> while a prompt runs. Counts
+ * only a marker whose pid is alive, owned by uid and an omp-host (a crashed host's marker, or a reused pid, is not). An
+ * idle, prewarmed omp-host has no marker, so it does not keep the UI awake. procRoot: /proc (tests pass a fake one). */
+function ompBusy(dir, uid, procRoot = '/proc') {
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return false; }
+  for (const name of names) {
+    const m = /^busy-(\d+)$/.exec(name);
+    if (!m) continue;
+    try {
+      if (fs.statSync(`${procRoot}/${m[1]}`).uid !== uid) continue;
+      if (/(^|\/|\0)omp-host(\.ts)?(\0|$)/.test(fs.readFileSync(`${procRoot}/${m[1]}/cmdline`, 'utf8'))) return true;
+    } catch { /* gone */ }
+  }
+  return false;
+}
+
 /** /etc/paas/allowed-groups: one group per line, # comments; paas-users when nothing is listed. */
 function parseGroups(text) {
   const list = String(text || '').split('\n').map((l) => l.replace(/#.*/, '').trim().toLowerCase()).filter(Boolean);
@@ -173,6 +190,27 @@ if (process.argv.includes('--self-test')) {
   assert.ok(retryable('GET', {}, true, 'ECONNRESET') && !retryable('GET', {}, false, 'ECONNRESET'));
   assert.ok(!retryable('POST', {}, true, 'ECONNRESET') && !retryable('GET', { 'content-length': '3' }, true, 'ECONNRESET'));
   assert.ok(!retryable('GET', {}, true, 'ENOINSTANCE'));
+  { // ompBusy: a live omp-host of the uid with a marker; not a dead pid, another uid's process, or another program
+    const os = require('os');
+    const T = fs.mkdtempSync(`${os.tmpdir()}/gate-omp.`);
+    const me = fs.statSync(T).uid;
+    const proc = `${T}/proc`;
+    const dir = `${T}/run`;
+    fs.mkdirSync(dir);
+    const ps = (pid, cmd) => { fs.mkdirSync(`${proc}/${pid}`, { recursive: true }); fs.writeFileSync(`${proc}/${pid}/cmdline`, cmd); };
+    ps(101, '/opt/paas/omp/bun\x00/opt/paas/omp/app/omp-host.ts\x00--offline\x00--no-title\x00');
+    ps(102, '/usr/bin/sleep\x00100\x00');
+    assert.strictEqual(ompBusy(dir, me, proc), false);                       // idle host: no marker
+    assert.strictEqual(ompBusy(`${T}/none`, me, proc), false);              // no folder (omp never ran)
+    fs.writeFileSync(`${dir}/busy-999`, '999\n');
+    assert.strictEqual(ompBusy(dir, me, proc), false);                       // stale marker of a dead host
+    fs.writeFileSync(`${dir}/busy-102`, '102\n');
+    assert.strictEqual(ompBusy(dir, me, proc), false);                       // pid reused by another program
+    fs.writeFileSync(`${dir}/busy-101`, '101\n');
+    assert.strictEqual(ompBusy(dir, me, proc), true);                        // a prompt is running
+    assert.strictEqual(ompBusy(dir, me + 1, proc), false);                   // someone else's process
+    fs.rmSync(T, { recursive: true, force: true });
+  }
   console.log('gate self-test ok');
   process.exit(0);
 }
@@ -507,11 +545,16 @@ const sockets = { get: (u) => [...(openSockets.get(u) || [])].filter((s) => !s.c
 const touch = (user) => lastSeen.set(user, Date.now());
 
 // a running Claude Code (or omp) of that user: the native binary (comm "claude") or the npm install (node
-// .../claude-code/cli.js); pgrep exit 1 = none; any other failure counts as "running" (do not stop). paas-user refresh
-// asks the same before restarting an instance for an update
-// pgrep exit 2 = no such user (deleted from the directory): nothing of theirs can run, so their instance may stop
-const hasClaude = (user) => new Promise((resolve) =>
-  execFile('pgrep', ['-u', user, '-f', '(^|/)(claude|omp)( |$)|claude-code/cli\\.js'], { timeout: 5000 }, (err) => resolve(!err || (err.code !== 1 && err.code !== 2))));
+// .../claude-code/cli.js); pgrep exit 1 = none; any other failure counts as "running" (do not stop). Or an omp-host
+// replying to a web-UI chat (ompBusy: it runs as bun .../omp-host.ts and stays up idle, so only its busy marker counts).
+// paas-user refresh asks the same (engine_running) before restarting an instance for an update
+const hasClaude = async (user) => {
+  const pgrep = await new Promise((resolve) =>
+    execFile('pgrep', ['-u', user, '-f', '(^|/)(claude|omp)( |$)|claude-code/cli\\.js'], { timeout: 5000 }, (err) => resolve(!err || (err.code !== 1 && err.code !== 2)))); // exit 2: no such user (deleted from the directory)
+  if (pgrep) return true;
+  const pw = ((await run('getent', ['passwd', user])) || '').trim().split(':');
+  return Boolean(pw[5]) && ompBusy(`${pw[5]}/.omp/run`, Number(pw[2]));
+};
 
 let sweeping = false;
 async function idleSweep() {
