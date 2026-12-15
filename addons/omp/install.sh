@@ -95,7 +95,7 @@ printf '#!/bin/sh\n%s\nexec %s/bun %s/app/omp-host.ts "$@"\n' "$ROUTE" "$D" "$D"
 
 # omp-prompt-report: what fills a fresh chat's first request (system prompt parts, tool schemas), before and after the
 # smart picker; read-only, no model call (prompt-report.ts). Run as the person: `omp-prompt-report`, or as root
-# `sudo -u <person> -H omp-prompt-report --cwd /home/<person>/chats`.
+# `runuser -l <person> -c "/usr/local/bin/omp-prompt-report --cwd ~/chats"`.
 REPORTBIN=$(dirname "$BIN")/omp-prompt-report
 cp "$HERE/prompt-report.ts" "$D/app/omp-prompt-report.ts.new"; chmod 644 "$D/app/omp-prompt-report.ts.new"; mv "$D/app/omp-prompt-report.ts.new" "$D/app/omp-prompt-report.ts"
 printf '#!/bin/sh\n%s\nexec %s/bun %s/app/omp-prompt-report.ts "$@"\n' "$ROUTE" "$D" "$D" > "$REPORTBIN.new"; chmod 755 "$REPORTBIN.new"; mv "$REPORTBIN.new" "$REPORTBIN"

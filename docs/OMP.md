@@ -220,7 +220,9 @@ after the extensions (the difference is the smart picker), of each part (heading
 server's command lines, the skills list, MCP server instructions) and of each tool schema. Nothing is sent to a model
 and nothing is saved. Run it as the person in the folder their web chats use:
 
-    sudo -u <person> -H omp-prompt-report --cwd /home/<person>/chats      # --json for machines, --show for the text
+    runuser -l <person> -c "/usr/local/bin/omp-prompt-report --cwd ~/chats"   # --json for machines, --show for the text
+
+(not `sudo -u`: Rocky's sudo PATH leaves out /usr/local/bin)
 
 Without it (an older install), omp's own `omp render-system` prints the prompt before the extensions and
 `omp render-system --tool-prompts` the tool schemas.
