@@ -18,6 +18,7 @@ run() { # dir command interpreter
 }
 for t in tests/test_*.py; do run tests "$(basename "$t")" "$PY"; done
 run addons/paas-kit test_rtk_hook.py "$PY"                  # the kit guard: model-typed calls refused, mentions allowed
+run addons/paas-kit test_headroom_route.py "$PY"            # engine routes and Headroom's flags / environment
 if command -v node >/dev/null; then
   run ui/tabs/paas-schedule "server.js --self-test" node
   run server "gate.js --self-test" node                     # idle stop and allowed-groups logic

@@ -47,7 +47,9 @@ assert "compat" not in model_of(team(os.path.join(T, "etc-qwen"), "qwen3-coder")
 assert "compat" in model_of(team(os.path.join(T, "etc-alias"), "team-model", "deepseek"))      # forced for an alias
 assert "compat" not in model_of(team(os.path.join(T, "etc-none"), "deepseek-flash", "none"))
 cfg = open(os.path.join(T, "etc-auto", "config.yml")).read()
-json.loads("".join(l for l in cfg.splitlines(True) if not l.startswith("#")))                  # config.yml parses as JSON
+cfgj = json.loads("".join(l for l in cfg.splitlines(True) if not l.startswith("#")))           # config.yml parses as JSON
+# omp's own retry budget for one in-house gateway (omp 19.6.1 settings retry.maxRetries / retry.baseDelayMs; default 10)
+assert cfgj["retry"] == {"maxRetries": 3, "baseDelayMs": 2000}, cfgj.get("retry")
 
 # a person's sync against the team files
 ETC = os.path.join(T, "etc-auto")
