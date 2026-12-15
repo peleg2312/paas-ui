@@ -22,11 +22,24 @@ tool, skill or doc a plan needs is not listed in full, the mock searches like a 
 GET /v1/models and /model/info also list an embedding model (mock-embed; AB_MOCK_EMBED=0 hides it) and
 POST /v1/embeddings answers with hashed bag-of-words vectors, so an embeddings client runs its whole path.
 It streams reasoning on the OpenAI side, like DeepSeek through LiteLLM. Each reply waits AB_MOCK_DELAY seconds
-(default 0). AB_MOCK_LOG=<file> appends every request body (debugging). Python 3.9 standard library.
+(default 0). AB_MOCK_LOG=<file> appends every request body and its session headers (debugging).
+It also plays a model server's prefix cache (vLLM's automatic prefix caching): a request whose start, part by part
+(tools, system, each message, as tokens would see them: text blocks joined, cache_control ignored), was seen before
+reports those tokens as cached (Anthropic cache_read_input_tokens, OpenAI prompt_tokens_details.cached_tokens), so
+the A/B's cache column shows an engine that changes the start of its prompt between turns. AB_MOCK_PREFILL=<seconds
+per 1,000 uncached tokens> (default 0) makes uncached tokens cost time, like prefill on a GPU. AB_MOCK_REPLICAS=<n>
+(default 1) plays n model servers that each cache only what they served; AB_MOCK_STICKY=1 sends a session (header
+x-claude-code-session-id / x-session-id / x-litellm-session-id) to the same one every time, like LiteLLM's
+session_affinity, otherwise each request goes to a random one. AB_MOCK_REPORT_CACHED=0 leaves the cached counts out
+(vLLM without --enable-prompt-tokens-details). AB_MOCK_CC_ONLY=1 plays the user's site gateway, which admits on
+/v1/messages only a system prompt that starts like Claude Code's own ("You are Claude Code") and answers others 403. `paas-model cache-check` is tested against this.
+Python 3.9 standard library.
 """
 import importlib.util
+import hashlib
 import json
 import os
+import random
 import re
 import shlex
 import sys
@@ -42,6 +55,51 @@ import mockplan  # noqa: E402
 
 DELAY = float(os.environ.get("AB_MOCK_DELAY", "0"))
 LOG = os.environ.get("AB_MOCK_LOG")
+PREFILL = float(os.environ.get("AB_MOCK_PREFILL", "0"))
+REPLICAS = max(1, int(os.environ.get("AB_MOCK_REPLICAS", "1")))
+STICKY = os.environ.get("AB_MOCK_STICKY", "") == "1"
+CC_ONLY = os.environ.get("AB_MOCK_CC_ONLY", "") == "1"
+REPORT_CACHED = os.environ.get("AB_MOCK_REPORT_CACHED", "1") != "0"
+SESSION_HEADERS = ("x-litellm-session-id", "x-claude-code-session-id", "x-session-id")
+_seen = [set() for _ in range(REPLICAS)]       # per replica: hashes of every request start it has served
+
+
+def _tokens_view(v):
+    """A message part as the model's tokens see it: text blocks joined, cache_control markers dropped."""
+    if isinstance(v, list) and v and all(isinstance(x, dict) and x.get("type") == "text" for x in v):
+        return "".join(x.get("text") or "" for x in v)
+    if isinstance(v, dict):
+        return {k: _tokens_view(x) for k, x in v.items() if k != "cache_control"}
+    if isinstance(v, list):
+        return [_tokens_view(x) for x in v]
+    return v
+
+
+def prefix_cache(b, session=None):
+    """(prompt tokens, cached tokens) of one request on a model server with prefix caching. Tokens are chars / 4."""
+    parts = [json.dumps(_tokens_view(b.get("tools") or [])), json.dumps(_tokens_view(b.get("system") or ""))]
+    parts += [json.dumps(_tokens_view(m)) for m in b.get("messages") or []]
+    if REPLICAS == 1:
+        r = 0
+    elif STICKY and session:
+        r = int(hashlib.sha256(session.encode()).hexdigest(), 16) % REPLICAS
+    else:
+        r = random.randrange(REPLICAS)
+    h, chars, cached, hit = hashlib.sha256(), 0, 0, True
+    for p in parts:
+        h.update(p.encode())
+        chars += len(p)
+        d = h.hexdigest()
+        if hit and d in _seen[r]:
+            cached = chars
+        else:
+            hit = False
+        _seen[r].add(d)
+    total = max(1, chars // 4)
+    cached = min(total, cached // 4)
+    if PREFILL:
+        time.sleep(PREFILL * (total - cached) / 1000)
+    return total, (cached if REPORT_CACHED else 0)
 
 
 def _plan_of(t):
@@ -389,9 +447,10 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
+        self.session = next((self.headers.get(k) for k in SESSION_HEADERS if self.headers.get(k)), None)
         if LOG:
             with open(LOG, "a") as f:
-                f.write(json.dumps({"path": self.path, "body": body}) + "\n")
+                f.write(json.dumps({"path": self.path, "session": self.session, "body": body}) + "\n")
         if DELAY:
             time.sleep(DELAY)
         if self.path.endswith("/embeddings") and EMBED:
@@ -411,21 +470,28 @@ class H(BaseHTTPRequestHandler):
 
     # ---- Anthropic (Claude Code) ----
     def anthropic(self, b):
+        sys_texts = [x.get("text", "") for x in b.get("system") or [] if isinstance(x, dict)] \
+            if isinstance(b.get("system"), list) else [b.get("system") or ""]
+        if CC_ONLY and not any(t.lstrip().startswith("You are Claude Code") for t in sys_texts):
+            return self.send_json({"type": "error", "error": {"type": "permission_error",
+                                                              "message": "client not allowed: not_whitelisted"}}, 403)
         if "count_tokens" in self.path:
             return self.send_json({"input_tokens": len(json.dumps(b)) // 4})
-        n_in = len(json.dumps(b)) // 4
+        n_in, cached = prefix_cache(b, self.session)
+        usage = {"input_tokens": n_in - cached, "cache_read_input_tokens": cached, "output_tokens": 1}
+        mid = f"msg_{random.getrandbits(64):016x}"     # a new id per reply, as real servers do
         if not b.get("stream"):
-            return self.send_json({"id": "m", "type": "message", "role": "assistant", "model": b.get("model"),
+            return self.send_json({"id": mid, "type": "message", "role": "assistant", "model": b.get("model"),
                                    "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
-                                   "usage": {"input_tokens": n_in, "output_tokens": 1}})
+                                   "usage": usage})
         d = decide("anthropic", b)
         self.stream()
 
         def e(t, data):
             self.wfile.write(f"event: {t}\ndata: {json.dumps(data)}\n\n".encode())
-        e("message_start", {"type": "message_start", "message": {"id": "m", "type": "message", "role": "assistant",
+        e("message_start", {"type": "message_start", "message": {"id": mid, "type": "message", "role": "assistant",
                                                                  "model": b.get("model"), "content": [], "stop_reason": None,
-                                                                 "usage": {"input_tokens": n_in, "output_tokens": 1}}})
+                                                                 "usage": usage}})
         if d[0] == "tool":
             e("content_block_start", {"type": "content_block_start", "index": 0,
                                       "content_block": {"type": "tool_use", "id": d[3], "name": d[1], "input": {}}})
@@ -443,12 +509,13 @@ class H(BaseHTTPRequestHandler):
 
     # ---- OpenAI (omp through LiteLLM) ----
     def openai(self, b):
-        n_in = len(json.dumps(b)) // 4
+        n_in, cached = prefix_cache(b, self.session)
+        details = {"prompt_tokens_details": {"cached_tokens": cached}}
         base = {"id": "c", "object": "chat.completion.chunk", "created": int(time.time()), "model": b.get("model") or "mock"}
         if not b.get("stream"):
             return self.send_json({**base, "object": "chat.completion", "choices": [
                 {"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
-                "usage": {"prompt_tokens": n_in, "completion_tokens": 1, "total_tokens": n_in + 1}})
+                "usage": {"prompt_tokens": n_in, "completion_tokens": 1, "total_tokens": n_in + 1, **details}})
         d = decide("openai", b)
         self.stream()
 
@@ -465,7 +532,7 @@ class H(BaseHTTPRequestHandler):
         else:
             s({"content": d[1]})
             finish = "stop"
-        s({}, finish, {"prompt_tokens": n_in, "completion_tokens": 20, "total_tokens": n_in + 20})
+        s({}, finish, {"prompt_tokens": n_in, "completion_tokens": 20, "total_tokens": n_in + 20, **details})
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
 
