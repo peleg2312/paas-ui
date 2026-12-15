@@ -212,6 +212,8 @@ def deployed_pairs(src_new):
             dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
             for f in files:
                 rel = os.path.relpath(os.path.join(d, f), base)
+                if top == "ui/tabs" and ("/" not in rel or f.startswith("test_")):
+                    continue   # install.sh leaves out the tabs' build-time files and tests
                 pairs.append((top + "/" + rel, dst + "/" + rel))
     return pairs
 
@@ -586,6 +588,14 @@ def restore(d):
         while os.path.exists(u):
             u, i = f"{d}.undone{i}", i + 1
         os.rename(d, u)
+    if not ROOT:
+        for _ in range(20):
+            r = subprocess.run(["curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5",
+                                "https://127.0.0.1:3001/"], capture_output=True, text=True)
+            if r.stdout.strip()[:1] in ("2", "3"):
+                break
+            time.sleep(2)
+        print("gate: " + (systemctl("is-active", "paas-gate.service").stdout or "").strip())
     print("rolled back; the new copy is left where it was, to look into or delete")
 
 
@@ -1055,6 +1065,29 @@ def unresolved(dst, state):
     return left
 
 
+def installer_running(dst):
+    """an installer of the new copy still at work (the offline installer was cut off, its child was not)"""
+    if ROOT or not dst:
+        return []
+    out = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit() or int(pid) == os.getpid():
+            continue
+        try:
+            cmd = open(f"/proc/{pid}/cmdline", "rb").read().replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            continue
+        if dst in cmd and ("install" in cmd):
+            out.append(pid)
+    return out
+
+
+def wait_running(dst):
+    busy = installer_running(dst)
+    if busy:
+        die(f"the installer of {dst} is still running (pid {', '.join(busy)}): wait for it to end, then run this again")
+
+
 def cmd_install(a, resume=False):
     need_root()
     src, rev = package()
@@ -1065,6 +1098,7 @@ def cmd_install(a, resume=False):
                 f"upgraded even if it looks fine. Either go back:  sh install.sh rollback   or try again from the "
                 f"same backup:  sh install.sh resume", 3)
         dst, backup = m["new_source"], m["backup"]
+        wait_running(dst)
         say(f"resuming the install of {dst} (backup {backup} is kept as it is)")
     else:
         if resume:
@@ -1174,7 +1208,9 @@ def cmd_install(a, resume=False):
 def cmd_rollback(a):
     need_root()
     if os.path.exists(MARK):
-        d = json.load(open(MARK))["backup"]
+        m = json.load(open(MARK))
+        wait_running(m.get("new_source"))
+        d = m["backup"]
     elif os.path.exists(RELEASE):
         d = json.load(open(RELEASE))["backup"]
     else:
