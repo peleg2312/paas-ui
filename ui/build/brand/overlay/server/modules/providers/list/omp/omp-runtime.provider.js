@@ -230,6 +230,23 @@ function lineReader(onLine) {
 }
 
 /**
+ * omp's `auto_retry_start` ({attempt, maxAttempts, delayMs, errorMessage}) as the provider-neutral retry info: the
+ * HTTP status is the leading number of omp's message ("503 LiteLLM: no healthy deployments"), when it has one.
+ * Exported for tests only.
+ */
+export function readOmpRetry(event) {
+  const message = typeof event.errorMessage === 'string' ? event.errorMessage : '';
+  const status = /^\s*(?:\w+ )?([1-5]\d\d)\b/.exec(message);
+  return {
+    attempt: Math.max(1, Number(event.attempt) || 1),
+    maxRetries: Number(event.maxAttempts) > 0 ? Number(event.maxAttempts) : null,
+    delayMs: Math.max(0, Number(event.delayMs) || 0),
+    errorStatus: status ? Number(status[1]) : null,
+    error: message.slice(0, 300) || 'unknown',
+  };
+}
+
+/**
  * What one message's run reports to the UI, whichever way omp runs: normalized events, the final token budget,
  * one `complete`, and a notification. `finish` is idempotent.
  */
@@ -262,6 +279,8 @@ function createTurnReporter({ ws, context, sessionId, providerSessionId, session
     if (event && event.type === 'auto_retry_start') {
       heldErrors = null;
       state.lastErrorMessage = '';
+      // the same status row as Claude Code's api_retry: "Gateway error 503 · retrying (2/10) in 8s"
+      send({ kind: 'status', text: 'model_retry', retry: readOmpRetry(event), canInterrupt: true });
       return;
     }
     showHeldErrors();

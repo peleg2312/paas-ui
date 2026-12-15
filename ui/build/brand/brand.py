@@ -775,4 +775,12 @@ if _hp.returncode:
 _sl = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "sendlater.patch")], cwd=SRC, capture_output=True, text=True)
 if _sl.returncode:
     sys.exit(f"brand: sendlater.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_sl.stderr}")
+# chat reliability (after sendlater.patch; the omp side lives in overlay/.../omp): a gateway error the engine retries shows
+# as a live status row ("Gateway error 503 · retrying (2/10) in 8s", Claude Code api_retry / omp auto_retry_start); a
+# no-reply watchdog where the engine runs ends a run the model server never answers (error card with Retry, the session
+# takes a new message; PAAS_MODEL_*_MS); a gateway's raw SSE error body is an error card, never a reply; the first
+# send after the run host idled out is no longer ended as orphaned by the connect it raced (docs/CHAT-EVENTS.md).
+_rl = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "reliability.patch")], cwd=SRC, capture_output=True, text=True)
+if _rl.returncode:
+    sys.exit(f"brand: reliability.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_rl.stderr}")
 print(f"branded {SRC} as {NAME}")
