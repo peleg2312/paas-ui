@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
+import { sessionsDb } from '@/modules/database/index.js';
+
 import {
   type ConfiguredModel,
   readAgentJson,
@@ -235,6 +237,23 @@ export class OmpSessionsProvider implements IProviderSessions {
     return [];
   }
 
+  /**
+   * Editing a sent message: the anchor is the user entry itself. omp-host moves the session's leaf past it (omp's
+   * navigateTree on a user message goes to its parent, the first message included) and the new text continues from
+   * there; the old turn stays in the file as a branch. So resumeThroughId is never null: omp keeps one session.
+   */
+  async resolveEditAnchor(sessionId: string, anchorId: string): Promise<{ found: boolean; resumeThroughId: string | null }> {
+    const providerSessionId = sessionsDb.getSessionById(sessionId)?.provider_session_id ?? sessionId;
+    const filePath = await findOmpSessionFile(providerSessionId);
+    if (!filePath) {
+      return { found: false, resumeThroughId: null };
+    }
+    const parsed = parseOmpSessionContent(await readFile(filePath, 'utf8'));
+    const entry = selectOmpBranchMessages(parsed.entries).find((e) => String(e.id) === anchorId);
+    const isUser = readObjectRecord(entry?.message)?.role === 'user';
+    return isUser ? { found: true, resumeThroughId: anchorId } : { found: false, resumeThroughId: null };
+  }
+
   async fetchHistory(sessionId: string, options: FetchHistoryOptions = {}): Promise<FetchHistoryResult> {
     const { limit = null, offset = 0 } = options;
     const providerSessionId = options.providerSessionId ?? sessionId;
@@ -304,6 +323,8 @@ export class OmpSessionsProvider implements IProviderSessions {
             kind: 'text',
             role: 'user',
             content: parsedFiles.text,
+            // "Edit" on the message: omp-host rewinds past this entry (navigateTree) and sends the new text
+            transcriptAnchorId: entryId,
             images: parsedImages.attachments.length > 0 ? parsedImages.attachments : undefined,
             files: parsedFiles.attachments.length > 0 ? parsedFiles.attachments : undefined,
           }));

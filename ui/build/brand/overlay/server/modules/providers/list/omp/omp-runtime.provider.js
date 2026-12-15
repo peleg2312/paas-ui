@@ -1104,10 +1104,10 @@ class OmpHostChat {
     }
   }
 
-  run(message, { reporter, effort, appSessionId, plan }) {
+  run(message, { reporter, effort, appSessionId, plan, editFrom }) {
     this.pending++;
     const result = this.queue
-      .then(() => this.runNow(message, { reporter, effort, appSessionId, plan }))
+      .then(() => this.runNow(message, { reporter, effort, appSessionId, plan, editFrom }))
       .finally(() => {
         this.pending--;
       });
@@ -1115,7 +1115,7 @@ class OmpHostChat {
     return result;
   }
 
-  runNow(message, { reporter, effort, appSessionId, plan }) {
+  runNow(message, { reporter, effort, appSessionId, plan, editFrom }) {
     clearTimeout(this.idleTimer);
     this.lastUsedAt = Date.now();
     const id = `msg-${++this.turnCounter}`;
@@ -1138,7 +1138,11 @@ class OmpHostChat {
           this.thinkingLevel = level;
         }
         // omp's own plan mode, per message (omp-host's setPlanMode)
-        if (this.host.write({ type: 'prompt', sid: this.providerSessionId, id, message, plan: plan === true })) {
+        const prompt = { type: 'prompt', sid: this.providerSessionId, id, message, plan: plan === true };
+        if (editFrom) {
+          prompt.editFrom = editFrom;
+        }
+        if (this.host.write(prompt)) {
           this.turn.sent = true;
         } else {
           this.endTurn(1, this.host.exitError || 'omp-host is not running');
@@ -1352,7 +1356,15 @@ async function runOmp(command, options = {}, ws, context) {
     reporter.finish(1, error instanceof Error ? error.message : String(error));
     throw error;
   }
-  const running = worker.run(message, { reporter, effort, appSessionId: reporter.appSessionId, plan: permissionMode === 'plan' });
+  // An edited message (chat.edit-send): omp-host rewinds past the edited user entry, then sends the new text
+  const editFrom = typeof options.resumeAnchorId === 'string' && options.resumeAnchorId ? options.resumeAnchorId : undefined;
+  if (editFrom && !(worker instanceof OmpHostChat)) {
+    reporter.finish(1, 'Editing a sent message needs omp-host (OMP_HOST=0 is set)');
+    throw new Error('Editing a sent message needs omp-host');
+  }
+  const running = worker.run(message, {
+    reporter, effort, appSessionId: reporter.appSessionId, plan: permissionMode === 'plan', editFrom,
+  });
   // Over the cap, idle chats make room for this one
   if (worker instanceof OmpHostChat) {
     enforceHostChatCap();

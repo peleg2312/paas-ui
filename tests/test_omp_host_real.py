@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""The web UI's Plan mode on omp-host with real omp: omp's own plan mode, the plan dialog and both answers.
+"""omp-host with real omp: the web UI's Plan mode (omp's own plan mode, the plan dialog and both answers) and
+editing a sent message (rewind past it, the model sees the new text).
 A scripted model (OpenAI chat completions, as LiteLLM serves it) writes local://fix-plan.md and runs `propose fix`;
   approve: the dialog carries the plan, nothing is built before the answer, the plan is built in the same turn;
   refine:  omp-host's answer keeps plan mode on (with the note), the model proposes again, then it is approved.
 Needs omp's node_modules: OMP_APP=<dir with node_modules/@oh-my-pi/pi-coding-agent> (on the VM: /opt/paas/omp/app),
 and bun (OMP_BUN, else bun on PATH). SKIP without them.
-  OMP_APP=/opt/paas/omp/app python3 tests/test_omp_plan_host.py"""
+  OMP_APP=/opt/paas/omp/app python3 tests/test_omp_host_real.py"""
 import json
 import os
 import queue
@@ -24,6 +25,7 @@ APP = os.environ.get("OMP_APP", "")
 BUN = os.environ.get("OMP_BUN") or shutil.which("bun") or os.path.expanduser("~/.bun/bin/bun")
 PLAN = "# Fix pool latency\n\n1. Read the alert on pool p1\n2. Write fixed.txt with the result\n"
 SEEN = []  # what the model was sent: (plan mode on, tool results since the last user message)
+USERS = []  # the people's messages in each request (edit test)
 
 
 def text_of(c):
@@ -38,6 +40,7 @@ def decide(req):
     results = [text_of(m.get("content")) for m in msgs[last_user + 1:] if m.get("role") == "tool"]
     planning = any("Plan mode active." in text_of(m.get("content")) for m in msgs)
     SEEN.append((planning, results))
+    USERS.append([text_of(m.get("content")) for m in msgs if m.get("role") == "user"])
     if not results:
         return ("write", {"path": "local://fix-plan.md", "content": PLAN}) if planning else "Done."
     last = results[-1]
@@ -170,6 +173,70 @@ def run(home, out, answer):
     print(f"omp plan mode ({answer}) ok")
 
 
+def run_edit(home, out):
+    """Edit a sent message: omp-host rewinds past it, and the model sees the new text instead of the old one."""
+    proj = os.path.join(out, "proj-edit")
+    os.makedirs(proj)
+    env = dict(os.environ, HOME=home)
+    for k in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "PI_CODING_AGENT_DIR"):
+        env.pop(k, None)
+    host = os.path.join(APP, "omp-host-under-test.ts")
+    shutil.copy(os.path.join(ROOT, "addons", "omp", "host", "omp-host.ts"), host)
+    p = subprocess.Popen([BUN, host, "--offline", "--no-title"], cwd=proj, env=env, stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=open(os.path.join(out, "edit.err"), "w"), text=True)
+    q = queue.Queue()
+    threading.Thread(target=lambda: [q.put(json.loads(l)) for l in p.stdout if l.startswith("{")], daemon=True).start()
+
+    def send(o):
+        p.stdin.write(json.dumps(o) + "\n")
+        p.stdin.flush()
+
+    def until(pred, t=60):
+        end = time.time() + t
+        while time.time() < end:
+            try:
+                e = q.get(timeout=1)
+            except queue.Empty:
+                continue
+            if pred(e):
+                return e
+        raise AssertionError("edit: timed out")
+    try:
+        sid = str(uuid.uuid4())
+        until(lambda e: e.get("type") == "ready")
+        send({"type": "open", "sid": sid, "cwd": proj, "approval": "yolo", "fresh": True})
+        opened = until(lambda e: e.get("type") in ("opened", "open_error"))
+        assert opened["type"] == "opened", opened
+        for i, text in enumerate(["is pool p1 healthy?", "and pool p2?"]):
+            send({"type": "prompt", "sid": sid, "id": f"m{i}", "message": text})
+            assert until(lambda e: e.get("type") == "prompt_result")["status"] == "completed"
+        entries = [json.loads(l) for l in open(opened["sessionFile"]) if l.strip()]
+        users = [e for e in entries if e.get("type") == "message" and e["message"].get("role") == "user"]
+        second = next(e for e in users if "pool p2" in json.dumps(e["message"]["content"]))
+        USERS.clear()
+        send({"type": "prompt", "sid": sid, "id": "m2", "message": "and pool p3?", "editFrom": second["id"]})
+        r = until(lambda e: e.get("type") == "prompt_result")
+        assert r["status"] == "completed", r
+        sent = " | ".join(USERS[-1])
+        assert "pool p1" in sent and "pool p3" in sent and "pool p2" not in sent, sent
+        # the edited first message: the conversation starts over in the same session
+        first = next(e for e in users if "pool p1" in json.dumps(e["message"]["content"]))
+        send({"type": "prompt", "sid": sid, "id": "m3", "message": "is pool p9 healthy?", "editFrom": first["id"]})
+        assert until(lambda e: e.get("type") == "prompt_result")["status"] == "completed"
+        sent = " | ".join(USERS[-1])
+        assert "pool p9" in sent and "pool p1" not in sent and "pool p3" not in sent, sent
+        # an id that is no user message: an error, and nothing is sent
+        n = len(USERS)
+        send({"type": "prompt", "sid": sid, "id": "m4", "message": "x", "editFrom": "nope"})
+        r = until(lambda e: e.get("type") == "prompt_result")
+        assert r["status"] == "error" and "Could not edit" in r["error"]["message"] and len(USERS) == n, r
+    finally:
+        p.stdin.close()
+        p.wait(timeout=30)
+        os.remove(host)
+    print("omp edit message ok")
+
+
 def main():
     if not APP or not os.path.isdir(os.path.join(APP, "node_modules", "@oh-my-pi", "pi-coding-agent")) or not os.path.exists(BUN):
         print("SKIP omp plan host test: set OMP_APP to omp's app dir (node_modules) and have bun")
@@ -182,6 +249,7 @@ def main():
         for answer in ("approve", "refine"):
             SEEN.clear()
             run(home, out, answer)
+        run_edit(home, out)
     finally:
         srv.shutdown()
         shutil.rmtree(out, ignore_errors=True)

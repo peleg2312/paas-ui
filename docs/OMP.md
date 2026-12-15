@@ -299,6 +299,10 @@ Why each setting:
   `propose <slug>`. The chat shows the plan card (Build / Revise). Build ends plan mode and omp builds the plan in the
   same turn, without approval prompts; Revise keeps plan mode on for the next message. Approved plans are journaled in
   the session, so a reload shows the card with its plan. Without omp-host (`OMP_HOST=0`) Plan is still `always-ask`.
+- **Edit a sent message** (with omp-host): the message's Edit puts its text back in the composer; sending moves omp's
+  session past that message (`navigateTree`, the old turn stays in the file as a branch) and the conversation
+  continues from just before it with the new text. Editing the first message starts the conversation over in the same
+  session. History gives each user message its omp entry id as the edit anchor.
 - **Edit format: `replace`** (`old_string`/`new_string`, as in Claude Code). omp's default `sloppy` is its own patch
   language and `hashline` addresses lines by hash; omp itself switches DeepSeek (and Kimi, MiniMax, ...) from hashline to
   replace, and open models are trained on str_replace-style edits.
