@@ -163,6 +163,9 @@ if compat == "deepseek" or (compat == "auto" and "deepseek" in model.lower()):
     # DeepSeek's own effort ladder (omp gives it to its built-in deepseek provider only): without it omp offers
     # minimal..xhigh, all of which reach DeepSeek as low or high, and never max. The UI's effort menu lists these.
     provider["models"][0]["thinking"] = {"mode": "effort", "efforts": ["low", "high", "max"], "defaultLevel": "high"}
+    # Sites reach DeepSeek by a Claude-style alias: with no --name the UI would call its replies "Sonnet"
+    if label == model and "deepseek" not in model.lower():
+        provider["models"][0]["name"] = "DeepSeek"
     compat = "deepseek"
 else:
     compat = "none"

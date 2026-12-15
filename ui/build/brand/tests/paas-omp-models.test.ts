@@ -95,4 +95,14 @@ test('meter: the model window from models.yml', async () => {
   assert.equal(bare?.total, undefined);
 });
 
+test('footer: a reply names the configured model, not the Claude-style alias', async () => {
+  write('models.yml', models());
+  const { readAgentJson, readConfiguredModels, readOmpModelName } = await import('@/modules/providers/list/omp/omp-config.js');
+  const configured = readConfiguredModels(readAgentJson('models.yml'));
+  const named = readOmpModelName(configured, 'litellm', 'claude-sonnet-site');
+  assert.ok(named && !/sonnet/i.test(named), `got ${named}`);
+  assert.equal(readOmpModelName(configured, 'other', 'unknown-model'), 'unknown-model');
+  assert.equal(readOmpModelName(configured, 'litellm', undefined), undefined);
+});
+
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));

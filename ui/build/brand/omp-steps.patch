@@ -1,0 +1,126 @@
+diff --git a/src/modules/chat/tests/turnWorkGrouping.test.ts b/src/modules/chat/tests/turnWorkGrouping.test.ts
+index 0c6661a5..437e96d8 100644
+--- a/src/modules/chat/tests/turnWorkGrouping.test.ts
++++ b/src/modules/chat/tests/turnWorkGrouping.test.ts
+@@ -52,3 +52,20 @@ test('the same rows give the same block object, so the memoized block skips stre
+   const second = groupTurnWork(groupConsecutiveTools([...rows], true), false)[1];
+   assert.strictEqual(first, second);
+ });
++
++test('omp: after 3 calls a thought leads the next block and stays in view as its sentence', () => {
++  const tools = ['Read', 'Bash', 'Grep', 'Glob', 'Edit', 'Write', 'LS'];
++  const rows: ChatMessage[] = [user(0)];
++  tools.forEach((name, index) => rows.push(thought(index * 2 + 1), tool(name, index * 2 + 2)));
++  rows.push(text('Summary.', 40));
++  const split = groupTurnWork(groupConsecutiveTools(rows, true), false, { thoughtLeadAfter: 3 });
++  const shape = split.map((item) => {
++    if (isWorkGroupItem(item)) return `work${item.toolCount}`;
++    const message = item as ChatMessage;
++    return message.isThinking ? 'thought' : message.isToolUse ? message.toolName : message.content;
++  });
++  // 3 calls fold, the 4th thought leads the next 3, the 7th thought leads a lone call (one row is never wrapped)
++  assert.deepEqual(shape, ['go', 'work3', 'thought', 'work3', 'thought', 'LS', 'Summary.']);
++  const whole = groupTurnWork(groupConsecutiveTools(rows, true), false);
++  assert.equal(whole.filter((item) => isWorkGroupItem(item)).length, 1, 'without the option the turn is one block');
++});
+diff --git a/src/modules/chat/transcript/ChatMessagesPane.tsx b/src/modules/chat/transcript/ChatMessagesPane.tsx
+index b6407c90..8c513174 100644
+--- a/src/modules/chat/transcript/ChatMessagesPane.tsx
++++ b/src/modules/chat/transcript/ChatMessagesPane.tsx
+@@ -32,6 +32,7 @@ import { dropEchoedErrorRows } from '@/modules/chat/transcript/chatErrorInfo';
+  * near the viewport. Covers a bit more than one screen of typical rows.
+  */
+ const INITIAL_MOUNTED_TAIL_ROWS = 30;
++const OMP_THOUGHT_LEAD_AFTER = 3;
+ 
+ type ChatMessagesPaneProps = {
+   scrollContainerRef: RefObject<HTMLDivElement>;
+@@ -190,8 +191,9 @@ function ChatMessagesPane({
+   );
+   // A turn's finished steps fold into one "Worked for…" row; the live tail stays unfolded.
+   const listItems = useMemo(
+-    () => groupTurnWork(groupedVisibleMessages, isProcessing),
+-    [groupedVisibleMessages, isProcessing],
++    // omp's model writes no prose between steps: its thoughts split a long turn instead (turnWorkGrouping)
++    () => groupTurnWork(groupedVisibleMessages, isProcessing, { thoughtLeadAfter: provider === 'omp' ? OMP_THOUGHT_LEAD_AFTER : 0 }),
++    [groupedVisibleMessages, isProcessing, provider],
+   );
+ 
+   // Stable, deterministic keys for the messages rendered this pass.
+diff --git a/src/modules/chat/transcript/WorkGroupContainer.tsx b/src/modules/chat/transcript/WorkGroupContainer.tsx
+index 381afc8c..968e3b34 100644
+--- a/src/modules/chat/transcript/WorkGroupContainer.tsx
++++ b/src/modules/chat/transcript/WorkGroupContainer.tsx
+@@ -38,6 +38,7 @@ const providerName = (provider: string, t: (key: string, options?: Record<string
+   if (provider === 'cursor') return t('messageTypes.cursor');
+   if (provider === 'codex') return t('messageTypes.codex');
+   if (provider === 'opencode') return t('messageTypes.opencode', { defaultValue: 'OpenCode' });
++  if (provider === 'omp') return t('messageTypes.omp', { defaultValue: 'omp' });
+   return t('messageTypes.claude');
+ };
+ 
+diff --git a/src/modules/chat/utils/turnWorkGrouping.ts b/src/modules/chat/utils/turnWorkGrouping.ts
+index de648328..5ad61027 100644
+--- a/src/modules/chat/utils/turnWorkGrouping.ts
++++ b/src/modules/chat/utils/turnWorkGrouping.ts
+@@ -90,8 +90,38 @@ function buildWorkGroup(items: MessageListItem[], endedAt: WorkGroupItem['endedA
+  * happens and the finished turn reads as its answer. Prose the agent wrote
+  * between steps ends a run: it is part of the conversation, not the work.
+  */
+-export function groupTurnWork(items: MessageListItem[], isProcessing: boolean): TranscriptListItem[] {
++export type TurnWorkOptions = {
++  /**
++   * Tool calls a run needs before a thought that follows them starts a new run, shown between the two folded
++   * blocks as its one line ("Thought  Map volumes to SDCs."); 0 (default) never splits. For engines whose model
++   * writes no prose between steps (omp with DeepSeek thinks before every call and says nothing): without it a
++   * whole turn is one "Worked for 2 min · 40 steps" block; with it the turn reads like a Claude one, a short
++   * sentence, then the steps it led to.
++   */
++  thoughtLeadAfter?: number;
++};
++
++const toolCallsIn = (items: MessageListItem[]): number =>
++  items.reduce((count, item) => count + messagesOf(item).filter((message) => message.isToolUse).length, 0);
++
++const isThought = (item: MessageListItem | undefined): boolean =>
++  Boolean(item && !isToolGroupItem(item) && (item as ChatMessage).isThinking);
++
++/** Where the run that starts at `start` ends: the first row that is no step, or a thought that leads the next run. */
++function runEnd(items: MessageListItem[], start: number, leadAfter: number): number {
++  let end = start;
++  let calls = 0;
++  while (end < items.length && isWorkStep(items[end])) {
++    if (leadAfter > 0 && end > start && calls >= leadAfter && isThought(items[end])) break;
++    calls += messagesOf(items[end]).filter((message) => message.isToolUse).length;
++    end += 1;
++  }
++  return end;
++}
++
++export function groupTurnWork(items: MessageListItem[], isProcessing: boolean, options: TurnWorkOptions = {}): TranscriptListItem[] {
+   const result: TranscriptListItem[] = [];
++  const leadAfter = Math.max(0, options.thoughtLeadAfter ?? 0);
+   let index = 0;
+ 
+   while (index < items.length) {
+@@ -101,11 +131,17 @@ export function groupTurnWork(items: MessageListItem[], isProcessing: boolean):
+       continue;
+     }
+ 
+-    let end = index;
+-    while (end < items.length && isWorkStep(items[end])) end += 1;
++    // a thought that leads a run (after an earlier run was split there) stays in view, as its sentence
++    if (leadAfter > 0 && isThought(items[index]) && index > 0 && isWorkStep(items[index - 1])) {
++      result.push(items[index]);
++      index += 1;
++      continue;
++    }
++
++    const end = runEnd(items, index, leadAfter);
+     const run = items.slice(index, end);
+     const next = items[end];
+-    const toolCalls = run.reduce((count, item) => count + messagesOf(item).filter((message) => message.isToolUse).length, 0);
++    const toolCalls = toolCallsIn(run);
+     const turnMovedOn = Boolean(next) || !isProcessing;
+ 
+     // A run that is already one row (a lone call, or one same-tool group such as

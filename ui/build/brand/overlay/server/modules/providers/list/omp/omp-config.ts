@@ -53,3 +53,16 @@ export function readOmpContextWindow(selector?: string | null): number {
   return typeof context === 'number' && context > 0 ? context : 0;
 }
 
+
+/**
+ * The name to show for an answering model: models.yml's `name` for provider/id (paas sites give DeepSeek a
+ * Claude-style alias, which the reply footer would otherwise call "Sonnet"); the id itself when it has none.
+ */
+export function readOmpModelName(configured: ConfiguredModel[], provider?: string, id?: string): string | undefined {
+  if (!id) {
+    return undefined;
+  }
+  const entry = configured.find((candidate) => candidate.selector === `${provider}/${id}`)
+    ?? configured.find((candidate) => candidate.selector.endsWith(`/${id}`));
+  return readOptionalString(entry?.model.name) ?? id;
+}

@@ -791,4 +791,11 @@ if _rl.returncode:
 _rt = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "rtl.patch")], cwd=SRC, capture_output=True, text=True)
 if _rt.returncode:
     sys.exit(f"brand: rtl.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_rt.stderr}")
+# omp steps read like a Claude turn (after rtl.patch): DeepSeek writes no prose between steps, so a whole omp turn
+# folded into one "Worked for … · 40 steps" block. For omp, a thought after 3 or more calls now starts the next
+# block and stays in view as its one-line sentence; the work block names omp, not Claude.
+# Test: src/modules/chat/tests/turnWorkGrouping.test.ts.
+_os = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "omp-steps.patch")], cwd=SRC, capture_output=True, text=True)
+if _os.returncode:
+    sys.exit(f"brand: omp-steps.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_os.stderr}")
 print(f"branded {SRC} as {NAME}")
