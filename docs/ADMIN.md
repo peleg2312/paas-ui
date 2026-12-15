@@ -77,10 +77,10 @@ model:                          # everyone's default model (Claude Code; omp rea
   base_url: https://litellm.lab.local
   name: deepseek-v4.1-flash
   small_name: deepseek-v4.1-flash
-  context: 128000
+  context: 524288
   key: sso-helper               # each person's SSO key (/etc/paas/models/site-helper), or a secret name
   profiles:                     # more models people may pick (inherit the fields above)
-    big: {name: deepseek-v4.1, context: 256000}
+    big: {name: deepseek-v4.1, context: 524288}
 
 brains:                         # team brains: one at a time per person
   list:
@@ -114,7 +114,7 @@ omp:                            # the second engine (docs/OMP.md); or just `omp:
   url: http://litellm.lab.local:4000/v1   # LiteLLM's OpenAI-compatible address (default: model.base_url + /v1)
   model: deepseek-v4.1-flash    # the id LiteLLM serves (default: model.name)
   name: DeepSeek V4.1 Flash     # optional label
-  context: 262144               # optional, tokens
+  context: 524288               # optional, tokens
   compat: auto                  # auto | deepseek | none (DeepSeek wire settings)
 # omp: off                      # leaves it out (the address and model above are remembered)
 ```

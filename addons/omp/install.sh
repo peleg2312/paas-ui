@@ -2,7 +2,7 @@
 # omp (Oh My Pi coding agent, MIT) on the VM, offline, next to Claude Code. Run as root; safe to re-run.
 #
 #   sh install.sh --url <LiteLLM OpenAI base, e.g. http://litellm:4000/v1> --model <served id, e.g. deepseek-flash>
-#                 [--name <label>] [--context <tokens, 262144>] [--max-output <tokens, 65536>]
+#                 [--name <label>] [--context <tokens, 524288>] [--max-output <tokens, 65536>]
 #                 [--api-key-cmd <command printing LiteLLM's key, default /opt/paas/bin/paas-api-key>]
 #                 [--compat auto|deepseek|none]   DeepSeek wire settings in models.yml (auto: when the id says deepseek)
 #
@@ -27,7 +27,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 D=${PAAS_OMP_DIR:-/opt/paas/omp}
 ETC=${PAAS_OMP_ETC:-/etc/paas/omp}
 BIN=${PAAS_OMP_BIN:-/usr/local/bin/omp}
-URL=""; MODEL=""; LABEL=""; CTX=262144; MAXOUT=65536; KEYCMD=/opt/paas/bin/paas-api-key; COMPAT=auto
+URL=""; MODEL=""; LABEL=""; CTX=524288; MAXOUT=65536; KEYCMD=/opt/paas/bin/paas-api-key; COMPAT=auto
 SYNC=${PAAS_OMP_SYNC:-/opt/paas/bin/paas-omp}    # per-person sync; the launchers run its fast `route -q` (or `sync -q`)
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -213,7 +213,7 @@ config = mark + commented([
     ("defaultThinkingLevel", "high",
      "reasoning_effort high + thinking on for DeepSeek; the UI's effort selector overrides it per chat"),
     ("compaction", {"thresholdPercent": 80, "idleEnabled": False, "methodOrder": ["shake", "handoff", "soft"]},
-     "compact at 80% of the window (210K of 262K); no idle compaction; only methods that run on the team model; shake "
+     "compact at 80% of the window (419K of 524K; 105K left for the reply and tool output); no idle compaction; only methods that run on the team model; shake "
      "first (elides old tool results and large blocks, no model call: the conversation itself stays), then a handoff summary"),
     ("retry", {"maxRetries": 3, "baseDelayMs": 2000},
      "a failing model call is tried 4 times (backoff ~2, 4, 8 s), not omp's 11: one in-house gateway, and each try "
