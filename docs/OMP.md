@@ -131,6 +131,8 @@ brain guard hooks can block, code-graph's PostToolUse runs after edits, SessionS
 | Stop (`decision: block` continues), PreCompact, SessionEnd | Stop after each answer of the main chat (not subagents, as in Claude Code), before compaction, SessionEnd when the chat closes (UI close, 10-min idle stop, host exit; capped at 5 s). Hooks run as the person in the chat folder (`~/chats`) with their HOME, so `git push` uses their git credentials; a brain's note-and-push hooks work as in Claude Code (`tests/test_omp_notes_hooks.py`) |
 | `permissions.deny` / `ask`: `Bash(git push:*)`, `Bash(rm *)`, `Read(//etc/x/**)`, `Edit(~/x/**)`, `WebFetch(domain:x)`, `WebSearch`, `mcp__server` | checked on every call, before and after hook rewrites; `Bash` rules per sub-command (`&&`, `;`, pipes, `$( )`); paths resolved through symlinks; a denied directory denies what is under it |
 
+In web chats each run shows as a hook marker row ("Stop hook · ran · 0.8 s", "Stop hook · asked to keep going"), live and after a reload, the same rows Claude chats show (docs/CHAT-EVENTS.md, `hook`).
+
 **Bypass.** omp's `yolo` approval mode is Claude's `bypassPermissions`: `--yolo` / `--auto-approve`, the approval mode
 of the session (omp's default, `tools.approvalMode: yolo` in the `config.yml` install.sh writes, or a web-UI chat in
 bypass: omp-host sets it per chat, and the extension reads the session's own settings, so chats in other modes in the

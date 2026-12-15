@@ -806,4 +806,12 @@ if _os.returncode:
 _tr = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "toolrows.patch")], cwd=SRC, capture_output=True, text=True)
 if _tr.returncode:
     sys.exit(f"brand: toolrows.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_tr.stderr}")
+# hook markers (after toolrows.patch; the omp side lives in overlay/.../omp and addons/omp/extensions/paas-claude-hooks.ts):
+# each run of the person's hooks (SessionStart, UserPromptSubmit, Stop, PreCompact; tool hooks only when they block or
+# fail) is a small "Stop hook · ran" row, live (Claude Code hook_started/hook_response with includeHookEvents, omp's
+# paas-hook notices) and after reload (transcript hook rows, omp paas-hook entries). A Stop hook's "Stop hook feedback"
+# is never a user bubble. Tests: src/modules/chat/tests/hookMarkers.test.tsx, server/.../claude-hook-markers.test.ts.
+_hk = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "hooks.patch")], cwd=SRC, capture_output=True, text=True)
+if _hk.returncode:
+    sys.exit(f"brand: hooks.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_hk.stderr}")
 print(f"branded {SRC} as {NAME}")
