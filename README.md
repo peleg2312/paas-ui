@@ -32,27 +32,27 @@ backup, clean-up) is [docs/ADMIN.md](docs/ADMIN.md). `sh install.sh` with flags 
 | Is everything healthy? | `paas doctor` (`--model`: one real tool call to the model) |
 | A person's UI: state, restart, log | `paas user status dana`, `paas user restart dana`, `paas user logs dana` |
 | Back up / restore | `paas backup [--homes] [file]`, `paas restore file`; nightly by `paas-backup.timer` into `/var/backups/paas` |
-| Model profiles (which model server and model) | `paas-model list`, `paas-model add big --base-url URL --model M`, `paas-model default big` (Users tab → Models; [docs](docs/MODELS.md)) |
+| Model profiles (which model server and model) | `paas model list`, `paas model add big --base-url URL --model M`, `paas model default big` (Users tab → Models; [docs](docs/MODELS.md)) |
 | Secrets named in paas.yaml | `paas secret set gitlab-token` |
-| Add a person | `paas-user add dana` (Users tab) |
+| Add a person | `paas user add dana` (Users tab) |
 | Let a directory group sign in | `sh install.sh --groups "team-a,team-b"` |
-| Add a brain | `paas-brain add team-x https://git.example.com/team-x/brain.git` (Brain tab) |
-| Make a brain on for new people | `paas-brain set team-x --default` |
-| Make a brain on for everyone, always | `paas-brain set guard --required` |
-| Pull every brain's latest version | `paas-brain update`, then `paas-user provision --all` |
-| Settings a brain's plugins read (addresses, tokens) | `paas-brain env team-x API_URL=https://...` |
-| A private git server | `paas-user git-token git.example.com` (token on stdin) |
+| Add a brain | `paas brain add team-x https://git.example.com/team-x/brain.git` (Brain tab) |
+| Make a brain on for new people | `paas brain set team-x --default` |
+| Make a brain on for everyone, always | `paas brain set guard --required` |
+| Pull every brain's latest version | `paas brain update`, then `paas user provision --all` |
+| Settings a brain's plugins read (addresses, tokens) | `paas brain env team-x API_URL=https://...` |
+| A private git server | `paas user git-token git.example.com` (token on stdin) |
 | Install a documentation library (e.g. the storage one) | `sh install.sh --library /path/to/storage-mcp-servers/library` |
-| Offer another skill / plugin marketplace | `paas-market source add <git url or folder>` |
-| paas-kit: Headroom's model address, or switch parts off | `sh install.sh --kit-upstream https://<model>`; `paas-kit status`, `paas-kit headroom off` |
+| Offer another skill / plugin marketplace | `paas market source add <git url or folder>` |
+| paas-kit: Headroom's model address, or switch parts off | `sh install.sh --kit-upstream https://<model>`; `paas headroom status`, `paas headroom off` |
 | Docs search for laptops and other VMs | on by default: `https://<vm>:8443/mcp` (token `/etc/paas/docs-token`); `--docs-port N`, `--plain-http` |
 | A newer Claude Code | `sh addons/claude-code/fetch.sh` where there is internet, commit, then `sh install.sh --claude` on the VM |
 | Banner at every SSH login | `sh install.sh --login-banner` |
-| Keep the Marketplace in git (laptops, other VMs and omp use it as a plugin marketplace) | `paas-market git setup <gitlab url>` or `install.sh --market-git <url>` ([docs](docs/MARKETPLACE-GIT.md)) |
-| omp (second engine) on a self-hosted model via LiteLLM | `sh install.sh --omp-url http://litellm:4000/v1 --omp-model <id>`; `paas-omp status` ([docs/OMP.md](docs/OMP.md)) |
-| Let other VMs use this Marketplace | `paas-market connect https://<this vm>:3443 <token>` there (token: `/etc/paas/market/token`) |
+| Keep the Marketplace in git (laptops, other VMs and omp use it as a plugin marketplace) | `paas market git setup <gitlab url>` or `install.sh --market-git <url>` ([docs](docs/MARKETPLACE-GIT.md)) |
+| omp (second engine) on a self-hosted model via LiteLLM | `sh install.sh --omp-url http://litellm:4000/v1 --omp-model <id>`; `paas omp status` ([docs/OMP.md](docs/OMP.md)) |
+| Let other VMs use this Marketplace | `paas market connect https://<this vm>:3443 <token>` there (token: `/etc/paas/market/token`) |
 
-Each person: Brain tab → Brains → Switch on, then start a new chat. In a terminal: `paas-brain list`, `paas-brain on <name>`.
+Each person: Brain tab → Brains → Switch on, then start a new chat. In a terminal: `paas brain list`, `paas brain on <name>`.
 
 ## The tabs
 

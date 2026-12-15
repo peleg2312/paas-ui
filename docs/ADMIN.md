@@ -1,8 +1,21 @@
 # Running a PaaS web UI VM: one file, one command
 
 Everything an admin sets lives in **`/etc/paas/paas.yaml`**. One command, **`paas`**, installs, applies, checks and
-backs up. The older tools (`paas-user`, `paas-brain`, `paas-model`, `paas-kit` ...) still work and are reachable as
-`paas user ...`, `paas brain ...`, `paas model ...`, `paas addon ...`.
+backs up, and every other admin command is a `paas` verb too:
+
+| Command | What |
+| --- | --- |
+| `paas user ...`, `paas brain ...`, `paas team ...`, `paas market ...` | people, team brains, the Marketplace |
+| `paas model ...` | model profiles; `paas model cache-check` tests the model server's prefix cache |
+| `paas headroom on / off / status / upstream URL / openai-upstream URL / omp on / ca FILE / profile safe` | Headroom; each change is kept in paas.yaml, so `paas apply` never undoes it |
+| `paas omp status / check / sync [--all]`, `paas omp prompt-report --as dana` | the omp engine |
+| `paas kit ...`, `paas rtk exclude ...`, `paas plugin on ponytail` | the rest of paas-kit |
+| `paas settings check dana`, `paas git-login status dana`, `paas cleanup --dry-run` | one person's drift, kept git sign-in, disk clean-up |
+| `paas config keys` | every setting paas.yaml takes |
+
+`--as <person>` runs a command as that person (root only): `paas omp check --as dana` checks the model address
+dana's omp uses, with dana's key; `paas model cache-check --as dana`. The older names (`paas-user`, `paas-kit`,
+`paas-omp` ...) still work, and `sudo paas ...` finds `paas` on RHEL's short sudo PATH.
 
 ## Install
 
@@ -48,7 +61,9 @@ applies it within a minute. Changes that need the installer (sandbox, login bann
 sign-in groups, omp) wait for `paas apply` in a terminal, because the installer restarts everyone's web UI.
 
 One setting from a terminal: `paas config set addons.headroom on`, `paas config get model.name`,
-`paas config unset limits.memory_max`. These rewrite the file without its comments; edit the file by hand to keep them.
+`paas config unset limits.memory_max`. Settings that need each other go in one call:
+`paas config set omp.url http://litellm:4000/v1 omp.model deepseek-v4.1-flash`. These rewrite the file without its
+comments; edit the file by hand to keep them.
 
 The model profiles in **Users → Models** still work. `paas apply` re-applies `model:` only when that part of paas.yaml
 changed since the last apply, so an edit made in the tab is kept until you change `model:` in the file.
@@ -117,7 +132,27 @@ omp:                            # the second engine (docs/OMP.md); or just `omp:
   name: DeepSeek V4.1 Flash     # optional label
   context: 524288               # optional, tokens
   compat: auto                  # auto | deepseek | none (DeepSeek wire settings)
+  effort: high                  # the default thinking effort: off|low|high|max on DeepSeek (the chat's menu overrides it)
+  edit_mode: replace            # replace | hashline (how omp edits files)
+  idle_minutes: 10              # an idle omp chat process exits after this long
+  prewarm: on                   # one omp host started ahead, so the first message answers sooner
 # omp: off                      # leaves it out (the address and model above are remembered)
+# effort, edit_mode, idle_minutes and prewarm alone neither install nor switch omp
+
+headroom:                       # on/off is addons.headroom; `paas headroom ...` writes these for you
+  upstream: https://litellm.lab.local      # where Headroom forwards Claude (default: model.base_url)
+  openai_upstream: http://litellm.lab.local:4000   # where it forwards omp's OpenAI requests (default: same)
+  omp: on                       # omp through Headroom too
+  profile: safe                 # safe (lossless) | full
+  ca: /etc/pki/site-ca.pem      # the site CA for an https model address (auto: Claude Code's NODE_EXTRA_CA_CERTS)
+
+gate:
+  idle_minutes: 60              # a person's unused web UI stops after this long (0 = never)
+
+cleanup:                        # days kept (0 = for ever)
+  report_days: 90
+  shared_chat_days: 180
+  tmp_days: 7
 ```
 
 `omp:` left out keeps what `install.sh --omp-url ... --omp-model ...` set in `install.conf`, so `paas apply` and
@@ -152,18 +187,18 @@ What one dark-site VM hit, and what paas does about it now:
   (also Tools off), Schedule runs and the UI's other requests now append a line. An installed UI gets this from
   `paas apply` (ui/install-ui.sh edits the installed files, checked with `node --check`; idle UIs restart). By hand in a
   terminal: `claude -p "..." --append-system-prompt .`. omp cannot pass such a gateway at all:
-  `paas-omp check` (as the person) says so, and an omp chat's error names it; give omp an OpenAI-style LiteLLM address
-  (`paas-kit headroom openai-upstream <url>`, or `omp.url` in paas.yaml).
+  `paas omp check` (as the person) says so, and an omp chat's error names it; give omp an OpenAI-style LiteLLM address
+  (`paas headroom openai-upstream <url>`, or `omp.url` in paas.yaml).
 - **The gateway answers only on https, with the site's own CA.** Give Headroom the https address
-  (`paas-kit headroom upstream https://...`). Headroom trusts the VM's list plus the site's CA: the
-  `NODE_EXTRA_CA_CERTS` file Claude Code is given on the VM, or `paas-kit headroom ca <file.pem>`. `paas-kit status`
+  (`paas headroom upstream https://...`). Headroom trusts the VM's list plus the site's CA: the
+  `NODE_EXTRA_CA_CERTS` file Claude Code is given on the VM, or `paas headroom ca <file.pem>`. `paas headroom status`
   shows whether the address answers. omp-host follows Headroom on or off at the next chat (it used to keep the old
   address until it was killed).
 - **`sudo paas ...` or `sudo -u <name> omp` says "command not found"**: sudo on RHEL / Rocky uses its own PATH without
   `/usr/local/sbin` and `/usr/local/bin`. The installer adds them in `/etc/sudoers.d/50-paas-path` (checked with
   visudo; `PAAS_SUDO_PATH=0` leaves sudo alone). As root, `runuser -l <name> -c '<command>'` runs a command as a person
   with their own login PATH.
-- **`omp` runs something else** (a site's own wrapper that adds flags, or an omp installed by hand): `paas-omp status`
+- **`omp` runs something else** (a site's own wrapper that adds flags, or an omp installed by hand): `paas omp status`
   lists each `omp` on the PATH, whether it is paas's launcher, what it runs and whether that exists. The omp install
   replaces a launcher that is not paas's and keeps it as `/usr/local/bin/omp.site-<time>`.
 - **Everyone got the same key although the site has an SSO key command**: put the command in paas.yaml as
@@ -186,7 +221,7 @@ The journal is capped at 1 GB (`/etc/systemd/journald.conf.d/paas.conf`, `System
 ### Each person's git sign-in
 
 At sign-in the gate keeps the person's username and password, in memory, for the team's https git host only, so the
-git their brain runs pulls and pushes as them. `paas-git-login status dana`; turn off with a line `off` in
+git their brain runs pulls and pushes as them. `paas git-login status dana`; turn off with a line `off` in
 `/etc/paas/git/login-hosts`. Details, and what to do when GitLab is SSO only: [GIT-SIGN-IN.md](GIT-SIGN-IN.md).
 
 ### Lock or offboard someone
@@ -204,14 +239,17 @@ open page stops working, their UI stops, and their schedules and webhooks no lon
 group, signing in again removes that automatic lock. While the directory does not answer, nobody is locked. Chats they
 shared stay readable until they expire or `paas-cleanup` removes them.
 
-### Sign-in settings (`/etc/paas/gate.env`, then `systemctl restart paas-gate`)
+### Sign-in settings (paas.yaml `gate:`)
 
-| Setting | Default | What it does |
-| --- | --- | --- |
-| `GATE_IDLE_MINUTES` | 60 | an unused UI is stopped after this long (0 = never) |
-| `GATE_MAX_IP_BUSY` | 16 | password checks at once from one address; more wait up to 20 s for a slot (a VDI farm or proxy brings everyone from one address) |
-| `GATE_MAX_IP_FAILURES` | 30 | wrong passwords from one address (any names) in 10 minutes before that address waits; `systemctl restart paas-gate` clears it |
-| `GATE_ALLOWED_CHECK_S` | 300 | how often accounts are checked against the directory and the sign-in groups (`GATE_ALLOWED_CHECK=0` turns it off) |
+`paas config set gate.idle_minutes 120` (then `paas apply`, which writes `/etc/paas/gate.env` and restarts the gate;
+open pages reconnect by themselves).
+
+| paas.yaml `gate:` | (gate.env) | Default | What it does |
+| --- | --- | --- | --- |
+| `idle_minutes` | `GATE_IDLE_MINUTES` | 60 | an unused UI is stopped after this long (0 = never) |
+| `max_ip_busy` | `GATE_MAX_IP_BUSY` | 16 | password checks at once from one address; more wait up to 20 s for a slot (a VDI farm or proxy brings everyone from one address) |
+| `max_ip_failures` | `GATE_MAX_IP_FAILURES` | 30 | wrong passwords from one address (any names) in 10 minutes before that address waits; `systemctl restart paas-gate` clears it |
+| `allowed_check_seconds` | `GATE_ALLOWED_CHECK_S` | 300 | how often accounts are checked against the directory and the sign-in groups (`GATE_ALLOWED_CHECK=0` turns it off) |
 
 AD names: the gate takes short names (`john.smith`). With `realm join`, sssd defaults to `name@domain`, so set
 `use_fully_qualified_names = False` in `/etc/sssd/sssd.conf` and restart sssd. The gate log shows the name that was
@@ -220,13 +258,13 @@ typed when it is not a valid short name.
 ### Rotate keys and tokens
 
 - **Model gateway key.** In paas.yaml the key is a secret: `paas secret set model-key` (the name in `model.key`), then
-  `paas apply`. Without paas.yaml: `paas-model key <profile> < newkey`, or the VM key
+  `paas apply`. Without paas.yaml: `paas model key <profile> < newkey`, or the VM key
   `sh install.sh --api-key-file /root/newkey` (overwrites `/etc/paas/api-key`). New chats use the new key; running
   ones within minutes (Claude Code asks its key helper again).
 - **Docs service token** (laptops and other VMs, port 8443): `rm /etc/paas/docs-token && paas apply --full`, then give
   the new `cat /etc/paas/docs-token` to the people who use it.
 - **Marketplace token** (the old server on 3443): `rm /etc/paas/market/token && paas apply --full`; other VMs run
-  `paas-market connect https://<this vm>:3443 <new token>` again. A Marketplace in git uses the git token instead
+  `paas market connect https://<this vm>:3443 <new token>` again. A Marketplace in git uses the git token instead
   (`paas secret set gitlab-token`, `paas apply`).
 
 ### A certificate from your CA
@@ -253,15 +291,16 @@ Restore order on a new VM: [MIGRATING.md](MIGRATING.md#restore-a-backup-on-a-new
 
 ### Disk clean-up
 
-`paas-cleanup.timer` runs `paas-cleanup` daily. It deletes, after the days in `/etc/paas/cleanup.env` (0 keeps them):
+`paas-cleanup.timer` runs `paas cleanup` daily. It deletes, after the days in paas.yaml `cleanup:` (0 keeps them;
+`paas config set cleanup.report_days 30`; written to `/etc/paas/cleanup.env`):
 
-| Setting | Default | What |
+| paas.yaml `cleanup:` | Default | What |
 | --- | --- | --- |
-| `REPORT_DAYS` | 90 | the Schedule tab's run reports (`~/reports/scheduled/*.md`, `*.event.json`); other reports are never touched |
-| `SHARED_CHAT_DAYS` | 180 | shared chats in `/opt/paas/shared-chats` (an expired share goes at once) |
-| `TMP_DAYS` | 7 | files `/tmp/paas-*` |
+| `report_days` | 90 | the Schedule tab's run reports (`~/reports/scheduled/*.md`, `*.event.json`); other reports are never touched |
+| `shared_chat_days` | 180 | shared chats in `/opt/paas/shared-chats` (an expired share goes at once) |
+| `tmp_days` | 7 | files `/tmp/paas-*` |
 
-`paas-cleanup --dry-run` lists what it would delete. Chats themselves (`~/.claude/projects`) are kept: the managed
+`paas cleanup --dry-run` lists what it would delete. Chats themselves (`~/.claude/projects`) are kept: the managed
 settings set `cleanupPeriodDays` to 3650 (Claude Code's own default deletes them after 30 days).
 
 ## Old command to new
@@ -269,9 +308,15 @@ settings set `cleanupPeriodDays` to 3650 (Claude Code's own default deletes them
 | Before | Now |
 | --- | --- |
 | `sh install.sh --brain ... --groups ... --sandbox on ...` | edit paas.yaml, `paas apply` |
-| `paas-user add bob` | `paas user add bob` |
-| `paas-brain add nas <url> --default` | `brains:` in paas.yaml |
-| `paas-model add / set / default / key` | `model:` in paas.yaml, keys as secrets |
-| `paas-kit headroom on`, `paas-kit plugin off rtk` | `addons:` in paas.yaml |
-| `paas-settings check --all` | `paas doctor` |
-| `paas-settings fix --all`, `paas-user provision --all` | `paas apply` |
+| `paas user add bob` | `paas user add bob` |
+| `paas brain add nas <url> --default` | `brains:` in paas.yaml |
+| `paas model add / set / default / key` | `model:` in paas.yaml, keys as secrets |
+| `paas headroom on`, `paas plugin off rtk` | `addons:` in paas.yaml, or `paas headroom on` (kept in paas.yaml) |
+| `paas headroom upstream / openai-upstream / omp / profile / ca` | `paas headroom ...` (kept in paas.yaml `headroom:`) |
+| `paas omp status / check / sync`, `paas omp prompt-report` | `paas omp status / check / sync`, `paas omp prompt-report --as <person>` |
+| `paas model cache-check` | `paas model cache-check` (`--as <person>` for theirs) |
+| a systemd drop-in with `OMP_RPC_IDLE_MINUTES` / `PI_EDIT_VARIANT` | `paas config set omp.idle_minutes 30` / `omp.edit_mode replace` |
+| `sed` on `/etc/paas/omp/config.yml` (`defaultThinkingLevel`) | `paas config set omp.effort low` |
+| `GATE_IDLE_MINUTES` in `/etc/paas/gate.env` | `paas config set gate.idle_minutes 120` |
+| `paas settings check --all` | `paas doctor` |
+| `paas settings fix --all`, `paas user provision --all` | `paas apply` |

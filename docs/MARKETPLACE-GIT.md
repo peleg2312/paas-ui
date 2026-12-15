@@ -12,14 +12,14 @@ Create an empty project on GitLab, then give paas-ui a token that may push to it
     sh install.sh --git-host gitlab.example --git-token-file /root/gl-token --market-git https://gitlab.example/ai/marketplace.git
 
     # or later, with a token for this repository only (kept root-only in /etc/paas/market/git/):
-    paas-market git setup https://gitlab.example/ai/marketplace.git < /root/marketplace-token
+    paas market git setup https://gitlab.example/ai/marketplace.git < /root/marketplace-token
 
 The Marketplace tab can do the same thing: as root, open **Publish → Set up**.
 
 Options: `--branch <b>` (default `main`), `--name <n>` (the marketplace name people type after `@`, default `paas`),
 `--ca <file>` (a CA for the GitLab certificate when the system trust store doesn't have it).
 
-`paas-market git status` shows where it is and when it last synced. `paas-market git sync` syncs now, and `paas-market git off` stops it.
+`paas market git status` shows where it is and when it last synced. `paas market git sync` syncs now, and `paas market git off` stops it.
 
 ## What happens
 
@@ -55,6 +55,6 @@ To give a whole team the marketplace, add it to their managed settings:
   and merge from there.
 - If GitLab has a push rule that only lets committers with a verified email push, commits fail because their author is
   `<person>@<vm>`. Pass `--email-domain example.com` to use `<person>@example.com` instead.
-- Several VMs can share one repository: run the same `paas-market git setup <url>` on each. Each VM commits what its own
+- Several VMs can share one repository: run the same `paas market git setup <url>` on each. Each VM commits what its own
   people publish, and removes only what it wrote. That replaces the read-only Marketplace server on port 3443 for sharing
   between VMs.

@@ -483,6 +483,151 @@ class Paas(unittest.TestCase):
         self.paas("user", "list", "--json")
         self.assertIn("paas-user list --json", self.calls())
 
+    def test_every_noun_reaches_its_tool(self):
+        for n in ("paas-omp", "paas-git-login", "paas-cleanup"):
+            p = os.path.join(self.bin, n)
+            with open(p, "w") as f:
+                f.write(FAKE.format(log=self.log, etc=self.etc))
+            os.chmod(p, 0o755)
+        self.paas("omp", "check", "--json")
+        self.paas("kit", "status")
+        self.paas("headroom")
+        self.paas("headroom", "status")
+        self.paas("rtk", "exclude", "default")
+        self.paas("plugin", "on", "ponytail")
+        self.paas("model", "cache-check", "--engine", "omp")
+        self.paas("git-login", "status", "bob")
+        self.paas("cleanup", "--dry-run")
+        self.assertEqual(self.calls(), ["paas-omp check --json", "paas-kit status", "paas-kit status", "paas-kit status",
+                                        "paas-kit rtk exclude default", "paas-kit plugin on ponytail",
+                                        "paas-model cache-check --engine omp", "paas-git-login status bob",
+                                        "paas-cleanup --dry-run"])
+
+    def test_headroom_changes_are_kept_in_paas_yaml_and_apply_does_not_undo_them(self):
+        self.write("""
+            model: {base_url: http://gw.site, name: m}
+            addons: {headroom: on}
+        """)
+        self.paas("apply")
+        self.paas("headroom", "upstream", "https://gw.site")
+        self.paas("headroom", "off")
+        self.paas("headroom", "openai-upstream", "http://litellm:4000")
+        import yaml
+        c = yaml.safe_load(open(os.path.join(self.etc, "paas.yaml")))
+        self.assertEqual(c["headroom"], {"upstream": "https://gw.site", "openai_upstream": "http://litellm:4000"})
+        self.assertIs(c["addons"]["headroom"], False)
+        # the installer would now forward to Headroom's own address, not model.base_url, and is not due for it
+        self.assertEqual(self.conf()["KIT_UPSTREAM"], "https://gw.site")
+        open(self.log, "w").close()
+        self.paas("apply", "--timer")
+        self.assertFalse([x for x in self.calls() if x.startswith("installer")], self.calls())
+
+    def test_headroom_section_is_applied_only_where_kit_json_differs(self):
+        os.makedirs(os.path.join(self.t, "kit"))
+        with open(os.path.join(self.t, "kit", "kit.json"), "w") as f:
+            json.dump({"upstream": "http://gw.site", "omp": True, "profile": "safe"}, f)
+        self.write("""
+            model: {base_url: http://gw.site, name: m}
+            headroom: {upstream: https://gw.site, omp: on, profile: safe}
+        """)
+        self.paas("apply")
+        self.assertIn("paas-kit headroom upstream https://gw.site", self.calls())
+        self.assertFalse([x for x in self.calls() if x.startswith("paas-kit headroom omp")])
+
+    def test_omp_tuning_needs_no_omp_address_and_lands_in_its_files(self):
+        omp = os.path.join(self.t, "omp")
+        os.makedirs(omp)
+        with open(os.path.join(omp, "config.yml"), "w") as f:
+            f.write('# managed by paas\n{\n# effort\n  "edit": {\n    "mode": "replace"\n  },\n'
+                    '# x\n  "defaultThinkingLevel": "high"\n}\n')
+        with open(os.path.join(omp, "models.yml"), "w") as f:
+            f.write('# managed by paas\n' + json.dumps({"providers": {"litellm": {"models": [{"id": "m", "thinking": {
+                "mode": "effort", "efforts": ["low", "high", "max"], "defaultLevel": "high"}}]}}}, indent=2) + "\n")
+        os.makedirs(os.path.join(self.etc, "users"))
+        open(os.path.join(self.etc, "users", "bob.env"), "w").close()
+        self.env["PAAS_OMP_ETC"] = omp
+        self.env["PAAS_RUN"] = os.path.join(self.t, "run")
+        self.write("site: {people_at_once: 5}\n")
+        self.paas("config", "set", "omp.effort", "low", "omp.idle_minutes", "30", "omp.edit_mode", "hashline",
+                  "gate.idle_minutes", "120", "cleanup.report_days", "30")
+        self.paas("apply")
+        cfg = json.loads("".join(x for x in open(os.path.join(omp, "config.yml")) if not x.startswith("#")))
+        self.assertEqual((cfg["defaultThinkingLevel"], cfg["edit"]["mode"]), ("low", "hashline"))
+        mod = json.loads("".join(x for x in open(os.path.join(omp, "models.yml")) if not x.startswith("#")))
+        self.assertEqual(mod["providers"]["litellm"]["models"][0]["thinking"]["defaultLevel"], "low")
+        self.assertEqual(json.load(open(os.path.join(omp, "site.json"))), {"effort": "low", "edit_mode": "hashline"})
+        env = open(os.path.join(self.etc, "engine.env")).read()
+        self.assertIn("OMP_RPC_IDLE_MINUTES=30", env)
+        self.assertIn("PI_EDIT_VARIANT=hashline", env)
+        self.assertIn("GATE_IDLE_MINUTES=120", open(os.path.join(self.etc, "gate.env")).read())
+        self.assertIn("REPORT_DAYS=30", open(os.path.join(self.etc, "cleanup.env")).read())
+        self.assertTrue(os.path.exists(os.path.join(self.t, "run", "restart-pending", "bob")))
+        self.assertIn("systemctl try-restart paas-gate.service", self.calls())
+        self.assertIn("paas-user refresh --all", self.calls())
+        self.assertNotIn("OMP_URL", [k for k, v in self.conf().items() if v])     # tuning alone installs nothing
+        # a second apply finds nothing to change: no gate restart, no UI refresh
+        open(self.log, "w").close()
+        self.paas("apply")
+        self.assertFalse([x for x in self.calls() if "try-restart" in x or "refresh" in x], self.calls())
+
+    def test_config_set_several_and_omp_switch_kept(self):
+        self.write("omp: on\nmodel: {base_url: http://l:4000, name: m}\n")
+        self.paas("config", "set", "omp.effort", "max")
+        import yaml
+        c = yaml.safe_load(open(os.path.join(self.etc, "paas.yaml")))
+        self.assertEqual(c["omp"], {"enabled": True, "effort": "max"})
+        r = self.paas("config", "set", "omp.effort", "huge", ok=False)
+        self.assertIn("omp.effort: should be one of", r.stderr)
+        self.assertIn("omp.effort", self.paas("config", "keys").stdout)
+
+    def test_import_and_doctor_find_settings_made_by_hand(self):
+        units = os.path.join(self.t, "units", "paas-runner@.service.d")
+        os.makedirs(units)
+        with open(os.path.join(units, "omp.conf"), "w") as f:
+            f.write("[Service]\nEnvironment=OMP_RPC_IDLE_MINUTES=45 PI_EDIT_VARIANT=replace\n")
+        with open(os.path.join(self.etc, "gate.env"), "w") as f:
+            f.write("GATE_PORT=3001\nGATE_IDLE_MINUTES=240\n")
+        os.makedirs(os.path.join(self.t, "kit"))
+        with open(os.path.join(self.t, "kit", "kit.json"), "w") as f:
+            json.dump({"upstream": "https://gw.site", "openai_upstream": "http://litellm:4000"}, f)
+        with open(os.path.join(self.etc, "install.conf"), "w") as f:
+            f.write("PEOPLE='4'\n")
+        self.env["PAAS_UNIT_DIR"] = os.path.join(self.t, "units")
+        self.env["PAAS_OMP_ETC"] = os.path.join(self.t, "no-omp")
+        self.write("site: {people_at_once: 4}\n")
+        r = self.paas("doctor", ok=False)
+        self.assertIn("paas config set omp.idle_minutes 45", r.stdout)
+        os.remove(os.path.join(self.etc, "paas.yaml"))
+        self.paas("config", "import")
+        import yaml
+        c = yaml.safe_load(open(os.path.join(self.etc, "paas.yaml")))
+        self.assertEqual(c["omp"], {"idle_minutes": 45, "edit_mode": "replace"})
+        self.assertEqual(c["gate"], {"idle_minutes": 240})
+        self.assertEqual(c["headroom"], {"upstream": "https://gw.site", "openai_upstream": "http://litellm:4000"})
+
+    def test_apply_keeps_hand_set_headroom_address_and_omp_effort(self):
+        os.makedirs(os.path.join(self.t, "kit"))
+        with open(os.path.join(self.t, "kit", "kit.json"), "w") as f:
+            json.dump({"upstream": "https://gw.site", "headroom": True}, f)
+        omp = os.path.join(self.t, "omp")
+        os.makedirs(omp)
+        with open(os.path.join(omp, "config.yml"), "w") as f:
+            f.write('# managed by paas\n{\n  "defaultThinkingLevel": "low"\n}\n')
+        self.env["PAAS_OMP_ETC"] = omp
+        self.write("model: {base_url: http://gw.site, name: m}\nomp: on\n")
+        self.paas("apply")
+        import yaml
+        c = yaml.safe_load(open(os.path.join(self.etc, "paas.yaml")))
+        self.assertEqual(c["headroom"], {"upstream": "https://gw.site"})
+        self.assertEqual(c["omp"], {"enabled": True, "effort": "low"})
+        self.assertEqual(self.conf()["KIT_UPSTREAM"], "https://gw.site")
+        # a new model address in paas.yaml is meant to move Headroom: not taken from kit.json then
+        self.write("model: {base_url: http://gw2.site, name: m}\n")
+        with open(os.path.join(self.t, "kit", "kit.json"), "w") as f:
+            json.dump({"upstream": "https://gw.site", "headroom": True}, f)
+        self.paas("apply")
+        self.assertEqual(self.conf()["KIT_UPSTREAM"], "http://gw2.site")
+
 
 if __name__ == "__main__":
     unittest.main()

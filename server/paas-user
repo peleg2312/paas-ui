@@ -3,28 +3,28 @@
 # with their own home, sessions and brains (paas-brain), and their own web UI service
 # (paas-ui@<name>, 127.0.0.1, port in /etc/paas/users/<name>.env) that the sign-in gate on :3001 forwards them to.
 #
-#   paas-user add <name> [--brain <brain>]...   create the account (password read from stdin, or asked; an AD account is
+#   paas user add <name> [--brain <brain>]...   create the account (password read from stdin, or asked; an AD account is
 #                                 kept as it is), set it up, start its UI, and switch on the brains given
-#   paas-user brain <name> [on|off <brain>]   the brains of <name> (paas-brain as that person)
-#   paas-user env <name>          the UI instance file (port, secret) if missing; the gate calls it at a first sign-in
-#   paas-user passwd <name>       new password (stdin, or asked)
-#   paas-user lock|unlock <name>  block / allow signing in (lock also ends their UI, sessions and processes)
-#   paas-user remove <name> [--delete-home]   remove the account and its UI (home kept unless --delete-home); a directory
+#   paas user brain <name> [on|off <brain>]   the brains of <name> (paas brain as that person)
+#   paas user env <name>          the UI instance file (port, secret) if missing; the gate calls it at a first sign-in
+#   paas user passwd <name>       new password (stdin, or asked)
+#   paas user lock|unlock <name>  block / allow signing in (lock also ends their UI, sessions and processes)
+#   paas user remove <name> [--delete-home]   remove the account and its UI (home kept unless --delete-home); a directory
 #                                 (AD) account itself stays: only its UI, schedules, shared chats and settings here go
-#   paas-user status [<name>]     per person: UI running, port, claude processes, running schedules, home size, locked
-#   paas-user restart <name>      restart their web UI (paas-ui@<name>)
-#   paas-user logs <name> [-n N]  the last N (default 100) lines of their web UI's log
-#   paas-user provision <name>|--all          re-apply the UI tabs and the person's brains (after updates)
-#   paas-user git-token <host>[/<group>/<project>.git] [<user>]   store a GitLab token (stdin, or asked): for the whole
+#   paas user status [<name>]     per person: UI running, port, claude processes, running schedules, home size, locked
+#   paas user restart <name>      restart their web UI (paas-ui@<name>)
+#   paas user logs <name> [-n N]  the last N (default 100) lines of their web UI's log
+#   paas user provision <name>|--all          re-apply the UI tabs and the person's brains (after updates)
+#   paas user git-token <host>[/<group>/<project>.git] [<user>]   store a GitLab token (stdin, or asked): for the whole
 #                                 host (a group token) or for one repository (a project token); every account's git and
-#                                 paas-brain pull with it (https urls)
-#   paas-user list [--json]       everyone, with port, locked and running
-#   paas-user brain-sync [--json] everyone's brains: synced lately, behind, the last sync failure (git sign-in, unreachable)
-#   paas-user refresh [<name>|--all|--pending]   restart the UIs (and run hosts) an update left on older files or settings:
+#                                 paas brain pull with it (https urls)
+#   paas user list [--json]       everyone, with port, locked and running
+#   paas user brain-sync [--json] everyone's brains: synced lately, behind, the last sync failure (git sign-in, unreachable)
+#   paas user refresh [<name>|--all|--pending]   restart the UIs (and run hosts) an update left on older files or settings:
 #                                 at once for a person with no claude / omp running, later for the others (the gate retries
 #                                 every 10 s while /run/paas/restart-pending has names). install.sh runs it; a UI that is
 #                                 already current is never restarted
-#   paas-user context [<tokens>|default] [--json]   the context window Claude Code gives the regular model (plain opus on
+#   paas user context [<tokens>|default] [--json]   the context window Claude Code gives the regular model (plain opus on
 #                                 the gateway's model name; auto-compaction runs at about 80-85% of it), for everyone, terminal
 #                                 and web UI: 100000-1000000 (300k works too), or default (200000 assumed); no value prints it.
 #                                 The 1M model (opus[1m]) keeps its 1M window. New sessions get it; a running chat at its next start
@@ -134,7 +134,7 @@ unit_user() {       # per-person drop-ins of the UI and its run host: their own 
   ! systemctl is-active --quiet "paas-ui@$1" "paas-runner@$1" 2>/dev/null || { mkdir -p "$PENDING" && touch "$PENDING/$1"; }
 }
 
-provision() {       # UI tabs, first-run settings, git credentials, then the person's brains (paas-brain sync)
+provision() {       # UI tabs, first-run settings, git credentials, then the person's brains (paas brain sync)
   u=$1; h=$(home_of "$u"); [ -n "$h" ] || die "no account $u"
   unit_user "$u"
   ensure_home "$u"
@@ -151,7 +151,7 @@ P=$1; C=$HOME/.claude
 mkdir -p "$C" "$HOME/reports" "$HOME/chats" "$HOME/.claude-code-ui/plugins"
 # no first-run questions in `claude`, and the VM's copies in their own settings.json (the look of the managed settings,
 # root's shared env): paas-settings sync-user is their one writer and keeps them equal to the source (paas-settings check)
-[ ! -x "$P/bin/paas-settings" ] || "$P/bin/paas-settings" sync-user >/dev/null || echo "note: paas-settings sync-user failed (see paas-settings check)"
+[ ! -x "$P/bin/paas-settings" ] || "$P/bin/paas-settings" sync-user >/dev/null || echo "note: paas-settings sync-user failed (see paas settings check)"
 # web UI chats made before the UI said "paas-ui": Claude Code hides sdk-* chats from `claude --resume`.
 # Only files idle for 10 minutes (none being written), replaced whole, dates kept. Once per account.
 [ -e "$C/.paas-entrypoint-migrated" ] || { python3 - "$C/projects" <<'EOP'
@@ -220,12 +220,12 @@ EOS
   share_dir "$u"
   # the brains: required ones for everyone, default ones at a person's first provision, and updates of those they have on
   if ! CLAUDE_CLI_PATH=$(sed -n 's/^CLAUDE_CLI_PATH=//p' "$ETC/$u.env" 2>/dev/null | head -1) as_user "$u" "$P/bin/paas-brain" sync >/dev/null; then
-    echo "note: paas-brain sync failed for $u (run: runuser -u $u -- $P/bin/paas-brain sync)" >&2
+    echo "note: paas brain sync failed for $u (run: paas brain sync --as $u)" >&2
     return 1             # no marker yet: the gate provisions again at the next sign-in (one already set up keeps theirs)
   fi
   # omp (addons/omp), when installed: the team's model, their rules and the brains' rules, their Claude MCP servers
   [ ! -x "$P/bin/paas-omp" ] || as_user "$u" "$P/bin/paas-omp" sync -q \
-    || echo "note: paas-omp sync failed for $u (run: runuser -u $u -- $P/bin/paas-omp sync)" >&2
+    || echo "note: paas omp sync failed for $u (run: paas omp sync --as $u)" >&2
   runuser -u "$u" -- touch "$h/.claude/.paas-provisioned"   # the gate's "set up" marker: only after the brains synced
 }
 
@@ -383,7 +383,7 @@ case "$cmd" in
     case "${2:-}" in
       on|off) valid_brain "${3:-}"; as_user "$u" "$P/bin/paas-brain" "$2" "$3" ;;
       '') as_user "$u" "$P/bin/paas-brain" list ;;
-      *) die "usage: paas-user brain <name> [on|off <brain>]" ;;
+      *) die "usage: paas user brain <name> [on|off <brain>]" ;;
     esac ;;
   passwd)
     u=${1:-}; valid "$u"; id "$u" >/dev/null 2>&1 || die "no account $u"; read_password "$u"; echo "password changed for $u" ;;
@@ -405,7 +405,7 @@ case "$cmd" in
     else for f in "$ETC"/*.env; do [ -f "$f" ] || continue; status_user "$(basename "$f" .env)"; done; fi ;;
   restart)
     u=${1:-}; valid "$u"; [ -f "$ETC/$u.env" ] || die "$u has no web UI here (no $ETC/$u.env)"
-    [ ! -f "$ETC/$u.locked" ] || die "$u is locked (paas-user unlock $u)"
+    [ ! -f "$ETC/$u.locked" ] || die "$u is locked (paas user unlock $u)"
     systemctl restart "paas-ui@$u" || die "could not restart paas-ui@$u (systemctl status paas-ui@$u)"
     echo "restarted paas-ui@$u" ;;
   logs)
@@ -418,7 +418,7 @@ case "$cmd" in
   git-token)
     where=${1:-}; where=${where#https://}; where=${where#http://}
     host=${where%%/*}; rpath=${where#"$host"}; rpath=${rpath#/}
-    echo "$host" | grep -Eq '^[a-z0-9][a-z0-9.:_-]*$' || die "usage: paas-user git-token <gitlab host[:port]>[/<group>/<project>.git] [<user name>]   (the token on stdin, or asked)"
+    echo "$host" | grep -Eq '^[a-z0-9][a-z0-9.:_-]*$' || die "usage: paas user git-token <gitlab host[:port]>[/<group>/<project>.git] [<user name>]   (the token on stdin, or asked)"
     [ -z "$rpath" ] || echo "$rpath" | grep -Eq '^[A-Za-z0-9._/-]+$' || die "the repository path may hold letters, digits, . _ - and /"
     user=${2:-paas}
     if [ -n "$rpath" ]; then f="/etc/paas/git/${host}__$(printf '%s' "$rpath" | tr '/' '_' | sed 's/_/__/g').token"; what="$host/$rpath"; else f="/etc/paas/git/$host.token"; what="every repository on $host"; fi
@@ -430,7 +430,7 @@ case "$cmd" in
     ( umask 077; printf '%s:%s\n' "$user" "$tok" > "$f" )
     git_token_acl "$f"
     git config --global "credential.https://$host.useHttpPath" true 2>/dev/null || true   # root now; every account at provision
-    echo "GitLab token for $what stored ($f): every account and paas-brain pull with it (https urls)" ;;
+    echo "GitLab token for $what stored ($f): every account and paas brain pull with it (https urls)" ;;
   provision)
     if [ "${1:-}" = --all ]; then     # one account that is gone (left AD, sssd offline) is skipped, the others still get the update
       total=0; failed=0
@@ -445,7 +445,7 @@ case "$cmd" in
       --all) set -- $(systemctl list-units --plain --no-legend --state=active 'paas-ui@*.service' 'paas-runner@*.service' 2>/dev/null \
                  | sed -n 's/^paas-\(ui\|runner\)@\([^ ]*\)\.service .*/\2/p' | sort -u) $(ls "$PENDING" 2>/dev/null) ;;
       --pending) set -- $(ls "$PENDING" 2>/dev/null) ;;
-      '') die "usage: paas-user refresh <name>|--all|--pending" ;;
+      '') die "usage: paas user refresh <name>|--all|--pending" ;;
       *) valid "$1" ;;
     esac
     RESTARTED=0
@@ -549,7 +549,7 @@ EOP
     [ -n "$v" ] || { echo "$n"; exit 0; }
     D=/etc/systemd/system/paas-ui@.service.d
     for D in $D /etc/systemd/system/paas-runner@.service.d; do   # the UI's counter and the run host's engine
-      if [ "$n" = 0 ]; then rm -f "$D/context.conf"; else mkdir -p "$D"; printf '[Service]\n# the web UI context counter: the same window as paas-user context\nEnvironment=CONTEXT_WINDOW=%s\n' "$n" > "$D/context.conf"; fi
+      if [ "$n" = 0 ]; then rm -f "$D/context.conf"; else mkdir -p "$D"; printf '[Service]\n# the web UI context counter: the same window as paas user context\nEnvironment=CONTEXT_WINDOW=%s\n' "$n" > "$D/context.conf"; fi
     done
     systemctl daemon-reload 2>/dev/null || true
     if [ $json = 1 ]; then printf '{"ok":true,"tokens":%s}\n' "$([ "$n" = 0 ] && echo null || echo "$n")"

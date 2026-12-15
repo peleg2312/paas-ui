@@ -94,7 +94,7 @@ const write = (frame: Json) => {
 const GATEWAY_ONLY = /not_whitelisted|client not allowed|claude code (users )?only|only (for )?claude code|restricted to claude code/i;
 const GATEWAY_HINT =
 	"This model gateway admits only Claude Code, so omp cannot use it (Claude chats are not affected). " +
-	"An admin can give omp an OpenAI-style LiteLLM address instead: paas-kit headroom openai-upstream <url> " +
+	"An admin can give omp an OpenAI-style LiteLLM address instead: paas headroom openai-upstream <url> " +
 	"(through Headroom) or omp.url in /etc/paas/paas.yaml, then paas apply. The gateway said: ";
 const ERROR_FRAMES = new Set(["message_end", "turn_end", "agent_end", "auto_retry_start", "auto_retry_end", "prompt_result"]);
 function explainGatewayRefusal(frame: Json): Json {

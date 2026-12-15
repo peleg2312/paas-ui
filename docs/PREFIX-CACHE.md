@@ -15,7 +15,7 @@ That only works when three things hold:
    LiteLLM must not change anything that was already sent.
 
 paas looks after (3) on its side. (1) and (2) belong to whoever runs the model server and LiteLLM. This page is
-for them, and `paas-model cache-check` shows from the VM whether all three hold.
+for them, and `paas model cache-check` shows from the VM whether all three hold.
 
 ## Check it from the VM
 
@@ -58,7 +58,7 @@ If the server does not report cached tokens, the verdict is based on time alone.
   - a higher `--gpu-memory-utilization`
   - CPU KV offload, which extends the prefix cache into host memory:
     `--kv-transfer-config '{"kv_connector":"OffloadingConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":<bytes>}}'`
-- `--max-model-len` should match what paas tells the engines (`paas-user context`). A longer window than memory
+- `--max-model-len` should match what paas tells the engines (`paas user context`). A longer window than memory
   allows leaves less room for cached prefixes.
 
 ### SGLang

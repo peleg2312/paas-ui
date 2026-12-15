@@ -2,18 +2,18 @@
 """Model profiles: which model server (LiteLLM, Anthropic-compatible /v1/messages) and model each person's engine uses.
 
 Everyone:
-  paas-model list [--json]                    the profiles on this VM and the VM default
-  paas-model current [--json]                 the profile in force for me, and why (mine / team brain / VM default)
-  paas-model use <name> | --clear             my own choice (~/.claude/paas-model.json); then run `paas-model apply`
-  paas-model apply [--quiet]                  write the current profile into ~/.claude/settings.json env (ENGINE=claude),
+  paas model list [--json]                    the profiles on this VM and the VM default
+  paas model current [--json]                 the profile in force for me, and why (mine / team brain / VM default)
+  paas model use <name> | --clear             my own choice (~/.claude/paas-model.json); then run `paas model apply`
+  paas model apply [--quiet]                  write the current profile into ~/.claude/settings.json env (ENGINE=claude),
                                               or take it out again; new chats use it
   paas-model env [--engine claude|omp] [--json]   the resolved values for an engine (the omp adapter reads this)
   paas-model api-key [--engine claude|omp]    print the key of my applied profile (Claude Code's apiKeyHelper);
                                               without a profile: the VM's key (/opt/paas/bin/paas-api-key).
                                               --engine omp (omp's models.yml apiKey): the key of the profile
                                               `env --engine omp` names; an ENGINE=omp profile only ever its own key
-  paas-model check <name> [--json]            compatibility test: one forced tool call, plain and streamed
-  paas-model cache-check [--engine claude|omp|both] [--tokens N] [--json]
+  paas model check <name> [--json]            compatibility test: one forced tool call, plain and streamed
+  paas model cache-check [--engine claude|omp|both] [--tokens N] [--json]
                                               is the model server's prefix cache working for me? Four real
                                               requests through my engine (as a chat would send them): a new chat
                                               with N (12000) tokens of text no server has seen, a 2nd and 3rd turn
@@ -21,13 +21,13 @@ Everyone:
                                               the first token and the cached tokens the server reports. Exit 0 =
                                               the second turn was served from cache. docs/PREFIX-CACHE.md
 Root:
-  paas-model add <name> --base-url URL --model M [--small-model M] [--context N] [--effort low|high|max]
+  paas model add <name> --base-url URL --model M [--small-model M] [--context N] [--effort low|high|max]
                  [--label TEXT] [--engine claude|omp] [--tool-search true|false] [--extra-env "K=V K2=V2"]
-  paas-model set <name> [same options; "" clears an optional one]
-  paas-model key <name>                       the API key, read on stdin (kept in <name>.key, never in the .env)
-  paas-model remove <name>
-  paas-model default <name> | --clear         the VM default profile
-  paas-model apply-all                        re-apply for every person (add/set/remove/default do it too; --no-apply skips)
+  paas model set <name> [same options; "" clears an optional one]
+  paas model key <name>                       the API key, read on stdin (kept in <name>.key, never in the .env)
+  paas model remove <name>
+  paas model default <name> | --clear         the VM default profile
+  paas model apply-all                        re-apply for every person (add/set/remove/default do it too; --no-apply skips)
 
 Profiles: /etc/paas/models/<name>.env (root:paas-users 640) KEY=VALUE lines: ENGINE, LABEL, BASE_URL, MODEL,
 SMALL_MODEL, CONTEXT, EFFORT, TOOL_SEARCH, EXTRA_ENV, KEY_FILE. The key: <name>.key (root:paas-users 640).
@@ -379,7 +379,7 @@ def cmd_add(a, adding):
     validate(p)
     write_profile(p)
     sync_managed()
-    print(f"profile {n} {'added' if adding else 'saved'}" + ("" if read_key(p) else f" (no key yet: paas-model key {n} < keyfile)"))
+    print(f"profile {n} {'added' if adding else 'saved'}" + ("" if read_key(p) else f" (no key yet: paas model key {n} < keyfile)"))
     if not no_apply:
         apply_all(quiet=True)
 
@@ -489,7 +489,7 @@ def cmd_current(a):
         print(json.dumps(out))
     else:
         why_s = {"mine": "your choice", "brain": f"from brain {brain}", "default": "the VM default", "none": "no profile"}[why]
-        print(f"{n or 'none'} ({why_s})" + (f"; applied: {applied or 'none'}, run paas-model apply" if out["stale"] else ""))
+        print(f"{n or 'none'} ({why_s})" + (f"; applied: {applied or 'none'}, run paas model apply" if out["stale"] else ""))
 
 
 def cmd_use(a):
@@ -502,10 +502,10 @@ def cmd_use(a):
     else:
         n = check_name(a[0])
         if not read_profile(n):
-            die(f"no profile {n}; see paas-model list")
+            die(f"no profile {n}; see paas model list")
         st["profile"] = n
     write_json(MINE, st, 0o600)
-    print(f"your model profile: {n}; run paas-model apply (the Status tab does it) and start a new chat")
+    print(f"your model profile: {n}; run paas model apply (the Status tab does it) and start a new chat")
 
 
 def claude_env(p):
@@ -654,7 +654,7 @@ def claude_env_key():
 
 
 def omp_api_key():
-    """omp's key: the one of the profile paas-omp sync built models.yml from (`env --engine omp`, so address and key
+    """omp's key: the one of the profile paas omp sync built models.yml from (`env --engine omp`, so address and key
     always match). An ENGINE=omp profile gets its own key or none, never the VM's (LiteLLM spend and limits would land
     on the wrong virtual key). Returns only when there is no profile, or a Claude profile without a key: then the
     Claude path decides (the VM's key / the site's helper), as before."""
@@ -667,7 +667,7 @@ def omp_api_key():
         print(k)
         sys.exit(0)
     if p.get("ENGINE", "claude") == "omp":
-        die(f"no key for model profile {n}: {key_path(p)} is missing, empty or unreadable (root: paas-model key {n})")
+        die(f"no key for model profile {n}: {key_path(p)} is missing, empty or unreadable (root: paas model key {n})")
 
 
 def cmd_list(a):

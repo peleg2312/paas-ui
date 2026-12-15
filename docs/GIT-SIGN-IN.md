@@ -11,9 +11,9 @@ keeps the username and password the person signed in with, for the team's git ho
    environment or a log).
 3. It is kept in `/run/paas/git-login/<uid>`: the person's own file (mode 600) in a folder only root can list (711).
    `/run` is memory (tmpfs): it never reaches the disk, and a reboot forgets every sign-in.
-4. git asks `/opt/paas/bin/paas-git-credential` (every account's credential helper, added by `paas-user provision`).
+4. git asks `/opt/paas/bin/paas-git-credential` (every account's credential helper, added by `paas user provision`).
    It answers with the person's sign-in only over **https**, only for the listed hosts, only until it expires, and
-   before root's team token (`paas-user git-token`). Both engines (Claude Code and omp) and Schedule / webhook runs use
+   before root's team token (`paas user git-token`). Both engines (Claude Code and omp) and Schedule / webhook runs use
    the same git config, so all of them push as the person.
 
 | Event | What happens |
@@ -37,7 +37,7 @@ Only https hosts, never http or ssh:
 - the lines of `/etc/paas/git/login-hosts` (a `host` or `host:port` per line, `#` comments). A line `off` turns the
   whole feature off.
 
-`paas-git-login hosts` lists them; `paas-git-login status <user>` says whether one is kept and until when (never the
+`paas git-login hosts` lists them; `paas git-login status <user>` says whether one is kept and until when (never the
 password).
 
 ## Does GitLab take the AD password?

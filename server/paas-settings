@@ -3,7 +3,7 @@
 
 Where a setting comes from (the layers; a higher one always wins, nobody edits a lower copy of it):
   1 VM          /etc/claude-code/managed-settings.json: written by the installer (managed_settings.py), paas-brain
-                (required brains), paas-model (key helper, tool search) and paas-user context. Claude Code applies it
+                (required brains), paas-model (key helper, tool search) and paas user context. Claude Code applies it
                 above everything. Root's own additions go in /etc/claude-code/managed-settings.d/*.json (Claude Code
                 merges them after the main file), never by hand in the main file. A few VM values are also copied
                 into each person's ~/.claude/settings.json (the look: status line, tips; root's shared env), and
@@ -13,14 +13,14 @@ Where a setting comes from (the layers; a higher one always wins, nobody edits a
   4 omp         the second engine gets copies of 1-3 (paas-omp, when installed): model files, rules, MCP servers.
   5 Personal    the person's own additions only: their MCP servers, skills, agents, Marketplace plugins and
                 connections. Never drift; shown so root can see them.
-Everything in 1-4 that differs in a person's files is drift. `fix` re-applies the layers (paas-user provision, then
-paas-model apply and paas-omp sync as the person), and the timer (paas-apply.timer, through paas apply --timer) does it every 15 minutes, so a
+Everything in 1-4 that differs in a person's files is drift. `fix` re-applies the layers (paas user provision, then
+paas model apply and paas omp sync as the person), and the timer (paas-apply.timer, through paas apply --timer) does it every 15 minutes, so a
 change root makes reaches everyone without a sign-in.
 
-  paas-settings check [<user>... | --all] [--json]   drift per person (root: anyone; others: themselves only)
-  paas-settings fix [<user>... | --all] [--quiet]    re-apply for those who drifted (root); a person: fix themselves
-  paas-settings show [<user>] [--json]               every layer for a person, with where each value comes from
-  paas-settings status [--json]                      the last check of everyone (the timer's), without running one
+  paas settings check [<user>... | --all] [--json]   drift per person (root: anyone; others: themselves only)
+  paas settings fix [<user>... | --all] [--quiet]    re-apply for those who drifted (root); a person: fix themselves
+  paas settings show [<user>] [--json]               every layer for a person, with where each value comes from
+  paas settings status [--json]                      the last check of everyone (the timer's), without running one
   paas-settings sync-user                            as the person: the VM copies in their own files (provision runs it)
 Python 3.9 standard library.
 """
@@ -179,7 +179,7 @@ def check_vm_platform():
         if ms:
             subprocess.run([sys.executable, ms, copy, P], capture_output=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
         if brain and os.path.isdir(BRAINS_ETC):
-            etc = os.path.join(t, "brains")                      # paas-brain remembers what it wrote: on a copy too
+            etc = os.path.join(t, "brains")                      # paas brain remembers what it wrote: on a copy too
             shutil.copytree(BRAINS_ETC, etc)
             subprocess.run([brain, "managed"], capture_output=True, env={**env, "PAAS_BRAINS_ETC": etc},
                            stdin=subprocess.DEVNULL, timeout=120)
@@ -291,7 +291,7 @@ def check_user_files(m, renv, user):
 
 
 def sync_user():
-    """The VM copies in this person's own files (paas-user provision runs this as the person, root's env in
+    """The VM copies in this person's own files (paas user provision runs this as the person, root's env in
     PAAS_ROOT_ENV): the look and root's shared env always equal the source, keys that only shadow a VM value go, and
     nothing else of theirs is touched. A copy of settings.json is kept as settings.json.paas-bak before a change."""
     if me() == "root":
@@ -355,7 +355,7 @@ def brain_mod(_c=[]):
                 mod = importlib.util.module_from_spec(spec)
                 ld.exec_module(mod)
             except Exception as e:                               # a broken paas-brain: brain checks are skipped
-                sys.stderr.write(f"paas-settings: paas-brain not loaded: {e}\n")
+                sys.stderr.write(f"paas-settings: paas brain not loaded: {e}\n")
                 mod = None
         _c.append(mod)
     return _c[0]
@@ -539,6 +539,18 @@ def check_omp():
             out.append(item("omp", f"omp {n} missing"))
         elif m is False:
             out.append(item("omp", f"omp {n} is the person's own, not the team's model", "set aside as .paas-bak by fix"))
+    if (st.get("managed") or {}).get("config.yml"):
+        # the team's choices (paas.yaml omp.effort / omp.edit_mode) reach each person's copy only through sync
+        def marked(p):
+            try:
+                return json.loads("".join(ln for ln in open(p) if not ln.startswith("#")))
+            except (OSError, ValueError):
+                return {}
+        team = marked(os.path.join(os.environ.get("PAAS_OMP_ETC", "/etc/paas/omp"), "config.yml"))
+        mine = marked(os.path.join(OMP_AGENT, "config.yml"))
+        for k in ("defaultThinkingLevel", "edit"):
+            if k in team and isinstance(mine, dict) and mine.get(k) != team[k]:
+                out.append(item("omp", f"omp {k} differs from the team's", f"{mine.get(k)!r} -> {team[k]!r}"))
     try:
         agents = open(os.path.join(OMP_AGENT, "AGENTS.md")).read()
     except OSError:
@@ -921,7 +933,7 @@ def cmd_status(a):
         print(json.dumps({"ok": True, **st} if st else {"ok": True, "at": None, "vm": [], "people": {}}))
         return 0
     if not st:
-        print("no check yet (paas-settings check --all)")
+        print("no check yet (paas settings check --all)")
         return 0
     print(f"last check: {time.strftime('%Y-%m-%d %H:%M', time.localtime(st['at']))}")
     for i in st.get("vm", []):

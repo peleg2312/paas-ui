@@ -147,6 +147,15 @@ if [ -n "$URL" ] && [ -n "$MODEL" ]; then
 import json, os, sys
 etc, url, model, label, ctx, maxout, keycmd, compat = sys.argv[1:]
 mark = "# managed by paas (paas-omp sync); delete this line to keep your own\n"
+# the site's choices from paas.yaml (omp.effort, omp.edit_mode; paas apply writes site.json): kept when these files
+# are written again, so an update or a repair does not put the defaults back
+try:
+    site = json.load(open(os.path.join(etc, "site.json")))
+    site = site if isinstance(site, dict) else {}
+except (OSError, ValueError):
+    site = {}
+effort = site.get("effort") if site.get("effort") in ("off", "minimal", "low", "medium", "high", "xhigh", "max") else "high"
+edit_mode = site.get("edit_mode") if site.get("edit_mode") in ("replace", "hashline") else "replace"
 
 def commented(items):
     """A JSON object with a whole-line "# ..." comment above each key."""
@@ -183,7 +192,8 @@ if compat == "deepseek" or (compat == "auto" and "deepseek" in model.lower()):
     provider["models"][0]["compat"] = DEEPSEEK
     # DeepSeek's own effort ladder (omp gives it to its built-in deepseek provider only): without it omp offers
     # minimal..xhigh, all of which reach DeepSeek as low or high, and never max. The UI's effort menu lists these.
-    provider["models"][0]["thinking"] = {"mode": "effort", "efforts": ["low", "high", "max"], "defaultLevel": "high"}
+    provider["models"][0]["thinking"] = {"mode": "effort", "efforts": ["low", "high", "max"],
+                                         "defaultLevel": effort if effort in ("low", "high", "max") else "high"}
     # Sites reach DeepSeek by a Claude-style alias: with no --name the UI would call its replies "Sonnet"
     if label == model and "deepseek" not in model.lower():
         provider["models"][0]["name"] = "DeepSeek"
@@ -233,13 +243,14 @@ config = mark + commented([
      "no headless browser (nor its system-prompt section)"),
     ("eval", {"py": False, "js": False},
      "no eval tool (Python/JS cells): bash does the same; -4 KB of tool schema, -2 prompt sections, no kernel per chat"),
-    ("edit", {"mode": "replace"},
+    ("edit", {"mode": edit_mode},
      "old_string/new_string edits, the format open models know best; omp itself moves DeepSeek off hashline to this"),
     ("tools", {"approvalMode": "yolo", "artifactSpillThreshold": 100, "outputMaxColumns": 0},
      "tools run without approval prompts (Claude's bypass; the UI's Plan and Accept edits modes still ask); tool "
      "output whole up to 100 KB, long lines uncut: Headroom then sees valid JSON and compresses it losslessly"),
-    ("defaultThinkingLevel", "high",
-     "reasoning_effort high + thinking on for DeepSeek; the UI's effort selector overrides it per chat"),
+    ("defaultThinkingLevel", effort,
+     "reasoning_effort high + thinking on for DeepSeek by default (paas.yaml omp.effort); the UI's effort selector "
+     "overrides it per chat"),
     ("compaction", {"thresholdPercent": 80, "idleEnabled": False, "methodOrder": ["shake", "handoff", "soft"]},
      "compact at 80% of the window (419K of 524K; 105K left for the reply and tool output); no idle compaction; only methods that run on the team model; shake "
      "first (elides old tool results and large blocks, no model call: the conversation itself stays), then a handoff summary"),

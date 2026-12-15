@@ -24,22 +24,22 @@ What lands on the VM:
 | Path | What |
 |---|---|
 | `/opt/paas/omp/` | `bun`, `app/node_modules` (unpacked again only when the bundle's checksum changes) |
-| `/usr/local/bin/omp` | the command: `paas-omp route -q` (Headroom, below; `paas-omp sync -q` instead when the person has no `~/.omp/agent/config.yml` yet, e.g. ssh before the first web sign-in), then `exec /opt/paas/omp/bun .../pi-coding-agent/src/cli.ts "$@"` (omp's sources, not its 21 MB `dist/cli.js`, see "Memory"; `PAAS_OMP_ENTRY=dist` at install keeps the bundle) |
+| `/usr/local/bin/omp` | the command: `paas-omp route -q` (Headroom, below; `paas omp sync -q` instead when the person has no `~/.omp/agent/config.yml` yet, e.g. ssh before the first web sign-in), then `exec /opt/paas/omp/bun .../pi-coding-agent/src/cli.ts "$@"` (omp's sources, not its 21 MB `dist/cli.js`, see "Memory"; `PAAS_OMP_ENTRY=dist` at install keeps the bundle) |
 | `/usr/local/bin/omp-prompt-report`, `/opt/paas/omp/app/omp-prompt-report.ts` | what fills a fresh chat's first request, before and after the smart picker ("What fills the first request", below); read-only |
 | `/usr/local/bin/omp-host`, `/opt/paas/omp/app/omp-host.ts` | all of one person's web-UI chats in one process (`addons/omp/host/omp-host.ts`, "Memory"); also runs `paas-omp route -q` (or `sync -q`) first |
 | `/etc/paas/omp/models.yml` | provider `litellm` (`type: litellm`, `discovery: {type: litellm}`), base URL, the model (reasoning, context, max output, DeepSeek `compat` block, see "Tuning"); key from `!/opt/paas/bin/paas-api-key` (the same `/etc/paas/api-key` Claude Code uses; `addons/omp/install.sh --api-key-cmd` for another) |
 | `/etc/paas/omp/config.yml` | `modelRoles.default: litellm/<model>`, `skills.customDirectories: [~/.claude/skills]`, and the tuned settings below ("Tuning"), one `#` comment per setting |
 | `/opt/paas/bin/paas-omp` | per-person sync (below) |
-| `/etc/paas/omp/extensions/` | omp extensions `paas-omp sync` gives each person: a copy of `addons/omp/extensions/*.ts`; paas files no longer there are removed at install |
+| `/etc/paas/omp/extensions/` | omp extensions `paas omp sync` gives each person: a copy of `addons/omp/extensions/*.ts`; paas files no longer there are removed at install |
 
-## Per person: `paas-omp sync`
+## Per person: `paas omp sync`
 
-Run as the person by `paas-user provision` (every sign-in) and by `paas-brain on|off|sync`. Idempotent:
+Run as the person by `paas user provision` (every sign-in) and by `paas brain on|off|sync`. Idempotent:
 
 - `~/.omp/agent/models.yml`, `config.yml`: copied from `/etc/paas/omp/` when missing, or while the copy still starts with
   the marker line `# managed by paas (paas-omp sync); delete this line to keep your own`. Delete that line to own the file.
 - `~/.omp/agent/AGENTS.md`: a marked block `# >>> paas` … `# <<< paas` with `@~/.claude/CLAUDE.md` (absolute path), so the
-  person's own Claude rules and the rules of every brain they have on (paas-brain imports them there) reach omp.
+  person's own Claude rules and the rules of every brain they have on (paas brain imports them there) reach omp.
   Text outside the block is theirs.
 - `~/.omp/agent/extensions/*.ts`: paas's omp extensions, copied from `/etc/paas/omp/extensions/` with the marker line
   `// managed by paas ...` first (delete it to keep your own copy); one paas put there that is gone from
@@ -48,26 +48,26 @@ Run as the person by `paas-user provision` (every sign-in) and by `paas-brain on
   The mirrored names are kept in `~/.omp/agent/paas-mirror.json`: a server removed in Claude is removed here, and a
   server the person added in omp (even with the same name) is never touched.
 
-`paas-omp status [--json]` shows what is installed and mirrored. `paas-omp sync --check [--json]` lists what sync
+`paas omp status [--json]` shows what is installed and mirrored. `paas omp sync --check [--json]` lists what sync
 would create, update or remove, writes nothing, and exits 1 when something would change (for drift checks; the JSON has
 `in_sync` and `changes: [{path, action}]`). Nothing happens when omp is not installed.
 
 ### Model profiles
 
-When `paas-model` is installed (model profiles), `paas-omp sync` writes `models.yml` and `config.yml` from
+When `paas-model` is installed (model profiles), `paas omp sync` writes `models.yml` and `config.yml` from
 `paas-model env --engine omp --json` instead of copying `/etc/paas/omp`: the provider and model entry of
 `/etc/paas/omp/models.yml` (discovery, compat, reasoning, max output) with the profile's LiteLLM address (with `/v1`
 added), model id, label and context, and `paas-model api-key --engine omp` as the key command (the key of that
 same profile; an `ENGINE=omp` profile without a key gets none, never the VM's key). A DeepSeek compat block is
 dropped when the profile switches from a DeepSeek id to one that does not say deepseek. Without paas-model, or with
-no profile in force, the files in `/etc/paas/omp` are used. After `paas-model use <name>` run `paas-omp sync`. A
+no profile in force, the files in `/etc/paas/omp` are used. After `paas model use <name>` run `paas omp sync`. A
 running omp-host notices the rewritten `models.yml`/`config.yml` (mtime and size) at the next chat it opens or
 prewarms, re-reads them and the key, and drops its spare session: new chats use the new model; chats already
 open keep their model.
 
 ### Same settings as Claude Code
 
-omp reads Claude Code's names, so one configuration drives both engines. Without a model profile, `paas-omp sync`
+omp reads Claude Code's names, so one configuration drives both engines. Without a model profile, `paas omp sync`
 takes the gateway and model from Claude Code's settings env:
 
 | Claude Code | omp gets |
@@ -83,11 +83,11 @@ again and retries the request, so an expiring SSO key is renewed without an erro
 
 ### Brains
 
-`paas-brain on <brain>` adds the brain's marketplace to omp too (`omp plugin marketplace add <dir>`,
+`paas brain on <brain>` adds the brain's marketplace to omp too (`omp plugin marketplace add <dir>`,
 `omp plugin install <plugin>@<marketplace> --scope user`); `off` uninstalls and removes it. omp reads Claude plugin
 marketplaces natively, so the brain's skills, commands and plugin MCP servers (`.mcp.json`) work there. All omp steps are
 best-effort: a failure is a `note:`, the Claude side is never affected. The state is in `~/.claude/paas-brains.json`
-(`"omp"` per brain), so a brain switched on before omp was installed is added at the next `paas-brain sync`.
+(`"omp"` per brain), so a brain switched on before omp was installed is added at the next `paas brain sync`.
 
 ## Headroom
 
@@ -96,7 +96,7 @@ When paas-kit routes omp through Headroom it writes `/etc/paas-kit/route.json`:
 omp takes its address only from `models.yml` (not from the environment), so `paas-omp` sets `baseUrl` there:
 Headroom's `base_url` when `via_headroom` is true and `upstream` is the LiteLLM address this person's file is for
 (compared without a trailing `/` or `/v1`), otherwise that LiteLLM address. A person on a model profile with another
-LiteLLM therefore goes straight there. `paas-omp sync` applies it, and `paas-omp route -q` (file reads only, ~25 ms)
+LiteLLM therefore goes straight there. `paas omp sync` applies it, and `paas-omp route -q` (file reads only, ~25 ms)
 runs before every `omp` and `omp-host` start, so turning Headroom on or off reaches the next omp start without a sync.
 A running omp-host checks `route.json` at each chat it opens and runs `paas-omp route -q` again when it changed, so the
 web UI's next omp chat follows too (before, it kept the old address until the host was killed).
@@ -105,7 +105,7 @@ Only a `models.yml` that still starts with the marker line is changed. The LiteL
 
 ## Hooks: Claude Code hooks and deny rules in omp
 
-`addons/omp/extensions/paas-claude-hooks.ts` (installed per person by `paas-omp sync`) makes omp run the same hooks and
+`addons/omp/extensions/paas-claude-hooks.ts` (installed per person by `paas omp sync`) makes omp run the same hooks and
 permission rules Claude Code runs for that person, read the way Claude reads them, managed first:
 `/etc/claude-code/managed-settings.json` + `managed-settings.d/*.json`, `~/.claude/settings.json`, and every enabled
 plugin's `hooks/hooks.json` (`enabledPlugins`; the plugin found through `~/.claude/plugins/installed_plugins.json` or
@@ -149,7 +149,7 @@ Claude transcript; hooks have at most ~25 s per tool call (omp's handler limit i
 ## Extensions
 
 paas ships its omp extensions as plain TypeScript files in `addons/omp/extensions/`, not inside the omp bundle.
-`install.sh` copies them to `/etc/paas/omp/extensions/`, and `paas-omp sync` gives each person a copy in
+`install.sh` copies them to `/etc/paas/omp/extensions/`, and `paas omp sync` gives each person a copy in
 `~/.omp/agent/extensions/`, where omp loads every `*.ts` at start. They are built in either way: the VM is offline and
 nothing is downloaded. Rebuilding the bundle would need internet (`bun add`), and a change would mean another 116 MB of
 binary parts. Each extension is dependency-free (`node:*` and Bun only), because pi-mono packages that import
@@ -224,7 +224,7 @@ judge a group line worse than a full list: check with the real-model command the
 and turn it off per person (`smart-picker = off` in `~/.omp/agent/paas-extensions.conf`) or per team
 (`/etc/paas/omp/extensions.conf`).
 
-**What fills the first request.** `omp-prompt-report` builds a fresh chat's session the way `omp render-system` does
+**What fills the first request.** `paas omp prompt-report` builds a fresh chat's session the way `omp render-system` does
 (settings, model, context files, skills, rules, extensions, MCP servers), runs the extensions' `before_agent_start`
 once as a chat's first message does, and prints the token estimate (characters / 4) of the system prompt before and
 after the extensions (the difference is the smart picker), of each part (headings, each context file, each MCP
@@ -265,6 +265,20 @@ until two years after each release, and it needs its own binary. rtk (through th
 compress output.
 
 ## Tuning
+
+Four of them are paas.yaml settings, kept through updates and copied to everyone by `paas apply`:
+
+| paas.yaml | Default | What |
+| --- | --- | --- |
+| `omp.effort` | high | default thinking (`defaultThinkingLevel`; DeepSeek: off, low, high, max); a chat's effort menu overrides it |
+| `omp.edit_mode` | replace | how omp edits files (`edit.mode`, pinned with `PI_EDIT_VARIANT`): replace or hashline |
+| `omp.idle_minutes` | 10 | an idle omp chat process exits after this long (`OMP_RPC_IDLE_MINUTES`) |
+| `omp.prewarm` | on | one omp host started ahead of the first message (`OMP_PREWARM`) |
+
+`paas config set omp.effort low omp.idle_minutes 30`, then `paas apply`. Effort and edit mode go into the team's files
+in `/etc/paas/omp` (and `site.json`, which the installer reads when it writes them again); each person's copy follows
+within the same apply. Idle minutes and prewarm go into `/etc/paas/engine.env`, which every person's web UI reads;
+their UI restarts onto it once no chat of theirs is running. They need no omp address: they tune the omp that is there.
 
 `addons/omp/install.sh` writes these defaults into `/etc/paas/omp/config.yml` (each with a comment). Measured against
 a stand-in model that answers at once (so only omp's own cost shows), omp 19.6.1, warm `~/.omp`:
@@ -313,7 +327,7 @@ Why each setting:
   (`HEADROOM_RETRY_MAX_ATTEMPTS=1`, set by paas-kit) since both engines retry by themselves. In the web UI a
   retried attempt leaves no error card; only the last failure shows (docs/CHAT-EVENTS.md).
 - **Context (512K).** omp's window is 524288 tokens (`--omp-context` / paas.yaml `omp.context` or `model.context`),
-  the same as Claude Code's (`paas-user context`, set to 524288 at install). `compaction.thresholdPercent: 80`
+  the same as Claude Code's (`paas user context`, set to 524288 at install). `compaction.thresholdPercent: 80`
   compacts at ~419K, leaving ~105K for a long answer (64K max output) and tool output. Set it to what LiteLLM's
   backend really serves (vLLM `--max-model-len`): a window larger than that ends in a 400 instead of a compaction. `methodOrder: [shake, handoff, soft]`: shake first
   (elides old tool results and large blocks without a model call, so the conversation itself stays word for word),
@@ -330,7 +344,8 @@ Why each setting:
   behind LiteLLM it sends `max_completion_tokens`, `store` and no `reasoning_content` on tool-call turns, which DeepSeek
   answers with 400 in thinking mode (checked against a mock LiteLLM: with the block, every id sends `max_tokens`, no
   `tool_choice`, and the reasoning back with each tool call).
-- **Thinking.** `defaultThinkingLevel: high` = `reasoning_effort: high` on DeepSeek. The model also gets DeepSeek's
+- **Thinking.** `defaultThinkingLevel: high` = `reasoning_effort: high` on DeepSeek (change it for everyone with
+  `paas config set omp.effort low`, then `paas apply`). The model also gets DeepSeek's
   own ladder, `thinking: {mode: effort, efforts: [low, high, max]}`: without it omp offers minimal..xhigh, which all
   reach DeepSeek as low or high, and clamps `max` down to high. The UI's effort menu (per chat) lists off, low, high
   and max, read from `~/.omp/agent/models.yml` (no omp process). Checked against a mock LiteLLM with omp 19.6.1:
@@ -388,12 +403,12 @@ What changed:
    "Start time"). Each further chat adds ~5-35 MB,
    not ~420 MB. Prompts of different chats run concurrently (5 chats with a 2 s shell call each finish in 2.9 s),
    each tool runs in its chat's folder, `abort` stops one chat only, a resumed chat reopens its transcript.
-   Idle chats close after `OMP_RPC_IDLE_MINUTES` (10), at most `OMP_HOST_MAX_CHATS` (8) idle ones stay open, and
+   Idle chats close after `OMP_RPC_IDLE_MINUTES` (10; paas.yaml `omp.idle_minutes`), at most `OMP_HOST_MAX_CHATS` (8) idle ones stay open, and
    the host exits 10 minutes after its last chat closed. `OMP_HOST=0` in the server's environment goes back to one
    `omp --mode rpc` per chat (`OMP_RPC_IDLE_MINUTES`, `OMP_RPC_MAX_PROCESSES`; `OMP_RPC=0`: one process per message);
    a host that cannot start does the same by itself for 10 minutes.
    While a prompt runs the host keeps `~/.omp/run/busy-<pid>` (`OMP_HOST_BUSY_DIR`): the gate's idle stop and
-   `paas-user refresh` wait while it names a live omp-host, so they no longer kill a reply in progress. An idle,
+   `paas user refresh` wait while it names a live omp-host, so they no longer kill a reply in progress. An idle,
    prewarmed host has no marker and does not keep the UI awake. The host still runs in the UI's own unit
    (`paas-ui@`), not the run host, so a restart of the UI (crash, `systemctl restart`) still ends a running omp reply.
 
@@ -409,7 +424,7 @@ the host passes `enableMCP: true` back in; each chat gets the person's `~/.omp/a
 ## Start time
 
 From pressing Enter on a new chat's first message to its request reaching the model (web UI in headless Chromium,
-`omp-host` with the tuned config and `paas-omp sync`, 12 MCP servers from `scripts/ab/mcp`, the four paas
+`omp-host` with the tuned config and `paas omp sync`, 12 MCP servers from `scripts/ab/mcp`, the four paas
 extensions, 8 skills; a mock model that logs when each request arrives; 3 runs each, omp 19.6.1):
 
 | | first message | message 2 |
@@ -434,7 +449,7 @@ What changed:
   spare in the last 30 s. One spare at a time (~50 MB); it is dropped after `OMP_HOST_SPARE_MINUTES` (10), and a
   prewarmed host that gets no chat exits after `OMP_RPC_IDLE_MINUTES` like an idle one (an idle prewarmed host:
   ~260 MB). Rules and context files are read again by omp at each prompt, so a spare does not carry stale ones; skills
-  and MCP servers are those of when it was made. `OMP_PREWARM=0` in the server's environment turns it off.
+  and MCP servers are those of when it was made. `paas config set omp.prewarm off` (paas.yaml; `OMP_PREWARM=0` in the server's environment) turns it off.
 - **A first start sees every MCP server.** omp gives MCP servers 250 ms before a session's first prompt and adds slower
   ones later; on a first start (omp's daemon has no tool lists cached yet) the first request lacked some servers'
   tools (35.5 KB request instead of 39.1 KB). A spare waits for them.
@@ -456,7 +471,7 @@ Gaps:
 - Turning DeepSeek thinking on or off on vLLM (`chat_template_kwargs`) is LiteLLM's model config; omp sends
   `reasoning_effort` (low/high/max).
 - Of `/etc/claude-code/managed-settings.json`, omp follows the hooks, deny/ask rules, env and enabled plugins' hooks;
-  apiKeyHelper does not apply. Required brains reach omp through `paas-brain sync`, but nothing stops a person from
+  apiKeyHelper does not apply. Required brains reach omp through `paas brain sync`, but nothing stops a person from
   removing them in omp, or deleting the extension's marker line.
 - Claude agents (`~/.claude/agents`, brain agents) are not used by omp's task subagents.
 - Per-project Claude MCP servers (`~/.claude.json` → `projects.<dir>.mcpServers`) are not mirrored; a project's
@@ -470,11 +485,11 @@ Gaps:
 ```sh
 omp                                        # interactive, on litellm/<model>
 omp -p --offline "explain this repo"       # one shot
-paas-omp status                            # also: which omp command runs, and what it runs
-paas-omp check                             # one 1-token request to omp's model address, with your key
+paas omp status                            # also: which omp command runs, and what it runs
+paas omp check                             # one 1-token request to omp's model address, with your key
 ```
 
-`paas-omp check` tells apart: answers; the key refused; a gateway that admits only Claude Code (omp can never pass it:
+`paas omp check` tells apart: answers; the key refused; a gateway that admits only Claude Code (omp can never pass it:
 give omp an OpenAI-style LiteLLM address); no OpenAI chat/completions there (404); the certificate not trusted; nothing
 answering (an `http://` address of a server that listens only on https hangs like this). As root, for a person:
 `runuser -l <name> -c 'paas-omp check'` (sudo on RHEL leaves `/usr/local/bin` out of PATH unless the installer added it).
