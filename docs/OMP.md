@@ -126,9 +126,9 @@ brain guard hooks can block, code-graph's PostToolUse runs after edits, SessionS
 |---|---|
 | PreToolUse (exit 2, `decision: block`, `permissionDecision` deny/ask/allow, `updatedInput`, `additionalContext`) | before each tool call; ask = a confirm dialog (blocked in `-p`), allowed without one in yolo (below) |
 | PostToolUse / PostToolUseFailure (exit 2, `decision: block`, `additionalContext`) | after each tool call; the text goes to the model |
-| SessionStart (startup, resume, clear, compact) | its context is added to the system prompt |
+| SessionStart (startup, resume, clear, compact) | its context is added to the system prompt; in web chats once per chat, with the chat's session id (not for the spare session omp-host makes ahead of a chat) |
 | UserPromptSubmit (block, context) | before each prompt |
-| Stop (`decision: block` continues), PreCompact, SessionEnd | `session_stop`, before compaction, at exit |
+| Stop (`decision: block` continues), PreCompact, SessionEnd | Stop after each answer of the main chat (not subagents, as in Claude Code), before compaction, SessionEnd when the chat closes (UI close, 10-min idle stop, host exit; capped at 5 s). Hooks run as the person in the chat folder (`~/chats`) with their HOME, so `git push` uses their git credentials; a brain's note-and-push hooks work as in Claude Code (`tests/test_omp_notes_hooks.py`) |
 | `permissions.deny` / `ask`: `Bash(git push:*)`, `Bash(rm *)`, `Read(//etc/x/**)`, `Edit(~/x/**)`, `WebFetch(domain:x)`, `WebSearch`, `mcp__server` | checked on every call, before and after hook rewrites; `Bash` rules per sub-command (`&&`, `;`, pipes, `$( )`); paths resolved through symlinks; a denied directory denies what is under it |
 
 **Bypass.** omp's `yolo` approval mode is Claude's `bypassPermissions`: `--yolo` / `--auto-approve`, the approval mode

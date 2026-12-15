@@ -825,6 +825,12 @@ export default function paasClaudeHooks(pi: Json): void {
 
 	let sessionContext: string[] = [];
 	let sessionStartRun: Promise<void> | undefined;
+	// omp-host (web chats) makes each session before it knows the chat (a spare, prewarmed one, or one it then moves to
+	// the chat's id with newSession/switchSession), so session_start there is not a chat starting: SessionStart runs at
+	// that move, or at the first prompt, once per chat as in Claude Code, and a session that never became a chat (an
+	// expired spare) runs no SessionEnd. Otherwise a brain's notes hook would write and push notes for sessions nobody used.
+	const inHost = process.env.PAAS_OMP_HOST === "1";
+	let started = false;
 	const promptContext = new Map<string, string[]>();
 	let lastStopReason = ""; // a Stop hook's continuation is no new user prompt
 
@@ -846,6 +852,7 @@ export default function paasClaudeHooks(pi: Json): void {
 	};
 
 	const startSession = (ctx: Json, source: string) => {
+		started = true;
 		sessionStartRun = (async () => {
 			await ompSettingsReady;
 			const o = await runEvent(pi, "SessionStart", source, { ...base(ctx), source }, ctx?.cwd ?? process.cwd());
@@ -856,9 +863,11 @@ export default function paasClaudeHooks(pi: Json): void {
 
 	pi.on("session_start", (_e: Json, ctx: Json) => {
 		config();
-		startSession(ctx, "startup");
+		if (!inHost) startSession(ctx, "startup");
 	});
-	pi.on("session_switch", (e: Json, ctx: Json) => startSession(ctx, e?.reason === "resume" ? "resume" : "clear"));
+	pi.on("session_switch", (e: Json, ctx: Json) =>
+		startSession(ctx, e?.reason === "resume" ? "resume" : inHost && !started ? "startup" : "clear"),
+	);
 	pi.on("session_clear", (_e: Json, ctx: Json) => startSession(ctx, "clear"));
 	pi.on("session_compact", (_e: Json, ctx: Json) => startSession(ctx, "compact"));
 
@@ -877,6 +886,7 @@ export default function paasClaudeHooks(pi: Json): void {
 	});
 
 	pi.on("before_agent_start", async (e: Json, ctx: Json) => {
+		if (inHost && !started) startSession(ctx, "startup");
 		if (sessionStartRun) await sessionStartRun;
 		const out: Json = {};
 		const sys = sessionContext.filter(Boolean);
@@ -1014,6 +1024,7 @@ export default function paasClaudeHooks(pi: Json): void {
 	});
 
 	pi.on("session_shutdown", async (_e: Json, ctx: Json) => {
+		if (inHost && !started) return;
 		await runEvent(pi, "SessionEnd", "other", { ...base(ctx), reason: "other" }, ctx?.cwd ?? process.cwd(), { capMs: 5000 }).catch(() => undefined);
 	});
 }
