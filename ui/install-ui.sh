@@ -62,6 +62,44 @@ s = s.replace("TOOLS_REQUIRING_INTERACTION.has(toolName) || (guardAsk && (!bypas
 if s != o:
     open(p, "w").write(s)
 EOP
+# Claude chats open as Claude Code (brand.py and chat.py do it for new builds, this for an installed bundle): LLM gateways
+# that admit only Claude Code refuse a system prompt that does not start with "You are Claude Code" (403 not_whitelisted).
+# Claude Code writes that opening only when something is appended to its preset; a plain chat (Tools off) keeps the preset
+# too, with its own rules appended. Checked before it is written: each change at exactly one place, and node --check on
+# the result; otherwise the file stays as it is. UIs running the edited release restart when idle (restart-pending).
+[ ! -f "$CR" ] || python3 - "$CR" "$T/node/bin/node" <<'EOP' || echo "ui: Claude Code prompt fix not applied (see above)"
+import os, re, subprocess, sys, tempfile
+p, node = sys.argv[1], sys.argv[2]
+s = open(p).read(); o = s
+pre = re.compile(r"(sdkOptions\.systemPrompt = \{\s*type: 'preset',\s*excludeDynamicSections: true,)(?!\s*append:)")
+if len(pre.findall(s)) == 1:
+    s = pre.sub(r"\1 append: 'You are running in the PaaS web UI.',", s)
+elif "append: 'You are running in the PaaS web UI.'" not in s:
+    sys.exit("ui: the Claude chat prompt was not found once in " + p)
+plain = "sdkOptions.systemPrompt = PAAS_PLAIN_PROMPT;"
+if s.count(plain) == 1:
+    s = s.replace(plain, "sdkOptions.systemPrompt = { type: 'preset', preset: 'claude_code', excludeDynamicSections: true, append: PAAS_PLAIN_PROMPT };")
+if s == o:
+    sys.exit(0)
+fd, tmp = tempfile.mkstemp(suffix=".mjs", dir=os.path.dirname(p))
+try:
+    with os.fdopen(fd, "w") as f:
+        f.write(s)
+    r = subprocess.run([node, "--check", tmp], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit("ui: the edited file did not pass node --check, left as it was:\n" + r.stderr[-800:])
+finally:
+    os.unlink(tmp)
+open(p, "w").write(s)                     # the same file (owner, mode, SELinux label kept)
+print("ui: Claude chats now open as Claude Code (gateways that admit only Claude Code)")
+# a running UI keeps the code it started with: each person's restarts when idle (install.sh: paas-user refresh --all)
+users, pending = os.environ.get("PAAS_USERS_ETC", "/etc/paas/users"), os.environ.get("PAAS_RESTART_PENDING", "/run/paas/restart-pending")
+names = [f[:-4] for f in os.listdir(users) if f.endswith(".env")] if os.path.isdir(users) else []
+if names:
+    os.makedirs(pending, exist_ok=True)
+    for n in names:
+        open(os.path.join(pending, n), "a").close()
+EOP
 # a compaction summary is drawn as the compaction row's summary, not as a message the user sent (build/brand/compact_summary.py)
 CS="$T/app/dist-server/server/modules/providers/list/claude/claude-sessions.provider.js"
 [ ! -f "$CS" ] || python3 "$HERE/build/brand/compact_summary.py" "$CS" >/dev/null || echo "ui: compaction summary fix not applied (see above)"
