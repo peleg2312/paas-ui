@@ -98,6 +98,8 @@ Headroom's `base_url` when `via_headroom` is true and `upstream` is the LiteLLM 
 (compared without a trailing `/` or `/v1`), otherwise that LiteLLM address. A person on a model profile with another
 LiteLLM therefore goes straight there. `paas-omp sync` applies it, and `paas-omp route -q` (file reads only, ~25 ms)
 runs before every `omp` and `omp-host` start, so turning Headroom on or off reaches the next omp start without a sync.
+A running omp-host checks `route.json` at each chat it opens and runs `paas-omp route -q` again when it changed, so the
+web UI's next omp chat follows too (before, it kept the old address until the host was killed).
 Only a `models.yml` that still starts with the marker line is changed. The LiteLLM address is kept in
 `~/.omp/agent/paas-mirror.json` (`litellm_base_url`). `PAAS_KIT_ROUTE` overrides the route file's path (tests).
 
@@ -458,8 +460,14 @@ Gaps:
 ```sh
 omp                                        # interactive, on litellm/<model>
 omp -p --offline "explain this repo"       # one shot
-paas-omp status
+paas-omp status                            # also: which omp command runs, and what it runs
+paas-omp check                             # one 1-token request to omp's model address, with your key
 ```
+
+`paas-omp check` tells apart: answers; the key refused; a gateway that admits only Claude Code (omp can never pass it:
+give omp an OpenAI-style LiteLLM address); no OpenAI chat/completions there (404); the certificate not trusted; nothing
+answering (an `http://` address of a server that listens only on https hangs like this). As root, for a person:
+`runuser -l <name> -c 'paas-omp check'` (sudo on RHEL leaves `/usr/local/bin` out of PATH unless the installer added it).
 
 ## Compare it with Claude Code on your model
 

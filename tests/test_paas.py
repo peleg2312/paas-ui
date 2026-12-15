@@ -219,6 +219,21 @@ class Paas(unittest.TestCase):
                   "DOCS_PORT"):
             self.assertEqual(after[k].split(), before[k].split(), k)
 
+    def test_sso_key_helper_gives_each_person_their_own_key(self):
+        # a key file left from an earlier install made everyone share one key although model.key is sso-helper
+        os.makedirs(os.path.join(self.etc, "models"), exist_ok=True)
+        with open(os.path.join(self.etc, "models", "site.key"), "w") as f:
+            f.write("sk-shared\n")
+        self.write("""
+            model: {profile: site, base_url: "https://litellm.lab", name: ds, key: sso-helper,
+                    key_helper: "npx -y --package=@site/sso sso-key"}
+            """)
+        out = self.paas("apply").stdout
+        self.assertFalse(os.path.exists(os.path.join(self.etc, "models", "site.key")), out)
+        self.assertEqual(open(os.path.join(self.etc, "models", "site-helper")).read(), "npx -y --package=@site/sso sso-key\n")
+        self.assertIn("each person their own key", out)
+        self.assertNotIn("site-helper is missing", out)
+
     def test_doctor_reports_drift_and_install_conf_edits(self):
         self.write("site: {people_at_once: 3}\naddons: {schedule: on}\n")
         self.paas("apply")
