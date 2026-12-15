@@ -39,6 +39,15 @@ export async function runRootCommand(_p: any, _r: any, hooks: any) {
     "sdk.ts": "export async function createAgentSession() { return {}; }\n",
     "session/session-listing.ts": "export async function resolveResumeTarget() { return undefined; }\n",
     "tools/settings.ts": "export const cfgToolsApprovalMode = { override() {} };\n",
+    # F15: omp-host re-reads the person's config when models.yml/config.yml change; the stub logs each reload
+    "config/settings.ts": """
+import * as fs from "node:fs";
+export class Settings {
+  static get instance() {
+    return { async reloadFromDisk() { fs.appendFileSync(process.env.STUB_RELOADS as string, "reload\\n"); } };
+  }
+}
+""",
     "modes/runtime-init.ts": "export async function initializeExtensions() {}\n",
     "modes/rpc/rpc-session-events.ts": "export class RpcSessionEventForwarder { constructor(_o: any) {} setFilter() {} forward() {} }\n",
     "modes/rpc/rpc-mode.ts": """
@@ -61,12 +70,19 @@ def host_part():
         os.makedirs(os.path.dirname(os.path.join(pkg, rel)), exist_ok=True)
         open(os.path.join(pkg, rel), "w").write(text)
     open(os.path.join(pkg, "package.json"), "w").write('{"name":"@oh-my-pi/pi-coding-agent","type":"module"}')
+    utils = os.path.join(app, "node_modules", "@oh-my-pi", "pi-utils")
+    os.makedirs(utils)
+    open(os.path.join(utils, "package.json"), "w").write('{"name":"@oh-my-pi/pi-utils","type":"module","main":"index.ts"}')
+    open(os.path.join(utils, "index.ts"), "w").write("export function getAgentDir() { return process.env.STUB_AGENT as string; }\n")
+    agent, reloads = os.path.join(T, "agent"), os.path.join(T, "reloads")
+    os.makedirs(agent)
+    open(os.path.join(agent, "config.yml"), "w").write("{}\n")
     shutil.copy(os.path.join(ROOT, "addons", "omp", "host", "omp-host.ts"), os.path.join(app, "omp-host.ts"))
     run_dir = os.path.join(T, "run")
     os.makedirs(run_dir)
     open(os.path.join(run_dir, "busy-999999"), "w").write("999999\n")   # a crashed host's marker
     release = os.path.join(T, "release")
-    env = dict(os.environ, OMP_HOST_BUSY_DIR=run_dir, STUB_RELEASE=release)
+    env = dict(os.environ, OMP_HOST_BUSY_DIR=run_dir, STUB_RELEASE=release, STUB_AGENT=agent, STUB_RELOADS=reloads)
     p = subprocess.Popen([bun, os.path.join(app, "omp-host.ts")], cwd=app, env=env, text=True,
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
@@ -99,6 +115,16 @@ def host_part():
         open(release, "w").close()
         assert frame("prompt_result")["status"] == "completed"
         assert not os.path.exists(marker), "marker gone once no prompt runs"
+        # F15: unchanged files, no reload; a model switch rewrote config.yml: the next open reloads, once
+        send({"type": "open", "sid": "c2", "cwd": T, "fresh": True})
+        frame("opened")
+        assert not os.path.exists(reloads), "no reload while the files are unchanged"
+        open(os.path.join(agent, "config.yml"), "w").write('{"modelRoles": {"default": "litellm/other"}}\n')
+        send({"type": "open", "sid": "c3", "cwd": T, "fresh": True})
+        frame("opened")
+        send({"type": "open", "sid": "c4", "cwd": T, "fresh": True})
+        frame("opened")
+        assert open(reloads).read() == "reload\n", open(reloads).read()
         # a second prompt, and stdin closing while it runs: the marker goes with the process
         os.unlink(release)
         send({"type": "prompt", "sid": "c1", "id": "m2", "message": "again"})
