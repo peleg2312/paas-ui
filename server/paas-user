@@ -206,6 +206,8 @@ done
 # git: the token root stored (paas-user git-token) answers for its hosts through this helper, after any helper of their own
 if command -v git >/dev/null 2>&1 && [ -x "$P/bin/paas-git-credential" ]; then
   git config --global --get-all credential.helper 2>/dev/null | grep -qxF "$P/bin/paas-git-credential" || git config --global --add credential.helper "$P/bin/paas-git-credential"
+  # git outside Claude too (terminal, tab servers, omp's hooks): a stalled server gives up after 30 s, not never
+  git config --global --get http.lowSpeedLimit >/dev/null 2>&1 || { git config --global http.lowSpeedLimit 1000; git config --global http.lowSpeedTime 30; }
   for tf in /etc/paas/git/*.token; do        # a token per repository needs the path: git hands it over for these hosts
     [ -f "$tf" ] || continue; h=$(basename "$tf" .token); h=${h%%__*}
     git config --global "credential.https://$h.useHttpPath" true 2>/dev/null || true
