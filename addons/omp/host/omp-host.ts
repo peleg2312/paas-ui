@@ -37,10 +37,16 @@
 // Prompts of different chats run concurrently; a chat's own prompts run one after another. Each chat has its own
 // UI context, so a dialog of one chat never blocks another; closing or aborting a chat cancels its open dialogs.
 // stdin closing ends the process after every session is flushed.
+// Model switches (`paas-model use/apply` + `paas-omp sync` rewrite ~/.omp/agent/models.yml and config.yml): each
+// "open" and "prewarm" first compares those files' mtime+size with what the host last loaded; on a change it re-reads
+// them (settings, model registry, the key commands' cached results) and drops the spare, so the chat opened next
+// uses the new model and key. Chats already open keep the session (and model) they have.
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
+import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { getAgentDir } from "@oh-my-pi/pi-utils";
 import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
 import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
 import { resolveResumeTarget } from "@oh-my-pi/pi-coding-agent/session/session-listing";
@@ -212,7 +218,7 @@ function makeSpare(factory: Factory, cwd: string): Spare {
 		cwd,
 		taken,
 		created: (async () => {
-			const created = await factory(cwd, { interactivePrompts: true });
+			const created = await freshSession(factory, cwd, { interactivePrompts: true });
 			const session = created.session ?? created;
 			// What the first prompt would wait for: MCP servers still connecting (omp's 250 ms startup window
 			// leaves slow ones to later turns) and the model's key (a command such as paas-model api-key)
@@ -248,6 +254,7 @@ async function prewarm(factory: Factory, cmd: Json) {
 	} catch {
 		return write({ type: "warm", cwd, ok: false });
 	}
+	await reloadIfChanged();
 	if (spare?.cwd !== cwd) {
 		dropSpare();
 		spare = makeSpare(factory, cwd);
@@ -266,6 +273,78 @@ async function takeSpare(cwd: string): Promise<any | undefined> {
 	return taken.created;
 }
 
+/** The person's omp config files a model switch rewrites (paas-omp sync); their stamp is what the host loaded. */
+const CONFIG_FILES = ["models.yml", "models.yaml", "config.yml", "config.yaml"];
+function configStamp(): string {
+	let dir: string;
+	try {
+		dir = getAgentDir();
+	} catch {
+		return "";
+	}
+	return CONFIG_FILES.map((name) => {
+		try {
+			const st = fs.statSync(path.join(dir, name));
+			return `${st.mtimeMs}:${st.size}`;
+		} catch {
+			return "-";
+		}
+	}).join("|");
+}
+/** Stamp of the files as last loaded (taken before omp boots: a write during boot only costs one extra reload). */
+let loadedStamp = configStamp();
+/** The model registry every session shares (omp's ACP factory passes the launch's one to each createAgentSession). */
+let sharedRegistry: any;
+/** A change was seen before any session existed, so before the registry was known: reload it with the next one. */
+let registryStale = false;
+let reloading: Promise<void> | undefined;
+
+async function refreshRegistry(registry: any) {
+	// offline: models.yml only, no catalog fetches; refreshCommandCredentials: the next key read runs the key
+	// command again (its result is cached for the process's life; a new profile has another key)
+	await registry.refresh("offline", { refreshCommandCredentials: true });
+}
+
+/** Re-read the person's omp config when paas-omp sync changed it since it was loaded (see the header). */
+function reloadIfChanged(): Promise<void> {
+	if (reloading) return reloading;
+	const now = configStamp();
+	if (now === loadedStamp) return Promise.resolve();
+	reloading = (async () => {
+		loadedStamp = now; // a file that fails to load is not retried at every open: the next write is
+		dropSpare(); // built from the old files
+		try {
+			await Settings.instance.reloadFromDisk();
+		} catch (error) {
+			process.stderr.write(`omp-host: reloading config.yml: ${error instanceof Error ? error.message : error}\n`);
+		}
+		try {
+			if (sharedRegistry) await refreshRegistry(sharedRegistry);
+			else registryStale = true;
+		} catch (error) {
+			process.stderr.write(`omp-host: reloading models.yml: ${error instanceof Error ? error.message : error}\n`);
+		}
+		process.stderr.write("omp-host: omp config changed on disk: new chats use it\n");
+	})().finally(() => {
+		reloading = undefined;
+	});
+	return reloading;
+}
+
+/** The factory, after a config reload when the files changed (open and prewarm call it). */
+async function freshSession(factory: Factory, cwd: string, options?: { interactivePrompts?: boolean }): Promise<any> {
+	await reloadIfChanged();
+	const created = await factory(cwd, options);
+	if (!registryStale || !sharedRegistry) return created;
+	// the first session made after an early change: it was resolved against the old registry, now known
+	registryStale = false;
+	await refreshRegistry(sharedRegistry).catch((error: unknown) =>
+		process.stderr.write(`omp-host: reloading models.yml: ${error instanceof Error ? error.message : error}\n`),
+	);
+	await (created.session ?? created)?.dispose?.().catch(() => {});
+	return factory(cwd, options);
+}
+
 async function openChat(factory: Factory, cmd: Json): Promise<Chat | undefined> {
 	const { sid } = cmd;
 	const cwd = path.resolve(typeof cmd.cwd === "string" && cmd.cwd ? cmd.cwd : process.cwd());
@@ -273,7 +352,8 @@ async function openChat(factory: Factory, cmd: Json): Promise<Chat | undefined> 
 	try {
 		if (!fs.statSync(cwd).isDirectory()) throw new Error(`not a folder: ${cwd}`);
 		// interactivePrompts: the chat has a UI (below), so tools may ask, as with `omp --mode rpc`
-		const created = (await takeSpare(cwd)) ?? (await factory(cwd, { interactivePrompts: true }));
+		await reloadIfChanged(); // a changed config drops the spare: it was built from the old files
+		const created = (await takeSpare(cwd)) ?? (await freshSession(factory, cwd, { interactivePrompts: true }));
 		session = created.session ?? created;
 		if (typeof cmd.approval === "string" && APPROVAL_MODES.has(cmd.approval)) {
 			cfgToolsApprovalMode.override(session.settings, cmd.approval);
@@ -494,6 +574,7 @@ await runRootCommand(parsed, rawArgs, {
 	// omp's ACP factory leaves MCP servers to the ACP client (`enableMCP: false`); here there is no such client, so
 	// each chat loads the person's ~/.omp/agent/mcp.json servers as `omp --mode rpc` does
 	createAgentSession: (async (options: any) => {
+		if (options?.modelRegistry) sharedRegistry = options.modelRegistry;
 		const result = await createAgentSession({ ...options, enableMCP: true });
 		if (result?.session && result.mcpManager) mcpManagers.set(result.session, result.mcpManager);
 		return result;

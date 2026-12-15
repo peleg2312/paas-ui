@@ -752,6 +752,12 @@ if _lz.returncode:
 _ou = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "omp-ux.patch")], cwd=SRC, capture_output=True, text=True)
 if _ou.returncode:
     sys.exit(f"brand: omp-ux.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_ou.stderr}")
+# history pages by bytes too (after omp-ux.patch; darksite F16): a page of the transcript stops at ~256 KB as well as at
+# its message count, and a reply over 64 K characters comes as its start with "Show the whole reply" (GET
+# /api/providers/sessions/<id>/message-content?id=...): a chat with five 5 MB replies opened in ~16 s, now ~1.4 s.
+_hp = _sp.run(["git", "apply", "--whitespace=nowarn", os.path.join(HERE, "history-paging.patch")], cwd=SRC, capture_output=True, text=True)
+if _hp.returncode:
+    sys.exit(f"brand: history-paging.patch does not apply (upstream, brand.py or an earlier patch changed: rebuild it)\n{_hp.stderr}")
 # send-later while the UI is stopped (darksite F18): the UI keeps the time its next scheduled message is due in
 # ~/.cloudcli/paas-next-scheduled-message, and root's paas-schedule timer (every minute) starts paas-ui@<user> a minute
 # before it (ui/tabs/paas-schedule/server.js --tick); the dispatcher sends due messages when it starts.
