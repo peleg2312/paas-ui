@@ -35,7 +35,13 @@ jobs:
       - name: Build the package
         env:
           DELTA_FROM: ${{ github.event.inputs.delta_from }}
-        run: sh scripts/make-offline-installer.sh ${DELTA_FROM:+--delta-from "$DELTA_FROM"} HEAD "$RUNNER_TEMP/out"
+        run: |
+          if [ -n "$DELTA_FROM" ]; then
+            sh scripts/make-offline-installer.sh --delta-from "$DELTA_FROM" HEAD "$RUNNER_TEMP/out"
+          else
+            sh scripts/make-offline-installer.sh HEAD "$RUNNER_TEMP/out"
+          fi
+          ls "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@v4
         with:
           name: paas-ui-offline-installer
