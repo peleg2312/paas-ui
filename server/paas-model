@@ -8,8 +8,10 @@ Everyone:
   paas-model apply [--quiet]                  write the current profile into ~/.claude/settings.json env (ENGINE=claude),
                                               or take it out again; new chats use it
   paas-model env [--engine claude|omp] [--json]   the resolved values for an engine (the omp adapter reads this)
-  paas-model api-key                          print the key of my applied profile (Claude Code's apiKeyHelper);
-                                              without a profile: the VM's key (/opt/paas/bin/paas-api-key)
+  paas-model api-key [--engine claude|omp]    print the key of my applied profile (Claude Code's apiKeyHelper);
+                                              without a profile: the VM's key (/opt/paas/bin/paas-api-key).
+                                              --engine omp (omp's models.yml apiKey): the key of the profile
+                                              `env --engine omp` names; an ENGINE=omp profile only ever its own key
   paas-model check <name> [--json]            compatibility test: one forced tool call, plain and streamed
 Root:
   paas-model add <name> --base-url URL --model M [--small-model M] [--context N] [--effort low|high|max]
@@ -565,6 +567,13 @@ def cmd_env(a):
 
 
 def cmd_api_key(_a):
+    if "--engine" in _a:
+        i = _a.index("--engine")
+        eng = _a[i + 1] if i + 1 < len(_a) else ""
+        if eng not in ("claude", "omp"):
+            die("--engine claude|omp")
+        if eng == "omp":
+            omp_api_key()
     st = load_json(MINE, {})
     n = st.get("applied")
     p = read_profile(n) if isinstance(n, str) and NAME.fullmatch(n) else None
@@ -590,6 +599,23 @@ def cmd_api_key(_a):
     except OSError:
         die("no key: no profile with a key, and no /etc/paas/api-key")
     return 0
+
+
+def omp_api_key():
+    """omp's key: the one of the profile paas-omp sync built models.yml from (`env --engine omp`, so address and key
+    always match). An ENGINE=omp profile gets its own key or none, never the VM's (LiteLLM spend and limits would land
+    on the wrong virtual key). Returns only when there is no profile, or a Claude profile without a key: then the
+    Claude path decides (the VM's key / the site's helper), as before."""
+    n, _why, _brain = resolve()
+    p = read_profile(n) if n else None
+    if not p:
+        return
+    k = read_key(p)
+    if k:
+        print(k)
+        sys.exit(0)
+    if p.get("ENGINE", "claude") == "omp":
+        die(f"no key for model profile {n}: {key_path(p)} is missing, empty or unreadable (root: paas-model key {n})")
 
 
 def cmd_list(a):
