@@ -5,7 +5,11 @@
   paas-omp sync --check [--json]    what sync would change, writing nothing (exit 1 when something would change)
   paas-omp route [-q]               point the person's paas-managed models.yml at Headroom or straight at LiteLLM,
                                     as /etc/paas-kit/route.json says; file reads only, the omp/omp-host launchers run it
-  paas-omp status [--json]          what is installed and what was mirrored
+  paas-omp status [--json]          what is installed and what was mirrored, and which `omp` command runs (a site's own
+                                    wrapper or a second omp earlier on PATH shows up here)
+  paas-omp check [--json]           one tiny request (1 token) to the model address this person's omp uses, with their
+                                    key: answers, refused, admits only Claude Code (a gateway omp can never pass),
+                                    certificate not trusted, or not reachable. Exit 0 only when it answers
 
 sync:
   ~/.omp/agent/models.yml, config.yml  the person's model profile when paas-model is installed (`paas-model env
@@ -428,7 +432,8 @@ def cmd_status(a):
           "team_model": os.path.isfile(os.path.join(ETC, "models.yml")),
           "managed": {n: (open(os.path.join(AGENT, n)).readline().rstrip("\n") == MARK) if os.path.isfile(os.path.join(AGENT, n)) else None
                       for n in ("models.yml", "config.yml")},
-          "mirrored_mcp": load(MIRROR, {}).get("mcpServers", []), "extensions": managed_extensions()}
+          "mirrored_mcp": load(MIRROR, {}).get("mcpServers", []), "extensions": managed_extensions(),
+          "commands": omp_commands()}
     if "--json" in a:
         print(json.dumps({"ok": True, **st}))
         return
@@ -440,10 +445,110 @@ def cmd_status(a):
         print(f"  {n}: {'missing' if m is None else 'from paas' if m else 'your own'}")
     print(f"  extensions from paas: {', '.join(st['extensions']) or 'none'}")
     print(f"  Claude MCP servers mirrored: {', '.join(st['mirrored_mcp']) or 'none'}")
+    for i, c in enumerate(st["commands"]):
+        what = "paas's launcher" if c["paas"] else "NOT paas's launcher (a site's own wrapper or another omp)"
+        line = f"  omp command{' (runs when you type omp)' if i == 0 else ''}: {c['path']}" + (f" -> {c['real']}" if c["real"] != c["path"] else "")
+        print(f"{line}: {what}" + (f"; runs {' '.join(c['runs'])}" if c["runs"] else "")
+              + (f"; adds {' '.join(c['adds'])}" if c["adds"] else "") + (f"; MISSING: {' '.join(c['missing'])}" if c["missing"] else ""))
+    if not st["commands"]:
+        print("  no omp command found on PATH or in " + ", ".join(LAUNCHER_DIRS))
+
+
+LAUNCHER_DIRS = ("/usr/local/bin", "/usr/bin", "/bin", "/usr/local/sbin", "/usr/sbin")
+
+
+def omp_commands():
+    """every `omp` a person or root may run: their PATH first, then the usual folders (sudo on RHEL/Rocky leaves
+    /usr/local/bin out of PATH). For each: whether it is paas's launcher (addons/omp/install.sh, it runs paas-omp route
+    first), the program it runs and whether that exists, and other flags it adds"""
+    seen, out = set(), []
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d] + list(LAUNCHER_DIRS)
+    for d in dirs:
+        f = os.path.join(d, "omp")
+        real = os.path.realpath(f)
+        if real in seen or not (os.path.isfile(f) and os.access(f, os.X_OK)):
+            continue
+        seen.add(real)
+        e = {"path": f, "real": real, "paas": False, "runs": [], "missing": [], "adds": []}
+        try:
+            text = open(real, "rb").read(65536).decode("utf-8", "replace")
+        except OSError:
+            text = ""
+        if text.startswith("#!"):
+            e["paas"] = "paas-omp" in text and " route -q" in text
+            for line in text.splitlines():
+                m = re.match(r"\s*exec\s+(.*)", line)
+                if not m:
+                    continue
+                words = [w.strip("'\"") for w in m.group(1).split()]
+                e["runs"] = [w for w in words if w.startswith("/")]
+                e["missing"] = [w for w in e["runs"] if not os.path.exists(w)]
+                e["adds"] = [w for w in words if w.startswith("--")]
+        out.append(e)
+    return out
+
+
+def cmd_check(a):
+    """A one-token chat/completions request to the address in the person's paas-managed models.yml, with its key."""
+    import ssl
+    import subprocess
+    import urllib.error
+    import urllib.request
+    js = "--json" in a
+    doc = load_marked(os.path.join(AGENT, "models.yml"))
+    prov = provider_of(doc) or {}
+    url, models = str(prov.get("baseUrl") or "").rstrip("/"), prov.get("models") or [{}]
+    model = (models[0] or {}).get("id") if isinstance(models, list) and models else ""
+
+    def done(kind, text, code=None):
+        if js:
+            print(json.dumps({"ok": kind == "ok", "kind": kind, "url": url, "model": model, "status": code, "detail": text}))
+        else:
+            print(f"omp's model: {model or '?'} at {url or '?'}\n  {text}")
+        sys.exit(0 if kind == "ok" else 1)
+
+    if not url:
+        done("no_model", "no paas-managed model in ~/.omp/agent/models.yml (paas-omp sync writes it)")
+    key = str(prov.get("apiKey") or "")
+    if key.startswith("!"):
+        r = subprocess.run(["/bin/sh", "-c", key[1:]], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        key = (r.stdout.strip().splitlines() or [""])[0]
+    body = json.dumps({"model": model, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1}).encode()
+    req = urllib.request.Request(url + "/chat/completions", data=body, method="POST",
+                                 headers={"content-type": "application/json", "authorization": f"Bearer {key}"})
+    ctx = None
+    if url.startswith("https://"):
+        ctx = ssl.create_default_context()
+        for f in [os.environ.get("NODE_EXTRA_CA_CERTS", ""), "/etc/paas-kit/ca-bundle.pem"]:
+            if f and os.path.isfile(f):
+                try:
+                    ctx.load_verify_locations(f)
+                except (OSError, ssl.SSLError):
+                    pass
+    try:
+        with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
+            done("ok", f"answers (HTTP {r.status})", r.status)
+    except urllib.error.HTTPError as e:
+        text = e.read(2000).decode("utf-8", "replace")
+        if re.search(r"not_whitelisted|client not allowed|claude code (users )?only|restricted to claude code", text, re.I):
+            done("claude_code_only", f"REFUSED: this gateway admits only Claude Code (HTTP {e.code}), so omp cannot use it. "
+                 "Give omp an OpenAI-style LiteLLM address: paas-kit headroom openai-upstream <url> (through Headroom), "
+                 "or omp.url in /etc/paas/paas.yaml, then paas apply. Gateway: " + text[:300], e.code)
+        if e.code in (401, 403):
+            done("auth", f"REFUSED (HTTP {e.code}): the key is not accepted here: {text[:300]}", e.code)
+        if e.code == 404:
+            done("not_found", f"HTTP 404: no OpenAI chat/completions at {url} (omp needs LiteLLM's /v1): {text[:200]}", e.code)
+        done("error", f"HTTP {e.code}: {text[:300]}", e.code)
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, ssl.SSLError):
+            done("tls", f"certificate not trusted ({e.reason}): give omp the site's CA (NODE_EXTRA_CA_CERTS)")
+        done("unreachable", f"NOT REACHABLE: {e.reason} (an http address of a server on https only hangs like this)")
+    except (TimeoutError, OSError) as e:
+        done("unreachable", f"NOT REACHABLE: {e} (no answer in 30 s)")
 
 
 def main():
-    cmds = {"sync": cmd_sync, "route": cmd_route, "status": cmd_status}
+    cmds = {"sync": cmd_sync, "route": cmd_route, "status": cmd_status, "check": cmd_check}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(__doc__.strip())
         sys.exit(0 if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help") else 1)

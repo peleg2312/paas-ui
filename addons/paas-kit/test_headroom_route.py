@@ -83,6 +83,58 @@ def check(name, cond, detail=""):
     return cond
 
 
+def scheme_and_ca(e):
+    """A gateway on https only, with the site's own CA (the dark-site VM): status says the address answers when the site
+    CA (kit.json "ca") is trusted; addresses are kept as given; Headroom is given the VM's list plus the site's CA."""
+    import ssl
+    d = os.path.join(e.tmp, "tls")
+    os.makedirs(d)
+    sh = lambda *a: subprocess.run(a, cwd=d, capture_output=True, check=True)
+    try:
+        sh("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "2",
+           "-subj", "/CN=Site Test CA", "-addext", "basicConstraints=critical,CA:TRUE",
+           "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+        sh("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", "srv.key", "-out", "srv.csr", "-subj", "/CN=127.0.0.1")
+        open(os.path.join(d, "ext"), "w").write("subjectAltName=IP:127.0.0.1\nauthorityKeyIdentifier=keyid,issuer\n"
+                                                "basicConstraints=CA:FALSE\n")
+        sh("openssl", "x509", "-req", "-in", "srv.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out",
+           "srv.pem", "-days", "2", "-extfile", "ext")
+    except (OSError, subprocess.CalledProcessError):
+        print("skip scheme/CA checks (no openssl)")
+        return True
+    port = free_port()
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Health)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(os.path.join(d, "srv.pem"), os.path.join(d, "srv.key"))
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    plain = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Health)     # an http address that answers
+    threading.Thread(target=plain.serve_forever, daemon=True).start()
+    ok = True
+    try:
+        e.conf(upstream=f"https://127.0.0.1:{port}", headroom=True, ca=os.path.join(d, "ca.pem"))
+        r = e.run("status")
+        ok &= check("status: the https address answers with the site CA", f"https://127.0.0.1:{port} (answers)" in r.stdout, r.stdout)
+        e.conf(upstream=f"http://127.0.0.1:{plain.server_address[1]}", headroom=True)
+        r = e.run("headroom", "upstream", f"http://127.0.0.1:{port}")
+        c = json.load(open(f"{e.tmp}/etc/kit.json"))
+        ok &= check("headroom upstream: kept as given (no scheme switch)", c["upstream"] == f"http://127.0.0.1:{port}", c)
+        e.conf(upstream=f"https://127.0.0.1:{port}", headroom=True, ca=os.path.join(d, "ca.pem"))
+        for k in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):      # the service has neither (a site's own setting wins)
+            e.env.pop(k, None)
+        out = e.run("run-headroom").stdout.splitlines()
+        env = dict(l.split("=", 1) for l in out[1:] if "=" in l)
+        bundle = env.get("SSL_CERT_FILE", "")
+        text = open(bundle).read() if os.path.exists(bundle) else ""
+        ok &= check("run-headroom: SSL_CERT_FILE = the VM's list plus the site CA",
+                    bundle == f"{e.tmp}/etc/ca-bundle.pem" and open(os.path.join(d, "ca.pem")).read().strip() in text
+                    and env.get("REQUESTS_CA_BUNDLE") == bundle and text.count("BEGIN CERTIFICATE") > 1, bundle)
+    finally:
+        srv.shutdown()
+        plain.shutdown()
+    return ok
+
+
 SITE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "headroom-site")
 
 
@@ -268,6 +320,7 @@ def main():
                       (env.get("HEADROOM_RETRY_MAX_ATTEMPTS"), env2.get("HEADROOM_RETRY_MAX_ATTEMPTS")))
         good &= check("run-headroom: headroom-site on PYTHONPATH",
                       f"{e.tmp}/opt/kit/headroom-site" in env.get("PYTHONPATH", "").split(os.pathsep), env.get("PYTHONPATH"))
+        good &= scheme_and_ca(e)
         good &= site_fix(e.tmp)
     finally:
         e.down()

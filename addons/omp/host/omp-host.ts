@@ -82,8 +82,36 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // stdout is the protocol channel: anything else omp or an extension prints goes to stderr
 const protocolOut = process.stdout;
 const write = (frame: Json) => {
-	protocolOut.write(`${JSON.stringify(frame)}\n`);
+	protocolOut.write(`${JSON.stringify(explainGatewayRefusal(frame))}\n`);
 };
+
+/**
+ * An LLM gateway that admits only Claude Code (it checks for Claude Code's own system prompt) refuses omp with a bare
+ * "403 client not allowed: not_whitelisted" or similar. omp cannot pass that check, so the error says what to do
+ * instead of leaving the person with a refusal (or a retry loop) that reads like a key problem.
+ */
+const GATEWAY_ONLY = /not_whitelisted|client not allowed|claude code (users )?only|only (for )?claude code|restricted to claude code/i;
+const GATEWAY_HINT =
+	"This model gateway admits only Claude Code, so omp cannot use it (Claude chats are not affected). " +
+	"An admin can give omp an OpenAI-style LiteLLM address instead: paas-kit headroom openai-upstream <url> " +
+	"(through Headroom) or omp.url in /etc/paas/paas.yaml, then paas apply. The gateway said: ";
+const ERROR_FRAMES = new Set(["message_end", "turn_end", "agent_end", "auto_retry_start", "auto_retry_end", "prompt_result"]);
+function explainGatewayRefusal(frame: Json): Json {
+	if (!frame || !ERROR_FRAMES.has(frame.type)) return frame;
+	const fix = (v: unknown, depth: number): unknown => {
+		if (typeof v === "string") return GATEWAY_ONLY.test(v) && !v.startsWith(GATEWAY_HINT) ? GATEWAY_HINT + v : v;
+		if (!v || typeof v !== "object" || depth > 3) return v;
+		if (Array.isArray(v)) return v;
+		let out: Json | undefined;
+		for (const [k, x] of Object.entries(v as Json)) {
+			if (!/^(errorMessage|error|message|assistantMessageEvent)$/.test(k)) continue;
+			const y = fix(x, depth + 1);
+			if (y !== x) (out ??= { ...(v as Json) })[k] = y;
+		}
+		return out ?? v;
+	};
+	return fix(frame, 0) as Json;
+}
 console.log = (...args: unknown[]) => process.stderr.write(`${args.map(String).join(" ")}\n`);
 
 /** One chat: its omp session and its queue of prompts. */
@@ -305,9 +333,40 @@ async function refreshRegistry(registry: any) {
 	await registry.refresh("offline", { refreshCommandCredentials: true });
 }
 
+/**
+ * Headroom on or off, or its upstream changed (paas-kit rewrites /etc/paas-kit/route.json; its watch does when Headroom
+ * stops answering): the launcher pointed models.yml at the route once, at start, so a long-lived host kept the old
+ * address until it was killed. Each open and prewarm compares route.json's stamp and, on a change, runs the
+ * launcher's `paas-omp route -q` again (file reads only, ~30 ms); its new models.yml is then reloaded below.
+ */
+const ROUTE_FILE = process.env.PAAS_KIT_ROUTE || "/etc/paas-kit/route.json";
+const ROUTE_CMD = process.env.PAAS_OMP_SYNC || "/opt/paas/bin/paas-omp";
+const routeStampOf = () => {
+	try {
+		const st = fs.statSync(ROUTE_FILE);
+		return `${st.mtimeMs}:${st.size}`;
+	} catch {
+		return "-";
+	}
+};
+let routeStamp = routeStampOf();
+function followRoute() {
+	const now = routeStampOf();
+	if (now === routeStamp) return;
+	routeStamp = now;
+	try {
+		const r = Bun.spawnSync([ROUTE_CMD, "route", "-q"], { stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 10_000 });
+		if (r.exitCode !== 0) process.stderr.write(`omp-host: ${ROUTE_CMD} route -q: exit ${r.exitCode} ${r.stderr?.toString().trim() ?? ""}\n`);
+		else process.stderr.write("omp-host: the model route changed (Headroom on/off): new chats use it\n");
+	} catch (error) {
+		process.stderr.write(`omp-host: ${ROUTE_CMD} route -q: ${error instanceof Error ? error.message : error}\n`);
+	}
+}
+
 /** Re-read the person's omp config when paas-omp sync changed it since it was loaded (see the header). */
 function reloadIfChanged(): Promise<void> {
 	if (reloading) return reloading;
+	followRoute();
 	const now = configStamp();
 	if (now === loadedStamp) return Promise.resolve();
 	reloading = (async () => {

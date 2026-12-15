@@ -15,6 +15,8 @@ root only:
                                           full: also Headroom's other compressors; long logs shortened, the rest
                                           fetched back on request (lossy: not recommended)
   paas-kit headroom upstream <url>        the model address Headroom forwards to (found at install)
+  paas-kit headroom ca <file.pem> | auto  the site's CA for an https model address (auto: the NODE_EXTRA_CA_CERTS
+                                          Claude Code is given on this VM); added to the VM's own list for Headroom
   paas-kit headroom omp on | off          omp (OpenAI chat/completions) through Headroom too (default on)
   paas-kit headroom openai-upstream <url> | same   where Headroom sends OpenAI requests (default: same LiteLLM
                                           root as upstream; LiteLLM serves /v1/messages and /v1/chat/completions)
@@ -172,6 +174,99 @@ def detect_upstream():
     return ""
 
 
+# ---------------------------------------------------------------- the site's CA
+def _env_values(name):
+    """every value of env var `name` that Claude Code could get on this VM: managed settings (+ .d), /etc/environment,
+    /etc/profile.d, root's and people's ~/.claude/settings.json"""
+    out = []
+    files = ["/etc/claude-code/managed-settings.json"] + sorted(glob.glob("/etc/claude-code/managed-settings.d/*.json"))
+    files += [os.path.join(h, ".claude", "settings.json") for h in ["/root"] + sorted(glob.glob("/home/*"))]
+    for f in files:
+        try:
+            v = (json.load(open(f)).get("env") or {}).get(name, "")
+        except (OSError, ValueError, AttributeError):
+            v = ""
+        if isinstance(v, str) and v:
+            out.append(v)
+    for f in ["/etc/environment"] + sorted(glob.glob("/etc/profile.d/*.sh")):
+        try:
+            for line in open(f, errors="replace"):
+                line = line.strip()
+                if f"{name}=" in line and not line.startswith("#"):
+                    out.append(line.split(f"{name}=", 1)[1].split()[0].strip("'\";"))
+        except OSError:
+            pass
+    return out
+
+
+SYSTEM_CAS = ("/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt")
+
+
+def site_cas(c=None):
+    """the site's own CA files: kit.json "ca" (paas-kit headroom ca <file>), else every NODE_EXTRA_CA_CERTS Claude Code is
+    given on this VM (Claude Code trusts the site's CA that way; Headroom, Python, does not read that variable)"""
+    c = c if c is not None else load()
+    want = [c["ca"]] if isinstance(c.get("ca"), str) and c["ca"] else _env_values("NODE_EXTRA_CA_CERTS")
+    out = []
+    for f in want:
+        if f not in out and os.path.isfile(f) and os.access(f, os.R_OK):
+            out.append(f)
+    return out
+
+
+def ca_bundle(c=None):
+    """the CA file Headroom and the checks here trust: the VM's own list plus the site's CAs
+    (/etc/paas-kit/ca-bundle.pem, rewritten only when its content changes); the VM's list alone when there are none"""
+    system = next((f for f in SYSTEM_CAS if os.path.exists(f)), "")
+    extra = site_cas(c)
+    if not extra:
+        return system
+    parts = []
+    for f in ([system] if system else []) + extra:
+        try:
+            parts.append(open(f, errors="replace").read().strip() + "\n")
+        except OSError:
+            pass
+    text = "".join(parts)
+    path = f"{ETC}/ca-bundle.pem"
+    try:
+        if open(path).read() == text:
+            return path
+    except OSError:
+        pass
+    try:
+        os.makedirs(ETC, exist_ok=True)
+        tmp = path + ".tmp"
+        open(tmp, "w").write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except OSError:
+        return system                  # not root (status): the checks still use the VM's own list
+    return path
+
+
+def answers(url, timeout=6):
+    """"ok" when `url` gives any HTTP answer (401 / 404 count: something is there), "tls" when it is https whose
+    certificate is not trusted, else "no" (refused, timed out, nothing listening)"""
+    import ssl
+    import urllib.error
+    ctx = None
+    if url.startswith("https://"):
+        b = ca_bundle()
+        ctx = ssl.create_default_context(cafile=b) if b else ssl.create_default_context()
+    try:
+        urllib.request.urlopen(urllib.request.Request(url.rstrip("/") + "/", method="GET"), timeout=timeout, context=ctx)
+        return "ok"
+    except urllib.error.HTTPError:
+        return "ok"
+    except urllib.error.URLError as e:
+        return "tls" if isinstance(e.reason, ssl.SSLError) else "no"
+    except ssl.SSLError:
+        return "tls"
+    except Exception:
+        return "no"
+
+
 # ---------------------------------------------------------------- Claude settings for everyone
 def apply(c=None, quiet=False):
     root()
@@ -282,11 +377,10 @@ def run_headroom():
     # headroom-site/sitecustomize.py: Headroom 0.45.0 workers (--workers > 1) fail to start with
     # --protect-tool-results unless its tool-name sets are mended (see that file); only this service loads it
     env["PYTHONPATH"] = os.pathsep.join(p for p in (f"{D}/kit/headroom-site", os.environ.get("PYTHONPATH")) if p)
-    for ca in ("/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt"):
-        if os.path.exists(ca):                     # the VM's own CAs (an internal model endpoint's certificate)
-            env.setdefault("SSL_CERT_FILE", ca)
-            env.setdefault("REQUESTS_CA_BUNDLE", ca)
-            break
+    ca = ca_bundle(c)                              # the VM's own CAs plus the site's (NODE_EXTRA_CA_CERTS / headroom ca)
+    if ca:                                         # (an internal model endpoint's certificate)
+        env.setdefault("SSL_CERT_FILE", ca)
+        env.setdefault("REQUESTS_CA_BUNDLE", ca)
     # Headroom's own defaults (every compressor; Kompress; CCR), with these changes:
     #  - token mode: Headroom's default cache mode compresses nothing while Claude makes several tool calls in a row
     #    without a new user message (Claude Code's normal loop) - measured: 8% vs 54% saved on the same session. Token
@@ -360,7 +454,7 @@ def headroom_cmd(rest):
     root()
     c = load()
     if not rest:
-        sys.exit("usage: paas-kit headroom on | off | profile full|safe | upstream <url> | omp on|off | openai-upstream <url>|same")
+        sys.exit("usage: paas-kit headroom on | off | profile full|safe | upstream <url> | ca <file.pem>|auto | omp on|off | openai-upstream <url>|same")
     if rest[0] in ("on", "off"):
         c["headroom"] = rest[0] == "on"
         if c["headroom"] and not c["upstream"]:
@@ -374,6 +468,13 @@ def headroom_cmd(rest):
         if rest[1].startswith(LOCAL):
             sys.exit("paas-kit: that is Headroom itself; give the model's own address")
         c["upstream"] = rest[1].rstrip("/")
+    elif rest[0] == "ca" and len(rest) > 1:
+        if rest[1] == "auto":
+            c.pop("ca", None)
+        elif not (os.path.isfile(rest[1]) and os.access(rest[1], os.R_OK)):
+            sys.exit(f"paas-kit: no readable file {rest[1]}")
+        else:
+            c["ca"] = os.path.abspath(rest[1])
     elif rest[0] == "omp" and len(rest) > 1 and rest[1] in ("on", "off"):
         c["omp"] = rest[1] == "on"
     elif rest[0] == "openai-upstream" and len(rest) > 1:
@@ -381,7 +482,7 @@ def headroom_cmd(rest):
             sys.exit("paas-kit: that is Headroom itself; give the model's own address")
         c["openai_upstream"] = "" if rest[1] == "same" else rest[1].rstrip("/")
     else:
-        sys.exit("usage: paas-kit headroom on | off | profile full|safe | upstream <url> | omp on|off | openai-upstream <url>|same")
+        sys.exit("usage: paas-kit headroom on | off | profile full|safe | upstream <url> | ca <file.pem>|auto | omp on|off | openai-upstream <url>|same")
     save(c)
     if c["headroom"]:
         subprocess.run(["systemctl", "enable", "--now", "paas-headroom"], capture_output=True)
@@ -418,7 +519,14 @@ def status():
     via = "ANTHROPIC_BASE_URL" in (drop.get("env") or {})
     print(f"Headroom      {'wanted' if c['headroom'] else 'off'}, profile {c['profile']}, "
           f"{'answering' if up else 'not answering'} on {LOCAL}")
-    print(f"model         {c['upstream'] or '(not set)'}")
+    if c["upstream"]:
+        a = answers(c["upstream"], timeout=4)
+        print(f"model         {c['upstream']} ({'answers' if a == 'ok' else 'certificate not trusted: paas-kit headroom ca <file.pem>' if a == 'tls' else 'NOT ANSWERING: requests through Headroom wait for it; check the address (https?)'})")
+        extra = site_cas(c)
+        if extra:
+            print(f"site CA       {', '.join(extra)} (Headroom trusts it with the VM's own list)")
+    else:
+        print("model         (not set)")
     print(f"new sessions  {'through Headroom' if via else 'straight to the model'}")
     try:
         ro = json.load(open(ROUTE)).get("omp") or {}

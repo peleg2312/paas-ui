@@ -450,7 +450,9 @@ edit("server/modules/providers/list/claude/claude-runtime.provider.ts",
       "    sdkOptions.mcpServers = {};\n"
       "    sdkOptions.strictMcpConfig = true;\n"
       "    sdkOptions.settingSources = [];\n"
-      "    sdkOptions.systemPrompt = PAAS_PLAIN_PROMPT;\n"
+      # Claude Code's own prompt with the plain-chat rules appended, not the rules alone: a prompt that does not open
+      # with "You are Claude Code" is refused by LLM gateways that admit only Claude Code (403 not_whitelisted)
+      "    sdkOptions.systemPrompt = { type: 'preset', preset: 'claude_code', excludeDynamicSections: true, append: PAAS_PLAIN_PROMPT };\n"
       "  }\n"),
      ("    const mcpServers = await loadMcpConfig(options.cwd);\n    if (mcpServers) {\n",
       "    const mcpServers = options.brain === false ? null : await loadMcpConfig(options.cwd);\n    if (mcpServers) {\n"))

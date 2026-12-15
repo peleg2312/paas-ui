@@ -62,7 +62,7 @@ SCHEMA = {
     "sign_in": {"groups": "list"},
     "git": {"host": str, "token": "secret"},
     "model": {"profile": str, "base_url": str, "name": str, "small_name": str, "context": int,
-              "effort": str, "key": str, "profiles": dict},
+              "effort": str, "key": str, "key_helper": str, "profiles": dict},
     "brains": {"list": dict, "default": "strlist", "required": "strlist"},
     "marketplace": {"git": str, "branch": str},
     "library": {"path": str},
@@ -557,9 +557,33 @@ def apply_model(c, dry):
                 note(f"would set the key of {n} from secret {key}")
             else:
                 run([pm, "key", n, "--no-apply"], stdin=open(os.path.join(SECRETS, key)).read(), quiet=True)
+        elif key == "sso-helper":
+            # a key file left from before (an earlier install, a migration) would win over the helper: everyone would
+            # share that one key instead of getting their own
+            kf = os.path.join(ETC, "models", f"{n}.key")
+            if os.path.exists(kf):
+                note(f"{n}: {'would remove' if dry else 'removed'} its shared key file: sso-helper gives each person their own key")
+                if not dry:
+                    os.remove(kf)
         note(f"{n}: {p['name']} at {p['base_url']}")
+    helper = m.get("key_helper")
+    if isinstance(helper, str) and helper.strip():
+        # model.key_helper: the site's own key command (an SSO helper printing each person's key, run as that person)
+        sh = os.path.join(ETC, "models", "site-helper")
+        try:
+            cur = open(sh).readline().strip()
+        except OSError:
+            cur = ""
+        if cur != helper.strip():
+            note(f"key helper: {'would write' if dry else 'wrote'} {sh}: {helper.strip()}")
+            if not dry:
+                os.makedirs(os.path.dirname(sh), exist_ok=True)
+                with open(sh + ".new", "w") as f:
+                    f.write(helper.strip() + "\n")
+                os.chmod(sh + ".new", 0o644)
+                os.replace(sh + ".new", sh)
     if m.get("key") == "sso-helper" and not os.path.exists(os.path.join(ETC, "models", "site-helper")):
-        note("model.key is sso-helper but /etc/paas/models/site-helper is missing: put the SSO key command there")
+        note("model.key is sso-helper but /etc/paas/models/site-helper is missing: give the SSO key command as model.key_helper")
     run([pm, "default", main, "--no-apply"], dry)    # people get it through paas-settings fix (drifted only)
 
 
