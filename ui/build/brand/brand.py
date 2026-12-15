@@ -161,6 +161,17 @@ strings("auth.json", login__description="Sign in with this VM's account",
         login__footerText="Runs on this VM · read-only toward infrastructure",
         login__placeholders__username="Your VM username", login__placeholders__password="Your VM password")
 
+# Claude Code updates come with `paas upgrade` packs, never from the Settings page (darksite egress #2, #4): an air-gapped
+# VM stalled ~4 s per person every 5 min asking registry.npmjs.org for the latest version, and "Update" ran
+# `claude update` (92 s, then a confusing error). The CLI service runs as on a hosting platform: no registry lookup, no
+# update button (POST .../cli/update answers 403), the installed version with "Updates are managed by your admin".
+# PAAS_CLI_UPDATES=1 in the UI's environment gives the upstream behaviour back (a VM that is online and wants it).
+edit("server/modules/providers/services/provider-cli.service.ts",
+     ("  platformMode: IS_PLATFORM,", "  platformMode: IS_PLATFORM || process.env.PAAS_CLI_UPDATES !== '1',"),
+     ("throw new AppError('The hosting platform manages the CLIs on this server.', {",
+      "throw new AppError('Updates are managed by your admin.', {"))
+strings("settings.json", agents__cli__platform="Updates are managed by your admin.")
+
 # HTTPS when PAAS_TLS_CERT / PAAS_TLS_KEY are set (install-ui.sh makes a certificate): the password is not sent in clear
 edit("server/index.ts",
      ("import http from 'http';", "import http from 'http';\nimport https from 'https';\nimport { readFileSync } from 'fs';"),
