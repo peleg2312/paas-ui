@@ -188,8 +188,11 @@ const LIVE_ID_RE = /^[A-Za-z0-9_-]{32}$/; // a live share's id (24 random bytes,
 const SESSION_ID_RE = /^[A-Za-z0-9_.:-]{1,200}$/;
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_FAILURES = 5;
-const MAX_IP_FAILURES = 30; // all names from one address (NAT users share it, so generous)
-const MAX_IP_BUSY = 4; // password checks running at once per address
+const MAX_IP_FAILURES = Math.max(5, Number(process.env.GATE_MAX_IP_FAILURES || 30) || 30); // all names from one address (NAT users share it, so generous)
+// password checks running at once per address; more wait for a slot (up to 20 s) instead of being refused: a VDI farm,
+// a Citrix server or the site proxy brings everyone from one address, and Monday 09:00 is 50 sign-ins at once
+const MAX_IP_BUSY = Math.max(1, Number(process.env.GATE_MAX_IP_BUSY || 16) || 16);
+const BUSY_WAIT_MS = 20000;
 const FAIL_MS = 3500; // every failed sign-in answers after at least this long: unknown user looks like a wrong password
 const BAD = 'Wrong username or password';
 const lockedUser = (min) => `Too many wrong passwords for this username from this computer. Try again in ${min} minute${min === 1 ? '' : 's'}.`;
@@ -506,8 +509,9 @@ const touch = (user) => lastSeen.set(user, Date.now());
 // a running Claude Code (or omp) of that user: the native binary (comm "claude") or the npm install (node
 // .../claude-code/cli.js); pgrep exit 1 = none; any other failure counts as "running" (do not stop). paas-user refresh
 // asks the same before restarting an instance for an update
+// pgrep exit 2 = no such user (deleted from the directory): nothing of theirs can run, so their instance may stop
 const hasClaude = (user) => new Promise((resolve) =>
-  execFile('pgrep', ['-u', user, '-f', '(^|/)(claude|omp)( |$)|claude-code/cli\\.js'], { timeout: 5000 }, (err) => resolve(!err || err.code !== 1)));
+  execFile('pgrep', ['-u', user, '-f', '(^|/)(claude|omp)( |$)|claude-code/cli\\.js'], { timeout: 5000 }, (err) => resolve(!err || (err.code !== 1 && err.code !== 2))));
 
 let sweeping = false;
 async function idleSweep() {
@@ -532,6 +536,44 @@ async function idleSweep() {
     }
   } finally { sweeping = false; }
 }
+
+// ---- people removed from the directory, or from every allowed group -------------------------------------------
+// At an AD site nobody runs `paas user lock`: the directory team deletes the account or takes it out of the group.
+// Every 5 minutes each account with a UI is checked; one that is gone (while the directory answers) or no longer in an
+// allowed group is locked the way paas-user lock does it (<user>.locked: the cookie stops working, schedules and
+// webhooks stop), its UI and run host are stopped and its open sockets closed. The lock says "auto:", so the person
+// gets back in by signing in again once they are allowed again (paas user unlock also works).
+const AUTO_LOCK = 'auto: no longer allowed to sign in (removed from the directory or from every allowed group)';
+async function directoryAnswers() { // one allowed directory group resolves (with only local groups: always)
+  const groups = allowedGroups().filter((g) => g !== 'paas-users');
+  if (!groups.length) return true;
+  for (const g of groups) if (await run('getent', ['group', g])) return true;
+  return false;
+}
+async function revokeIfGone(user) {
+  if (user === 'root' || !USER_RE.test(user) || fs.existsSync(`${ETC}/users/${user}.locked`)) return;
+  if (await run('getent', ['passwd', user])) { if (!(await run('id', ['-nG', '--', user])) || await allowed(user)) return; } // id failing: unknown
+  else if (!(await directoryAnswers())) return; // sssd / AD unreachable: unknown is not "removed"
+  else if (await run('getent', ['passwd', user])) return; // came back while we asked
+  log(`${user} is no longer allowed to sign in (account gone or in no allowed group): locking, stopping paas-ui@${user}`);
+  try { fs.writeFileSync(`${ETC}/users/${user}.locked`, `${AUTO_LOCK}\n`); } catch (e) { log(`cannot lock ${user}: ${e.message}`); }
+  for (const s of openSockets.get(user) || []) try { s.socket?.destroy(); } catch { /* gone */ }
+  await run('systemctl', ['stop', `paas-ui@${user}`, `paas-runner@${user}.socket`, `paas-runner@${user}.service`], 30000);
+  lastSeen.delete(user);
+  owned.delete(user);
+  dropPool(user);
+}
+let revoking = false;
+async function revokeSweep() {
+  if (revoking) return;
+  revoking = true;
+  try {
+    let names = [];
+    try { names = fs.readdirSync(`${ETC}/users`).filter((f) => f.endsWith('.env')).map((f) => f.slice(0, -4)); } catch { /* none */ }
+    for (const u of names) await revokeIfGone(u);
+  } catch (e) { log(`allowed-check sweep: ${e.message}`); } finally { revoking = false; }
+}
+const autoLocked = (user) => { try { return fs.readFileSync(`${ETC}/users/${user}.locked`, 'utf8').startsWith('auto:'); } catch { return false; } };
 
 // ---- session cookie: <user>.<expiry>.<hmac> --------------------------------------------------------------------
 
@@ -695,7 +737,7 @@ async function login(req, res, asJson) {
   const username = rawName.toLowerCase(); // sssd with case_sensitive = false resolves any case to one account
   const valid = USER_RE.test(username);
   const fail = async (status, msg, why, retryMin) => {
-    log(`sign-in failed user=${valid ? username : '(invalid)'} ip=${ip}${why ? ` (${why})` : ''}`);
+    log(`sign-in failed user=${valid ? username : `(invalid: ${JSON.stringify(rawName.slice(0, 64))})`} ip=${ip}${why ? ` (${why})` : ''}`);
     if (status === 401) await sleep(Math.max(0, FAIL_MS - (Date.now() - started)));
     if (retryMin) res.setHeader('retry-after', String(retryMin * 60));
     if (asJson) sendJson(res, status, { error: msg }); else sendPage(res, status, msg, valid ? username : '');
@@ -705,10 +747,12 @@ async function login(req, res, asJson) {
   const attempts = recent(key);
   if (attempts.length >= MAX_FAILURES) return fail(429, lockedUser(minutesLeft(attempts)), 'locked', minutesLeft(attempts));
   const perIp = recent(ip);
-  if (perIp.length >= MAX_IP_FAILURES || (busy.get(ip) || 0) >= MAX_IP_BUSY) {
+  if (perIp.length >= MAX_IP_FAILURES) {
     const m = minutesLeft(perIp);
     return fail(429, lockedIp(m), 'address limit', m);
   }
+  for (const end = Date.now() + BUSY_WAIT_MS; (busy.get(ip) || 0) >= MAX_IP_BUSY && Date.now() < end;) await sleep(150); // queue
+  if ((busy.get(ip) || 0) >= MAX_IP_BUSY) return fail(503, 'Many people are signing in right now. Try again in a moment.', 'address busy');
   attempts.push(Date.now()); // counted while it runs, so parallel guesses cannot get around the limit
   perIp.push(Date.now());
   busy.set(ip, (busy.get(ip) || 0) + 1);
@@ -726,6 +770,9 @@ async function login(req, res, asJson) {
     return fail(503, 'The VM did not answer in time. Try again in a moment.', 'password check timed out');
   }
   if (!ok) return fail(401, BAD, why);
+  if (autoLocked(username)) { // locked by the allowed-check sweep, allowed again now
+    try { fs.unlinkSync(`${ETC}/users/${username}.locked`); log(`${username} is allowed again: auto lock removed`); } catch { /* gone */ }
+  }
   const first = !fs.existsSync(envPath(username));
   const home = first ? null : await homeOf(username);
   if (first || !home || !fs.existsSync(`${home}/.claude/.paas-provisioned`)) await provisionUser(username);
@@ -890,7 +937,7 @@ function upgrade(req, socket, head) {
     up.write(`${raw}\r\n`);
     if (head.length) up.write(head);
     socket.setNoDelay(true);
-    const mine = { lastUsed: Date.now(), chat: req.url.split('?')[0] === '/ws' };
+    const mine = { lastUsed: Date.now(), chat: req.url.split('?')[0] === '/ws', socket };
     if (!openSockets.has(user)) openSockets.set(user, new Set());
     openSockets.get(user).add(mine);
     // a browser frame starts with 0x81/0x82 (text/binary) or 0x01/0x02/0x00 (fragments); 0x8A is a pong to the
@@ -1253,6 +1300,7 @@ server.keepAliveTimeout = 75000;
 server.on('upgrade', upgrade);
 server.listen(PORT, '0.0.0.0', () => log(`gate listening on https://0.0.0.0:${PORT}`));
 if (IDLE_MS) setInterval(() => idleSweep().catch((e) => log(`idle sweep: ${e.message}`)), 60000).unref();
+if (process.env.GATE_ALLOWED_CHECK !== '0') setInterval(() => revokeSweep(), Math.max(30, Number(process.env.GATE_ALLOWED_CHECK_S || 300) || 300) * 1000).unref(); // removed from AD / groups: locked within 5 min
 // ---- updates: an instance an update left on older files (its person had a chat running) restarts once that ends ----
 // install.sh restarts the idle instances at once (paas-user refresh --all) and names the busy ones in PENDING_DIR; this
 // looks there every 10 s (one readdir while nothing waits) and hands those names back to paas-user, which restarts each
