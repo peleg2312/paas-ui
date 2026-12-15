@@ -109,6 +109,7 @@ done
 say() { printf '\n== %s\n' "$*"; }
 note() { printf '   %s\n' "$*"; }
 TODO=""
+FAILED=""   # optional add-ons whose install failed: named again in the last line
 todo() { TODO="$TODO
  - $*"; }
 FQ=$(hostname -f 2>/dev/null || hostname)
@@ -396,7 +397,7 @@ else
   set --; [ -z "$KIT_UPSTREAM" ] || set -- --upstream "$KIT_UPSTREAM"
   if sh "$HERE/addons/paas-kit/install.sh" "$@" > /tmp/paas-kit-install.log 2>&1; then
     tail -4 /tmp/paas-kit-install.log | sed 's/^/   /'
-  else tail -6 /tmp/paas-kit-install.log | sed 's/^/   /'; todo "paas-kit: see /tmp/paas-kit-install.log (model address: --kit-upstream https://<the model address Claude uses>)"; fi
+  else tail -6 /tmp/paas-kit-install.log | sed 's/^/   /'; note "paas-kit: FAILED"; FAILED="${FAILED:+$FAILED, }paas-kit"; todo "paas-kit: see /tmp/paas-kit-install.log (model address: --kit-upstream https://<the model address Claude uses>)"; fi
 fi
 
 say "[10b/11] omp (second engine, self-hosted model via LiteLLM)"
@@ -408,7 +409,8 @@ else
   [ -z "$OMP_NAME" ] || set -- "$@" --name "$OMP_NAME"; [ -z "$OMP_CONTEXT" ] || set -- "$@" --context "$OMP_CONTEXT"
   [ -z "$OMP_COMPAT" ] || set -- "$@" --compat "$OMP_COMPAT"
   if sh "$HERE/addons/omp/install.sh" "$@" > /tmp/paas-omp-install.log 2>&1; then sed 's/^/   /' /tmp/paas-omp-install.log
-  else tail -6 /tmp/paas-omp-install.log | sed 's/^/   /'; todo "omp: see /tmp/paas-omp-install.log"; fi
+  else tail -6 /tmp/paas-omp-install.log | sed 's/^/   /'; note "omp: FAILED"; FAILED="${FAILED:+$FAILED, }omp"
+    todo "omp FAILED: it is not installed or not updated; see /tmp/paas-omp-install.log, fix it, then run this again"; fi
 fi
 
 say "[11/11] people"
@@ -429,7 +431,8 @@ install -m 755 "$HERE/server/paas-cleanup" "$P/bin/paas-cleanup"
 install -m 644 "$HERE/server/paas-backup.service" "$HERE/server/paas-backup.timer" "$HERE/server/paas-cleanup.service" "$HERE/server/paas-cleanup.timer" /etc/systemd/system/
 [ -f "$ETC/cleanup.env" ] || printf '# paas-cleanup (daily): days to keep; 0 keeps them for ever\nREPORT_DAYS=90\nSHARED_CHAT_DAYS=180\nTMP_DAYS=7\n' > "$ETC/cleanup.env"
 mkdir -p /etc/systemd/journald.conf.d
-if ! cmp -s "$HERE/server/journald-paas.conf" /etc/systemd/journald.conf.d/paas.conf; then
+# (no cmp: diffutils is not on a minimal RHEL 9)
+if [ "$(sha256sum < "$HERE/server/journald-paas.conf")" != "$(sha256sum 2>/dev/null < /etc/systemd/journald.conf.d/paas.conf)" ]; then
   install -m 644 "$HERE/server/journald-paas.conf" /etc/systemd/journald.conf.d/paas.conf
   systemctl restart systemd-journald 2>/dev/null || true
 fi
@@ -457,3 +460,6 @@ echo "Add people: paas-user add <name>   (or root's Users tab).  Add brains: paa
 echo "Settings: /etc/paas/paas.yaml, then paas apply   (paas config import writes it from this install; paas doctor checks)"
 echo "Update later: git pull && paas apply"
 [ -z "$TODO" ] || { echo; echo "left for you:$TODO"; }
+# optional add-ons that failed: one last line that says so (the rest of the VM works, so the exit code stays 0, like
+# any other item left for you; paas apply and paas upgrade go on)
+[ -z "$FAILED" ] || { echo; echo "FAILED: $FAILED did not install (the rest is installed; see \"left for you\" above)"; }

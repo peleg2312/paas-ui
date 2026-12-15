@@ -13,6 +13,11 @@ Flash) through the LiteLLM proxy, next to Claude Code, with the same brains, ski
 2. On the VM, as root: `sh install.sh --omp-url http://litellm:4000/v1 --omp-model deepseek-flash
    [--omp-name "DeepSeek V4.1 Flash"] [--omp-context 262144] [--omp-compat auto|deepseek|none]` (remembered in `/etc/paas/install.conf`; `--no-omp`
    leaves it out). It runs `addons/omp/install.sh`, which can also be run alone (`--help`).
+   With paas.yaml (docs/ADMIN.md) the same is `omp: on` (LiteLLM's address `model.base_url` + `/v1`, model
+   `model.name`) or a block `omp: {url, model, name, context, compat}`, then `paas apply`; `omp: off` leaves it out.
+   A paas.yaml without `omp:` keeps the flags' values in `install.conf`, so later runs without flags keep omp.
+   Needs no `xz` (python3's lzma unpacks the bundle when it is missing) and no diffutils. When the omp part fails,
+   the installer says `omp: FAILED`, lists it under "left for you" and ends with a `FAILED: omp ...` line.
 
 What lands on the VM:
 
