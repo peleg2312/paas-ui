@@ -147,6 +147,9 @@ def assemble(a):
                 blobs = Blobs()
             data = blobs.get(gb)
             if data is None or hashlib.sha256(data).hexdigest() != want.get(path):
+                if path.startswith("ui/bundle/paas-ui-") and ui_release_ready(cur):
+                    open(out, "w").close()    # a stand-in, as the small package that put this UI in left it
+                    continue
                 missing.append(path)
                 continue
             with open(out, "wb") as f:
@@ -161,6 +164,90 @@ def assemble(a):
              f"(your changes are merged in as usual)")
     with open(done, "w") as f:
         f.write(d["base"] + "\n")
+
+
+UI_RELEASES = R("/opt/paas/ui-releases")
+
+
+def ui_release_ready(cur):
+    """the UI release of the bundle in copy <cur> is installed (unpacked, same checksum)"""
+    try:
+        sums = open(os.path.join(cur, "ui", "bundle", "SHA256SUMS")).read()
+        return open(os.path.join(UI_RELEASES, sums[:12], ".bundle-sum")).read() == sums
+    except OSError:
+        return False
+
+
+def ui_stage():
+    """A small package with a new web UI: its release folder, made from the old one plus the changed files and checked
+    file by file against the new bundle's list, so ui/install-ui.sh finds it in place and unpacks nothing."""
+    if not os.path.exists(DELTA_FILE):
+        return
+    u = json.load(open(DELTA_FILE)).get("ui")
+    if not u:
+        return
+    new_id, old_id = u["new_sum"][:12], u["old_sum"][:12]
+    t = os.path.join(UI_RELEASES, new_id)
+    try:
+        if open(os.path.join(t, ".bundle-sum")).read() == u["new_sum"]:
+            return
+    except OSError:
+        pass
+    old = os.path.join(UI_RELEASES, old_id)
+    if not os.path.isdir(old):
+        die(f"the web UI this small package builds on is not in {old}: use the full package")
+    say(f"web UI: the new release {new_id} from {old_id} and the {len(u['files'])} files' list")
+    tmp = os.path.join(UI_RELEASES, ".offline-" + new_id)
+    shutil.rmtree(tmp, ignore_errors=True)
+    if subprocess.run(["cp", "-a", old, tmp]).returncode != 0:
+        shutil.rmtree(tmp, ignore_errors=True)
+        die(f"could not copy {old}")
+    if subprocess.run(["tar", "--no-same-owner", "-xzf", os.path.join(HERE, "ui-delta.tar.gz"), "-C", tmp]).returncode:
+        shutil.rmtree(tmp, ignore_errors=True)
+        die("could not unpack ui-delta.tar.gz: copy the package again")
+    files = u["files"]
+    for d, dirs, fs in os.walk(tmp, topdown=True):
+        for x in list(dirs) + fs:
+            full = os.path.join(d, x)
+            rel = os.path.relpath(full, tmp)
+            if rel == ".bundle-sum":
+                continue
+            if rel not in files:
+                if os.path.isdir(full) and not os.path.islink(full):
+                    shutil.rmtree(full)
+                    dirs.remove(x)
+                else:
+                    os.remove(full)
+    bad = []
+    for rel, (kind, mode, val) in files.items():
+        full = os.path.join(tmp, rel)
+        if kind == "d":
+            if not os.path.isdir(full):
+                bad.append(rel)
+        elif kind == "l":
+            if not os.path.islink(full) or os.readlink(full) != val:
+                bad.append(rel)
+        elif kind == "h":
+            tgt = files.get(val) or ["", 0, ""]
+            if os.path.islink(full) or not os.path.isfile(full) or sha256_of(full) != tgt[2]:
+                bad.append(rel)
+            else:
+                os.chmod(full, mode)
+        elif os.path.islink(full) or not os.path.isfile(full) or sha256_of(full) != val:
+            bad.append(rel)
+        else:
+            os.chmod(full, mode)
+    if bad:
+        shutil.rmtree(tmp, ignore_errors=True)
+        die(f"the web UI made from {old} does not match the new bundle ({len(bad)} files, e.g. {', '.join(bad[:4])}): "
+            f"use the full package")
+    with open(os.path.join(tmp, ".bundle-sum"), "w") as f:
+        f.write(u["new_sum"])
+    shutil.rmtree(t, ignore_errors=True)
+    os.rename(tmp, t)
+    if shutil.which("restorecon"):
+        subprocess.run(["restorecon", "-R", t], capture_output=True)
+    note(f"web UI release {new_id} ready (every file checked)")
 
 
 def load_history(name=""):
@@ -1171,6 +1258,8 @@ def wait_running(dst):
 def cmd_install(a, resume=False):
     need_root()
     src, rev = package()
+    if not os.path.exists(MARK) or resume:
+        ui_stage()      # a small package's new web UI, made and checked before anything else changes
     if os.path.exists(MARK):
         m = json.load(open(MARK))
         if not resume:
@@ -1347,6 +1436,7 @@ def parse(argv):
 
 
 def main():
+    os.umask(0o022)   # the new copy is code root runs: never group- or world-writable, whatever the shell's umask
     a = parse(sys.argv[1:])
     if a.get("no_source"):
         global current_source

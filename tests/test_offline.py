@@ -269,19 +269,7 @@ pk3 = os.path.join(T, "pkg3")
 os.makedirs(f"{pk3}/src")
 sh("sh", "-c", f"git -C {g} archive {V3} | tar -x -C {pk3}/src")
 sh("sh", "-c", f"cd {pk3}/src && find . -type f | sed 's#^\\./##' | sort | xargs sha256sum > ../SHA256SUMS")
-def lstree(rev):
-    t = {}
-    for e in sh("git", "-C", g, "ls-tree", "-r", rev).stdout.splitlines():
-        meta, path = e.split("\t", 1)
-        mode, _t, blob = meta.split()
-        t[path] = (mode, blob)
-    return t
-tb, tn = lstree(V2), lstree(V3)
-take = {p: v for p, v in tn.items() if tb.get(p) == v and v[0] in ("100644", "100755")}
-for p in take:
-    os.remove(f"{pk3}/src/{p}")
-json.dump({"base": V2, "base_short": V2[:7], "take": {p: v[1] for p, v in take.items()},
-           "modes": {p: v[0] for p, v in take.items()}}, open(f"{pk3}/DELTA.json", "w"))
+sh(sys.executable, "-I", f"{OFF}/make_delta.py", g, V2, V3, pk3)
 sh(sys.executable, "-I", f"{OFF}/build_history.py", g, V3, f"{pk3}/history")
 for f in ("install.sh", "paas_offline.py"):
     shutil.copy2(f"{OFF}/{f}", pk3)

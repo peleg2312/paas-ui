@@ -54,27 +54,8 @@ echo "1/4 the repository at $SHORT"
 git archive "$SHA" | tar -x -C "$W/$NAME/src"
 echo "2/4 checksums"
 (cd "$W/$NAME/src" && find . -type f | sed 's#^\./##' | LC_ALL=C sort | tr '\n' '\0' | xargs -0 sha256sum) > "$W/$NAME/SHA256SUMS"
-if [ -n "$DELTA" ]; then   # leave out what <old> already has: same file, same mode (DELTA.json lists them)
-  python3 -I - "$ROOT" "$BSHA" "$SHA" "$W/$NAME" <<'PY'
-import json, os, subprocess, sys
-root, base, new, pkg = sys.argv[1:]
-def tree(rev):
-    out = subprocess.run(["git", "-C", root, "ls-tree", "-r", "-z", rev], capture_output=True, check=True).stdout
-    t = {}
-    for e in out.split(b"\0"):
-        if e:
-            meta, path = e.split(b"\t", 1)
-            mode, _typ, blob = meta.decode().split()
-            t[path.decode()] = (mode, blob)
-    return t
-b, n = tree(base), tree(new)
-take = {p: v for p, v in n.items() if b.get(p) == v and v[0] in ("100644", "100755")}
-for p in take:
-    os.remove(os.path.join(pkg, "src", p))
-json.dump({"base": base, "base_short": base[:7], "take": {p: v[1] for p, v in take.items()},
-           "modes": {p: v[0] for p, v in take.items()}}, open(os.path.join(pkg, "DELTA.json"), "w"))
-print(f"   small package: {len(n) - len(take)} changed or new files, {len(take)} taken from {base[:7]} on the VM")
-PY
+if [ -n "$DELTA" ]; then   # leave out what <old> already has (DELTA.json lists it); the web UI as its changed files
+  python3 -I "$ROOT/scripts/offline/make_delta.py" "$ROOT" "$BSHA" "$SHA" "$W/$NAME"
   find "$W/$NAME/src" -depth -type d -empty -delete
   mkdir -p "$W/$NAME/src"
 fi
