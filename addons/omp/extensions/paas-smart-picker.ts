@@ -31,6 +31,12 @@
  *   smart-picker.tools / .skills / .docs = on   what may go behind search
  *   smart-picker.instructions = on         long MCP server instructions: rule lines and the first paragraph stay,
  *   smart-picker.instructions-max = 800    the rest is found with catalog_search (over this many characters)
+ *   smart-picker.lookup-hint = off         on: a bash call that looks for an MCP tool command on disk (`which mcp__x`,
+ *                                          `type`, `command -v`, `find / -name 'mcp__*'`) is answered with how to run it
+ *                                          instead: those commands live only inside omp's bash tool, so a lookup
+ *                                          always fails and costs the model a step or two. No prompt change. Off until
+ *                                          the A/B (scripts/ab-engines.py arm omp:mcp-lookup-hint) shows it on the
+ *                                          real model
  * /paas-picker shows the state. Off: only that command is registered; no tool, no prompt change.
  * Dependency-free (node:* only).
  */
@@ -88,6 +94,7 @@ export interface Settings {
 	skillBodyBytes: number;
 	instructions?: boolean;
 	instructionsMax?: number;
+	lookupHint?: boolean;
 }
 export function settings(): Settings {
 	const c = readConf();
@@ -102,6 +109,7 @@ export function settings(): Settings {
 		skillBodyBytes: num(c, `${NAME}.skill-body-bytes`, 4000),
 		instructions: isOn(conf(c, `${NAME}.instructions`, "on")),
 		instructionsMax: num(c, `${NAME}.instructions-max`, 800),
+		lookupHint: isOn(conf(c, `${NAME}.lookup-hint`, "off")),
 	};
 }
 
@@ -670,6 +678,25 @@ function cosine(a: number[] | undefined, b: number[] | undefined): number {
 	return na && nb ? d / Math.sqrt(na * nb) : 0;
 }
 
+// --- MCP command lookups ------------------------------------------------------------------------------------------
+const LOOKUP = /^\s*(?:which|whereis|type|hash|command\s+-[vV])\s+(?:-\S+\s+)*(mcp__[A-Za-z0-9_]+)\s*(?:2>\S+\s*)?$/;
+const FIND_MCP = /^\s*(?:find|locate|ls)\b[^|;&]*\bmcp__|\|\s*grep\b[^|;&]*\bmcp__/;
+/** The answer to a bash call that looks for an MCP tool command on disk (which / type / command -v / find ... mcp__),
+ * or null for any other command. omp mounts MCP tools as commands of its own bash tool, not as files, so such a lookup
+ * always fails; the answer says how to run the tool instead. Exported for tests. */
+export function mcpLookupAnswer(command: string, tools: Json[]): string | null {
+	const cmd = String(command ?? "");
+	const m = LOOKUP.exec(cmd);
+	if (!m && !FIND_MCP.test(cmd)) return null;
+	const head = "MCP tool commands are not files: `which`, `type`, `find` and `ls` cannot see them. They run only as commands of this bash tool, by name.";
+	if (m) {
+		const t = tools.find(x => x?.name === m[1] && x?.mcpServerName);
+		if (t) return `${head}\n\`${t.name}\` is the MCP tool ${t.mcpToolName ?? t.name} of server ${t.mcpServerName}. Run it directly:\n${toolUsage(t)}`;
+		return `${head}\nThere is no MCP tool command \`${m[1]}\`. Find the right one with \`${TOOL}\` (kind "tool", a few words of the task).`;
+	}
+	return `${head}\nFind the one you need with \`${TOOL}\` (kind "tool", a few words of the task); it returns the exact command and its arguments.`;
+}
+
 /** The answer of the search tool: the best matches, one per command / skill / doc, with their usage. */
 export function renderResults(ranked: Ranked[], top: number, skillBodyBytes: number, query: string): string {
 	const seen = new Set<string>();
@@ -1013,6 +1040,19 @@ export default function paasSmartPicker(pi: Json): void {
 		},
 	});
 	embedder = null;
+
+	// a lookup of an MCP tool command on disk can only fail: answer it with the tool's usage (no prompt change)
+	if (s.lookupHint) {
+		pi.on("tool_call", async (e: Json) => {
+			try {
+				if (String(e?.toolName) !== "bash") return undefined;
+				const answer = mcpLookupAnswer(String(e?.input?.command ?? ""), pi.getAllTools());
+				return answer ? { block: true, reason: answer } : undefined;
+			} catch {
+				return undefined;
+			}
+		});
+	}
 
 	pi.on("before_agent_start", async (event: Json, ctx: Json) => {
 		try {
