@@ -85,9 +85,19 @@ again and retries the request, so an expiring SSO key is renewed without an erro
 
 `paas brain on <brain>` adds the brain's marketplace to omp too (`omp plugin marketplace add <dir>`,
 `omp plugin install <plugin>@<marketplace> --scope user`); `off` uninstalls and removes it. omp reads Claude plugin
-marketplaces natively, so the brain's skills, commands and plugin MCP servers (`.mcp.json`) work there. All omp steps are
-best-effort: a failure is a `note:`, the Claude side is never affected. The state is in `~/.claude/paas-brains.json`
-(`"omp"` per brain), so a brain switched on before omp was installed is added at the next `paas brain sync`.
+marketplaces natively, so the brain's skills, agents, commands and plugin MCP servers (`.mcp.json`, named
+`<plugin>:<server>`, e.g. `mcp__paas_brain_san_powerflex_list_sdc`) work there. All omp steps are best-effort: a failure
+is a `note:`, the Claude side is never affected. The state is in `~/.claude/paas-brains.json` (`"omp"` per brain), so a
+brain switched on before omp was installed is added at the next `paas brain sync`.
+
+omp installs a **copy** of each plugin (`~/.omp/plugins/cache`), while Claude Code reads a directory marketplace in
+place. So when a brain changes (`paas brain update`), the next sync installs its plugins in omp again
+(`omp plugin install --force`); a failed install is tried again at the next sync. (Before this, omp answered "already
+installed" and kept the old copy.)
+
+Team brains (`paas team use <team>`) do the same: the active team's plugin is installed in omp too (state in
+`~/.claude/brain/teams/.omp.json`), installed again when the plugin folder changes (a `paas team sync` that only brings
+knowledge changes nothing in omp), and removed at `paas team off` or when another team is used.
 
 ## Headroom
 
@@ -477,7 +487,8 @@ Gaps:
 - Of `/etc/claude-code/managed-settings.json`, omp follows the hooks, deny/ask rules, env and enabled plugins' hooks;
   apiKeyHelper does not apply. Required brains reach omp through `paas brain sync`, but nothing stops a person from
   removing them in omp, or deleting the extension's marker line.
-- Claude agents (`~/.claude/agents`, brain agents) are not used by omp's task subagents.
+- Agents in your own `~/.claude/agents` are not used by omp's task subagents. Brain plugins' agents are (omp reads Claude
+  plugin agents, drops their `model:` so they run on the team model, and maps Claude tool names).
 - Per-project Claude MCP servers (`~/.claude.json` → `projects.<dir>.mcpServers`) are not mirrored; a project's
   `.mcp.json` / `.claude/mcp.json` is read by omp itself.
 - With omp's own defaults it tries public hosts at every start (model catalogs, some providers' discovery, local model

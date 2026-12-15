@@ -758,27 +758,35 @@ def omp(*args):
         return subprocess.CompletedProcess([c, *args], 1, "", str(e))
 
 
+OMP_STATE_V = 2   # 2: omp's copies are installed again when the brain changes (version 1 left them stale)
+
+
 def omp_on(n, d, mkt, ids, prev):
-    """The brain's marketplace and plugins in omp, the same way as in Claude Code; returns (state, notes)."""
+    """The brain's marketplace and plugins in omp, the same way as in Claude Code; returns (state, notes).
+    omp installs a copy of each plugin (~/.omp/plugins/cache), where Claude Code reads a directory marketplace in place:
+    when the brain changed, its plugins are installed again (--force), or omp would keep the old skills and MCP servers."""
     was = prev.get("omp") or {}
     if not omp_bin():
         return was, []
-    if was.get("head") == version(d) and was.get("plugins") == ids:
+    if was.get("head") == version(d) and was.get("plugins") == ids and was.get("v") == OMP_STATE_V:
         return was, []
     notes = []
     r = omp("plugin", "marketplace", "add", d)
-    if r and r.returncode and "already" not in (r.stdout + r.stderr).lower():
+    if r and r.returncode:                                      # known already: read its marketplace.json again
         r2 = omp("plugin", "marketplace", "update", mkt)
         if r2 and r2.returncode:
             notes.append(f"omp marketplace add: {(r.stderr or r.stdout).strip()[-300:]}")
     for i in was.get("plugins", []):
         if i not in ids:
             omp("plugin", "uninstall", i)
+    failed = False
     for i in ids:
-        r = omp("plugin", "install", i, "--scope", "user")
-        if r and r.returncode and "already" not in (r.stdout + r.stderr).lower():
+        r = omp("plugin", "install", i, "--scope", "user", "--force")   # --force: the brain's current files
+        if r and r.returncode:
+            failed = True
             notes.append(f"omp install {i}: {(r.stderr or r.stdout).strip()[-300:]}")
-    return {"head": version(d), "plugins": ids, "marketplace": mkt}, notes
+    # a failed install keeps no head, so the next sync tries again
+    return {"head": "" if failed else version(d), "plugins": ids, "marketplace": mkt, "v": OMP_STATE_V}, notes
 
 
 def omp_off(prev):

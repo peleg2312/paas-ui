@@ -851,6 +851,7 @@ def apply_external(team, say=True):
     write(STATE, json.dumps({"skills": [], "agents": [], "mcp": {}}) + "\n")
     write(os.path.join(BRAIN, "team"), team + "\n")
     write(os.path.join(TEAMS, ".applied"), json.dumps({"team": team, "external": True}) + "\n")
+    omp_team(team)
     if say:
         print(f"brain {team} ({t['title']}) active: plugin {t['plugin']}, {len(t['skills'])} skills, {len(t['agents'])} agents"
               + (f", MCP {', '.join(t['mcp'])}" if t["mcp"] else "") + (f", version {t['version']}" if t["version"] else "")
@@ -1651,6 +1652,82 @@ def claude(*args):
         return 127, str(e)
 
 
+OMP_STATE = os.path.join(TEAMS, ".omp.json")
+
+
+def omp_cmd():
+    """omp (Oh My Pi), the second engine: the active team's plugin reaches it too (best-effort, never fatal)"""
+    c = os.environ.get("OMP_CLI_PATH", "")
+    return c if c.startswith("/") and os.path.exists(c) else shutil.which("omp")
+
+
+def omp(*args):
+    try:
+        r = subprocess.run([omp_cmd(), "plugin"] + list(args), capture_output=True, text=True, timeout=180,
+                           stdin=subprocess.DEVNULL, cwd=os.path.expanduser("~"))
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except Exception as e:
+        return 127, str(e)
+
+
+def plugin_fingerprint(folder):
+    """digest() of a plugin folder without its .git (an external brain's plugin can be the clone itself)"""
+    parts = []
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = sorted(x for x in dirs if x != ".git")
+        for f in sorted(files):
+            try:
+                st = os.stat(os.path.join(root, f))
+            except OSError:
+                continue
+            parts.append("%s:%d:%d" % (os.path.relpath(os.path.join(root, f), folder), st.st_size, int(st.st_mtime)))
+    return hashlib.sha1("\n".join(parts).encode()).hexdigest()[:16]
+
+
+def omp_team(team):
+    """The active team's plugin in omp as well (omp reads only its own plugin registry, ~/.omp/plugins), or none.
+    omp installs a copy of a plugin where Claude Code reads the clone in place, so a changed plugin (a sync, a refresh)
+    is installed again (--force). The previous team's plugins and marketplace go. Kept in teams/.omp.json; a failure
+    is a note, the Claude side is never affected, and the next use / refresh / sync tries again."""
+    if not omp_cmd():
+        return
+    was = jload(OMP_STATE)
+    want = {}
+    if team:
+        tdir = team_dir(team)
+        e = external(tdir)
+        folder = os.path.join(tdir, e.get("dir") or ".") if e else plugin_dir(tdir)
+        if not folder or not os.path.isdir(folder):
+            return
+        want = {"team": team, "dir": tdir, "marketplace": e["marketplace"] if e else f"paas-brain-{team}",
+                "plugins": plugin_ids(team), "digest": plugin_fingerprint(folder)}
+    if was == want:
+        return
+    if was.get("marketplace") and (was.get("marketplace") != want.get("marketplace") or was.get("dir") != want.get("dir")):
+        for pid in was.get("plugins", []):
+            omp("uninstall", pid)
+        omp("marketplace", "remove", was["marketplace"])
+    else:
+        for pid in was.get("plugins", []):
+            if pid not in want.get("plugins", []):
+                omp("uninstall", pid)
+    if want:
+        rc, out = omp("marketplace", "add", want["dir"])
+        if rc:                                                # known already: read its marketplace.json again
+            rc, out = omp("marketplace", "update", want["marketplace"])
+            if rc:
+                print(f"note: omp: marketplace {want['marketplace']}: {out[-200:]}")
+        for pid in want["plugins"]:
+            rc, out = omp("install", pid, "--scope", "user", "--force")
+            if rc:
+                print(f"note: omp: plugin {pid} not installed: {out[-200:]}")
+                want["digest"] = ""                           # tried again next time
+    if want:
+        write(OMP_STATE, json.dumps(want, indent=2) + "\n")
+    elif os.path.exists(OMP_STATE):
+        os.remove(OMP_STATE)
+
+
 def apply_plugin(team, tdir):
     """plugin mode: this team's plugin installed and enabled from the person's clone (a marketplace added from a local
     path loads in place, so a sync brings new skills to the next session with no update step), every other local team's
@@ -1715,7 +1792,10 @@ def strip_settings_hooks():
 def apply(team, say=True, skills=True, plugin_cmds=True, persona=True):
     tdir = team_dir(team)
     if external(tdir):
-        return apply_external(team, say=say) if plugin_cmds else ext_info(tdir)
+        if plugin_cmds:
+            return apply_external(team, say=say)
+        omp_team(team)                                        # a sync of an external brain: omp's copy follows
+        return ext_info(tdir)
     clear_ext_env()                                           # an external brain's settings leave with it
     plug = plugin_dir(tdir)
     if not plug:
@@ -1741,6 +1821,7 @@ def apply(team, say=True, skills=True, plugin_cmds=True, persona=True):
     write(STATE, json.dumps({"skills": [], "agents": [], "mcp": apply_mcp(t, installed(), tdir)}, indent=2) + "\n")
     write(os.path.join(BRAIN, "team"), team + "\n")
     write(os.path.join(TEAMS, ".applied"), json.dumps({"team": team, "digest": digest(plug), "version": t.get("version", "")}) + "\n")
+    omp_team(team)                                            # omp's copy of the plugin follows (installed again when it changed)
     chats = os.path.expanduser("~/chats/CLAUDE.md")          # regenerated by the session-start hook from the new rules
     if os.path.exists(chats) and read(chats)[:40].startswith("<!-- generated by the brain"):
         os.utime(os.path.join(BRAIN, "storage.md"), None)
@@ -2027,6 +2108,7 @@ def off():
             write(pp, "")                                     # never a persona naming a brain that is off
         write(STATE, json.dumps({"skills": [], "agents": [], "mcp": {}}) + "\n")
         os.remove(os.path.join(BRAIN, "team"))
+        omp_team(None)
         print(f"no team: the {t} brain's plugin is disabled and its settings removed; its clone stays in {team_dir(t)}.")
         return
     plug = plugin_dir(team_dir(t))
@@ -2060,6 +2142,7 @@ def off():
     apply_mcp({"mcp": []}, old, team_dir(t))
     write(STATE, json.dumps({"skills": [], "agents": [], "mcp": {}}) + "\n")
     os.remove(os.path.join(BRAIN, "team"))
+    omp_team(None)
     print(f"no team: {t}'s plugin is disabled, its skills, agents and MCP servers with it (your own and marketplace ones stay); persona.md, storage.md and the "
           f"knowledge files are plain copies in {BRAIN} now, yours to edit; the team clone stays in {team_dir(t)}.\n"
           "Add skills from the marketplace (paas market add skill/<name>, or the Market tab); paas team use <team> joins a team again.")
