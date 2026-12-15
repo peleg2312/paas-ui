@@ -56,7 +56,7 @@
 # terminal) or read from the --*-file flags; they are never printed.
 set -eu
 umask 022           # what this writes (units, drop-ins, /opt/paas) must never be writable by others, whatever the caller's umask
-HERE=$(cd "$(dirname "$0")" && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd -P)   # the real folder: run from /opt/paas/source (a link), the link below must not point at itself
 # The usual way is paas (server/paas): one settings file, /etc/paas/paas.yaml (docs/ADMIN.md). Run with no flags, this
 # hands over to `paas install`; paas then runs this script itself (PAAS_FROM_APPLY=1). Flags still work as before.
 if [ $# = 0 ] && [ -z "${PAAS_FROM_APPLY:-}" ] && python3 -c 'import yaml' 2>/dev/null; then
@@ -149,7 +149,7 @@ install -m 755 "$HERE/tools/claude-tools/paas-library" "$P/bin/paas-library"
 install -m 755 "$HERE/market/paas_market.py" "$P/bin/paas-market"; ln -sfn "$P/bin/paas-market" /usr/local/bin/paas-market
 ln -sfn "$P/bin/paas-user" /usr/local/sbin/paas-user
 install -m 755 "$HERE/server/paas" "$P/bin/paas"; ln -sfn "$P/bin/paas" /usr/local/sbin/paas   # one admin command, paas.yaml
-ln -sfn "$HERE" "$P/source"                                   # where paas apply finds these files again
+[ "$HERE" != "$P/source" ] && ln -sfn "$HERE" "$P/source"                                   # where paas apply finds these files again
 ln -sfn "$P/bin/paas-brain" /usr/local/bin/paas-brain
 ln -sfn "$P/bin/paas-omp" /usr/local/bin/paas-omp
 ln -sfn "$P/bin/paas-open" /usr/local/bin/paas-open
