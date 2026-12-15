@@ -24,6 +24,7 @@ if command -v node >/dev/null; then
   run server "gate.js --self-test" node                     # idle stop and allowed-groups logic
   run ui/tabs/paas-brain "test_team_card.cjs" node          # the Team card in headless Chromium (SKIP without playwright)
   run ui/tabs/paas-brain "test_external_brain.cjs" node     # an external brain in the Brain tab (SKIP without playwright)
+  run ui/tabs/paas-brain "test_sync_bar.cjs" node           # the brain sync line and its fixes (SKIP without playwright)
   run ui/tabs/paas-users "test_vm_pane.cjs" node            # This VM: health, add-ons, paas.yaml check and save
   run ui/tabs/paas-status "test_checks.cjs" node             # certificate days left, model gateway probe
   run ui/tabs "test_shared_server.cjs" node                   # a failed command as one plain sentence (shared-server.js)
