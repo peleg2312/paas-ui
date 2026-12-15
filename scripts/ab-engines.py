@@ -1138,6 +1138,13 @@ def _num(x):
     return "-" if x is None else f"{round(x):,}"
 
 
+def _cached(rs):
+    """Share of the input tokens the model server reported as read from its prefix cache: a drop against the baseline
+    means the arm changes the start of its prompt between requests (each change re-reads the rest on the GPU)."""
+    tin = sum(r["tokens_in"] for r in rs)
+    return f"{100 * sum(r.get('cache_read') or 0 for r in rs) / tin:.0f}%" if tin else "-"
+
+
 def report(rows, title_extra="", baselines=()):
     eng = {r["arm"]: r["engine"] for r in rows}
     arms = sorted(eng, key=lambda x: (eng[x], x.split("@")[0] != eng[x], x))
@@ -1149,8 +1156,8 @@ def report(rows, title_extra="", baselines=()):
            f"{time.strftime('%Y-%m-%d %H:%M')} on {os.uname().nodename}" + (
                " - MOCK model: shows whether each arm delivers the data the answers need and whether the plumbing "
                "(MCP, hooks, edit formats, Headroom, rtk) works; it does not measure model reasoning" if mock else ""), "",
-           "| Arm | Engine | Changes | Passed | Pass rate | Median s/task | Total s | 1st request tokens | 1st output s | Input tokens | Output tokens | Verdict (vs baseline) |",
-           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+           "| Arm | Engine | Changes | Passed | Pass rate | Median s/task | Total s | 1st request tokens | 1st output s | Input tokens | Cached | Output tokens | Verdict (vs baseline) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for arm in arms:
         rs = [r for r in rows if r["arm"] == arm]
         spec = rs[0].get("spec", "")
@@ -1160,7 +1167,7 @@ def report(rows, title_extra="", baselines=()):
                    f"{100 * sum(r['ok'] for r in rs) / len(rs):.0f}% | {median([r['wall_s'] for r in rs])} | "
                    f"{round(sum(r['wall_s'] for r in rs), 1)} | {_num(median([r.get('first_in') for r in rs]))} | "
                    f"{median([r.get('first_output_s') for r in rs])} | {sum(r['tokens_in'] for r in rs):,} | "
-                   f"{sum(r['tokens_out'] for r in rs):,} | {vv}{'' if vv == 'baseline' else f' (vs {base})'} |")
+                   f"{_cached(rs)} | {sum(r['tokens_out'] for r in rs):,} | {vv}{'' if vv == 'baseline' else f' (vs {base})'} |")
     sets = sorted({r["set"] for r in rows})
     if len(sets) > 1:
         out += ["", "Per set: passed, median prompt tokens of the first request, input tokens of all requests.", "",
