@@ -76,7 +76,7 @@ person's model setup. The storage tasks still need the offline MCP servers and t
           the paas-claude-hooks extension reads a copy of ~/.claude (CLAUDE_CONFIG_DIR) whose settings.json also has
           the guard hook. via=direct / headroom / headroom-full / service picks the model address per arm: LiteLLM
           (route.json upstream), a Headroom started here as paas-kit runs it, or the VM's running Headroom; an omp
-          arm without via= goes straight to LiteLLM, so only the Headroom arms differ in that.
+          arm without via= uses the person's own models.yml address, the one their web chats use.
   Recommended: python3 scripts/ab-engines.py --set storage --repeat 3 --arms omp,omp:hashline,omp:headroom,...
   (see --list-arms). Use --repeat 3 or more: one run per task says little about a model that samples.
 
@@ -789,8 +789,9 @@ def managed_env():
 
 def resolve_via(arm, a):
     v = arm["via"]
-    if not v and not a["mock"] and arm["engine"] == "omp" and os.path.exists("/etc/paas-kit/route.json"):
-        v = "direct"     # real model: only the Headroom arms go through a Headroom; the rest straight to LiteLLM
+    # real model, no via=: the person's own models.yml address, exactly what their web chats use (their LiteLLM, or
+    # the VM's Headroom when paas-kit routes omp through it). route.json's / kit.json's upstream can be a gateway
+    # that serves only Claude Code, so it is used only when an arm asks for via=direct.
     if not v:
         return None
     if v.startswith("http"):
