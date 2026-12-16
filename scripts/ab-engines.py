@@ -320,6 +320,8 @@ def parse_omp(lines):
             m["tools"] += sum(1 for c in msg.get("content") or [] if c.get("type") == "toolCall")
             if msg.get("stopReason") == "error":
                 m["error"] = str(msg.get("errorMessage"))[:200]
+    if not m["error"] and m["turns"] and not (m["in"] or m["out"]):
+        m["error"] = "the model answered nothing (0 tokens): see .ab-omp.jsonl in the run's folder"
     return m
 
 
@@ -1078,6 +1080,9 @@ def run_one(arm, tid, rep, a):
         note = f"timed out after {a['timeout']}s"
     elif rc and not m["error"]:
         m["error"] = err[0].strip().splitlines()[-1][:200] if err[0].strip() else f"exit {rc}"
+    if not good and m["error"] and m["error"] not in (note or ""):
+        # the model's own error (a refused request, a TLS failure ...) explains a failed check better than the check
+        note = f"{note}; model error: {m['error']}" if note else m["error"]
     return {"arm": arm.get("label") or arm["name"], "engine": e, "task": tid, "set": t["set"], "kind": t["kind"], "rep": rep,
             "ok": good, "note": note or ("" if good else m["error"]), "wall_s": round(wall, 2),
             "first_output_s": round(first, 2) if first is not None else None, "peak_rss_mb": round(peak / 1024),
