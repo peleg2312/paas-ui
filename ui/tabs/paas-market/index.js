@@ -1389,9 +1389,9 @@ export function mount(container, api) {
   // do not rebuild the list under an open setup form
   q.addEventListener('input', () => { if (!grid.querySelector('.setup')) render(); });
   q.addEventListener('keydown', (e) => { if (e.key === 'Escape' && q.value) { e.stopPropagation(); q.value = ''; render(); } });
-  container.querySelectorAll('.bar [data-k]').forEach((b) => b.addEventListener('click', () => {
+  container.querySelectorAll('.filters [data-k]').forEach((b) => b.addEventListener('click', () => {
     kind = b.dataset.k;
-    container.querySelectorAll('.bar [data-k]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    container.querySelectorAll('.filters [data-k]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     render();
   }));
   container.querySelector('.sort').addEventListener('change', (e) => { sort = e.target.value; if (!grid.querySelector('.setup')) render(); });
