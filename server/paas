@@ -535,8 +535,9 @@ def log(msg):
 def adopt_hand_settings(c, st, dry):
     """Settings changed on the VM by hand (paas-kit headroom upstream, sed on omp's config.yml) that the installer would
     put back: taken into paas.yaml first, so an update or a repair keeps them. Only while paas.yaml says nothing of its
-    own about them (and, for Headroom, while model: is unchanged since the last apply: a new model.base_url is meant to
-    move Headroom too)"""
+    own about them, or its own value is the one the last apply used (headroom: unchanged since then: the address on the
+    VM was changed by hand after it); and, for Headroom, while model: is unchanged since the last apply: a new
+    model.base_url is meant to move Headroom too"""
     got = []
     m = c.get("model") if isinstance(c.get("model"), dict) else {}
     hr = c.get("headroom") if isinstance(c.get("headroom"), dict) else {}
@@ -545,9 +546,11 @@ def adopt_hand_settings(c, st, dry):
     except (OSError, ValueError):
         k = {}
     up = (k.get("upstream") or "").rstrip("/")
-    model_same = (st.get("sections") or {}).get("model") in (None, section_hash(c, "model"))
+    secs = st.get("sections") or {}
+    model_same = secs.get("model") in (None, section_hash(c, "model"))
+    hr_same = secs.get("headroom") == section_hash(c, "headroom")     # paas.yaml's headroom: as the last apply had it
     given = (render_install_conf(c).get("KIT_UPSTREAM") or "").rstrip("/")   # what the installer would give paas-kit
-    if up and given and not hr.get("upstream") and up != given and model_same:
+    if up and given and (not hr.get("upstream") or hr_same) and up != given and model_same:
         c.setdefault("headroom", {})
         c["headroom"] = {**(c["headroom"] or {}), "upstream": up}
         got.append(f"headroom.upstream {up}")

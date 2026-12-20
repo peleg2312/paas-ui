@@ -630,7 +630,7 @@ const SECTIONS = [
     <dt>Brain</dt><dd>A team's know-how for Claude: its rules, skills, agents and MCP servers. You use one brain at a time.</dd>
     <dt>Skill</dt><dd>A ready-made routine Claude follows, such as a health check or a weekly report. Each one is also a <code>/</code> command.</dd>
     <dt>Agent</dt><dd>A helper Claude hands part of a task to, such as a reviewer or a researcher.</dd>
-    <dt>MCP server</dt><dd>A live link from Claude to a system or data source: a storage array, a ticket queue, a database. Claude queries your systems through these.</dd>
+    <dt>MCP server</dt><dd>A live link from Claude to a system or data source: a monitoring system, a ticket queue, a database. Claude queries your systems through these.</dd>
     <dt>Connection</dt><dd>Your own signed-in link to an MCP server, with your token. You manage yours in ${tab('Marketplace')} → My connections.</dd>
     <dt>Plugin</dt><dd>A bundle you add in one go: skills, agents, MCP servers and helpers together. A team plugin is a whole brain.</dd>
     </dl>` },
