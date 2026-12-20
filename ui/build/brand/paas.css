@@ -1,4 +1,4 @@
-/* Peleg As A Service: the banner's violet -> mint gradient on top of CloudCLI's theme tokens (appended to src/index.css) */
+/* PaaS UI: the banner's violet -> mint gradient on top of CloudCLI's theme tokens (appended to src/index.css) */
 :root {
   --paas-gradient: linear-gradient(120deg, #a78bfa 0%, #818cf8 30%, #60a5fa 55%, #22d3ee 80%, #34d399 100%);
   /* "Prism Console" (DESIGN-DIRECTION.md): ink-tinted neutrals (hue 230-240), no beige floor, no pure black/white text.

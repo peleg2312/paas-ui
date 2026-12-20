@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Peleg As A Service: the banner printed when Claude Code starts (the `claude` wrapper, brain/install.sh) and,
+"""PaaS UI: the banner printed when Claude Code starts (the `claude` wrapper, brain/install.sh) and,
 with --login, at every login on the VM (/etc/profile.d, install-vm.sh --login-banner).
 Standard library only; fast (no network, no subprocess). Colours: 24-bit diagonal gradient when the terminal
 supports it, 256-colour fallback, plain text with NO_COLOR or when stdout is not a terminal; ASCII letters when
@@ -21,29 +21,20 @@ import socket
 import sys
 import time
 
-PELEG = [
-    "██████╗ ███████╗██╗     ███████╗ ██████╗ ",
-    "██╔══██╗██╔════╝██║     ██╔════╝██╔════╝ ",
-    "██████╔╝█████╗  ██║     █████╗  ██║  ███╗",
-    "██╔═══╝ ██╔══╝  ██║     ██╔══╝  ██║   ██║",
-    "██║     ███████╗███████╗███████╗╚██████╔╝",
-    "╚═╝     ╚══════╝╚══════╝╚══════╝ ╚═════╝ ",
-]
-SERVICE = [
-    " █████╗ ███████╗     █████╗     ███████╗███████╗██████╗ ██╗   ██╗██╗ ██████╗███████╗",
-    "██╔══██╗██╔════╝    ██╔══██╗    ██╔════╝██╔════╝██╔══██╗██║   ██║██║██╔════╝██╔════╝",
-    "███████║███████╗    ███████║    ███████╗█████╗  ██████╔╝██║   ██║██║██║     █████╗  ",
-    "██╔══██║╚════██║    ██╔══██║    ╚════██║██╔══╝  ██╔══██╗╚██╗ ██╔╝██║██║     ██╔══╝  ",
-    "██║  ██║███████║    ██║  ██║    ███████║███████╗██║  ██║ ╚████╔╝ ██║╚██████╗███████╗",
-    "╚═╝  ╚═╝╚══════╝    ╚═╝  ╚═╝    ╚══════╝╚══════╝╚═╝  ╚═╝  ╚═══╝  ╚═╝ ╚═════╝╚══════╝",
+LOGO = [
+    "██████╗  █████╗  █████╗ ███████╗    ██╗   ██╗██╗",
+    "██╔══██╗██╔══██╗██╔══██╗██╔════╝    ██║   ██║██║",
+    "██████╔╝███████║███████║███████╗    ██║   ██║██║",
+    "██╔═══╝ ██╔══██║██╔══██║╚════██║    ██║   ██║██║",
+    "██║     ██║  ██║██║  ██║███████║    ╚██████╔╝██║",
+    "╚═╝     ╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝     ╚═════╝ ╚═╝",
 ]
 ASCII = [
-    " ____      _               _          _       ____                  _          ",
-    "|  _ \\ ___| | ___  __ _   / \\   ___  / \\     / ___|  ___ _ ____   _(_) ___ ___ ",
-    "| |_) / _ \\ |/ _ \\/ _` | / _ \\ / __|/ _ \\    \\___ \\ / _ \\ '__\\ \\ / / |/ __/ _ \\",
-    "|  __/  __/ |  __/ (_| |/ ___ \\\\__ \\ ___ \\    ___) |  __/ |   \\ V /| | (_|  __/",
-    "|_|   \\___|_|\\___|\\__, /_/   \\_\\___/_/   \\_\\  |____/ \\___|_|    \\_/ |_|\\___\\___|",
-    "                  |___/                                                       ",
+    " ____             ____    _   _ ___ ",
+    "|  _ \\ __ _  __ _/ ___|  | | | |_ _|",
+    "| |_) / _` |/ _` \\___ \\  | | | || | ",
+    "|  __/ (_| | (_| |___) | | |_| || | ",
+    "|_|   \\__,_|\\__,_|____/   \\___/|___|",
 ]
 TAGLINE = "Claude Code for your team"
 STOPS = [(167, 139, 250), (129, 140, 248), (96, 165, 250), (34, 211, 238), (52, 211, 153)]  # violet -> mint
@@ -235,18 +226,16 @@ def main():
         cols -= 4                                        # Claude Code's "▎ " bar and indent
     p, uni = Paint("plain" if announce and os.getenv("NO_COLOR") else "truecolor" if announce else colour_mode()), utf8()
     out, logo_w = [""], 48
-    if uni and cols >= 90:
-        blocks = PELEG + [""] + SERVICE                  # one gradient over both words, each word centred
-        art = p.art(blocks, max(len(l) for l in blocks), 0, len(blocks))
-        out += center_block(art[:len(PELEG)], len(PELEG[0]), cols) + [""]
-        out += center_block(art[len(PELEG) + 1:], len(SERVICE[0]), cols)
-        logo_w = len(SERVICE[0])
-    elif cols >= 82:
+    if uni and cols >= len(LOGO[0]) + 4:
+        width = len(LOGO[0])
+        out += center_block(p.art(LOGO, width, 0, len(LOGO)), width, cols)
+        logo_w = width
+    elif cols >= len(ASCII[0]) + 4:
         width = max(len(l) for l in ASCII)
         out += center_block(p.art(ASCII, width, 0, len(ASCII)), width, cols)
         logo_w = width
     else:
-        title = "✦  P E L E G   A S   A   S E R V I C E  ✦" if uni else "*  P E L E G   A S   A   S E R V I C E  *"
+        title = "✦  P A A S   U I  ✦" if uni else "*  P A A S   U I  *"
         out.append(center(p.art([title], len(title), 0, 1)[0], cols))
     n = min(cols - 4, logo_w)
     out.append(center(p.rule(n, "━" if uni else "-"), cols))

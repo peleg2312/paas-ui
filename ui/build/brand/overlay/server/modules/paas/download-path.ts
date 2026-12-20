@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
 
 /**
- * Peleg As A Service: which file a reference in the chat means, and how it is sent (download.routes.ts).
+ * PaaS UI: which file a reference in the chat means, and how it is sent (download.routes.ts).
  * Node built-ins only, so tests/test_download_path.mjs runs it as is (node strips the types).
  *
  * A reference is what Claude wrote: an absolute path, ~ or ~user, a path relative to the chat's project folder or

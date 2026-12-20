@@ -3,7 +3,7 @@
   "displayName": "Marketplace",
   "version": "1.0.0",
   "description": "Search the VM's skills, agents and MCP servers and add the ones you want to your own Claude.",
-  "author": "Peleg As A Service",
+  "author": "PaaS UI",
   "icon": "icon.svg",
   "type": "module",
   "slot": "tab",

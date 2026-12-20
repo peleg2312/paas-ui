@@ -1,4 +1,4 @@
-// Peleg As A Service: omp's model menu and memory meter come from the person's omp config files.
+// PaaS UI: omp's model menu and memory meter come from the person's omp config files.
 //   - the menu lists the models of ~/.omp/agent/models.yml (not omp's whole catalog), "Default" first, named after the
 //     default model and with its effort menu (a new chat has "Default" selected, and the composer offers effort only
 //     for the selected model);

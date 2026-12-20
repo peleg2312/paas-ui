@@ -1062,7 +1062,7 @@ export function mount(container) {
       ${GROUPS.map(([g, ids]) => `<div class="grp"><div class="gl" id="ph-g-${slug(g)}">${esc(g)}</div><ol class="toc" aria-labelledby="ph-g-${slug(g)}">${ids.filter((id) => BY_ID[id]).map((id) => `<li><a href="#help-${id}" data-s="${id}"><span>${esc(BY_ID[id].title)}</span></a></li>`).join('')}</ol></div>`).join('')}
       <div class="sr" role="status" aria-live="polite"></div>
     </nav>
-    <main tabindex="-1"><div class="doc"><div class="in">${header('How to use Peleg As A Service', 'What every part does, and how to get the most out of it.')}
+    <main tabindex="-1"><div class="doc"><div class="in">${header('How to use PaaS UI', 'What every part does, and how to get the most out of it.')}
     <div class="gs" hidden></div>
     ${ORDER.map((id) => sectionHtml(BY_ID[id])).join('')}
     <div class="none" hidden></div></div>

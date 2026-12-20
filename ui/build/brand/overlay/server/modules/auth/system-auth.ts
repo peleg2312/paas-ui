@@ -1,7 +1,7 @@
 import pty from 'node-pty';
 
 /**
- * Peleg As A Service: sign in with a VM account instead of a web-only one. The password is checked by the system
+ * PaaS UI: sign in with a VM account instead of a web-only one. The password is checked by the system
  * itself (`su <user>`, setuid, PAM: the same check as a console login), so it never lands in the UI's database.
  * Accounts allowed: PAAS_LOGIN_USERS (default "root"). No sign-up: accounts come from the VM.
  */

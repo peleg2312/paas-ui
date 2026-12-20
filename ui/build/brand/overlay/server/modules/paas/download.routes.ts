@@ -12,7 +12,7 @@ import { contentDisposition, defaultBlocked, parseRange, resolveReference, zipDi
 import type { Found, Resolution } from './download-path.js';
 
 /**
- * Peleg As A Service: download any file (or folder, as a zip) Claude names in the chat, wherever it is, as long as
+ * PaaS UI: download any file (or folder, as a zip) Claude names in the chat, wherever it is, as long as
  * the signed-in account can read it (the UI runs as that account; download-path.ts refuses this server's secrets).
  *
  *   GET  /api/paas/download/prepare?path=&project=&session=   signed in: finds the file, answers

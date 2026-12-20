@@ -1,5 +1,5 @@
 #!/bin/sh
-# "Peleg As A Service" banner at every interactive login on this VM - SSH, console and terminal windows,
+# "PaaS UI" banner at every interactive login on this VM - SSH, console and terminal windows,
 # every user - with a system card (host, OS, uptime, load, memory, disk). Needs root:
 #   sudo sh tools/look/login-banner.sh       install / update        (install.sh --login-banner runs this)
 #   sudo sh tools/look/login-banner.sh --remove   remove everything it added
@@ -27,7 +27,7 @@ cp "$HERE/banner/paas-banner.py" "$SHARE/paas-banner.py"
 chmod 755 "$SHARE"
 chmod 644 "$SHARE/paas-banner.py"
 cat > "$PROFILE" <<'EOF'
-# Peleg As A Service login banner (paas-ui tools/look/login-banner.sh; remove: install.sh --no-login-banner)
+# PaaS UI login banner (paas-ui tools/look/login-banner.sh; remove: install.sh --no-login-banner)
 case "$-" in
   *i*)
     if [ -z "${PAAS_BANNER_SHOWN:-}" ] && [ -t 1 ] && command -v python3 >/dev/null 2>&1; then

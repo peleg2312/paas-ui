@@ -1,4 +1,4 @@
-// Peleg As A Service: omp's own plan mode in the web UI (omp-host, the chat's Plan mode). The model submits its plan
+// PaaS UI: omp's own plan mode in the web UI (omp-host, the chat's Plan mode). The model submits its plan
 // with `propose <slug>` (a bash command when omp mounts tool commands, else a tool); the chat draws the plan card
 // (ExitPlanMode) as soon as the call is written, fills in the plan when omp asks to approve it, and a reload reads
 // the plan again from the session's `local` folder.

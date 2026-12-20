@@ -1,4 +1,4 @@
-// Peleg As A Service: the composer's context counter never shows "0" because a model streamed its usage late.
+// PaaS UI: the composer's context counter never shows "0" because a model streamed its usage late.
 // Run on a branded checkout (brand.py applied):
 //   cp ui/build/brand/tests/paas-context-budget.test.ts <checkout>/server/modules/providers/tests/
 //   npx tsx --tsconfig server/tsconfig.json --test server/modules/providers/tests/paas-context-budget.test.ts

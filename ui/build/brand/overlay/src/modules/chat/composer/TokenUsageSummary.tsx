@@ -1,4 +1,4 @@
-// Peleg As A Service (replaces upstream's TokenUsageSummary): the composer's context button shows how full Claude's
+// PaaS UI (replaces upstream's TokenUsageSummary): the composer's context button shows how full Claude's
 // working memory for this chat is - a ring that fills and turns amber / red, "Memory 34%" - instead of a bare token
 // count; the tooltip says what it means and what to do. A click opens the details (/cost).
 import { memo } from 'react';

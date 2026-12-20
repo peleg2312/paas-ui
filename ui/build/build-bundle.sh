@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the offline "Peleg As A Service" web UI bundle (CloudCLI, siteboon/claudecodeui, AGPL-3.0, branded by
+# Build the offline "PaaS UI" web UI bundle (CloudCLI, siteboon/claudecodeui, AGPL-3.0, branded by
 # brand/brand.py) for the RHEL 9 x86_64 VM: Node.js + the built app + its Linux node_modules, split into
 # ui/bundle/paas-ui-<version>.tar.gz.part-* (45 MB each, like the library). Needs internet, git, node/npm and
 # docker (colima on a Mac). The client and server are built here (plain JS); the native modules (better-sqlite3,

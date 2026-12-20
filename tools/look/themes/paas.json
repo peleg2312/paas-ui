@@ -1,5 +1,5 @@
 {
-  "name": "Peleg As A Service",
+  "name": "PaaS UI",
   "base": "dark",
   "overrides": {
     "claude": "#af87ff",

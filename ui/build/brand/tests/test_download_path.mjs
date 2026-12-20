@@ -1,4 +1,4 @@
-// Peleg As A Service: which file a chat reference means and how it is sent (overlay/server/modules/paas/download-path.ts).
+// PaaS UI: which file a chat reference means and how it is sent (overlay/server/modules/paas/download-path.ts).
 //   node ui/build/brand/tests/test_download_path.mjs        (scripts/run_tests.sh runs it; Node 22.18+ reads the .ts as is)
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

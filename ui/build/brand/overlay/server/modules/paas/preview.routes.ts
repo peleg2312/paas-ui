@@ -12,7 +12,7 @@ import { execFile } from 'node:child_process';
 import { appConfigDb, sessionsDb } from '../database/index.js';
 
 /**
- * Peleg As A Service: the Browser tab. Pages served on this VM, shown inside the UI:
+ * PaaS UI: the Browser tab. Pages served on this VM, shown inside the UI:
  *   /preview/<port>/<path>   a web app listening on that port, owned by this account (FastAPI docs, Grafana, ...)
  *   /preview/~/<path>        a file under the home folder (HTML reports with their pictures)
  *   /preview/_open           the last page `paas-open` asked for (the Browser tab polls it)

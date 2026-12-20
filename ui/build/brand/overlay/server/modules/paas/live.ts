@@ -1,5 +1,5 @@
 /**
- * Peleg As A Service: live shared chats (docs/LIVE-SHARE.md). The sign-in gate pipes a colleague's socket to
+ * PaaS UI: live shared chats (docs/LIVE-SHARE.md). The sign-in gate pipes a colleague's socket to
  * `/paas-live` on the chat owner's instance, with a handshake signed by this instance's own secret. One socket serves
  * one session: its history, its live events (the same ones the owner's tabs get, with their seq, so a reconnect
  * replays what it missed from the run registry's buffer), who is watching, and, for people with send access, sending

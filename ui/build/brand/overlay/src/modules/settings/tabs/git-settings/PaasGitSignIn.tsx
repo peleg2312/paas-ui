@@ -9,7 +9,7 @@ import SettingsSection from '@/modules/settings/SettingsSection';
 type Cred = { host: string; username: string };
 
 /**
- * Peleg As A Service: sign in to a git server with a username and a token or password (name and email alone
+ * PaaS UI: sign in to a git server with a username and a token or password (name and email alone
  * cannot push). Kept by git itself for this VM account (~/.git-credentials); the secret is never shown again.
  */
 export default function PaasGitSignIn() {
