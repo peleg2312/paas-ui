@@ -628,6 +628,28 @@ class Paas(unittest.TestCase):
         self.paas("apply")
         self.assertEqual(self.conf()["KIT_UPSTREAM"], "http://gw2.site")
 
+    def test_apply_keeps_headroom_address_set_by_hand_after_paas_yaml_had_one(self):
+        # paas.yaml already names a Headroom address (an earlier apply used it); then paas-kit is pointed elsewhere by
+        # hand: the next apply (an upgrade's) keeps the hand-set address instead of putting the old one back
+        os.makedirs(os.path.join(self.t, "kit"))
+        kit = os.path.join(self.t, "kit", "kit.json")
+        with open(kit, "w") as f:
+            json.dump({"upstream": "http://127.0.0.1:9", "headroom": True}, f)
+        self.write("model: {base_url: http://gw.site, name: m}\nheadroom: {upstream: 'http://127.0.0.1:9'}\n")
+        self.paas("apply")
+        with open(kit, "w") as f:
+            json.dump({"upstream": "https://gw.example.test", "headroom": True}, f)
+        self.paas("apply")
+        import yaml
+        c = yaml.safe_load(open(os.path.join(self.etc, "paas.yaml")))
+        self.assertEqual(c["headroom"], {"upstream": "https://gw.example.test"})
+        self.assertEqual(self.conf()["KIT_UPSTREAM"], "https://gw.example.test")
+        self.assertFalse([x for x in self.calls() if x == "paas-kit headroom upstream http://127.0.0.1:9"])
+        # a new address written into paas.yaml by the admin wins over kit.json
+        self.write("model: {base_url: http://gw.site, name: m}\nheadroom: {upstream: 'https://gw3.site'}\n")
+        self.paas("apply")
+        self.assertEqual(self.conf()["KIT_UPSTREAM"], "https://gw3.site")
+
 
 if __name__ == "__main__":
     unittest.main()
