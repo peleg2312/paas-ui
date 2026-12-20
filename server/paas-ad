@@ -347,7 +347,7 @@ def hosts_text(current, servers):
     return "\n".join(out) + "\n"
 
 
-def write_if_changed(path, text, mode, dry):
+def write_if_changed(path, text, mode, dry, in_place=False):
     try:
         old = open(path).read()
     except OSError:
@@ -358,6 +358,10 @@ def write_if_changed(path, text, mode, dry):
         note(f"would write {path}")
         return True
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    if in_place:                       # /etc/hosts may be a mount (containers) or watched: written where it is
+        with open(path, "w") as f:
+            f.write(text)
+        return True
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".paas-")
     with os.fdopen(fd, "w") as f:
         f.write(text)
@@ -468,7 +472,7 @@ def apply(dry=False):
             cur_hosts = open(HOSTS).read()
         except OSError:
             cur_hosts = ""
-        if write_if_changed(HOSTS, hosts_text(cur_hosts, servers), 0o644, dry):
+        if write_if_changed(HOSTS, hosts_text(cur_hosts, servers), 0o644, dry, in_place=True):
             note(f"{HOSTS}: " + (", ".join(f"{s['host']}={s['ip']}" for s in servers if s["ip"]) or "paas block removed"))
         text = render_ldaps(a, sign_in_groups(c, local=True), read_secret(a["bind_password"]))
         changed |= write_if_changed(os.path.join(SSSD, "sssd.conf"), text, 0o600, dry)
@@ -533,7 +537,7 @@ def remove(dry):
     try:
         cur = open(HOSTS).read()
         if HOSTS_BEGIN in cur:
-            write_if_changed(HOSTS, hosts_text(cur, []), 0o644, dry)
+            write_if_changed(HOSTS, hosts_text(cur, []), 0o644, dry, in_place=True)
             done = True
     except OSError:
         pass

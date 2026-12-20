@@ -25,7 +25,7 @@ docker run -d --name $DC --hostname dc1 --network $NET --network-alias dc1.corp.
 for i in $(seq 90); do docker exec $DC sh -c 'test -f /var/lib/samba/private/tls/ca.pem && samba-tool user list' >/dev/null 2>&1 && break; sleep 2; done
 docker exec -i $DC sh -s <<'EOS' 2>&1 | grep -v -e deprecated -e '^$' | sed 's/^/   /'
 set -e
-st() { samba-tool "$@" 2>&1 | grep -v deprecated; }
+st() { samba-tool "$@" > /tmp/st.out 2>&1 || { cat /tmp/st.out; exit 1; }; grep -v deprecated /tmp/st.out || true; }
 for u in svc-paas alice bob carol dave erin; do st user create $u "$(cat /run/secrets/$u)"; done
 st user disable erin
 st group add AI-Users; st group add "Storage Eng"; st group add Storage-Leads
