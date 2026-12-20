@@ -1,4 +1,4 @@
-// Peleg As A Service: omp runs MCP tools as bash commands (`mcp__grafana_query_range -j '{...}'`), so an omp chat
+// PaaS UI: omp runs MCP tools as bash commands (`mcp__grafana_query_range -j '{...}'`), so an omp chat
 // showed every MCP call as a raw shell line. A line that only runs one MCP command is now that tool's own card, named
 // `mcp__<server>__<tool>` like Claude's (server names from ~/.omp/agent/mcp.json and omp's installed plugins), with its
 // arguments; grep / glob are the Grep / Glob rows. Run on a branded checkout (brand.py applied):

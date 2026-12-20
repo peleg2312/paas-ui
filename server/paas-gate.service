@@ -1,5 +1,5 @@
 [Unit]
-Description=Peleg As A Service sign-in gate (https; port and idle stop in /etc/paas/gate.env)
+Description=PaaS UI sign-in gate (https; port and idle stop in /etc/paas/gate.env)
 After=network-online.target
 Wants=network-online.target
 

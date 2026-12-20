@@ -1,4 +1,4 @@
-// Peleg As A Service: the UI leaves the next send-later time in ~/.cloudcli/paas-next-scheduled-message, so root's
+// PaaS UI: the UI leaves the next send-later time in ~/.cloudcli/paas-next-scheduled-message, so root's
 // paas-schedule timer can start an idle-stopped UI in time (darksite F18).
 // Run on a branded checkout (brand.py applied):
 //   mkdir -p <checkout>/server/modules/scheduled-messages/tests

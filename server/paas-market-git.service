@@ -1,5 +1,5 @@
 [Unit]
-Description=Peleg As A Service: Marketplace in git (pull, commit what people published, push)
+Description=PaaS UI: Marketplace in git (pull, commit what people published, push)
 After=network-online.target
 Wants=network-online.target
 ConditionPathExists=/etc/paas/market/git.json

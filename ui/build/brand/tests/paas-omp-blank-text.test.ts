@@ -1,4 +1,4 @@
-// Peleg As A Service: DeepSeek (through LiteLLM) writes a blank text block ("\n\n", ".") beside most tool calls. In an
+// PaaS UI: DeepSeek (through LiteLLM) writes a blank text block ("\n\n", ".") beside most tool calls. In an
 // omp chat each one was an empty row with a lone dot between the steps of a turn. Live and after a reload, a block
 // with no letter or digit (and at most 3 marks) is no row; a real reply still streams from its first character.
 // Run on a branded checkout (brand.py applied):

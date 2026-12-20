@@ -1,5 +1,5 @@
 [Unit]
-Description=Peleg As A Service run host socket for %i
+Description=PaaS UI run host socket for %i
 # The UI server (paas-ui@%i) connects here; systemd starts paas-runner@%i.service on the first connection and keeps
 # listening after the host exits idle, so the next chat turn starts it again. Only %i can connect (0600).
 

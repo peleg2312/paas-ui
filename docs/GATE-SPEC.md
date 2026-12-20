@@ -82,7 +82,7 @@ stopping. An unchanged install restarts nothing, and the gate itself restarts on
 
 ### 4.3 Sign-in
 - One sign-in page at `GET /` when there is no valid gate session, styled like the current UI sign-in (logo, title
-  "Peleg As A Service", "Sign in with this VM's account"). No sign-up.
+  "PaaS UI", "Sign in with this VM's account"). No sign-up.
 - `POST /paas-gate/login` with username + password:
   1. Rate limit: 5 failures within 10 minutes per `username|client IP`, 30 per client IP, 4 password checks at once
      per client IP → HTTP 429. A request body not complete after 10 s is dropped.

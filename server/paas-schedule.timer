@@ -1,5 +1,5 @@
 [Unit]
-Description=Peleg As A Service: Schedule tab clock, every minute
+Description=PaaS UI: Schedule tab clock, every minute
 
 [Timer]
 OnCalendar=*-*-* *:*:00

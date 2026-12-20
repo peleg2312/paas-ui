@@ -3,7 +3,7 @@
   "displayName": "Chats",
   "version": "1.0.0",
   "description": "Search all your chats, and share a chat with colleagues as a read-only link or as a copy they can continue.",
-  "author": "Peleg As A Service",
+  "author": "PaaS UI",
   "icon": "icon.svg",
   "type": "module",
   "slot": "tab",

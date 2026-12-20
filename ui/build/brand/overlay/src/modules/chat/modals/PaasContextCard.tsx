@@ -1,4 +1,4 @@
-// Peleg As A Service: the details behind the composer's "Memory" button (the /cost modal), in plain words - how full
+// PaaS UI: the details behind the composer's "Memory" button (the /cost modal), in plain words - how full
 // Claude's memory for this chat is, what fills it, and what to do about it. Replaces upstream's token table.
 import type { CostCommandData } from '@/shared/types';
 import { formatTokens, LEVEL_STYLE, readContextMeter } from '@/modules/chat/composer/paasContextMeter';

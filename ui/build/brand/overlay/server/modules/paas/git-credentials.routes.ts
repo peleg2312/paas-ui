@@ -6,7 +6,7 @@ import path from 'node:path';
 import express from 'express';
 
 /**
- * Peleg As A Service: sign in to a git server (GitLab, Bitbucket, GitHub, ...) with a username and a token or
+ * PaaS UI: sign in to a git server (GitLab, Bitbucket, GitHub, ...) with a username and a token or
  * password, so pushes and pulls from this account work without asking. Stored by git itself (`git credential
  * approve` with the "store" helper: ~/.git-credentials, mode 600, this VM account only); listed without the secret.
  * Signed-in only (mounted behind authenticateToken).

@@ -1,4 +1,4 @@
-// Peleg As A Service: the Settings page never asks registry.npmjs.org for the latest CLI and never runs `claude update`
+// PaaS UI: the Settings page never asks registry.npmjs.org for the latest CLI and never runs `claude update`
 // (darksite egress #2, #4): updates come with `paas upgrade`. PAAS_CLI_UPDATES=1 gives the upstream behaviour back.
 // Run on a branded checkout (brand.py applied):
 //   mkdir -p <checkout>/server/modules/providers/tests

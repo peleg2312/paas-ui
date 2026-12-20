@@ -3,7 +3,7 @@
   "displayName": "Status",
   "version": "1.0.0",
   "description": "Machine, Claude Code and brain health (MCP servers, disk, memory) and Claude Code usage (tokens, estimated cost).",
-  "author": "Peleg As A Service",
+  "author": "PaaS UI",
   "icon": "icon.svg",
   "type": "module",
   "slot": "tab",

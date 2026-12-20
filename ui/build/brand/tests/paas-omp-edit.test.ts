@@ -1,4 +1,4 @@
-// Peleg As A Service: "Edit" on a sent message in an omp chat. History gives each user message its omp entry id as
+// PaaS UI: "Edit" on a sent message in an omp chat. History gives each user message its omp entry id as
 // transcriptAnchorId (what the composer's edit sends back); omp-host rewinds past that entry (tests/test_omp_host_real.py).
 // Run on a branded checkout (brand.py applied):
 //   cp ui/build/brand/tests/paas-omp-edit.test.ts <checkout>/server/modules/providers/tests/

@@ -1,5 +1,5 @@
 [Unit]
-Description=Peleg As A Service run host (chat engine runs) for %i
+Description=PaaS UI run host (chat engine runs) for %i
 # Owns the chat runs of %i (Claude Agent SDK), so they outlive paas-ui@%i restarting (crash, update, out of memory,
 # systemctl restart). Socket-activated by paas-runner@%i.socket; exits by itself after PAAS_RUNNER_IDLE_MS (default
 # 5 min) with nothing running, and the next chat starts it again, on the current release of /opt/paas/ui.

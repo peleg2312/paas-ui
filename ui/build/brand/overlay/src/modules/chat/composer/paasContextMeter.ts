@@ -1,4 +1,4 @@
-// Peleg As A Service: the session's context ("Claude's working memory for this chat") in words a person can act on.
+// PaaS UI: the session's context ("Claude's working memory for this chat") in words a person can act on.
 // A token count alone means nothing to most people: this turns it into how full the memory is (a percent and a level),
 // about how much text that is (pages), and what to do when it fills up.
 

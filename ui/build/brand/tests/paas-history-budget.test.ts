@@ -1,4 +1,4 @@
-// Peleg As A Service: a history page stops at ~256 KB as well as at `limit` messages, and a multi-megabyte reply is
+// PaaS UI: a history page stops at ~256 KB as well as at `limit` messages, and a multi-megabyte reply is
 // sent as its start (contentTruncatedFrom) - a chat with five 5 MB replies opened in ~16 s before, ~1.4 s after.
 // Run on a branded checkout (brand.py applied):
 //   cp ui/build/brand/tests/paas-history-budget.test.ts <checkout>/server/modules/providers/tests/

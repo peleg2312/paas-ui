@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Peleg As A Service: the Claude Code status line (settings.json "statusLine", set by brain/install.sh).
+"""PaaS UI: the Claude Code status line (settings.json "statusLine", set by brain/install.sh).
 Claude Code pipes a JSON object on stdin (model, workspace, context_window, cost...); every field is
 optional here, so it never breaks when the format changes. Standard library only."""
 import json
@@ -24,7 +24,7 @@ def main():
     left = ctx.get("remaining_percentage")
     if left is None and ctx.get("used_percentage") is not None:
         left = 100 - ctx["used_percentage"]
-    parts = [V + B + "✦ Peleg As A Service ✦" + R]
+    parts = [V + B + "✦ PaaS UI ✦" + R]
     if model:
         parts.append(C + model + R)
     parts.append(G + cwd + R)

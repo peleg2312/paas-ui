@@ -1,5 +1,5 @@
 [Unit]
-Description=Peleg As A Service web UI for %i
+Description=PaaS UI web UI for %i
 After=network.target nss-user-lookup.target paas-runner@%i.socket
 Wants=nss-user-lookup.target paas-runner@%i.socket
 # a crash loop stops after 5 starts in 5 min instead of spinning (the gate's next start resets it)

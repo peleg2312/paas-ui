@@ -590,7 +590,7 @@ index 00000000..910e1c45
 --- /dev/null
 +++ b/src/modules/chat/composer/composer.css
 @@ -0,0 +1,161 @@
-+/* Peleg As A Service: the message box (ChatComposer), on the Prism Console tokens (ui/tabs/DESIGN.md): one elevated
++/* PaaS UI: the message box (ChatComposer), on the Prism Console tokens (ui/tabs/DESIGN.md): one elevated
 +   card (radius 16 for the box, 10 for its controls), a focus ring in the primary tint, chips of one height, the
 +   primary Send and a Stop that reads as stop, attachment chips, and touch sizes (40 px targets, 16 px text so iOS
 +   does not zoom). Scoped under .paas-composer so it outranks the generic rules in index.css. */

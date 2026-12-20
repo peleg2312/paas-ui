@@ -1,5 +1,5 @@
 [Unit]
-Description=Peleg As A Service: Marketplace in git, every 10 minutes (changes pushed from outside the VM show up)
+Description=PaaS UI: Marketplace in git, every 10 minutes (changes pushed from outside the VM show up)
 
 [Timer]
 OnBootSec=2min
