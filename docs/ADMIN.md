@@ -11,6 +11,7 @@ backs up, and every other admin command is a `paas` verb too:
 | `paas omp status / check / sync [--all]`, `paas omp prompt-report --as dana` | the omp engine |
 | `paas kit ...`, `paas rtk exclude ...`, `paas plugin on ponytail` | the rest of paas-kit |
 | `paas settings check dana`, `paas git-login status dana`, `paas cleanup --dry-run` | one person's drift, kept git sign-in, disk clean-up |
+| `paas ad setup / test NAME [--password] / fetch-ca / status` | sign-in with AD accounts ([AD-SIGN-IN.md](AD-SIGN-IN.md)) |
 | `paas config keys` | every setting paas.yaml takes |
 
 `--as <person>` runs a command as that person (root only): `paas omp check --as dana` checks the model address
@@ -22,7 +23,7 @@ dana's omp uses, with dana's key; `paas model cache-check --as dana`. The older 
 ```sh
 dnf install -y git python3 python3-pyyaml python3.12 openssl acl
 git clone <this repository> /root/paas-ui && cd /root/paas-ui
-sudo server/paas install                 # three questions: model, sign-in groups, team brain
+sudo server/paas install                 # questions: model, Active Directory sign-in, team brain
 ```
 
 With a prepared file instead of questions: `sudo server/paas install --config my-paas.yaml`.
@@ -81,7 +82,14 @@ site:
   people_at_once: 12            # sizes each person's memory and CPU budget
 
 sign_in:
-  groups: [paas-users, storage-eng]    # local or AD groups; root always may
+  groups: [paas-users, AI-Users, Storage Eng]   # local or AD groups (nested AD groups count); root always may
+
+ad:                             # people sign in with their AD account by its bare name: AD-SIGN-IN.md
+  domain: corp.example.com
+  servers: [dc1.corp.example.com, dc2.corp.example.com=10.0.0.12]   # LDAPS; =IP when DNS does not know the name
+  bind_user: svc-paas           # a read-only service account
+  bind_password: ad-bind        # paas secret set ad-bind
+  ca: /root/corp-root-ca.pem    # the CA of the DCs' certificates (paas ad fetch-ca), or system
 
 git:                            # private brains and the Marketplace repository
   host: gitlab.lab.local
@@ -251,9 +259,9 @@ open pages reconnect by themselves).
 | `max_ip_failures` | `GATE_MAX_IP_FAILURES` | 30 | wrong passwords from one address (any names) in 10 minutes before that address waits; `systemctl restart paas-gate` clears it |
 | `allowed_check_seconds` | `GATE_ALLOWED_CHECK_S` | 300 | how often accounts are checked against the directory and the sign-in groups (`GATE_ALLOWED_CHECK=0` turns it off) |
 
-AD names: the gate takes short names (`john.smith`). With `realm join`, sssd defaults to `name@domain`, so set
-`use_fully_qualified_names = False` in `/etc/sssd/sssd.conf` and restart sssd. The gate log shows the name that was
-typed when it is not a valid short name.
+AD names: people type their short name (`john.smith`); `CORP\john.smith` and `john.smith@corp.example.com` are
+taken too (the gate drops the domain). `ad:` in paas.yaml sets sssd up for that, also on a VM joined with
+`realm join` ([AD-SIGN-IN.md](AD-SIGN-IN.md)). The gate log shows the reason for each refused sign-in.
 
 ### Rotate keys and tokens
 

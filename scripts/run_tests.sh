@@ -36,7 +36,7 @@ run ui/tabs "sync-shared.py --check" "$PY"                  # every tab carries 
 for f in install.sh server/install-gate.sh server/paas-user server/paas-git-credential ui/install-ui.sh scripts/*.sh tests/*.sh addons/*/install.sh; do
   sh -n "$f" || { echo "FAIL  sh -n $f"; F=$((F+1)); }
 done
-"$PY" -c "import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]" server/paas server/paas-brain server/paas-settings server/paas-omp server/managed_settings.py market/paas_market.py tools/claude-tools/paas-team \
+"$PY" -c "import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]" server/paas server/paas-ad server/paas-brain server/paas-settings server/paas-omp server/managed_settings.py market/paas_market.py tools/claude-tools/paas-team \
   && { echo "PASS  python syntax"; P=$((P+1)); } || { echo "FAIL  python syntax"; F=$((F+1)); }
 run . "install.sh --dry-run --brain example=brains/example --groups a,b" sh   # the install plans without root
 echo "RESULT pass=$P fail=$F skip=$S"
