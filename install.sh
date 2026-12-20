@@ -77,7 +77,7 @@ while [ $# -gt 0 ]; do
     --required-brain) REQUIRED="$REQUIRED $2"; shift 2 ;;
     --brain-groups) case "$2" in *=?*) ;; *) echo "install: --brain-groups wants <name>=<group>,<group>"; exit 1 ;; esac
              BRAIN_GROUPS="$BRAIN_GROUPS $2"; shift 2 ;;
-    --groups) GROUPS_CSV=$(printf '%s' "$2" | tr 'A-Z' 'a-z' | tr -d ' '); shift 2 ;;
+    --groups) GROUPS_CSV=$(printf '%s' "$2" | tr 'A-Z' 'a-z' | sed 's/[[:blank:]]*,[[:blank:]]*/,/g; s/^[[:blank:]]*//; s/[[:blank:]]*$//'); shift 2 ;;   # AD names may have spaces
     --people) case "$2" in ''|*[!0-9]*) echo "install: --people wants a number"; exit 1 ;; esac; PEOPLE=$2; shift 2 ;;
     --api-key-file) API_KEY_FILE=$2; shift 2 ;;
     --git-host) GIT_HOST=$(printf '%s' "$2" | tr 'A-Z' 'a-z'); shift 2 ;;
@@ -108,6 +108,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 say() { printf '\n== %s\n' "$*"; }
+# group names one per line on stdin -> the numeric ids of those this VM knows (AD names may have spaces: "storage eng";
+# ACLs by id never split or misread them)
+gids_of() { sed 's/#.*//; s/[[:blank:]]*$//; s/^[[:blank:]]*//' | grep -v '^$' | grep -vix paas-users | while IFS= read -r g; do
+  getent group "$g" 2>/dev/null | cut -d: -f3; done; }
+allowed_gids() { [ -f "$ETC/allowed-groups" ] && gids_of < "$ETC/allowed-groups"; }
 note() { printf '   %s\n' "$*"; }
 TODO=""
 FAILED=""   # optional add-ons whose install failed: named again in the last line
@@ -142,7 +147,7 @@ getent group paas-users >/dev/null || groupadd paas-users
 mkdir -p "$P/bin" "$P/brains" "$P/teams" "$ETC/users" "$ETC/tls" "$ETC/brains" "$ETC/git" /etc/claude-code
 chmod 755 "$P" "$P/bin" "$P/brains" "$ETC/brains" "$ETC/git"; chmod 700 "$ETC/users"
 chgrp paas-users "$P/teams"; chmod 750 "$P/teams"            # team repositories (Brain tab, Team section; paas-team)
-for t in paas-user paas-brain paas-omp paas-open paas-git-credential paas-git-login paas-model; do install -m 755 "$HERE/server/$t" "$P/bin/$t"; done
+for t in paas-user paas-brain paas-omp paas-open paas-git-credential paas-git-login paas-model paas-ad; do install -m 755 "$HERE/server/$t" "$P/bin/$t"; done
 install -d -m 750 -o root -g paas-users "$ETC/models"     # model profiles (paas-model): <name>.env, <name>.key, default
 install -m 755 "$HERE/tools/claude-tools/paas-team" "$P/bin/paas-team"; ln -sfn "$P/bin/paas-team" /usr/local/bin/paas-team
 install -m 755 "$HERE/tools/claude-tools/paas-library" "$P/bin/paas-library"
@@ -195,7 +200,7 @@ rm -rf "$P/ui-tabs"; mv "$P/ui-tabs.new" "$P/ui-tabs"; chmod -R a+rX "$P/ui-tabs
 install -d -m 3730 -o root -g paas-users "$P/shared-chats"
 if command -v setfacl >/dev/null 2>&1; then
   setfacl -m d:u::rw,d:g::r,d:o::-,d:m::r "$P/shared-chats"
-  for g in $(printf '%s' "$GROUPS_CSV" | tr ',' ' '); do getent group "$g" >/dev/null && setfacl -m "g:$g:wx,d:g:$g:r" "$P/shared-chats"; done
+  for g in $(printf '%s' "$GROUPS_CSV" | tr ',' '\n' | gids_of); do setfacl -m "g:$g:wx,d:g:$g:r" "$P/shared-chats"; done
 else todo "setfacl missing (dnf install acl): AD groups cannot share chats yet"; fi
 install -m 644 "$HERE/server/paas-ui@.service" "$HERE/server/paas-runner@.service" "$HERE/server/paas-runner@.socket" /etc/systemd/system/
 # one resource budget per person (/etc/paas/limits.env): their UI, their run host (the chat engines) and everything those
@@ -297,14 +302,17 @@ install -m 644 "$HERE/server/paas-market-git.service" "$HERE/server/paas-market-
 systemctl daemon-reload 2>/dev/null || true
 
 say "[5/11] who may sign in"
-if [ -n "$GROUPS_CSV" ] || [ ! -f "$ETC/allowed-groups" ]; then
+# from paas apply always (a group taken out of sign_in.groups must stop signing in); by hand only when --groups was given
+if [ -n "$GROUPS_CSV" ] || [ ! -f "$ETC/allowed-groups" ] || [ -n "${PAAS_FROM_APPLY:-}" ]; then
   { echo "# groups whose members may sign in (one per line; local or AD groups); root always may"; echo paas-users
     printf '%s\n' "$GROUPS_CSV" | tr ',' '\n' | grep -v '^$' | grep -vx paas-users || true; } > "$ETC/allowed-groups"
 fi
 chmod 644 "$ETC/allowed-groups"
-for g in $(grep -v '^#' "$ETC/allowed-groups" | sed 's/[[:blank:]]*$//; s/^[[:blank:]]*//' | grep -v '^$' | grep -vx paas-users || true); do
-  getent group "$g" >/dev/null 2>&1 && note "group $g: known" || { note "group $g: UNKNOWN here"; todo "join the VM to the directory (realm join), or fix the group name in $ETC/allowed-groups"; }
-done
+grep -v '^#' "$ETC/allowed-groups" | sed 's/#.*//; s/[[:blank:]]*$//; s/^[[:blank:]]*//' | grep -v '^$' | grep -vix paas-users > "$ETC/.groups-check" || true
+while IFS= read -r g; do
+  if getent group "$g" >/dev/null 2>&1; then note "group $g: known"
+  else note "group $g: UNKNOWN here"; todo "group '$g' is unknown on this VM: check its spelling in sign_in.groups, then: paas ad test"; fi
+done < "$ETC/.groups-check"; rm -f "$ETC/.groups-check"
 
 say "[6/11] the model gateway (LiteLLM) key"
 if [ -n "$API_KEY_FILE" ]; then      # given: stored, replacing an earlier key (rotation)
@@ -357,8 +365,7 @@ elif [ -n "$GIT_HOST" ]; then
   else todo "paas-user git-token $GIT_HOST   (a token that can read the brains' repositories)"; fi
 else note "no --git-host: public or local brains only (paas user git-token <host> adds a token later)"; fi
 # the people who may sign in read the API key and git tokens through ACLs (an AD account is in no local group)
-for g in $(grep -v '^#' "$ETC/allowed-groups" | sed 's/[[:blank:]]*$//; s/^[[:blank:]]*//' | grep -v '^$' | grep -vx paas-users || true); do
-  getent group "$g" >/dev/null 2>&1 || continue
+for g in $(allowed_gids || true); do
   setfacl -m "g:$g:r" "$ETC/api-key" 2>/dev/null || true
   for d in "$P/marketplace" "$P/teams" "$P/plugin-sources"; do [ -d "$d" ] && setfacl -R -m "g:$g:rX" -m "d:g:$g:rX" "$d" 2>/dev/null || true; done
   for tf in "$ETC"/git/*.token; do [ -f "$tf" ] && setfacl -m "g:$g:r" "$tf" 2>/dev/null || true; done

@@ -368,12 +368,27 @@ def env_acl(n):
         except OSError:
             groups = []
     subprocess.run(["setfacl", "-b", p], capture_output=True)
-    for g in groups:
-        if g != "paas-users":
-            subprocess.run(["setfacl", "-m", f"g:{g}:r", p], capture_output=True)
+    for g in acl_gids(groups):
+        subprocess.run(["setfacl", "-m", f"g:{g}:r", p], capture_output=True)
 
 
 # ---------------------------------------------------------------- root: the VM's brains
+
+def acl_gids(groups):
+    """group names (local or AD, "Storage Eng" with its space) -> the ids this VM knows, for ACLs; paas-users and
+    comments left out"""
+    import grp
+    out = []
+    for g in groups:
+        g = g.split("#", 1)[0].strip()
+        if not g or g.lower() == "paas-users":
+            continue
+        try:
+            out.append(str(grp.getgrnam(g).gr_gid))
+        except KeyError:
+            continue
+    return out
+
 
 def acl(path):
     """The brains are read by everyone who may sign in: group paas-users and the directory groups in allowed-groups."""
@@ -384,9 +399,8 @@ def acl(path):
         groups = [g.strip() for g in open("/etc/paas/allowed-groups") if g.strip() and not g.startswith("#")]
     except OSError:
         groups = []
-    for g in groups:
-        if g != "paas-users" and shutil.which("setfacl"):
-            subprocess.run(["setfacl", "-R", "-m", f"g:{g}:rX", "-m", f"d:g:{g}:rX", path], capture_output=True)
+    for g in acl_gids(groups) if shutil.which("setfacl") else ():
+        subprocess.run(["setfacl", "-R", "-m", f"g:{g}:rX", "-m", f"d:g:{g}:rX", path], capture_output=True)
 
 
 MARKET_BIN = "/opt/paas/bin/paas-market"

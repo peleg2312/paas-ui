@@ -23,6 +23,9 @@
                                              settings, secrets, shared chats, Marketplace state and each person's
                                              schedules and choices in one tar; --homes adds their chats, ~/reports and
                                              the brains' clones (paas-backup.timer: nightly, last 7 in /var/backups/paas)
+  paas ad setup | test [NAME] [--password] | fetch-ca [SERVER] | status | apply
+                                             sign-in with Active Directory accounts by their bare names, for the AD
+                                             groups in sign_in.groups (questions; a step-by-step check; docs/AD-SIGN-IN.md)
   paas user|brain|team|model|market|addon|settings ...
                                              the existing tools (paas-user, paas-brain, paas-team, paas-model,
                                              paas-market, paas-kit, paas-settings) with the same verbs
@@ -55,7 +58,7 @@ NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 TOOLS = {"user": "paas-user", "brain": "paas-brain", "team": "paas-team", "model": "paas-model",
          "market": "paas-market", "addon": "paas-kit", "kit": "paas-kit", "settings": "paas-settings",
-         "omp": "paas-omp", "git-login": "paas-git-login", "cleanup": "paas-cleanup"}
+         "omp": "paas-omp", "git-login": "paas-git-login", "cleanup": "paas-cleanup", "ad": "paas-ad"}
 # `paas <noun> ...` that run one verb of a tool: paas headroom on = paas-kit headroom on, paas omp prompt-report = omp-prompt-report
 SHORT = {"headroom": ("paas-kit", ["headroom"]), "rtk": ("paas-kit", ["rtk"]), "plugin": ("paas-kit", ["plugin"])}
 # where these live apart from /opt/paas/bin
@@ -70,6 +73,9 @@ PENDING = os.path.join(os.environ.get("PAAS_RUN", "/run/paas"), "restart-pending
 SCHEMA = {
     "site": {"people_at_once": int},
     "sign_in": {"groups": "list"},
+    # Active Directory sign-in (server/paas-ad, docs/AD-SIGN-IN.md): `ad: off`, or a block; the groups are sign_in.groups
+    "ad": {"enabled": bool, "mode": str, "domain": str, "servers": "list", "bind_user": str, "bind_password": "secret",
+           "ca": str, "verify": bool, "base_dn": str, "posix_ids": bool},
     "git": {"host": str, "token": "secret"},
     "model": {"profile": str, "base_url": str, "name": str, "small_name": str, "context": int,
               "effort": str, "key": str, "key_helper": str, "profiles": dict},
@@ -200,8 +206,8 @@ def validate(c):
     for sec, block in c.items():
         if sec not in SCHEMA:
             errs.append(f"{sec}: unknown section (known: {', '.join(SCHEMA)})")
-        elif sec == "omp" and isinstance(block, bool):
-            pass                                   # omp: on | off
+        elif sec in ("omp", "ad") and isinstance(block, bool):
+            pass                                   # omp: on | off, ad: on | off
         elif block is not None:
             _check_block(sec, block, SCHEMA[sec], errs)
     def block(k):
@@ -245,6 +251,11 @@ def validate(c):
             + [(f"cleanup.{k}", v) for k, v in block("cleanup").items()]:
         if isinstance(v, int) and not isinstance(v, bool) and v < 0:
             errs.append(f"{k}: should be 0 or more")
+    if isinstance(c.get("ad"), dict) and c["ad"].get("enabled") is not False:
+        m_ad = ad_mod()
+        if m_ad:
+            groups = [g for g in (block("sign_in").get("groups") or []) if isinstance(g, str)]
+            errs += m_ad.validate(c["ad"], m_ad.sign_in_groups({"sign_in": {"groups": groups}}), keys=False)
     hr = block("headroom")
     for k in ("upstream", "openai_upstream"):
         u = hr.get(k)
@@ -269,6 +280,31 @@ def validate(c):
         if not (o.get("model") or m.get("name") or cur.get("OMP_MODEL")):
             errs.append("omp.model: needed (or model.name)")
     return errs
+
+
+def ad_mod():
+    """server/paas-ad as a module (it sits beside paas: in the repository and in /opt/paas/bin)"""
+    import importlib.machinery
+    import importlib.util
+    for d in (os.path.dirname(os.path.realpath(__file__)), BIN):
+        p = os.path.join(d, "paas-ad")
+        if os.path.isfile(p):
+            loader = importlib.machinery.SourceFileLoader("paas_ad", p)
+            m = importlib.util.module_from_spec(importlib.util.spec_from_loader("paas_ad", loader))
+            loader.exec_module(m)
+            return m
+    return None
+
+
+def apply_ad(c, dry):
+    """sssd for Active Directory sign-in, from ad: and sign_in.groups (before the installer: it sets the AD groups'
+    rights on shared chats, which needs the groups known)"""
+    if c.get("ad") is None:
+        return
+    t = tool("paas-ad") or (os.path.join(source_dir() or "", "server", "paas-ad") if source_dir() else None)
+    if not t or not os.path.exists(t):
+        die("paas-ad is missing (paas apply --full from the paas-ui files installs it)")
+    run([sys.executable, t, "apply"] + (["--dry-run"] if dry else []), dry=False)
 
 
 def omp_block(c):
@@ -582,6 +618,9 @@ def apply(c, full=False, dry=False, timer=False):
     h = hashlib.sha256(text.encode()).hexdigest()
     say("paas.yaml checked")
     write_limits(c, dry)
+    if full or st.get("sections", {}).get("ad") != section_hash(c, "ad") \
+            or st.get("sections", {}).get("sign_in") != section_hash(c, "sign_in"):
+        apply_ad(c, dry)
     installer_due = (full or st.get("install_conf") != h or st.get("source") != rev
                      or (c.get("limits") and st.get("limits") != c["limits"]))
 
@@ -611,7 +650,7 @@ def apply(c, full=False, dry=False, timer=False):
     else:
         say("installer: nothing changed in its part of paas.yaml or in the code (paas apply --full runs it anyway)")
 
-    secs = {k: section_hash(c, k) for k in ("model", "addons", "omp", "headroom")}
+    secs = {k: section_hash(c, k) for k in ("model", "addons", "omp", "headroom", "ad", "sign_in")}
     old = st.get("sections") or {}
     if full or old.get("model") != secs["model"]:
         apply_model(c, dry)
@@ -1075,7 +1114,8 @@ def import_model():
 
 HEADER = """# /etc/paas/paas.yaml: every setting of this PaaS web UI VM. Edit, then run: paas apply
 # Anything left out is left as it is on the VM. Secrets are names of files in /etc/paas/secrets (paas secret set <name>).
-# Sections: site, sign_in, git, model, brains, marketplace, library, addons, limits, omp. docs/ADMIN.md explains each one.
+# Sections: site, sign_in, ad, git, model, brains, marketplace, library, addons, limits, omp, headroom, gate, cleanup.
+# docs/ADMIN.md explains each one; Active Directory sign-in: docs/AD-SIGN-IN.md.
 """
 
 
@@ -1100,9 +1140,98 @@ def ask(q, default=""):
     return a or default
 
 
+def ask_required(q, default="", check=None):
+    while True:
+        v = ask(q, default)
+        why = check(v) if check and v else (None if v else "needed")
+        if not why:
+            return v
+        print(f"   {why}")
+
+
+def ask_yes(q, default=True):
+    a = ask(f"{q} [{'Y/n' if default else 'y/N'}]").lower()
+    return default if not a else a.startswith("y")
+
+
+def csv_names(text):
+    return [x.strip() for x in text.split(",") if x.strip()]
+
+
+def ad_questions(c):
+    """Active Directory sign-in: domain, domain controllers, service account, CA, groups. Changes c in place."""
+    m = ad_mod()
+    if not m:
+        die("paas-ad is missing beside paas")
+    old = c.get("ad") if isinstance(c.get("ad"), dict) else {}
+    sign = c.setdefault("sign_in", {})
+    groups_now = [g for g in sign.get("groups") or [] if g not in m.LOCAL_GROUPS]
+
+    def dom_ok(v):
+        return None if m.DOMAIN_RE.match(v) else "a DNS domain name, e.g. corp.example.com (not the short CORP name)"
+    dom = ask_required("AD domain (its DNS name, e.g. corp.example.com)", old.get("domain", ""), dom_ok).lower()
+    ad = {"domain": dom}
+    joined = m.existing_domains()
+    if dom in joined:
+        print(f"   This VM is already joined to {dom} (realm join): paas uses that join, and only makes names bare and")
+        print("   lets the sign-in groups in. No servers or service account needed.")
+        ad["mode"] = "joined"
+    else:
+        if joined:
+            print(f"   Note: this VM is joined to {', '.join(joined)}, not {dom}. Setting up {dom} over LDAPS needs that")
+            print("   /etc/sssd/sssd.conf moved away first; answer the questions, then paas apply tells you if it is in the way.")
+        print("   Domain controllers: one or more, comma separated. LDAPS (port 636) by default; name:port for another port.")
+        print("   When DNS on this VM does not know a name, add its IP: dc1.corp.example.com=10.0.0.5")
+
+        def servers_ok(v):
+            for x in csv_names(v):
+                p = m.parse_server(x)
+                if not p["host"] or (p["ip"] and not m.is_ip(p["ip"])):
+                    return f"{x}: not a server (name, name:port, name=IP)"
+            return None
+        sv = ask_required("Domain controllers", ", ".join(old.get("servers") or []), servers_ok)
+        ad["servers"] = csv_names(sv)
+        print("   A service account that may read users and groups (any normal domain user will do; it never signs in).")
+        ad["bind_user"] = ask_required("Service account name (e.g. svc-paas)", old.get("bind_user", ""))
+        have = os.path.exists(os.path.join(SECRETS, "ad-bind"))
+        pw = getpass.getpass(f"   Its password (not shown{'; Enter keeps the stored one' if have else ''}): ").strip()
+        while not pw and not have:
+            pw = getpass.getpass("   Its password (needed): ").strip()
+        if pw:
+            set_secret("ad-bind", pw)
+        ad["bind_password"] = "ad-bind"
+        print("   The CA certificate that signed the domain controllers' certificates (PEM file). Enter: read it from the")
+        print("   first server now and show its fingerprint; `system`: this VM trusts it already.")
+        while True:
+            ca = ask("CA file", old.get("ca", ""))
+            if ca in ("system",) or (ca and os.path.isfile(ca)):
+                break
+            if ca:
+                print(f"   no file {ca}")
+                continue
+            try:
+                got = m.fetch_ca([ad["servers"][0]], out=os.path.join(m.AD_DIR, "ca.pem"))
+            except SystemExit:
+                print("   (could not read it: give the file, or `system`)")
+                continue
+            if ask_yes("Trust this CA for AD sign-in?", default=False):
+                ca = got
+                break
+        ad["ca"] = ca
+    print("   AD groups whose members may sign in, comma separated (e.g. PaaS-Users, Storage Eng). Members of groups")
+    print("   inside them count too. Local group paas-users and root always may.")
+    g = ask_required("Sign-in AD groups", ", ".join(groups_now))
+    sign["groups"] = ["paas-users"] + [x.lower() for x in csv_names(g) if x.lower() != "paas-users"]
+    for k in ("verify", "base_dn", "posix_ids"):
+        if k in old:
+            ad[k] = old[k]
+    c["ad"] = ad
+    return c
+
+
 def first_config():
-    """3 questions, the plan's defaults for everything else"""
-    print("   No /etc/paas/paas.yaml yet: three questions, everything else has a default (edit the file later).")
+    """a few questions, the plan's defaults for everything else"""
+    print("   No /etc/paas/paas.yaml yet: a few questions, everything else has a default (edit the file later).")
     url = ask("1. Model address (LiteLLM, Anthropic-compatible), Enter for none yet")
     c = {"site": {}, "sign_in": {"groups": ["paas-users"]}}
     if url:
@@ -1114,8 +1243,11 @@ def first_config():
             c["model"]["key"] = "model-key"
         else:
             c["model"]["key"] = "sso-helper"
-    g = ask("2. Directory (AD) groups that may sign in, comma separated (paas-users always may)")
-    c["sign_in"]["groups"] += [x.strip().lower() for x in g.split(",") if x.strip()]
+    if ask_yes("2. Do people sign in with their Active Directory (AD) account?"):
+        ad_questions(c)
+    else:
+        g = ask("   Local groups that may sign in, comma separated (paas-users always may)")
+        c["sign_in"]["groups"] += [x.lower() for x in csv_names(g) if x.lower() != "paas-users"]
     b = ask("3. A team brain: <name>=<git url>, Enter for none")
     if "=" in b:
         n, u = b.split("=", 1)
@@ -1124,6 +1256,28 @@ def first_config():
                    "login_banner": False}
     del c["site"]
     return c
+
+
+def cmd_ad_setup(a):
+    """paas ad setup: the AD questions on the current paas.yaml, then apply and test"""
+    need_root()
+    if not sys.stdin.isatty() and not os.environ.get("PAAS_TEST"):
+        die("paas ad setup asks questions: run it in a terminal (or edit paas.yaml: docs/AD-SIGN-IN.md)")
+    c = load() if os.path.exists(CONFIG) else {}
+    ad_questions(c)
+    errs = validate(c)
+    if errs:
+        die("not saved:\n  " + "\n  ".join(errs))
+    write_config(c)
+    note(f"saved in {CONFIG}")
+    if "--no-apply" in a:
+        return 0
+    apply(c)
+    t = tool("paas-ad")
+    if t:
+        say("test")
+        return subprocess.run([t, "test"]).returncode
+    return 0
 
 
 def cmd_install(a):
@@ -1258,6 +1412,8 @@ def cmd_doctor(a):
         units.append("paas-headroom.service")
     if ((c or {}).get("marketplace") or {}).get("git"):
         units.append("paas-market-git.timer")
+    if isinstance((c or {}).get("ad"), dict) and (c or {})["ad"].get("enabled") is not False:
+        units.append("sssd.service")             # AD sign-in: paas ad test says more
     for u in units:
         s = unit_state(u)
         rep["services"][u] = s
@@ -1740,6 +1896,8 @@ def main(argv):
         print(__doc__.strip())
         return 0
     cmd, a = argv[0], argv[1:]
+    if cmd == "ad" and a[:1] == ["setup"]:
+        return cmd_ad_setup(a[1:])
     if cmd in TOOLS or cmd in SHORT:
         return cmd_tool(cmd, a)
     if cmd in ("install", "apply") and os.geteuid() == 0:

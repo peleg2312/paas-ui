@@ -77,7 +77,9 @@ stopping. An unchanged install restarts nothing, and the gate itself restarts on
   else: same "wrong username or password" answer as a bad password (do not reveal which accounts exist).
 - Accounts may come from Active Directory through sssd: `id` sees their groups, so an AD group in the file works like
   a local one. People need no `paas user add` first (4.3 step 3).
-- The submitted username is lower-cased first (sssd with `case_sensitive = false` resolves it) and must match
+- The submitted username loses a domain part first (`CORP\name` and `name@corp.example.com` -> `name`: sssd from
+  `paas ad` knows people by bare names, docs/AD-SIGN-IN.md), is lower-cased (sssd with `case_sensitive = false` resolves
+  it) and must match
   `^[a-z0-9_][a-z0-9_.-]{0,63}$` (a digit may come first, as in AD names like 897xxx) before it is used anywhere. Same error and same timing as for any wrong password.
 
 ### 4.3 Sign-in
