@@ -547,7 +547,11 @@ def adopt_hand_settings(c, st, dry):
     up = (k.get("upstream") or "").rstrip("/")
     model_same = (st.get("sections") or {}).get("model") in (None, section_hash(c, "model"))
     given = (render_install_conf(c).get("KIT_UPSTREAM") or "").rstrip("/")   # what the installer would give paas-kit
-    if up and given and not hr.get("upstream") and up != given and model_same:
+    # paas.yaml's own headroom.upstream counts as unsaid while it is only what the last install wrote (paas config
+    # import took it from kit.json): an address changed with paas-kit since then is the newer word
+    inst = (k.get("installed_upstream") or "").rstrip("/")
+    unsaid = not hr.get("upstream") or (inst and hr["upstream"].rstrip("/") == inst)
+    if up and given and unsaid and up != given and model_same:
         c.setdefault("headroom", {})
         c["headroom"] = {**(c["headroom"] or {}), "upstream": up}
         got.append(f"headroom.upstream {up}")

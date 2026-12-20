@@ -628,6 +628,24 @@ class Paas(unittest.TestCase):
         self.paas("apply")
         self.assertEqual(self.conf()["KIT_UPSTREAM"], "http://gw2.site")
 
+    def test_apply_keeps_headroom_address_set_with_paas_kit_after_paas_yaml(self):
+        # paas.yaml already names the address the install gave (config import); paas-kit then changed it by hand
+        os.makedirs(os.path.join(self.t, "kit"))
+        with open(os.path.join(self.t, "kit", "kit.json"), "w") as f:
+            json.dump({"upstream": "https://gw.site", "installed_upstream": "http://127.0.0.1:9", "headroom": True}, f)
+        self.write("headroom: {upstream: 'http://127.0.0.1:9'}\n")
+        self.paas("apply")
+        import yaml
+        c = yaml.safe_load(open(os.path.join(self.etc, "paas.yaml")))
+        self.assertEqual(c["headroom"], {"upstream": "https://gw.site"})
+        self.assertEqual(self.conf()["KIT_UPSTREAM"], "https://gw.site")
+        # an address the admin wrote in paas.yaml (not the installed one) still wins over kit.json
+        self.write("headroom: {upstream: 'https://gw2.site'}\n")
+        with open(os.path.join(self.t, "kit", "kit.json"), "w") as f:
+            json.dump({"upstream": "https://gw.site", "installed_upstream": "https://gw.site", "headroom": True}, f)
+        self.paas("apply")
+        self.assertEqual(self.conf()["KIT_UPSTREAM"], "https://gw2.site")
+
 
 if __name__ == "__main__":
     unittest.main()
