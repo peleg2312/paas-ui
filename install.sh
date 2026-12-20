@@ -12,7 +12,7 @@
 #   /opt/paas/ui            the web UI (ui/bundle), run once per person by systemd (paas-ui@<user>, 127.0.0.1 only)
 #   /opt/paas/gate          the sign-in gate on https://<vm>:3001: Linux / AD password, then each person's own UI
 #   /opt/paas/ui-tabs       the UI tabs every person gets (Brain, Marketplace, Reports, Schedule, Browser, Status, Help;
-#                           Users for root)
+#                           Users and Settings for root)
 #   /opt/paas/bin           paas-user (people), paas-brain (brains), paas-market, paas-team, paas-open, helpers
 #   /opt/paas/tools         shared tools linked to ~/.claude/tools: decks, reports, the databases server, add-docs
 #   /opt/paas/plugins       Claude Code plugins offered in the Marketplace (Chrome DevTools, UI UX Pro Max, code-graph ...)

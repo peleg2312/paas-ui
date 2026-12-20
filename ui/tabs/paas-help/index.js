@@ -816,9 +816,16 @@ const SECTIONS = [
   { id: 'users', title: 'Users (root only)', body: `
     <p>${tab('Users')} is only there when you sign in as root.</p>
     <ul><li><b>People</b>: who can sign in. <b>Add person</b>, change a password, lock, unlock or remove someone. Status shows whether their chat is running (Active), starts at their next sign-in (Idle), or is Locked.</li>
-    <li><b>Chat context window</b>: how many tokens a chat holds before Claude summarises it, for everyone.</li>
     <li><b>Models</b>: model profiles that point Claude Code at a model server (for example LiteLLM). Add, edit, <b>Check</b> or remove one, and set the <b>Default model for everyone</b>.</li>
     <li><b>Settings for everyone</b>: whether each person's settings still match the VM, the team brain and the model profile. A difference is "drift": it is fixed by itself every 15 minutes, or now with <b>Fix</b> or <b>Fix all</b>. "Needs you" means it cannot be fixed by itself.</li></ul>` },
+
+  { id: 'settings', title: 'Settings (root only)', body: `
+    <p>${tab('Settings')} is only there when you sign in as root. It is everything root sets for this VM, in one place.</p>
+    <ul><li><b>Health</b>: what <code>paas doctor</code> reports (the settings file, the services, everyone's settings). <b>Check again</b> reads it anew.</li>
+    <li><b>Add-ons</b>: a switch each (Headroom, rtk, Schedules, Sandbox, Login banner, Marketplace on 3443). Those marked <b>Needs paas apply</b> finish when you run <code>paas apply</code> in a terminal.</li>
+    <li><b>Chat context window</b>: how many tokens a chat holds before Claude summarises it, for everyone.</li>
+    <li><b>Settings file</b>: <code>/etc/paas/paas.yaml</code> itself. <b>Check</b> it, then <b>Save and apply</b>; nothing is saved unless the whole file is valid.</li></ul>
+    <p>Your own account settings (theme, git sign-in, sign out) are under <b>Settings</b> at the bottom of the left menu, as for everyone.</p>` },
 
   { id: 'account', title: 'Account and settings', body: `
     <ul><li>Sign in with your usual user name and password. A sign-in lasts 12 hours. Forgot the password? Ask your admin.</li>
@@ -854,10 +861,10 @@ const SECTIONS = [
 const GROUPS = [
   ['Getting started', ['start', 'words', 'chatting', 'asking', 'commands', 'modes']],
   ['Tabs', ['chats', 'projects', 'brain', 'market', 'schedule', 'reports', 'browser', 'chrome', 'uiux', 'status']],
-  ['Admin', ['users', 'account', 'terminal']],
+  ['Admin', ['users', 'settings', 'account', 'terminal']],
   ['Troubleshooting', ['safety', 'trouble']],
 ];
-const TRY = { chatting: 'Chat', asking: 'Chat', commands: 'Chat', modes: 'Chat', chats: 'Chats', brain: 'Brain', market: 'Marketplace', schedule: 'Schedule', reports: 'Reports', browser: 'Browser', chrome: 'Browser', status: 'Status', users: 'Users' };
+const TRY = { chatting: 'Chat', asking: 'Chat', commands: 'Chat', modes: 'Chat', chats: 'Chats', brain: 'Brain', market: 'Marketplace', schedule: 'Schedule', reports: 'Reports', browser: 'Browser', chrome: 'Browser', status: 'Status', users: 'Users', settings: 'Settings' };
 const BY_ID = Object.fromEntries(SECTIONS.map((s) => [s.id, s]));
 const ORDER = GROUPS.flatMap(([, ids]) => ids).filter((id) => BY_ID[id]).concat(SECTIONS.map((s) => s.id).filter((id) => !GROUPS.some(([, ids]) => ids.includes(id))));
 const groupOf = (id) => (GROUPS.find(([, ids]) => ids.includes(id)) || ['More'])[0];

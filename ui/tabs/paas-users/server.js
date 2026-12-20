@@ -109,13 +109,6 @@ const routes = {
   'POST /passwd': async (b) => (name(b) && pw(b).length >= 8 && !/[\r\n:]/.test(pw(b)) ? run(['passwd', b.name], pw(b)) : { ok: false, out: 'Password: at least 8 characters, no line breaks or colons' }),
   'POST /lock': async (b) => (name(b) ? run(['lock', b.name]) : { ok: false, out: 'Unknown user' }),
   'POST /unlock': async (b) => (name(b) ? run(['unlock', b.name]) : { ok: false, out: 'Unknown user' }),
-  'GET /context': async () => { const r = await run(['context', '--json']); try { return JSON.parse(r.stdout.trim()); } catch { return { ok: false, out: r.out } } },
-  'POST /context': async (b) => {
-    const v = b.tokens === null || b.tokens === 'default' ? 'default' : String(parseInt(b.tokens, 10));
-    if (v !== 'default' && !(Number(v) >= 100000 && Number(v) <= 1000000)) return { ok: false, out: 'Between 100000 and 1000000 tokens' };
-    const r = await run(['context', v, '--json']);
-    try { return JSON.parse(r.stdout.trim()); } catch { return { ok: false, out: r.out } }
-  },
   // row actions: one person's status, restart of their web UI, the last lines of its log (plain text, shown in a <pre>)
   'POST /status': async (b) => (name(b) ? run(['status', b.name]) : { ok: false, out: 'Unknown user' }),
   'POST /restart': async (b) => (name(b) ? run(['restart', b.name]) : { ok: false, out: 'Unknown user' }),
@@ -147,40 +140,6 @@ Object.assign(routes, {
     return name(b) ? runSettings(['fix', b.name, '--json'], 900000) : { ok: false, out: 'Unknown user' };
   },
   'POST /settings-show': async (b) => (name(b) ? runSettings(['show', b.name, '--json'], 120000) : { ok: false, out: 'Unknown user' }),
-});
-
-// This VM (server/paas): the health report, the add-ons and /etc/paas/paas.yaml. A save starts paas-apply.service,
-// which applies a changed file but never the installer (that would restart this very UI).
-const PAAS_BIN = process.env.PAAS_BIN || ['/opt/paas/bin/paas', '/usr/local/sbin/paas'].find((p) => fs.existsSync(p)) || 'paas';
-const ADDONS = new Set(['headroom', 'rtk', 'schedule', 'sandbox', 'login_banner', 'market_server']);
-const paas = (args, input, timeout = 120000) => new Promise((resolve) => {
-  const p = execFile(PAAS_BIN, args, { timeout, cwd: '/', maxBuffer: 8 << 20 }, (err, stdout, stderr) => { const r = explainFailure(err, stdout, stderr, 'paas', 'the git server'); resolve({ ...r, out: r.out.replace(/^paas: /gm, ''), stdout: String(stdout) }); });
-  p.stdin.end(input || '');
-});
-const applySoon = () => new Promise((resolve) => execFile('systemctl', ['start', '--no-block', 'paas-apply.service'], { cwd: '/' }, () => resolve()));
-const json = (r) => { try { return JSON.parse(r.stdout.trim()); } catch { return null; } };
-Object.assign(routes, {
-  'GET /vm': async () => {
-    const [doc, text, ad] = await Promise.all([paas(['doctor', '--json'], '', 300000), paas(['config', 'show']), paas(['config', 'get', 'addons'])]);
-    const d = json(doc);
-    if (!d) return { ok: false, out: /ENOENT/.test(doc.out) ? 'paas is not installed: run the installer again' : doc.out.slice(-600) };
-    return { ok: true, doctor: d, text: text.stdout, addons: json(ad) || {} };
-  },
-  'POST /vm-addon': async (b) => {
-    if (!ADDONS.has(b.name)) return { ok: false, out: 'Unknown add-on' };
-    const r = await paas(['config', 'set', `addons.${b.name}`, b.on ? 'on' : 'off']);
-    if (!r.ok) return r;
-    await applySoon();
-    const inst = ['sandbox', 'login_banner', 'market_server'].includes(b.name);
-    return { ok: true, out: `${b.name} ${b.on ? 'on' : 'off'} saved; ${inst ? 'run paas apply in a terminal to finish' : 'applying now'}` };
-  },
-  'POST /vm-check': async (b) => json(await paas(['config', 'check', '-'], String(b.text || ''))) || { ok: false, problems: ['paas gave no answer'] },
-  'POST /vm-save': async (b) => {
-    const r = json(await paas(['config', 'write', '-'], String(b.text || '')));
-    if (!r) return { ok: false, problems: ['paas gave no answer'] };
-    if (r.ok) { await applySoon(); r.out = 'Saved; applying now (a change that needs the installer waits for paas apply in a terminal)'; }
-    return r;
-  },
 });
 
 const server = http.createServer(async (req, res) => {

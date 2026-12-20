@@ -23,7 +23,7 @@ The VM copies in each person's own files:
 - `theme`: seeded once. The person may pick another with `/theme`.
 - Root's own `~/.claude/settings.json` `env`: shared with everyone, except names that contain KEY, TOKEN, SECRET,
   PASSWORD, PROXY, HEADERS or AUTH.
-- The platform's UI tabs from `/opt/paas/ui-tabs` (the Users tab only for root).
+- The platform's UI tabs from `/opt/paas/ui-tabs` (the Users and Settings tabs only for root).
 - `hasCompletedOnboarding` in `~/.claude.json`, so `claude` asks no first-run questions.
 
 `sync-user` remembers what it wrote in `~/.claude/paas-settings.json`. A value root stops sharing is removed again, but

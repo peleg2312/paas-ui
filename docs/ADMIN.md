@@ -55,8 +55,8 @@ that needs it waits for your own `paas apply` (`paas doctor` says so).
 
 ## From the web UI
 
-Root's **Users** tab has a **This VM** subtab: the `paas doctor` report, a switch per add-on, and paas.yaml itself
-with **Check** and **Save and apply**. A save is written only when the whole file is valid, then `paas-apply.service`
+Root has a **Settings** tab (only root sees it): the `paas doctor` report, a switch per add-on, the chat context
+window, and paas.yaml itself with **Check** and **Save and apply**. A save is written only when the whole file is valid, then `paas-apply.service`
 applies it within a minute. Changes that need the installer (sandbox, login banner, the 3443 Marketplace, brains,
 sign-in groups, omp) wait for `paas apply` in a terminal, because the installer restarts everyone's web UI.
 
