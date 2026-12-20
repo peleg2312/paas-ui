@@ -302,7 +302,8 @@ install -m 644 "$HERE/server/paas-market-git.service" "$HERE/server/paas-market-
 systemctl daemon-reload 2>/dev/null || true
 
 say "[5/11] who may sign in"
-if [ -n "$GROUPS_CSV" ] || [ ! -f "$ETC/allowed-groups" ]; then
+# from paas apply always (a group taken out of sign_in.groups must stop signing in); by hand only when --groups was given
+if [ -n "$GROUPS_CSV" ] || [ ! -f "$ETC/allowed-groups" ] || [ -n "${PAAS_FROM_APPLY:-}" ]; then
   { echo "# groups whose members may sign in (one per line; local or AD groups); root always may"; echo paas-users
     printf '%s\n' "$GROUPS_CSV" | tr ',' '\n' | grep -v '^$' | grep -vx paas-users || true; } > "$ETC/allowed-groups"
 fi

@@ -67,6 +67,8 @@ jobs:
         run: |
           if [ "$GITHUB_JOB" = upgrade ]; then
             OLD_REV="${{ github.event.pull_request.base.sha || 'HEAD~1' }}" sh tests/test-upgrade.sh
+          elif [ "$GITHUB_JOB" = ad ]; then
+            sh tests/test-ad.sh
           else
             sh tests/test-install.sh
             sh tests/test-gate.sh
@@ -78,15 +80,10 @@ jobs:
     timeout-minutes: 60
     steps: *container
 
-  # Active Directory sign-in end to end: a Samba AD domain controller (LDAPS) and a Rocky 9 VM with sssd and the gate
-  # (tests/test-ad.sh). Like the other container tests: on main and by hand
+  # Active Directory sign-in end to end: a Samba AD domain controller (LDAPS) and a Rocky 9 VM installed by
+  # `paas install --config` with ad: (tests/test-ad.sh)
   ad:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - name: Pull the images
-        run: docker pull "$TEST_IMAGE" && docker pull instantlinux/samba-dc:latest
-      - name: AD sign-in test
-        run: sh tests/test-ad.sh
+    timeout-minutes: 60
+    steps: *container

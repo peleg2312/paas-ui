@@ -1,10 +1,12 @@
 #!/bin/sh
 # Active Directory sign-in, end to end (docs/AD-SIGN-IN.md): a real AD domain controller (Samba AD DC, LDAPS with its
-# own CA) and a Rocky Linux 9 VM with systemd. paas ad installs sssd, writes its settings from paas.yaml (not joined:
-# LDAPS + a service account; the DC given as name=IP, so /etc/hosts too), then people sign in through the gate with
+# own CA) and a Rocky Linux 9 VM with systemd, installed by `paas install --config` from a paas.yaml with ad: in it.
+# paas installs sssd and writes its settings (not joined: LDAPS + a service account; the DC given as name=IP, so
+# /etc/hosts too), then people sign in through the gate with
 # their bare AD name: in an allowed group (directly, through a nested group, with a space in its name) yes; in none,
 # a wrong password or a disabled account no. CORP\name and name@domain are taken too. Needs docker and the internet
 # (dnf for sssd; the DC image from Docker Hub). Passwords are random and never printed.
+#   GIT_PREFIX  optional: a folder with bin/git, for an image without git (as in test-install.sh)
 #   sh tests/test-ad.sh
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -38,19 +40,23 @@ DCIP=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NET\").IPAddress
 docker cp $DC:/var/lib/samba/private/tls/ca.pem "$SEC/corp-ca.pem"; chmod 644 "$SEC/corp-ca.pem"
 
 echo "== the VM"
+EXTRA=""; [ -z "${GIT_PREFIX:-}" ] || EXTRA="-v $GIT_PREFIX:$GIT_PREFIX:ro -e GIT_PREFIX=$GIT_PREFIX"
+# shellcheck disable=SC2086
 docker run -d --name $C --platform linux/amd64 --network $NET --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
-  -v "$ROOT:/repo:ro" -v "$SEC:/lab:ro" -e DCIP="$DCIP" $I /usr/lib/systemd/systemd >/dev/null
+  -v "$ROOT:/repo:ro" -v "$SEC:/lab:ro" -e DCIP="$DCIP" $EXTRA $I /usr/lib/systemd/systemd >/dev/null
 docker exec -i $C bash -s <<'EOS'
 set -u
 for i in $(seq 30); do systemctl is-system-running 2>/dev/null | grep -Eq 'running|degraded' && break; sleep 1; done
 FAIL=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2', want '$3'"; FAIL=1; fi; }
-sh /repo/ui/install-ui.sh >/tmp/install-ui.log 2>&1 || { tail -30 /tmp/install-ui.log; exit 1; }
-sh /repo/server/install-gate.sh >/tmp/install-gate.log 2>&1 || { cat /tmp/install-gate.log; exit 1; }
+if [ -n "${GIT_PREFIX:-}" ]; then cp -a "$GIT_PREFIX" /opt/gitenv && chmod -R a+rX /opt/gitenv && ln -sf /opt/gitenv/bin/git /usr/local/bin/git; fi
+command -v git >/dev/null || dnf -y -q install git >/dev/null
 python3 -c 'import yaml' 2>/dev/null || dnf -y -q install python3-pyyaml >/dev/null
-mkdir -p /etc/paas/secrets; cp /lab/svc-paas /etc/paas/secrets/ad-bind; chmod 600 /etc/paas/secrets/ad-bind
+mkdir -p /etc/paas/secrets; chmod 750 /etc/paas/secrets; cp /lab/svc-paas /etc/paas/secrets/ad-bind; chmod 600 /etc/paas/secrets/ad-bind
 cp /lab/corp-ca.pem /root/corp-ca.pem
-cat > /etc/paas/paas.yaml <<EOF
+cat > /root/paas.yaml <<YAML
+site:
+  people_at_once: 4
 sign_in:
   groups: [paas-users, AI-Users, Storage Eng]
 ad:
@@ -59,28 +65,29 @@ ad:
   bind_user: svc-paas
   bind_password: ad-bind
   ca: /root/corp-ca.pem
-EOF
-printf '# groups whose members may sign in\npaas-users\nai-users\nstorage eng\n' > /etc/paas/allowed-groups   # paas apply: install.sh writes it
-check "paas config check" "$(python3 /repo/server/paas config check >/dev/null 2>&1; echo $?)" 0
-python3 /repo/server/paas-ad apply > /tmp/ad-apply.log 2>&1; rc=$?
-sed 's/^/   /' /tmp/ad-apply.log
-check "paas ad apply (installs sssd itself)" $rc 0
-check "sssd.conf root 600, the password not in the log" "$(stat -c %a%U /etc/sssd/sssd.conf) $(grep -c -F "$(cat /lab/svc-paas)" /tmp/ad-apply.log)" "600root 0"
-check "/etc/hosts has the DC" "$(grep -c "^$DCIP[[:space:]]dc1.corp.test" /etc/hosts)" 1
-check "authselect sssd" "$(authselect current -r | cut -d' ' -f1)" sssd
+addons: {kit: false, headroom: false, rtk: false, schedule: true, sandbox: false, login_banner: false}
+YAML
+python3 /repo/server/paas install --config /root/paas.yaml > /tmp/install.log 2>&1; rc=$?
+grep -A8 '== ad:' /tmp/install.log | sed 's/^/   /'; tail -8 /tmp/install.log | sed 's/^/   /'
+check "paas install --config (with ad:) exits 0" $rc 0
 # container only: logind leaves su hanging in its optional pam_systemd step (as in test-gate.sh); authselect wrote these
 sed -i '/pam_systemd/d' /etc/pam.d/system-auth /etc/pam.d/password-auth
+check "sssd.conf root 600, the password not in the log" "$(stat -c %a%U /etc/sssd/sssd.conf) $(grep -c -F "$(cat /lab/svc-paas)" /tmp/install.log)" "600root 0"
+check "/etc/hosts has the DC" "$(grep -c "^$DCIP[[:space:]]dc1.corp.test" /etc/hosts)" 1
+check "authselect sssd" "$(authselect current -r | cut -d' ' -f1)" sssd
+check "allowed-groups has the AD groups" "$(grep -v '^#' /etc/paas/allowed-groups | tr '\n' ',')" "paas-users,ai-users,storage eng,"
+check "paas doctor: sssd active" "$(paas doctor | grep -c 'sssd.service *active')" 1
 check "the VM sees alice by her bare name" "$(getent passwd alice | cut -d: -f1,6,7)" "alice:/home/alice:/bin/bash"
 check "ALICE is the same account" "$(id -un ALICE 2>/dev/null)" alice
 check "carol in storage eng through storage-leads" "$(id -nG carol | tr ' ' '\n' | grep -c -x -e eng -e storage)" 2
 check "a group with a space resolves" "$(getent group 'storage eng' | cut -d: -f1)" "storage eng"
-python3 /repo/server/paas-ad test carol > /tmp/t1.log 2>&1; rc=$?
+paas ad test carol > /tmp/t1.log 2>&1; rc=$?
 check "paas ad test carol: all good" "$rc $(tail -1 /tmp/t1.log)" "0 all good"
-python3 /repo/server/paas-ad test dave > /tmp/t2.log 2>&1; rc=$?
+paas ad test dave > /tmp/t2.log 2>&1; rc=$?
 check "paas ad test dave: not allowed" "$rc $(grep -c 'FAIL dave may sign in' /tmp/t2.log)" "1 1"
-cat /lab/bob | python3 /repo/server/paas-ad test bob --password > /tmp/t3.log 2>&1
-check "paas ad test bob --password" "$(grep -c "ok   bob's password against AD: accepted" /tmp/t3.log)" 1
-[ $FAIL = 0 ] || { cat /tmp/t1.log; journalctl -u sssd -n 30 --no-pager; }
+cat /lab/bob | paas ad test 'CORP\bob' --password > /tmp/t3.log 2>&1
+check "paas ad test CORP\\bob --password" "$(grep -c "ok   bob's password against AD: accepted" /tmp/t3.log)" 1
+[ $FAIL = 0 ] || { tail -60 /tmp/install.log; cat /tmp/t1.log; journalctl -u sssd -n 30 --no-pager; }
 
 G=https://127.0.0.1:3001
 signin() { printf 'username=%s&password=%s' "$1" "$(cat /lab/$2 2>/dev/null || echo "$2")" > /tmp/f; curl -ks -o /tmp/out -w %{http_code} -d @/tmp/f $G/paas-gate/login; rm -f /tmp/f; }
@@ -96,8 +103,7 @@ check "bob, wrong password: 401"            "$(signin bob wrong-password)" 401
 check "erin (disabled in AD): 401"          "$(signin erin erin)" 401
 check "no AD password in the gate log"      "$(journalctl -u paas-gate | grep -c -F -e "$(cat /lab/alice)" -e "$(cat /lab/bob)")" 0
 # ad: off takes paas's files away again
-printf 'sign_in:\n  groups: [paas-users]\nad: off\n' > /etc/paas/paas.yaml
-python3 /repo/server/paas-ad apply >/dev/null 2>&1
+paas config set ad off >/dev/null && paas apply > /tmp/off.log 2>&1 || cat /tmp/off.log
 check "ad: off removes sssd.conf and the hosts lines" "$([ -e /etc/sssd/sssd.conf ] && echo kept || echo gone) $(grep -c dc1.corp.test /etc/hosts)" "gone 0"
 [ $FAIL = 0 ] && echo "RESULT: all passed" || { echo "RESULT: FAILED"; journalctl -u paas-gate -n 30 --no-pager; journalctl -u sssd -n 30 --no-pager; exit 1; }
 EOS
