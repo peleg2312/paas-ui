@@ -607,7 +607,7 @@ def check_tabs(user):
     except OSError:
         return out
     for t in tabs:
-        if t == "paas-users" and user != "root":
+        if t in ("paas-users", "paas-settings") and user != "root":   # root-only tabs
             continue
         src, dst = os.path.join(UI_TABS, t), os.path.join(UI_PLUGINS, t)
         if not os.path.isdir(dst):

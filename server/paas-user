@@ -201,7 +201,7 @@ for l in banner themes; do [ -e "$C/$l" ] && [ ! -L "$C/$l" ] || ln -sfn "$P/$l"
 # the platform's UI tabs (replaced on every run; tabs a brain brought are its own, paas-brain sync handles them)
 for p in "$P"/ui-tabs/*/; do
   n=$(basename "$p")
-  [ "$n" = paas-users ] && [ "$2" != root ] && continue   # managing users: root only
+  case $n in paas-users|paas-settings) [ "$2" = root ] || continue ;; esac   # managing users and the VM: root only
   rm -rf "$HOME/.claude-code-ui/plugins/$n"; cp -R "$p" "$HOME/.claude-code-ui/plugins/$n"
 done
 # git: the token root stored (paas-user git-token) answers for its hosts through this helper, after any helper of their own

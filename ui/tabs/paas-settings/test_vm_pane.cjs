@@ -1,6 +1,6 @@
-// Users tab, This VM pane: mounts index.js with a stubbed host api in headless Chromium: the health rows, an add-on switch,
+// Settings tab (root only): mounts index.js with a stubbed host api in headless Chromium: the health rows, an add-on switch,
 // a check that reports problems, and a save. Needs playwright; run_tests.sh skips it otherwise:
-//   node ui/tabs/paas-users/test_vm_pane.cjs
+//   node ui/tabs/paas-settings/test_vm_pane.cjs
 let chromium;
 try { ({ chromium } = require('playwright')); } catch { console.log('skipped: playwright not installed'); process.exit(77); }
 const http = require('http');
@@ -15,9 +15,7 @@ const HTML = `<!doctype html><meta charset="utf-8"><title>vm</title><style>:root
   let addons = { headroom: true, rtk: false };
   const api = { rpc: async (method, route, body) => {
     calls.push([method, route, body]);
-    if (route === 'list') return { ok: true, users: [{ name: 'root', home: '/root', locked: false, running: true }] };
-    if (route === 'context') return { ok: true, tokens: null };
-    if (route === 'settings') return { ok: true, people: {} };
+    if (route === 'context') return body ? { ok: true, tokens: body.tokens } : { ok: true, tokens: null };
     if (route === 'vm') return { ok: true, text: 'site: {people_at_once: 4}\\n', addons,
       doctor: { config: [], services: { 'paas-gate.service': 'active', 'paas-apply.timer': 'active' }, drift: { vm: 0, people: { bob: 2 } } } };
     if (route === 'vm-addon') { addons = { ...addons, [body.name]: body.on }; return { ok: true, out: body.name + ' saved; applying now' }; }
@@ -40,11 +38,16 @@ const HTML = `<!doctype html><meta charset="utf-8"><title>vm</title><style>:root
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(`http://127.0.0.1:${srv.address().port}/`);
-  await page.locator('[data-pane=vm]').click();
   await page.locator('.vm-health tr').first().waitFor({ timeout: 10000 });
   const health = await page.locator('.vm-health').textContent();
   for (const want of ['Valid', 'paas-apply.timer', 'bob 2']) if (!health.includes(want)) throw new Error(`health lacks ${want}: ${health}`);
-  if (!(await page.locator('.add').isHidden())) throw new Error('Add button shown on This VM');
+  if ((await page.locator('.head h2').textContent()).trim() !== 'Settings') throw new Error('no Settings title');
+  // the context window card sits between the add-ons and the file, and saves
+  if (!(await page.evaluate(() => { const c = document.querySelector('.ctx'); return c.previousElementSibling.classList.contains('vm-adds') && c.nextElementSibling.classList.contains('vm-file'); }))) throw new Error('context card not between add-ons and file');
+  await page.locator('.f-cst', { hasText: '200,000' }).waitFor({ timeout: 5000 });
+  await page.locator('.f-ctx').fill('400000');
+  await page.locator('.f-cs').click();
+  await page.locator('.f-cst', { hasText: '400,000' }).waitFor({ timeout: 5000 });
   await page.locator('[data-k=rtk]').click();
   await page.waitForFunction(() => window.__calls.some((c) => c[1] === 'vm-addon' && c[2].name === 'rtk' && c[2].on === true));
   await page.locator('[data-k=rtk][aria-checked=true]').waitFor({ timeout: 5000 }); // a switch now (was a Turn on/off button)
@@ -58,6 +61,6 @@ const HTML = `<!doctype html><meta charset="utf-8"><title>vm</title><style>:root
   if (await page.locator('.vm-probs li').count()) throw new Error('problems still shown after a good save');
   if (errors.length) throw new Error(errors.join('\n'));
   await page.screenshot({ path: process.env.SHOT || '/tmp/vm-pane.png', fullPage: true });
-  console.log('ok: This VM pane (health, add-on switch, check, save)');
+  console.log('ok: Settings tab (health, add-on switch, context window, check, save)');
   await browser.close(); srv.close();
 })().catch((e) => { console.error(e); process.exit(1); });

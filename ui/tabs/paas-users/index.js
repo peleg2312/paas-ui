@@ -625,14 +625,6 @@ const CSS = `
 .paas .mo-meta{margin-top:var(--s2)}
 .paas .us-out pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .paas .us-out .callout{margin:0 0 var(--s3)}
-.paas .field textarea.vm-text{min-height:320px;font:var(--fs-sm)/1.55 var(--mono);tab-size:2}
-.paas .vm-file [hidden],.paas .card[hidden]{display:none}
-.paas .vm-probs .callout{margin:0 0 var(--s3)}
-.paas .vm-probs ul{margin:var(--s1) 0 0;padding-left:var(--s5)}
-.paas .vm-swcell{display:flex;gap:var(--s2);align-items:center;justify-content:flex-end;flex-wrap:wrap}
-.paas .vm-swcell .confirm{flex:1 1 100%;text-align:left}
-.paas .vm-state{min-width:5.5em;text-align:right}
-.paas .vm-svc{font-family:var(--mono);font-size:var(--fs-sm);font-weight:500}
 .paas .us-person{display:inline-flex;gap:var(--s3);align-items:center;white-space:nowrap;min-width:0}
 .paas .us-person b{font-weight:500}
 .paas .av{width:28px;height:28px;border-radius:50%;flex:none;display:grid;place-items:center;background:var(--spectrum);color:#0B0D1A;font:600 11px/1 var(--font);letter-spacing:.02em;box-shadow:inset 0 0 0 1px rgb(255 255 255/.18)}
@@ -676,12 +668,6 @@ const CSS = `
 .paas .mo-name .tags{margin-top:2px}
 .paas .us-url{display:inline-block;max-width:28ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
 .paas .mo-def{padding-bottom:var(--s4);border-bottom:1px solid hsl(var(--border))}
-.paas .vm-sum{margin-left:auto}
-.paas .vm-err{display:flex;gap:var(--s3);align-items:flex-start}
-.paas .vm-err .g{color:var(--c-bad);font-size:13px;line-height:20px}
-.paas .vm-err b{display:block;font-size:var(--fs-md)}
-.paas .vm-err .sub{max-width:var(--measure)}
-.paas .vm-err .btn{margin-top:var(--s3)}
 @media (prefers-reduced-motion:reduce){.paas .us-menu{animation-name:us-fade}@keyframes us-fade{from{opacity:0}}}
 @media (max-width:640px){
 .paas .us-tbl td{height:auto}
@@ -692,7 +678,6 @@ const CSS = `
 .paas .us-tbl td.us-actcell{position:absolute;top:var(--s3);right:0;padding:0}
 .paas .us-tbl tr:has(.confirm) td.us-actcell{position:static}
 .paas .us-url{max-width:60vw}
-.paas .vm-state{min-width:0}
 .paas table.rwd td{min-width:0;overflow-wrap:anywhere}
 .paas table.rwd td>*{min-width:0}
 .paas table.rwd td.us-actcell{justify-content:flex-end}
@@ -765,17 +750,11 @@ function usMenu(trigger, items, pick) {
 
 
 export function mount(container, api) {
-  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Users', 'Who can sign in to this VM and which models they use. Each person has their own chats and files; only you (root) see this tab.', '<span class="slot"></span>')}
-    <div class="subtabs" role="tablist" aria-label="Users sections"><button type="button" role="tab" id="us-t-people" aria-controls="us-p-people" aria-selected="true" tabindex="0" data-pane="people">People</button><button type="button" role="tab" id="us-t-models" aria-controls="us-p-models" aria-selected="false" tabindex="-1" data-pane="models">Models</button><button type="button" role="tab" id="us-t-vm" aria-controls="us-p-vm" aria-selected="false" tabindex="-1" data-pane="vm">This VM</button></div>
+  container.innerHTML = `<style>${PAAS_CSS}${CSS}</style><div class="paas">${header('Users', 'Who can sign in to this VM and which models they use. Each person has their own chats and files; only you (root) see this tab. VM-wide settings are in the Settings tab.', '<span class="slot"></span>')}
+    <div class="subtabs" role="tablist" aria-label="Users sections"><button type="button" role="tab" id="us-t-people" aria-controls="us-p-people" aria-selected="true" tabindex="0" data-pane="people">People</button><button type="button" role="tab" id="us-t-models" aria-controls="us-p-models" aria-selected="false" tabindex="-1" data-pane="models">Models</button></div>
     <div class="us-status"></div>
-    <div class="pane-vm" id="us-p-vm" role="tabpanel" aria-labelledby="us-t-vm" hidden></div>
     <div class="pane-models" id="us-p-models" role="tabpanel" aria-labelledby="us-t-models" hidden><div class="mo-form"></div><div class="card"><div class="mo-list">${skeleton('table')}</div></div></div>
-    <div class="pane-people" id="us-p-people" role="tabpanel" aria-labelledby="us-t-people"><div class="form-slot"></div><div class="out-slot"></div><div class="card"><div class="us-list">${skeleton('table')}</div></div>
-    <form class="card ctx" novalidate><div class="card-head"><div><h3>Chat context window</h3>
-      <div class="sub">How many tokens a chat on the regular model holds before Claude summarises it (at about 80–85% of this). Applies to everyone, in the web UI and the terminal, from their next session. Set it no higher than the model behind your gateway accepts; the 1M option in the model picker keeps its own window.</div></div></div>
-      <div class="us-inline" style="margin-top:var(--s3)"><div class="field"><label for="f-ctx">Window (tokens)</label><input id="f-ctx" class="f-ctx" inputmode="numeric" placeholder="200000" aria-describedby="f-cst f-cer"></div>
-      <button type="submit" class="btn ghost f-cs">Save</button><button type="button" class="btn link f-cd">Use default (200,000)</button></div>
-      <div class="sub f-cst" id="f-cst" role="status" style="margin-top:var(--s2)"></div><div class="us-err f-cer" id="f-cer" role="alert"></div></form></div></div>`;
+    <div class="pane-people" id="us-p-people" role="tabpanel" aria-labelledby="us-t-people"><div class="form-slot"></div><div class="out-slot"></div><div class="card"><div class="us-list">${skeleton('table')}</div></div></div></div>`;
   const head = container.querySelector('.head .actions');
   const addBtn = el(`<button type="button" class="btn add">${icon('plus')}Add person</button>`);
   head.appendChild(addBtn);
@@ -955,29 +934,6 @@ export function mount(container, api) {
     load();
   }
 
-  // the regular model's context window (paas-user context): one value for every account
-  const ctx = container.querySelector('.ctx');
-  const cin = ctx.querySelector('.f-ctx');
-  const cst = ctx.querySelector('.f-cst');
-  const cer = ctx.querySelector('.f-cer');
-  const ctxErr = (t) => { cer.textContent = t; cin.closest('.field').classList.toggle('invalid', !!t); };
-  const showCtx = (r) => { cin.value = r.tokens || ''; cst.textContent = r.tokens ? `Now ${Number(r.tokens).toLocaleString()} tokens.` : 'Now the default, 200,000 tokens.'; ctxErr(''); };
-  cin.addEventListener('input', () => ctxErr(''));
-  async function saveCtx(tokens, btn) {
-    const restore = busy(btn, 'Saving…');
-    const r = await api.rpc('POST', 'context', { tokens }).catch((x) => ({ out: String(x.message || x) }));
-    restore();
-    if (r.ok) { showCtx(r); done('Context window saved. New sessions use it.'); } else ctxErr(r.out || 'Could not save. Try again.');
-  }
-  ctx.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const n = parseInt(cin.value.replace(/[\s,_]/g, '').replace(/k$/i, '000'), 10);
-    if (!(n >= 100000 && n <= 1000000)) { ctxErr('Enter a number between 100,000 and 1,000,000.'); cin.focus(); return; }
-    saveCtx(n, ctx.querySelector('.f-cs'));
-  });
-  ctx.querySelector('.f-cd').addEventListener('click', (e) => saveCtx(null, e.currentTarget));
-  cst.textContent = 'Reading the current value…';
-  api.rpc('GET', 'context').then((r) => (r.ok ? showCtx(r) : (cst.textContent = '', ctxErr(r.out || 'Could not read the current value.')))).catch(() => { cst.textContent = ''; ctxErr('Could not read the current value.'); });
 
   addBtn.addEventListener('click', () => (container.querySelector('.pane-models').hidden ? passwordForm('Add a person', '') : modelForm(null)));
 
@@ -1097,14 +1053,10 @@ export function mount(container, api) {
     tabs.forEach((o) => { const on = o === t; o.setAttribute('aria-selected', String(on)); o.tabIndex = on ? 0 : -1; });
     container.querySelector('.pane-people').hidden = t.dataset.pane !== 'people';
     container.querySelector('.pane-models').hidden = t.dataset.pane !== 'models';
-    container.querySelector('.pane-vm').hidden = t.dataset.pane !== 'vm';
-    addBtn.hidden = t.dataset.pane === 'vm';
     addBtn.innerHTML = icon('plus') + (t.dataset.pane === 'models' ? 'Add profile' : 'Add person');
     say('');
     if (t.dataset.pane === 'models' && !moLoaded) loadModels();
-    if (t.dataset.pane === 'vm' && !vmLoaded) { vmLoaded = true; mountVm(container.querySelector('.pane-vm'), api, say, status); }
   };
-  let vmLoaded = false;
   tabs.forEach((t, i) => {
     t.addEventListener('click', () => show(t));
     t.addEventListener('keydown', (e) => {
@@ -1119,130 +1071,6 @@ export function mount(container, api) {
 }
 
 export function unmount(container) { container.innerHTML = ''; }
-
-// ---- This VM: paas doctor, the add-ons, and /etc/paas/paas.yaml itself (server/paas). Saving writes the file only
-// when it validates, then starts paas-apply.service (it never runs the installer, which would restart this UI) ----
-const ADDONS = [
-  ['headroom', 'Headroom', 'Smaller model input (lossless profile), in front of the model'],
-  ['rtk', 'rtk', 'Shorter shell output for Claude'],
-  ['schedule', 'Schedules', 'The Schedule tab\'s clock'],
-  ['sandbox', 'Sandbox', 'Claude\'s shell commands in bubblewrap', true],
-  ['login_banner', 'Login banner', 'A system card at SSH and console logins', true],
-  ['market_server', 'Marketplace on 3443', 'The old read-only Marketplace for other VMs', true],
-];
-const NEEDS_APPLY = '<span class="tag" title="Finish with paas apply in a terminal; it restarts everyone\'s web UI">Needs paas apply</span>';
-
-function mountVm(pane, api, say, status) {
-  pane.innerHTML = `<section class="card" aria-labelledby="vm-h-t"><div class="card-head"><div><h3 id="vm-h-t">Health</h3><div class="sub">What <span class="mono">paas doctor</span> reports for this VM</div></div>
-      <span class="vm-sum"></span><button type="button" class="btn ghost sm vm-re">${icon('refresh')}Check again</button></div><div class="vm-health" aria-live="polite">${skeleton('table')}</div></section>
-    <section class="card vm-adds" aria-labelledby="vm-a-t"><div class="card-head"><div><h3 id="vm-a-t">Add-ons</h3><div class="sub">Saved in /etc/paas/paas.yaml and applied within a minute. Those that say <b>Needs paas apply</b> finish when you run <span class="mono">paas apply</span> in a terminal (it restarts everyone's web UI).</div></div></div>
-      <div class="vm-addons">${skeleton('list')}</div></section>
-    <form class="card vm-file" novalidate aria-labelledby="vm-f-t"><div class="card-head"><div><h3 id="vm-f-t">Settings file</h3><div class="sub"><span class="mono">/etc/paas/paas.yaml</span>: everything root sets on this VM (docs/ADMIN.md). Nothing is saved unless the whole file is valid.</div></div></div>
-      <p class="sub vm-off" hidden style="margin:0">Shown once this VM's state can be read.</p><div class="field"><label for="vm-text">paas.yaml</label><textarea id="vm-text" class="vm-text" spellcheck="false" autocapitalize="none" autocomplete="off" disabled aria-describedby="vm-st"></textarea></div>
-      <div class="vm-probs" role="alert"></div>
-      <div class="form-actions"><button type="submit" class="btn vm-save" disabled>Save and apply</button><button type="button" class="btn ghost vm-check" disabled>Check</button><span class="sub vm-st" id="vm-st" role="status"></span></div></form>`;
-  const q = (x) => pane.querySelector(x);
-  const txt = q('.vm-text');
-  const st = (html) => { q('.vm-st').innerHTML = html; };
-  const probs = (list) => {
-    q('.vm-probs').innerHTML = list && list.length ? callout('bad', `<b>${list.length} problem${list.length > 1 ? 's' : ''}, nothing saved</b><ul>${list.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`) : '';
-    txt.closest('.field').classList.toggle('invalid', !!(list && list.length));
-  };
-  // Check again (in the card head) is the retry
-  const failed = (out) => {
-    const b = el(`<div class="vm-err" role="alert"><span class="g" aria-hidden="true">\u25B2</span><div><b>Could not read this VM's state</b><div class="sub">${esc(out || 'No answer from paas.')}</div>
-      <button type="button" class="btn tonal sm">${icon('refresh')}Try again</button></div></div>`);
-    b.querySelector('.btn').addEventListener('click', (e) => { const restore = busy(e.currentTarget, 'Checking…'); load().finally(restore); });
-    return b;
-  };
-  // the file editor only makes sense once the file was read
-  // add-ons and the file only make sense once the state was read: hidden until then (one error, not three dead cards)
-  const fileShown = (on) => {
-    q('.vm-file .field').hidden = q('.vm-file .form-actions').hidden = !on;
-    q('.vm-off').hidden = on;
-    q('.vm-file').hidden = q('.vm-adds').hidden = !on;
-    q('.vm-re').hidden = !on;
-  };
-  const stateWord = (v) => (v === true ? 'On' : v === false ? 'Off' : 'Not set');
-
-  function health(d) {
-    const rows = [['Settings file', d.config && d.config.length ? d.config.join('; ') : 'Valid', !(d.config && d.config.length)]];
-    for (const [u, s] of Object.entries(d.services || {})) rows.push([u, s, s === 'active', true]);
-    if (d.drift && typeof d.drift === 'object') {
-      const people = Object.entries(d.drift.people || {});
-      const clean = !d.drift.vm && !people.length;
-      rows.push(['People\'s settings', clean ? 'Everyone matches' : `${people.map(([u, n]) => `${u} ${n}`).join(', ')}${d.drift.vm ? `${people.length ? ' · ' : ''}VM ${d.drift.vm}` : ''} (fixed within 15 min)`, clean ? true : 'warn']);
-    }
-    const pill = (ok) => `<span class="dot ${ok === 'warn' ? 'warn' : ok ? 'ok' : 'bad'}">${ok === 'warn' ? 'Fixing' : ok ? 'OK' : 'Problem'}</span>`;
-    const nBad = rows.filter((x) => x[2] !== true).length;
-    q('.vm-sum').innerHTML = nBad ? `<span class="pill ${rows.some((x) => !x[2]) ? 'bad' : 'warn'}">${nBad} need${nBad === 1 ? 's' : ''} attention</span>` : `<span class="dot ok">All ${rows.length} OK</span>`;
-    return `<div class="table-wrap"><table class="rwd"><thead><tr><th scope="col">Check</th><th scope="col">Detail</th><th scope="col"><span class="sr">Result</span></th></tr></thead><tbody>${rows.map(([a, b, ok, svc]) => `<tr><td data-label="Check"><b class="${svc ? 'vm-svc' : ''}">${esc(a)}</b></td><td data-label="Detail" class="sub">${esc(b)}</td><td data-label="Result">${pill(ok)}</td></tr>`).join('')}</tbody></table></div>`;
-  }
-
-  function addons(ad) {
-    q('.vm-addons').innerHTML = `<div class="table-wrap"><table class="rwd"><tbody>${ADDONS.map(([k, label, sub, inst]) => `<tr><td><div><b>${esc(label)}</b>${inst ? ` ${NEEDS_APPLY}` : ''}<div class="sub">${esc(sub)}</div></div></td>
-      <td data-label="${esc(label)}"><div class="vm-swcell"><span class="sub vm-state" id="vm-s-${k}">${stateWord(ad[k])}</span>${switchEl(ad[k] === true, label, `data-k="${k}" aria-describedby="vm-s-${k}"`)}</div></td></tr>`).join('')}</tbody></table></div>`;
-    q('.vm-addons').querySelectorAll('[data-k]').forEach((b) => b.addEventListener('click', () => toggle(b, ADDONS.find((x) => x[0] === b.dataset.k))));
-  }
-
-  async function toggle(b, [k, label, , inst]) {
-    const on = b.getAttribute('aria-checked') !== 'true';
-    if (inst) {
-      const c = await confirmInline(b, { title: `Turn ${label} ${on ? 'on' : 'off'}?`, text: 'It is saved now and finishes when you run paas apply in a terminal, which restarts everyone\'s web UI.', confirmLabel: on ? 'Turn on' : 'Turn off' });
-      if (!c.ok) return;
-    }
-    const word = q(`#vm-s-${k}`);
-    const was = word.textContent;
-    b.setAttribute('aria-checked', String(on)); b.disabled = true; b.setAttribute('aria-busy', 'true'); word.textContent = 'Saving…';
-    const x = await api.rpc('POST', 'vm-addon', { name: k, on }).catch((e) => ({ out: String(e.message || e) }));
-    b.disabled = false; b.removeAttribute('aria-busy');
-    if (!x.ok) { b.setAttribute('aria-checked', String(!on)); word.textContent = was; status.error(x.out || `Could not turn ${label} ${on ? 'on' : 'off'}. Try again.`); return; }
-    word.textContent = stateWord(on);
-    say(x.out); toast(x.out || `${label} ${on ? 'on' : 'off'}`, 'ok');
-    load(true);
-  }
-
-  // quiet: a refresh after a change (keeps what is on screen until the answer comes)
-  async function load(quiet) {
-    if (!quiet) { q('.vm-health').innerHTML = skeleton('table'); }
-    const r = await api.rpc('GET', 'vm').catch((e) => ({ out: String(e.message || e) }));
-    if (!pane.isConnected) return;
-    if (!r.ok) {
-      if (quiet) return;
-      q('.vm-sum').innerHTML = '';
-      q('.vm-health').replaceChildren(failed(r.out));
-      fileShown(false);
-      return;
-    }
-    fileShown(true);
-    q('.vm-health').innerHTML = health(r.doctor || {});
-    addons(r.addons || {});
-    if (!txt.dataset.dirty) txt.value = r.text || '';
-    [txt, q('.vm-check'), q('.vm-save')].forEach((x) => { x.disabled = false; });
-    if (!quiet && !txt.dataset.dirty) st('');
-  }
-
-  q('.vm-re').addEventListener('click', async (e) => { const restore = busy(e.currentTarget, 'Checking…'); await load(); restore(); });
-  txt.addEventListener('input', () => { txt.dataset.dirty = '1'; probs(null); st('Unsaved changes'); });
-  q('.vm-check').addEventListener('click', async (e) => {
-    const restore = busy(e.currentTarget, 'Checking…');
-    const r = await api.rpc('POST', 'vm-check', { text: txt.value }).catch((x) => ({ problems: [String(x.message || x)] }));
-    restore();
-    probs(r.problems);
-    st(r.ok ? `<span class="pill ok">Valid</span> ${txt.dataset.dirty ? 'Not saved yet' : ''}` : '');
-  });
-  q('.vm-file').addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const restore = busy(q('.vm-save'), 'Saving…');
-    const r = await api.rpc('POST', 'vm-save', { text: txt.value }).catch((x) => ({ problems: [String(x.message || x)] }));
-    restore();
-    probs(r.problems);
-    if (r.ok) { delete txt.dataset.dirty; const m = r.out || 'Saved; applying now'; st(`<span class="pill ok">Saved</span>`); say(m); toast(m, 'ok'); setTimeout(() => load(true), 4000); }
-    else if (!(r.problems && r.problems.length)) { st(''); status.error(r.out || 'Could not save. Try again.'); }
-    else { st(''); txt.focus(); }
-  });
-  load();
-}
 
 // ---- Settings (paas-settings): drift per person against what root manages; status cached here so load() can show it
 let settingsStatus = null;

@@ -1,0 +1,13 @@
+{
+  "name": "paas-settings",
+  "displayName": "Settings",
+  "version": "1.0.0",
+  "description": "Root only: this VM's health, add-ons, chat context window and /etc/paas/paas.yaml.",
+  "author": "PaaS UI",
+  "icon": "icon.svg",
+  "type": "module",
+  "slot": "tab",
+  "entry": "index.js",
+  "server": "server.js",
+  "permissions": []
+}

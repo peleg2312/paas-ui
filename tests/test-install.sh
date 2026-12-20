@@ -88,7 +88,8 @@ check "Marketplace: brains are sections"   "$(runuser -u alice -- sh -c 'cd; paa
 check "alice: tools, library, look linked"  "$(readlink $H/tools) $(readlink $H/brain/library) $(readlink $H/banner)" "/opt/paas/tools /opt/paas/library /opt/paas/banner"
 check "docs library searchable"             "$(runuser -u alice -- python3 /opt/paas/library/search.py sources >/dev/null 2>&1; echo $?)" 0
 check "managed: status line and theme"      "$(has '"theme": "custom:paas"' $M) $(has 'paas-statusline.py' $M)" "yes yes"
-check "alice: the platform tabs, no Users"  "$(ls /home/alice/.claude-code-ui/plugins | grep -cE '^paas-(brain|help|reports|schedule|status|browser)$') $(ls /home/alice/.claude-code-ui/plugins | grep -c paas-users)" "6 0"
+check "alice: the platform tabs, no Users/Settings" "$(ls /home/alice/.claude-code-ui/plugins | grep -cE '^paas-(brain|help|reports|schedule|status|browser)$') $(ls /home/alice/.claude-code-ui/plugins | grep -cE '^paas-(users|settings)$')" "6 0"
+check "root: Users and Settings tabs"      "$(ls /root/.claude-code-ui/plugins | grep -cE '^paas-(users|settings)$')" 2
 check "alice: required brain stays on"      "$(runuser -u alice -- sh -c 'cd; paas-brain off teamx' 2>&1 | grep -c required)" 1
 runuser -u alice -- sh -c 'cd; paas-brain off example' >/dev/null
 check "alice: example off"                  "$(has brain-example $H/settings.json) $(has brains/example $H/CLAUDE.md) $(runuser -u alice -- sh -c 'cd; claude plugin list' | grep -c brain-example)" "no no 0"
