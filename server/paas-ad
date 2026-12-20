@@ -1,0 +1,933 @@
+#!/usr/bin/env python3
+"""paas-ad: people sign in with their Active Directory account (paas.yaml `ad:`), by their bare name (john.smith,
+not CORP\\john.smith or john.smith@corp.example.com), when they are in one of the sign-in groups (sign_in.groups).
+Run it as `paas ad ...` (root):
+
+  paas ad setup                  the questions (domain, servers, service account, CA, groups), then apply and test
+  paas ad apply [--dry-run]      make sssd match paas.yaml (paas apply runs this when ad: or sign_in: changed)
+  paas ad test [NAME] [--password]
+                                 every step one by one: name lookup, port, certificate, service account, each sign-in
+                                 group, and for NAME: found, enabled, groups (nested too), allowed or not, what the VM
+                                 sees (`id`); --password also tries NAME's password against AD (asked, never shown)
+  paas ad fetch-ca [SERVER]      read the CA certificate from the server's LDAPS answer, show its fingerprint, keep it
+                                 in /etc/paas/ad/ca.pem (only when the server sends its root CA; otherwise ask the AD team)
+  paas ad status                 what is set, sssd's state, the domain online or offline
+
+Two ways, picked by itself (ad.mode: auto):
+  ldaps   this VM is not joined to the domain: paas writes /etc/sssd/sssd.conf (ldap provider, AD schema, LDAPS, a
+          read-only service account for lookups; each person's password is checked by a bind as them)
+  joined  this VM was already joined (realm join / adcli; /etc/sssd/sssd.conf has the domain): paas only adds
+          /etc/sssd/conf.d/50-paas.conf so names are bare, case does not matter, homes are /home/<name> and only the
+          sign-in groups may log in
+docs/AD-SIGN-IN.md
+"""
+import getpass
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+
+ETC = os.environ.get("PAAS_ETC", "/etc/paas")
+CONFIG = os.environ.get("PAAS_CONFIG", os.path.join(ETC, "paas.yaml"))
+SECRETS = os.path.join(ETC, "secrets")
+AD_DIR = os.path.join(ETC, "ad")
+SSSD = os.environ.get("PAAS_SSSD_DIR", "/etc/sssd")
+HOSTS = os.environ.get("PAAS_HOSTS_FILE", "/etc/hosts")
+SYSTEMCTL = os.environ.get("PAAS_SYSTEMCTL", "systemctl")
+SYSTEM_CA = "/etc/pki/tls/certs/ca-bundle.crt"
+MARK = "# written by paas (paas.yaml ad:)"
+HOSTS_BEGIN, HOSTS_END = "# paas ad: begin (paas.yaml ad.servers)", "# paas ad: end"
+LOCAL_GROUPS = ("paas-users",)            # local groups in sign_in.groups: not looked up in AD
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+DOMAIN_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
+MODES = ("auto", "ldaps", "joined")
+KEYS = {"enabled": bool, "mode": str, "domain": str, "servers": "list", "bind_user": str, "bind_password": "secret",
+        "ca": str, "verify": bool, "base_dn": str, "posix_ids": bool}
+
+
+def die(msg, code=1):
+    print(f"paas ad: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def say(msg):
+    print(f"== {msg}", flush=True)
+
+
+def note(msg):
+    print(f"   {msg}", flush=True)
+
+
+def need_root():
+    if os.geteuid() != 0 and not os.environ.get("PAAS_TEST"):
+        die("run as root")
+
+
+# ------------------------------------------------------------------------------------------- settings
+
+
+def load_config():
+    try:
+        import yaml
+    except ImportError:
+        die("needs PyYAML: dnf install -y python3-pyyaml")
+    try:
+        with open(CONFIG) as f:
+            return yaml.safe_load(f) or {}
+    except OSError:
+        die(f"no {CONFIG} yet: paas install (or paas config import)")
+    except Exception as e:  # noqa: BLE001
+        die(f"{CONFIG} is not valid YAML: {e}")
+
+
+def ad_block(c):
+    """paas.yaml's ad: block, or None when it says nothing (the VM's own sssd set-up is then left alone)"""
+    a = c.get("ad")
+    if a is None:
+        return None
+    if isinstance(a, bool):
+        return {"enabled": a}
+    return dict(a) if isinstance(a, dict) else None
+
+
+def sign_in_groups(c, local=False):
+    """the AD groups whose members may sign in (sign_in.groups without the local ones), lower case; local=True keeps
+    paas-users too (sssd's own allow list: harmless for local accounts, and right when AD has a group of that name)"""
+    s = c.get("sign_in") if isinstance(c.get("sign_in"), dict) else {}
+    out = []
+    for g in s.get("groups") or []:
+        g = str(g).strip().lower()
+        if g and (local or g not in LOCAL_GROUPS) and g not in out:
+            out.append(g)
+    return out
+
+
+def parse_server(entry):
+    """one ad.servers entry -> {scheme, host, port, ip, uri}. Forms: dc1.corp.example.com, dc1...:636,
+    ldaps://dc1..., ldap://dc1... (port 389 with StartTLS), dc1.corp.example.com=10.0.0.5 (no DNS for it: the name
+    goes in /etc/hosts, the certificate is checked against the name), 10.0.0.5 (only with a certificate for the IP)"""
+    e = str(entry).strip()
+    ip = None
+    if "=" in e:
+        e, ip = (x.strip() for x in e.split("=", 1))
+    scheme = "ldaps"
+    m = re.match(r"^(ldaps?)://(.*)$", e, re.I)
+    if m:
+        scheme, e = m.group(1).lower(), m.group(2)
+    e = e.rstrip("/")
+    port = None
+    m = re.match(r"^\[?([^\]]+?)\]?:(\d+)$", e) if e.count(":") == 1 or e.startswith("[") else None
+    if m:
+        e, port = m.group(1), int(m.group(2))
+    host = e.lower()
+    port = port or (636 if scheme == "ldaps" else 389)
+    shown = f"[{host}]" if ":" in host else host
+    return {"scheme": scheme, "host": host, "port": port, "ip": ip, "uri": f"{scheme}://{shown}:{port}"}
+
+
+def is_ip(s):
+    try:
+        socket.inet_pton(socket.AF_INET6 if ":" in s else socket.AF_INET, s)
+        return True
+    except OSError:
+        return False
+
+
+def validate(a, groups=None, secrets=SECRETS, sssd=SSSD, keys=True):
+    """problems with an ad: block, as text lines (paas config check shows them too)"""
+    errs = []
+    if not isinstance(a, dict):
+        return ["ad: should be a block of settings, or on / off"]
+    for k in a if keys else ():
+        if k not in KEYS:
+            errs.append(f"ad.{k}: unknown setting (known: {', '.join(KEYS)})")
+    if a.get("enabled") is False:
+        return errs
+    mode = a.get("mode") or "auto"
+    if mode not in MODES:
+        errs.append(f"ad.mode: should be one of {', '.join(MODES)}")
+    d = a.get("domain")
+    if not d:
+        errs.append("ad.domain: missing (the AD domain's DNS name, e.g. corp.example.com)")
+    elif not isinstance(d, str) or not DOMAIN_RE.match(d):
+        errs.append(f"ad.domain: {d} is not a DNS domain name (e.g. corp.example.com; not the CORP short name)")
+    if effective_mode(a, sssd) == "ldaps":
+        sv = a.get("servers")
+        if not sv or not isinstance(sv, list):
+            errs.append("ad.servers: give one or more domain controllers (dc1.corp.example.com, or "
+                        "dc1.corp.example.com=10.0.0.5 when DNS does not know it)")
+        else:
+            for s in sv:
+                p = parse_server(s)
+                if not p["host"] or (p["ip"] and not is_ip(p["ip"])):
+                    errs.append(f"ad.servers: {s} is not a server (name, name:port, ldaps://name, name=IP)")
+        if not a.get("bind_user"):
+            errs.append("ad.bind_user: missing (a service account that may read users and groups, e.g. svc-paas)")
+        bp = a.get("bind_password")
+        if not bp:
+            errs.append("ad.bind_password: missing (a secret name: paas secret set ad-bind)")
+        elif not os.path.exists(os.path.join(secrets, str(bp))):
+            errs.append(f"ad.bind_password: no secret {bp} yet (paas secret set {bp})")
+        ca = a.get("ca")
+        if a.get("verify", True) is not False and isinstance(ca, str) and ca not in ("", "system") and not os.path.isfile(ca):
+            errs.append(f"ad.ca: no file {ca} (the PEM of the CA that signed the domain controllers' certificates; "
+                        "paas ad fetch-ca reads it from a server)")
+    if groups is not None and not groups:
+        errs.append("sign_in.groups: name at least one AD group whose members may sign in")
+    return errs
+
+
+def domain_section_name(a):
+    return str(a.get("domain") or "").lower()
+
+
+def base_dn(a):
+    if a.get("base_dn"):
+        return a["base_dn"]
+    return ",".join(f"DC={p}" for p in domain_section_name(a).split("."))
+
+
+def bind_dn(a):
+    """svc-paas -> svc-paas@corp.example.com (AD takes a UPN as bind name); a DN or UPN stays as it is"""
+    u = str(a.get("bind_user") or "")
+    if "=" in u or "@" in u:
+        return u
+    if "\\" in u:
+        u = u.split("\\", 1)[1]
+    return f"{u}@{domain_section_name(a)}"
+
+
+def ca_file(a):
+    ca = a.get("ca")
+    if ca in (None, "", "system"):
+        return SYSTEM_CA
+    return os.path.join(AD_DIR, "ca.pem")       # a copy, readable by sssd whatever the original's place and mode
+
+
+def read_secret(name):
+    try:
+        with open(os.path.join(SECRETS, name)) as f:
+            return f.readline().rstrip("\n")
+    except OSError:
+        die(f"no secret {name} (paas secret set {name})")
+
+
+# ------------------------------------------------------------------------------------------- sssd files
+
+
+def existing_domains(sssd=SSSD):
+    """the domains /etc/sssd/sssd.conf has, when someone else wrote it (realm join); [] when it is ours or absent"""
+    p = os.path.join(sssd, "sssd.conf")
+    try:
+        text = open(p).read()
+    except OSError:
+        return []
+    if MARK in text:
+        return []
+    m = re.search(r"^\s*domains\s*=\s*(.+)$", text, re.M)
+    doms = [x.strip().lower() for x in m.group(1).split(",") if x.strip()] if m else []
+    if not doms:
+        doms = [x.lower() for x in re.findall(r"^\s*\[domain/([^\]]+)\]", text, re.M)]
+    return doms
+
+
+def effective_mode(a, sssd=SSSD):
+    m = a.get("mode") or "auto"
+    if m != "auto":
+        return m
+    return "joined" if existing_domains(sssd) else "ldaps"
+
+
+def _list(vals):
+    # sssd list options are comma separated; a group name with spaces is fine as it is
+    return ", ".join(vals)
+
+
+def render_ldaps(a, groups, password):
+    servers = [parse_server(s) for s in a.get("servers") or []]
+    starttls = any(s["scheme"] == "ldap" for s in servers)
+    verify = a.get("verify", True) is not False
+    dom = domain_section_name(a)
+    lines = [
+        MARK + ". Edit /etc/paas/paas.yaml, then: paas apply",
+        "# Not joined to the domain: lookups with a read-only service account over LDAPS, each person's password is",
+        "# checked by a bind as them. docs/AD-SIGN-IN.md",
+        "[sssd]",
+        "config_file_version = 2",
+        "services = nss, pam",
+        f"domains = {dom}",
+        "",
+        "[nss]",
+        "filter_users = root",
+        "filter_groups = root",
+        "",
+        "[pam]",
+        "offline_credentials_expiration = 2",
+        "",
+        f"[domain/{dom}]",
+        "id_provider = ldap",
+        "auth_provider = ldap",
+        "chpass_provider = none",
+        "access_provider = simple",
+        f"simple_allow_groups = {_list(groups)}",
+        "ldap_schema = ad",
+        f"ldap_uri = {', '.join(s['uri'] for s in servers)}",
+        f"ldap_search_base = {base_dn(a)}",
+        f"ldap_default_bind_dn = {bind_dn(a)}",
+        "ldap_default_authtok_type = password",
+        f"ldap_default_authtok = {password}",
+        f"ldap_tls_reqcert = {'demand' if verify else 'allow'}",
+        f"ldap_tls_cacert = {ca_file(a)}",
+    ]
+    if starttls:
+        lines.append("ldap_id_use_start_tls = true")
+    lines += [
+        "ldap_user_name = sAMAccountName",
+        "ldap_user_principal = userPrincipalName",
+        f"ldap_id_mapping = {'false' if a.get('posix_ids') else 'true'}",
+        "ldap_referrals = false",
+        "ldap_use_tokengroups = true",
+        "ldap_group_nesting_level = 4",
+        "ldap_network_timeout = 5",
+        "ldap_opt_timeout = 10",
+        "ldap_connection_expire_timeout = 600",
+        "ignore_group_members = true",
+        "use_fully_qualified_names = false",
+        "case_sensitive = false",
+        "cache_credentials = true",
+        "enumerate = false",
+        "override_homedir = /home/%u",
+        "default_shell = /bin/bash",
+        "override_shell = /bin/bash",
+        "entry_cache_timeout = 600",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def render_joined(dom, groups):
+    return "\n".join([
+        MARK + ". Edit /etc/paas/paas.yaml, then: paas apply",
+        "# The VM is joined to the domain (realm join): these settings go over that domain's own.",
+        f"[domain/{dom}]",
+        "use_fully_qualified_names = false",
+        "case_sensitive = false",
+        "override_homedir = /home/%u",
+        "default_shell = /bin/bash",
+        "override_shell = /bin/bash",
+        "access_provider = simple",
+        f"simple_allow_groups = {_list(groups)}",
+        "cache_credentials = true",
+        "",
+    ])
+
+
+def hosts_text(current, servers):
+    """/etc/hosts with paas's block for the name=IP servers (and without it when there are none)"""
+    out, skip = [], False
+    for ln in current.splitlines():
+        if ln.strip() == HOSTS_BEGIN:
+            skip = True
+            continue
+        if ln.strip() == HOSTS_END:
+            skip = False
+            continue
+        if not skip:
+            out.append(ln)
+    pairs = [(s["ip"], s["host"]) for s in servers if s["ip"]]
+    if pairs:
+        out += [HOSTS_BEGIN] + [f"{ip}\t{h}" for ip, h in pairs] + [HOSTS_END]
+    return "\n".join(out) + "\n"
+
+
+def write_if_changed(path, text, mode, dry):
+    try:
+        old = open(path).read()
+    except OSError:
+        old = None
+    if old == text:
+        return False
+    if dry:
+        note(f"would write {path}")
+        return True
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".paas-")
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+    return True
+
+
+def run(cmd, check=False, quiet=True, stdin=None, env=None, timeout=60):
+    try:
+        r = subprocess.run(cmd, capture_output=quiet, text=True, input=stdin, env=env, timeout=timeout)
+    except FileNotFoundError:
+        return None
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", "timed out")
+    if check and r.returncode:
+        die(f"failed ({r.returncode}): {' '.join(cmd)}\n{(r.stdout or '') + (r.stderr or '')}")
+    return r
+
+
+def have_pkg(names):
+    missing = []
+    for n in names:
+        r = run(["rpm", "-q", n])
+        if r is None:                    # not an rpm system: look for the provider itself
+            if n == "sssd-ldap" and not any(os.path.exists(p) for p in ("/usr/lib64/sssd/libsss_ldap.so",
+                                                                       "/usr/lib/x86_64-linux-gnu/sssd/libsss_ldap.so")):
+                missing.append(n)
+            elif n != "sssd-ldap" and not shutil.which({"openldap-clients": "ldapsearch", "sssd": "sssd",
+                                                         "authselect": "authselect"}.get(n, n)):
+                missing.append(n)
+        elif r.returncode:
+            missing.append(n)
+    return missing
+
+
+def ensure_packages(mode, dry):
+    want = ["sssd", "openldap-clients", "authselect"] + (["sssd-ldap"] if mode == "ldaps" else ["sssd-ad"])
+    if os.environ.get("PAAS_AD_SKIP_PACKAGES"):
+        return
+    missing = have_pkg(want)
+    if not missing:
+        note("packages: " + ", ".join(want) + " installed")
+        return
+    if dry:
+        note("would install: " + " ".join(missing))
+        return
+    note("installing " + " ".join(missing))
+    r = run(["dnf", "-y", "install", *missing], quiet=False, timeout=900)
+    if r is None or r.returncode or have_pkg(missing):
+        die("could not install " + " ".join(missing) + ". They are in RHEL / Rocky 9 BaseOS: on a site with no "
+            "internet, from the local repository or the install DVD (dnf --disablerepo='*' --enablerepo=<local> "
+            "install " + " ".join(missing) + "), then paas apply again")
+
+
+def ensure_authselect(dry):
+    """PAM and nsswitch ask sssd: the `sssd` profile of authselect (local accounts and root still sign in first)"""
+    if not shutil.which("authselect"):
+        try:
+            ns = open("/etc/nsswitch.conf").read()
+        except OSError:
+            ns = ""
+        if not re.search(r"^passwd:.*\bsss\b", ns, re.M):
+            note("WARNING: no authselect and /etc/nsswitch.conf does not ask sss: add `sss` to passwd and group there "
+                 "and pam_sss to the PAM stack")
+        return
+    r = run(["authselect", "current", "-r"])
+    cur = (r.stdout or "").split() if r and r.returncode == 0 else []
+    if cur[:1] == ["sssd"]:
+        note(f"authselect: {' '.join(cur)}")
+        return
+    feats = [f for f in cur[1:] if f in ("with-mkhomedir", "with-faillock", "with-sudo", "with-pamaccess")]
+    if dry:
+        note(f"would run: authselect select sssd {' '.join(feats)} --force")
+        return
+    run(["authselect", "select", "sssd", *feats, "--force"], check=True)
+    note(f"authselect: sssd {' '.join(feats)} (was {' '.join(cur) or 'none'}; local accounts still work)")
+
+
+def apply(dry=False):
+    need_root()
+    c = load_config()
+    a = ad_block(c)
+    st_path = os.path.join(AD_DIR, ".applied.json")
+    if a is None:
+        say("ad: not in paas.yaml (sign-in uses this VM's own accounts and directory set-up, untouched)")
+        return 0
+    if a.get("enabled") is False:
+        return remove(dry)
+    groups = sign_in_groups(c)
+    errs = validate(a, groups)
+    if errs:
+        die("paas.yaml ad: has problems, nothing changed:\n  " + "\n  ".join(errs))
+    mode = effective_mode(a)
+    say(f"ad: {domain_section_name(a)} ({'not joined: LDAPS' if mode == 'ldaps' else 'joined VM'}), "
+        f"sign-in groups: {', '.join(groups)}")
+    ensure_packages(mode, dry)
+    changed = False
+    if mode == "ldaps":
+        others = [d for d in existing_domains() if d != domain_section_name(a)]
+        if others:
+            die(f"{SSSD}/sssd.conf already sets up {', '.join(others)} (written by realm join or by hand). Either set "
+                f"ad.mode: joined and ad.domain to that domain, or move that file away first")
+        if a.get("ca") not in (None, "", "system") and a.get("verify", True) is not False:
+            changed |= write_if_changed(os.path.join(AD_DIR, "ca.pem"), open(a["ca"]).read(), 0o644, dry)
+        servers = [parse_server(s) for s in a["servers"]]
+        try:
+            cur_hosts = open(HOSTS).read()
+        except OSError:
+            cur_hosts = ""
+        if write_if_changed(HOSTS, hosts_text(cur_hosts, servers), 0o644, dry):
+            note(f"{HOSTS}: " + (", ".join(f"{s['host']}={s['ip']}" for s in servers if s["ip"]) or "paas block removed"))
+        text = render_ldaps(a, sign_in_groups(c, local=True), read_secret(a["bind_password"]))
+        changed |= write_if_changed(os.path.join(SSSD, "sssd.conf"), text, 0o600, dry)
+        snippet = os.path.join(SSSD, "conf.d", "50-paas.conf")
+        if os.path.exists(snippet) and not dry:
+            os.remove(snippet)
+    else:
+        doms = existing_domains()
+        dom = domain_section_name(a)
+        if not doms:
+            die(f"ad.mode: joined, but {SSSD}/sssd.conf sets up no domain: join first (realm join {dom}), or use "
+                f"mode ldaps (servers, bind_user, bind_password)")
+        if dom not in doms:
+            die(f"ad.domain is {dom} but this VM is joined to {', '.join(doms)}: set ad.domain to that")
+        changed |= write_if_changed(os.path.join(SSSD, "conf.d", "50-paas.conf"), render_joined(dom, sign_in_groups(c, local=True)), 0o600, dry)
+    ensure_authselect(dry)
+    if dry:
+        say("dry run: nothing changed")
+        return 0
+    run([SYSTEMCTL, "enable", "-q", "sssd"])
+    if changed or run([SYSTEMCTL, "is-active", "-q", "sssd"]).returncode:
+        r = run([SYSTEMCTL, "restart", "sssd"])
+        if r is None or r.returncode:
+            die("sssd did not start: journalctl -u sssd -n 30 (then paas ad test)")
+        run(["sss_cache", "-E"])                 # group changes show at once, not after the cache times out
+        note("sssd restarted")
+    else:
+        note("sssd: already as paas.yaml says")
+    os.makedirs(AD_DIR, exist_ok=True)
+    with open(st_path, "w") as f:
+        json.dump({"mode": mode, "domain": domain_section_name(a), "groups": groups, "at": int(time.time())}, f)
+    who = bind_dn(a).split("@")[0] if mode == "ldaps" else None
+    if who and "=" not in who:
+        for _ in range(10):
+            r = run(["getent", "passwd", who])
+            if r and r.returncode == 0:
+                note(f"check: the VM sees AD accounts ({who}: {r.stdout.strip().split(':')[5]})")
+                break
+            time.sleep(1)
+        else:
+            note(f"WARNING: the VM does not see AD accounts yet ({who} not found): paas ad test")
+    return 0
+
+
+def remove(dry):
+    """ad: off: take away what paas wrote (a VM joined by someone else keeps its own set-up)"""
+    say("ad: off")
+    done = False
+    p = os.path.join(SSSD, "sssd.conf")
+    try:
+        ours = MARK in open(p).read()
+    except OSError:
+        ours = False
+    for f in ([p] if ours else []) + [os.path.join(SSSD, "conf.d", "50-paas.conf"), os.path.join(AD_DIR, "ca.pem"),
+                                     os.path.join(AD_DIR, ".applied.json")]:
+        if os.path.exists(f):
+            if dry:
+                note(f"would remove {f}")
+            else:
+                os.remove(f)
+            done = True
+    try:
+        cur = open(HOSTS).read()
+        if HOSTS_BEGIN in cur:
+            write_if_changed(HOSTS, hosts_text(cur, []), 0o644, dry)
+            done = True
+    except OSError:
+        pass
+    if done and not dry:
+        if ours:
+            run([SYSTEMCTL, "stop", "sssd"])
+        else:
+            run([SYSTEMCTL, "restart", "sssd"])
+        run(["sss_cache", "-E"])
+    note("AD sign-in settings removed" if done else "nothing of paas's was there")
+    return 0
+
+
+# ------------------------------------------------------------------------------------------- test
+
+
+def ldap_escape(v):
+    return "".join("\\%02x" % ord(ch) if ch in "\\*()\0" else ch for ch in v)
+
+
+def ldif(text):
+    """ldapsearch -LLL output -> list of {attr: [values]} (folded lines joined, base64 values decoded)"""
+    import base64
+    entries, cur = [], None
+    lines = []
+    for ln in text.splitlines():
+        if ln.startswith(" ") and lines:
+            lines[-1] += ln[1:]
+        else:
+            lines.append(ln)
+    for ln in lines:
+        if not ln.strip():
+            cur = None
+            continue
+        if ln.startswith("#"):
+            continue
+        m = re.match(r"^([A-Za-z0-9;.-]+)(::?) ?(.*)$", ln)
+        if not m:
+            continue
+        k, sep, v = m.group(1).lower(), m.group(2), m.group(3)
+        if sep == "::":
+            try:
+                v = base64.b64decode(v).decode("utf-8", "replace")
+            except ValueError:
+                pass
+        if cur is None:
+            cur = {}
+            entries.append(cur)
+        cur.setdefault(k, []).append(v)
+    return entries
+
+
+class Ldap:
+    """ldapsearch / ldapwhoami (openldap-clients) with the settings sssd uses"""
+
+    def __init__(self, a, server):
+        self.a, self.s = a, server
+        verify = a.get("verify", True) is not False
+        self.env = {**os.environ, "LDAPTLS_REQCERT": "demand" if verify else "allow", "LDAPTLS_CACERT": ca_src(a)}
+
+    def _base(self, tool, dn, pw):
+        fd, pwf = tempfile.mkstemp(prefix=".paas-ad-")
+        with os.fdopen(fd, "w") as f:
+            f.write(pw)
+        cmd = [tool, "-x", "-H", self.s["uri"], "-D", dn, "-y", pwf, "-o", "nettimeout=8"]
+        if self.s["scheme"] == "ldap":
+            cmd.append("-ZZ")
+        return cmd, pwf
+
+    def whoami(self, dn, pw):
+        cmd, pwf = self._base("ldapwhoami", dn, pw)
+        try:
+            return run(cmd, env=self.env, timeout=30)
+        finally:
+            os.remove(pwf)
+
+    def search(self, dn, pw, filt, attrs, base=None):
+        cmd, pwf = self._base("ldapsearch", dn, pw)
+        cmd += ["-LLL", "-o", "ldif-wrap=no", "-E", "pr=500/noprompt", "-b", base or base_dn(self.a), filt, *attrs]
+        try:
+            r = run(cmd, env=self.env, timeout=60)
+        finally:
+            os.remove(pwf)
+        if r is None:
+            return None, "ldapsearch missing (dnf install openldap-clients)"
+        if r.returncode not in (0, 4):           # 4: size limit, results still came
+            return None, (r.stderr or r.stdout).strip().splitlines()[-1:] or [f"exit {r.returncode}"]
+        return ldif(r.stdout), None
+
+
+def ca_src(a):
+    """the CA file to test with: the copy sssd uses once applied, else the file paas.yaml names"""
+    ca = a.get("ca")
+    if ca in (None, "", "system"):
+        return SYSTEM_CA
+    copy = os.path.join(AD_DIR, "ca.pem")
+    return ca if os.path.isfile(ca) else copy
+
+
+def bind_hint(err):
+    e = " ".join(err) if isinstance(err, list) else str(err)
+    for code, why in (("52e", "wrong password"), ("525", "no such user"), ("530", "not allowed to log on at this time"),
+                      ("531", "not allowed to log on from this computer"), ("532", "password expired"),
+                      ("533", "account disabled"), ("701", "account expired"), ("773", "must change password at next logon"),
+                      ("775", "account locked out")):
+        if f"data {code}" in e:
+            return f"{e} -> {why}"
+    if "Can't contact LDAP server" in e:
+        return f"{e} -> the server did not answer, or the TLS check failed (see the certificate step)"
+    return e
+
+
+def cert_names(host, port, ip=None, starttls=False):
+    """the server certificate's subject and DNS names, read without checking it (to say why a check failed)"""
+    cmd = ["openssl", "s_client", "-connect", f"{ip or host}:{port}", "-servername", host]
+    if starttls:
+        cmd += ["-starttls", "ldap"]
+    r = run(cmd, stdin="", timeout=15)
+    if not r or "BEGIN CERTIFICATE" not in (r.stdout or ""):
+        return None
+    pem = r.stdout[r.stdout.index("-----BEGIN CERTIFICATE-----"):r.stdout.index("-----END CERTIFICATE-----") + 25]
+    x = run(["openssl", "x509", "-noout", "-subject", "-ext", "subjectAltName"], stdin=pem)
+    return " ".join((x.stdout or "").split()) if x else None
+
+
+def tls_check(a, s):
+    verify = a.get("verify", True) is not False
+    ctx = ssl.create_default_context(cafile=ca_src(a)) if verify else ssl._create_unverified_context()  # noqa: S323
+    if s["scheme"] == "ldap":
+        return True, "StartTLS: checked by the bind below"
+    try:
+        with socket.create_connection((s["ip"] or s["host"], s["port"]), timeout=6) as raw:
+            with ctx.wrap_socket(raw, server_hostname=s["host"]) as t:
+                c = t.getpeercert() or {}
+                exp = c.get("notAfter", "")
+                return True, f"certificate ok{f', valid until {exp}' if exp else ''}" + ("" if verify else " (NOT checked: ad.verify off)")
+    except ssl.SSLCertVerificationError as e:
+        names = cert_names(s["host"], s["port"], s["ip"])
+        why = e.verify_message or str(e)
+        hint = ""
+        if "Hostname mismatch" in why or "IP address mismatch" in why:
+            hint = (f"; the certificate is for: {names}. Give the server by that name (when DNS does not know it: "
+                    f"<name>={s['ip'] or s['host']})")
+        elif "unable to get local issuer" in why or "self-signed" in why or "self signed" in why:
+            hint = f"; the CA that signed it is not in {ca_src(a)} (ad.ca; paas ad fetch-ca {s['host']})"
+        return False, f"{why}{hint}"
+    except (OSError, ssl.SSLError) as e:
+        return False, str(e)
+
+
+class Report:
+    def __init__(self):
+        self.bad = 0
+
+    def line(self, ok, what, detail=""):
+        mark = "ok  " if ok is True else "--  " if ok is None else "FAIL"
+        self.bad += ok is False
+        print(f"{mark} {what}{': ' + detail if detail else ''}", flush=True)
+        return ok
+
+
+def test(args):
+    need_root()
+    c = load_config()
+    a = ad_block(c)
+    if not a or a.get("enabled") is False:
+        die("ad: is not set in paas.yaml (paas ad setup)")
+    user = next((x for x in args if not x.startswith("-")), None)
+    if user:
+        user = normal_name(user)
+    groups = sign_in_groups(c)
+    R = Report()
+    errs = validate(a, groups)
+    R.line(not errs, "paas.yaml ad:", "; ".join(errs))
+    mode = effective_mode(a)
+    R.line(None, "mode", "not joined: LDAPS with a service account" if mode == "ldaps" else "joined VM (realm join)")
+    if mode == "ldaps" and not errs:
+        pw = read_secret(a["bind_password"])
+        good = None
+        for s in [parse_server(x) for x in a["servers"]]:
+            where = f"{s['host']}:{s['port']}"
+            try:
+                addr = s["ip"] or socket.getaddrinfo(s["host"], s["port"], proto=socket.IPPROTO_TCP)[0][4][0]
+                R.line(True, f"{where} name", addr + (" (from ad.servers, written to /etc/hosts)" if s["ip"] else ""))
+            except OSError as e:
+                R.line(False, f"{where} name", f"{e}: DNS does not know it; give it as {s['host']}=<IP>")
+                continue
+            try:
+                socket.create_connection((addr, s["port"]), timeout=6).close()
+                R.line(True, f"{where} port open")
+            except OSError as e:
+                R.line(False, f"{where} port", f"{e} (firewall between this VM and the server? LDAPS is TCP 636)")
+                continue
+            ok, why = tls_check(a, s)
+            if not R.line(ok, f"{where} certificate", why):
+                continue
+            r = Ldap(a, s).whoami(bind_dn(a), pw)
+            if r is None:
+                R.line(False, f"{where} service account", "ldapwhoami missing: dnf install openldap-clients")
+                continue
+            if R.line(r.returncode == 0, f"{where} service account {bind_dn(a)}",
+                      (r.stdout.strip() if r.returncode == 0 else bind_hint((r.stderr or r.stdout).strip().splitlines()))):
+                good = good or s
+        if good:
+            L = Ldap(a, good)
+            ents, err = L.search(bind_dn(a), pw, "(objectClass=domain)", ["dn"], base=base_dn(a))
+            R.line(bool(ents) and not err, f"search base {base_dn(a)}", (bind_hint(err) if err else "found")
+                   if (ents or err) else "not found: set ad.base_dn")
+            for g in groups:
+                ents, err = L.search(bind_dn(a), pw, f"(&(objectClass=group)(|(sAMAccountName={ldap_escape(g)})"
+                                                     f"(cn={ldap_escape(g)})))", ["sAMAccountName", "member"])
+                if err:
+                    R.line(False, f"group {g}", bind_hint(err))
+                elif not ents:
+                    R.line(False, f"group {g}", "no such group in AD (check the spelling in sign_in.groups)")
+                else:
+                    e = ents[0]
+                    R.line(True, f"group {g}", f"{len(e.get('member', []))} direct member(s) ({e['dn'][0]})")
+            if user:
+                ents, err = L.search(bind_dn(a), pw, f"(&(objectClass=user)(sAMAccountName={ldap_escape(user)}))",
+                                     ["userAccountControl", "userPrincipalName", "memberOf", "accountExpires"])
+                if err or not ents:
+                    R.line(False, f"{user} in AD", bind_hint(err) if err else "not found under " + base_dn(a))
+                else:
+                    e = ents[0]
+                    dn = e["dn"][0]
+                    R.line(True, f"{user} in AD", dn)
+                    uac = int((e.get("useraccountcontrol") or ["0"])[0] or 0)
+                    R.line(not uac & 2, f"{user} enabled", "account disabled in AD" if uac & 2 else "")
+                    gents, err = L.search(bind_dn(a), pw, f"(member:1.2.840.113556.1.4.1941:={ldap_escape(dn)})",
+                                          ["sAMAccountName"])
+                    names = sorted({(x.get("samaccountname") or [x["dn"][0]])[0].lower() for x in gents or []})
+                    R.line(None, f"{user}'s groups (nested too)", ", ".join(names) or "none")
+                    allow = sign_in_groups(c, local=True)
+                    hit = [g for g in allow if g in names]
+                    R.line(bool(hit), f"{user} may sign in",
+                           f"through {', '.join(hit)}" if hit else f"in none of {', '.join(allow)}")
+                    if "--password" in args:
+                        upw = getpass.getpass(f"   {user}'s AD password (not shown): ")
+                        r = L.whoami((e.get("userprincipalname") or [f"{user}@{domain_section_name(a)}"])[0], upw)
+                        R.line(r is not None and r.returncode == 0, f"{user}'s password against AD",
+                               "accepted" if r is not None and r.returncode == 0 else
+                               bind_hint((r.stderr or r.stdout).strip().splitlines()) if r else "ldapwhoami missing")
+    # what the VM itself sees: what sign-in uses
+    st = run([SYSTEMCTL, "is-active", "sssd"])
+    R.line((st.stdout.strip() if st else "") == "active", "sssd running", st.stdout.strip() if st else "no systemctl")
+    if shutil.which("sssctl"):
+        r = run(["sssctl", "domain-status", domain_section_name(a), "-o"])
+        if r and r.returncode == 0:
+            R.line("Online" in r.stdout, "sssd and the domain", " ".join(r.stdout.split()))
+    if user:
+        r = run(["id", user])
+        if not r or r.returncode:
+            R.line(False, f"the VM sees {user}", "id: no such user (paas apply; journalctl -u sssd; sss_cache -E)")
+        else:
+            R.line(True, f"the VM sees {user}", r.stdout.strip())
+            allow = sign_in_groups(c, local=True)
+            ok = in_groups(user, allow)
+            R.line(ok, f"the VM lets {user} sign in", "in a sign-in group" if ok else
+                   f"the VM does not see {user} in {', '.join(allow)} (sss_cache -E, then again)")
+    print(f"\n{'all good' if not R.bad else f'{R.bad} problem(s)'}")
+    return 1 if R.bad else 0
+
+
+def in_groups(user, groups):
+    """the gate's own check: `id -nG` names, and group ids for names with spaces"""
+    r = run(["id", "-nG", user])
+    have = (r.stdout if r else "").lower().split()
+    if any(g in have for g in groups):
+        return True
+    ids = (run(["id", "-G", user]) or subprocess.CompletedProcess([], 1, "")).stdout.split()
+    for g in (x for x in groups if " " in x):
+        e = run(["getent", "group", g])
+        gid = e.stdout.split(":")[2] if e and e.returncode == 0 and e.stdout.count(":") >= 2 else None
+        if gid and gid in ids:
+            return True
+    return False
+
+
+def normal_name(n):
+    """what the sign-in page does with a name: CORP\\john.smith and john.smith@corp.example.com -> john.smith"""
+    n = n.strip()
+    if "\\" in n:
+        n = n.rsplit("\\", 1)[1]
+    if "@" in n:
+        n = n.split("@", 1)[0]
+    return n.lower()
+
+
+# ------------------------------------------------------------------------------------------- CA
+
+
+def split_pems(text):
+    return re.findall(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", text, re.S)
+
+
+def cert_info(pem):
+    r = run(["openssl", "x509", "-noout", "-subject", "-issuer", "-fingerprint", "-sha256", "-enddate"], stdin=pem)
+    out = {}
+    for ln in (r.stdout if r else "").splitlines():
+        k, _, v = ln.partition("=")
+        out[k.strip().lower()] = v.strip()
+    return out
+
+
+def fetch_ca(args, out=None, quiet=False):
+    need_root()
+    entry = next((x for x in args if not x.startswith("-")), None)
+    a = {}
+    if not entry:
+        a = ad_block(load_config()) or {}
+        if not a.get("servers"):
+            die("paas ad fetch-ca <server> (or put ad.servers in paas.yaml)")
+        entry = a["servers"][0]
+    s = parse_server(entry)
+    cmd = ["openssl", "s_client", "-showcerts", "-connect", f"{s['ip'] or s['host']}:{s['port']}", "-servername", s["host"]]
+    if s["scheme"] == "ldap":
+        cmd += ["-starttls", "ldap"]
+    r = run(cmd, stdin="", timeout=20)
+    if r is None:
+        die("openssl missing")
+    pems = split_pems(r.stdout or "")
+    if not pems:
+        die(f"no certificate from {s['host']}:{s['port']}: {(r.stderr or '').strip().splitlines()[-1:] or 'no answer'}")
+    infos = [cert_info(p) for p in pems]
+    root = next((i for i, x in enumerate(infos) if x.get("subject") and x.get("subject") == x.get("issuer")), None)
+    if not quiet:
+        for i, x in enumerate(infos):
+            note(f"{'server' if i == 0 else 'CA    '} {x.get('subject')}  (signed by {x.get('issuer')})")
+    if root is None:
+        die("the server does not send its root CA certificate, only: " + infos[-1].get("issuer", "?") +
+            ". Ask the AD team for that root CA as a PEM (on a Windows CA: certutil -ca.cert ca.cer, then "
+            "openssl x509 -inform der -in ca.cer -out ca.pem), copy it here and: paas config set ad.ca /path/ca.pem", 2)
+    dest = out or os.path.join(AD_DIR, "fetched-ca.pem")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "w") as f:
+        f.write(pems[root] + "\n")
+    os.chmod(dest, 0o644)
+    fp = infos[root].get("sha256 fingerprint") or next((v for k, v in infos[root].items() if "fingerprint" in k), "?")
+    note(f"root CA: {infos[root].get('subject')}")
+    note(f"SHA-256 fingerprint: {fp}")
+    note("check this fingerprint with the AD team before you trust it (anyone in the middle could send another)")
+    note(f"kept in {dest}")
+    if not out:
+        note(f"to use it: paas config set ad.ca {dest} && paas apply")
+    return dest
+
+
+# ------------------------------------------------------------------------------------------- status
+
+
+def status(_args):
+    c = load_config()
+    a = ad_block(c)
+    if a is None:
+        print("ad: not in paas.yaml (the VM's own accounts and directory set-up are used as they are)")
+        return 0
+    if a.get("enabled") is False:
+        print("ad: off")
+        return 0
+    m = effective_mode(a)
+    print(f"domain:   {domain_section_name(a)}")
+    print(f"mode:     {m}")
+    if m == "ldaps":
+        print(f"servers:  {', '.join(parse_server(s)['uri'] for s in a.get('servers') or [])}")
+        print(f"account:  {bind_dn(a)}")
+        print(f"CA:       {ca_file(a)}{'' if a.get('verify', True) is not False else ' (NOT checked: ad.verify off)'}")
+    print(f"groups:   {', '.join(sign_in_groups(c)) or '(none: nobody from AD may sign in)'}")
+    st = run([SYSTEMCTL, "is-active", "sssd"])
+    print(f"sssd:     {st.stdout.strip() if st else '?'}")
+    if shutil.which("sssctl"):
+        r = run(["sssctl", "domain-status", domain_section_name(a), "-o"])
+        if r and r.returncode == 0:
+            print(f"domain:   {' '.join(r.stdout.split())}")
+    return 0
+
+
+def main(argv):
+    os.umask(0o022)
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    cmd, a = argv[0], argv[1:]
+    if cmd == "apply":
+        return apply(dry="--dry-run" in a)
+    if cmd == "test":
+        return test(a)
+    if cmd == "fetch-ca":
+        fetch_ca(a)
+        return 0
+    if cmd == "status":
+        return status(a)
+    die(f"unknown command {cmd} (paas ad help)")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]) or 0)

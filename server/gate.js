@@ -146,6 +146,11 @@ if (process.argv.includes('--self-test')) {
   assert.deepStrictEqual(idleUsers(130 * M, new Map([['young', 100 * M]]), socks, claude, 120 * M), []);
   assert.deepStrictEqual(idleUsers(1e12, seen, socks, claude, 0), []);
   assert.deepStrictEqual(idleUsers(1e12, new Map([['gone', 0]]), socks, new Set(), 1), ['gone']);
+  assert.strictEqual(normalName('CORP\\John.Smith'), 'john.smith');
+  assert.strictEqual(normalName(' john.smith@corp.example.com '), 'john.smith');
+  assert.strictEqual(normalName('corp.example.com\\897abc'), '897abc');
+  assert.strictEqual(normalName('Alice'), 'alice');
+  assert.strictEqual(normalName(''), '');
   assert.deepStrictEqual(parseGroups(undefined), ['paas-users']);
   assert.deepStrictEqual(parseGroups('# nothing\n\n  \n'), ['paas-users']);
   assert.deepStrictEqual(parseGroups('paas-users\n# AD\nDomain-Admins  # all\n  eng@corp \n'), ['paas-users', 'domain-admins', 'eng@corp']);
@@ -280,6 +285,25 @@ function allowedGroups() {
     groupsCache = { t: Date.now(), list: parseGroups(text) };
   }
   return groupsCache.list;
+}
+
+/** The name as typed -> the account name: people used to Windows type CORP\\john.smith or john.smith@corp.example.com;
+ *  the VM knows them as john.smith (paas ad: sssd with bare names), so the domain part is dropped. Lower case. */
+function normalName(raw) {
+  let n = String(raw || '').trim();
+  if (n.includes('\\')) n = n.slice(n.lastIndexOf('\\') + 1);
+  if (n.includes('@')) n = n.slice(0, n.indexOf('@'));
+  return n.toLowerCase();
+}
+
+let adCache = { t: 0, domain: '' }; // /etc/paas/ad/.applied.json (paas ad apply): the sign-in page names the domain
+function adDomain() {
+  if (Date.now() - adCache.t >= 60000) {
+    let domain = '';
+    try { domain = String(JSON.parse(fs.readFileSync(`${ETC}/ad/.applied.json`, 'utf8')).domain || ''); } catch { /* no AD */ }
+    adCache = { t: Date.now(), domain };
+  }
+  return adCache.domain;
 }
 
 /** root, or a member of any allowed group (local or AD through sssd: `id` sees both). */
@@ -731,7 +755,7 @@ display:flex;align-items:center;gap:8px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}</style></head><body><main>
 <form class="card" method="post" action="/paas-gate/login" aria-labelledby="t"><div class="head"><div class="logo" aria-hidden="true">${LOGO}</div>
 <div class="name"><h1 id="t">${esc(BRAND)}</h1>${TAGLINE ? `<p class="tag">${esc(TAGLINE)}</p>` : ''}</div></div>
-<p class="sub">Sign in with this VM's account</p>${error ? `<p class="err${/^Too many/.test(error) ? ' lock' : ''}" id="err" role="alert" aria-live="assertive"><span class="g" aria-hidden="true">${/^Too many/.test(error) ? '&#9632;' : '&#9650;'}</span><span>${esc(error)}</span></p>` : ''}
+<p class="sub">${adDomain() ? `Sign in with your ${esc(adDomain())} account: just your name, no domain` : "Sign in with this VM's account"}</p>${error ? `<p class="err${/^Too many/.test(error) ? ' lock' : ''}" id="err" role="alert" aria-live="assertive"><span class="g" aria-hidden="true">${/^Too many/.test(error) ? '&#9632;' : '&#9650;'}</span><span>${esc(error)}</span></p>` : ''}
 <label for="u">Username</label><input id="u" name="username" value="${esc(username)}" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required ${username ? '' : 'autofocus'} ${error ? 'aria-describedby="err"' : ''}>
 <label for="p">Password</label><div class="pw"><input id="p" name="password" type="password" autocomplete="current-password" required ${username ? 'autofocus' : ''} ${error ? `aria-describedby="err"${/^Too many/.test(error) ? '' : ' aria-invalid="true"'}` : ''}>
 <button type="button" class="eye" id="eye" aria-label="Show password" aria-pressed="false">Show</button></div>
@@ -794,7 +818,7 @@ async function login(req, res, asJson) {
   const started = Date.now();
   const ip = clientIp(req);
   const [rawName, password] = credentials(req, (await readBody(req, 8192)) || '');
-  const username = rawName.toLowerCase(); // sssd with case_sensitive = false resolves any case to one account
+  const username = normalName(rawName); // CORP\\name and name@domain -> name; sssd (case_sensitive = false) takes any case
   const valid = USER_RE.test(username);
   const fail = async (status, msg, why, retryMin) => {
     log(`sign-in failed user=${valid ? username : `(invalid: ${JSON.stringify(rawName.slice(0, 64))})`} ip=${ip}${why ? ` (${why})` : ''}`);

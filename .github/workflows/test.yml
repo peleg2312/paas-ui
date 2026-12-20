@@ -77,3 +77,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps: *container
+
+  # Active Directory sign-in end to end: a Samba AD domain controller (LDAPS) and a Rocky 9 VM with sssd and the gate
+  # (tests/test-ad.sh). Like the other container tests: on main and by hand
+  ad:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull the images
+        run: docker pull "$TEST_IMAGE" && docker pull instantlinux/samba-dc:latest
+      - name: AD sign-in test
+        run: sh tests/test-ad.sh

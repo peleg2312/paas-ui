@@ -244,8 +244,14 @@ def chown_group(path, mode):
     if os.geteuid() == 0 and shutil.which("setfacl"):
         perm = "rx" if os.path.isdir(path) else "r"
         for g in allowed_groups():
-            if g != GROUP:
-                subprocess.run(["setfacl", "-m", f"g:{g}:{perm}", path], capture_output=True)
+            g = g.split("#", 1)[0].strip()
+            if not g or g.lower() == GROUP:
+                continue
+            try:
+                gid = grp.getgrnam(g).gr_gid          # by id: AD names may have spaces ("Storage Eng")
+            except KeyError:
+                continue
+            subprocess.run(["setfacl", "-m", f"g:{gid}:{perm}", path], capture_output=True)
 
 
 def cmd_fix_acl():

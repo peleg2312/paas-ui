@@ -59,8 +59,9 @@ git_token_acl() {   # a token file: root writes it; group paas-users and the all
   chown root:paas-users "$1"; chmod 640 "$1"
   command -v setfacl >/dev/null 2>&1 || return 0
     [ -f /etc/paas/allowed-groups ] || return 0
-  grep -v '^#' /etc/paas/allowed-groups | sed 's/[[:blank:]]*$//; s/^[[:blank:]]*//' | grep -v '^$' | grep -vx paas-users | while read -r grp; do
-    getent group "$grp" >/dev/null 2>&1 && setfacl -m "g:$grp:r" "$1" 2>/dev/null || true
+  grep -v '^#' /etc/paas/allowed-groups | sed 's/#.*//; s/[[:blank:]]*$//; s/^[[:blank:]]*//' | grep -v '^$' | grep -vix paas-users | while IFS= read -r grp; do
+    gid=$(getent group "$grp" 2>/dev/null | cut -d: -f3)      # by id: AD names may have spaces
+    [ -z "$gid" ] || setfacl -m "g:$gid:r" "$1" 2>/dev/null || true
   done
 }
 
