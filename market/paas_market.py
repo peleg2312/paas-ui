@@ -70,9 +70,11 @@ import pwd
 import re
 import shutil
 import ssl
+import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -499,18 +501,81 @@ def _mcp_for_git(name, entry):
     return {"mcpServers": {name: cfg}}
 
 
-def git_wanted():
-    """{plugin name: (kind, author, source path, description, extra)}: what this VM puts in git: every item people
-    published here (contrib/<user>/, only from folders that user owns) and root's skills and agents"""
-    want = {}
+STAGE_MAX = 64 << 20                                        # what one person's shared items may add up to
+
+
+def _send_files(src, out):
+    """every readable regular file under src as a tar stream (run as the person it belongs to)"""
+    left = STAGE_MAX
+    with tarfile.open(fileobj=out, mode="w|") as t:
+        for root, dirs, files in os.walk(src):
+            dirs.sort()
+            for n in sorted(files):
+                p = os.path.join(root, n)
+                try:
+                    fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK)
+                    with os.fdopen(fd, "rb") as f:
+                        st = os.fstat(fd)
+                        if not stat.S_ISREG(st.st_mode) or st.st_size > left:
+                            continue
+                        data = f.read(st.st_size)
+                except OSError:
+                    continue
+                left -= len(data)
+                m = tarfile.TarInfo(os.path.relpath(p, src))
+                m.size, m.mtime = len(data), int(st.st_mtime)
+                t.addfile(m, io.BytesIO(data))
+
+
+def stage_contrib(dest):
+    """copy what people shared (contrib/<user>/, only folders that user owns) to dest, each folder read with that
+    person's own rights: they can put a link to any path in it, and what root read through one would be pushed to git"""
     base = os.path.join(MARKET, "contrib")
-    for it in contrib_items():
-        owner = os.stat(os.path.join(base, it["author"])).st_uid
+    for user in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        src = os.path.join(base, user)
         try:
-            if pwd.getpwuid(owner).pw_name != it["author"]:
-                continue                                   # a folder not owned by the person it is named after
-        except KeyError:
+            st = os.lstat(src)
+            pw = pwd.getpwuid(st.st_uid)
+        except (OSError, KeyError):
             continue
+        if not stat.S_ISDIR(st.st_mode) or pw.pw_name != user:
+            continue                                       # a folder not owned by the person it is named after
+        r, w = os.pipe()
+        pid = os.fork()
+        if not pid:
+            code = 1
+            try:
+                os.close(r)
+                os.initgroups(user, pw.pw_gid)
+                os.setgid(pw.pw_gid)
+                os.setuid(pw.pw_uid)
+                with os.fdopen(w, "wb") as out:
+                    _send_files(src, out)
+                code = 0
+            finally:
+                os._exit(code)
+        os.close(w)
+        bad = None
+        with os.fdopen(r, "rb") as f:
+            try:
+                with tarfile.open(fileobj=f, mode="r|") as t:
+                    for m in t:
+                        p = os.path.join(dest, user, m.name)
+                        os.makedirs(os.path.dirname(p), exist_ok=True)
+                        with open(p, "wb") as o:
+                            shutil.copyfileobj(t.extractfile(m), o)
+                        os.utime(p, (m.mtime, m.mtime))
+            except tarfile.TarError as e:
+                bad = e
+        if os.waitpid(pid, 0)[1] or bad:                   # never go on with half: a missing item would be removed from git
+            raise RuntimeError(f"cannot read the items {user} shared ({src})")
+
+
+def git_wanted(contrib):
+    """{plugin name: (kind, author, source path, description, extra)}: what this VM puts in git: every item people
+    published here (contrib: the copy stage_contrib made) and root's skills and agents"""
+    want = {}
+    for it in contrib_items(contrib):
         want.setdefault(it["name"], it)
     for it in read_json(os.path.join(MARKET, "index.json"), []):
         if isinstance(it, dict) and it.get("kind") in ("skill", "agent") and it.get("name") not in want:
@@ -518,7 +583,7 @@ def git_wanted():
     return want
 
 
-def git_export(cfg, host):
+def git_export(cfg, host, contrib):
     """write the wanted items into the clone; returns ({plugin: author} changed, [conflicts])"""
     mkf = os.path.join(GIT_CLONE, ".claude-plugin", "marketplace.json")
     mk = read_json(mkf, {})
@@ -528,7 +593,7 @@ def git_export(cfg, host):
     plugins = [p for p in mk.get("plugins", []) if isinstance(p, dict) and p.get("name")]
     by_name = {p["name"]: p for p in plugins}
     renames = mk.get("renames") if isinstance(mk.get("renames"), dict) else {}
-    want, changed, conflicts = git_wanted(), {}, []
+    want, changed, conflicts = git_wanted(contrib), {}, []
     pdir = os.path.join(GIT_CLONE, "plugins")
     # ours from before: plugins this VM wrote (paas.vm == host); gone from the VM -> gone from git
     for n in sorted(os.listdir(pdir)) if os.path.isdir(pdir) else []:
@@ -549,7 +614,7 @@ def git_export(cfg, host):
                 conflicts.append(f"{it['kind']}/{n}: the git marketplace already has a plugin '{n}' from someone else")
             continue
         kind, src = it["kind"], it["path"]
-        meta = meta_entry(read_json(os.path.join(MARKET, "contrib", it["author"], "meta.json"), {}).get(f"{kind}/{n}")) \
+        meta = meta_entry(contrib_meta(contrib, it["author"]).get(f"{kind}/{n}")) \
             if it["author"] != "platform" else {"summary": "", "tags": [], "updated": "", "hash": ""}
         h = (meta.get("hash") if kind != "mcp" else "") or digest(src)     # the hash Publish shows ("changed since")
         desc = it.get("description") or ""
@@ -660,7 +725,9 @@ def git_sync(quiet=False):
                 _git("checkout", "-q", "--orphan", branch, check=False)
                 _git("rm", "-rqf", "--cached", ".", check=False)
             _git("clean", "-qfdx")
-            changed, conflicts = git_export(cfg, host)
+            with tempfile.TemporaryDirectory(prefix="paas-market-") as contrib:
+                stage_contrib(contrib)
+                changed, conflicts = git_export(cfg, host, contrib)
             st["conflicts"] = conflicts
             if not _git("status", "--porcelain").stdout.strip():
                 break
@@ -778,25 +845,37 @@ def git_cmd(args):
     git_sync()
 
 
-def contrib_items():
+def contrib_meta(base, user):
+    m = read_json(os.path.join(base, user, "meta.json"), {})
+    return m if isinstance(m, dict) else {}
+
+
+def contrib_items(base=None):
+    """what people shared. Their folders are theirs to fill: an item that cannot be read or parsed is left out, it never
+    stops the list for everyone else"""
     out = []
-    base = os.path.join(MARKET, "contrib")
+    base = base or os.path.join(MARKET, "contrib")
     for user in sorted(os.listdir(base)) if os.path.isdir(base) else []:
-        meta = read_json(os.path.join(base, user, "meta.json"), {})
+        meta = contrib_meta(base, user)
         for kind, sub, ext in (("skill", "skills", ""), ("agent", "agents", ".md"), ("mcp", "mcp", ".json")):
             d = os.path.join(base, user, sub)
-            for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            try:
+                names = sorted(os.listdir(d))
+            except OSError:
+                continue
+            for n in names:
                 p = os.path.join(d, n)
                 f = os.path.join(p, "SKILL.md") if kind == "skill" else p
                 if not n.endswith(ext) or not os.path.isfile(f):
                     continue
                 try:
                     desc = json.load(open(f)).get("description", "") if kind == "mcp" else frontmatter(open(f).read()).get("description", "")
-                except ValueError:
+                    version = digest(p)
+                except (OSError, ValueError, AttributeError):
                     continue
                 name = n[:-len(ext)] if ext else n
                 m = meta_entry(meta.get(f"{kind}/{name}"))
-                out.append({"kind": kind, "name": name, "description": desc, "version": digest(p), "author": user, "path": p,
+                out.append({"kind": kind, "name": name, "description": desc, "version": version, "author": user, "path": p,
                             "by": user, "updated": m["updated"] or iso(newest_mtime(p)),
                             **({"summary": m["summary"]} if m["summary"] else {}), **({"tags": m["tags"]} if m["tags"] else {})})
     return out

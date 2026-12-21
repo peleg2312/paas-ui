@@ -175,7 +175,7 @@ are kept), applies, then checks that the sign-in gate and the apply timer still 
 | Task | Command |
 | --- | --- |
 | Is everything healthy? | `paas doctor` (`--model` also sends one real tool call to the model) |
-| Back up settings, secrets, shared chats, Marketplace state, people's schedules and choices | `paas backup [file]` (`--homes`: also everyone's chats, `~/reports` and the brains' clones) |
+| Back up settings, secrets, shared chats, Marketplace state, people's schedules and choices | `paas backup [file]` (`--homes`: also everyone's chats in both engines, `~/reports` and the brains' clones; links in people's folders are left out, and so are names given to omp chats in the sidebar) |
 | Put a backup back (also: move to a new VM after `paas install`; order: [MIGRATING.md](MIGRATING.md#restore-a-backup-on-a-new-vm)) | `paas restore file` |
 | Upgrade a git checkout | `paas upgrade` (git pull, backup, `paas apply --full`) |
 | Upgrade the dark site | on a PC with git: `sh scripts/update-pack.sh <the VM's commit>`; carry the .tar.gz over; on the VM: `paas upgrade paas-ui-update-<a>-<b>.tar.gz` |
@@ -235,7 +235,7 @@ git their brain runs pulls and pushes as them. `paas git-login status dana`; tur
 ### Lock or offboard someone
 
 ```sh
-paas user lock dana                  # stops their UI and processes; the gate refuses them; unlock: paas user unlock dana
+paas user lock dana                  # stops their UI and processes; the sign-in page says the account is locked; unlock: paas user unlock dana
 paas backup --homes /root/dana-before-leaving.tar.gz     # optional: their chats and reports with everything else
 paas user remove dana                # account, UI service, what they shared in the Marketplace; their home stays
 paas user remove dana --delete-home  # the home too (cannot be undone)

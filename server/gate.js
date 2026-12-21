@@ -18,8 +18,8 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const { execFile } = require('child_process');
 
-const ETC = '/etc/paas';
-const APP = '/opt/paas/ui/app';
+const ETC = process.env.PAAS_ETC || '/etc/paas'; // the two overrides are for tests/test_gate_e2e.js
+const APP = process.env.PAAS_UI_APP || '/opt/paas/ui/app';
 
 // ---- pure helpers (tested by --self-test, which runs before anything under /etc/paas is read) -------------------
 
@@ -657,6 +657,7 @@ async function revokeSweep() {
     for (const u of names) await revokeIfGone(u);
   } catch (e) { log(`allowed-check sweep: ${e.message}`); } finally { revoking = false; }
 }
+const isLocked = (user) => fs.existsSync(`${ETC}/users/${user}.locked`);
 const autoLocked = (user) => { try { return fs.readFileSync(`${ETC}/users/${user}.locked`, 'utf8').startsWith('auto:'); } catch { return false; } };
 
 // ---- session cookie: <user>.<expiry>.<hmac> --------------------------------------------------------------------
@@ -828,17 +829,20 @@ async function login(req, res, asJson) {
   };
   if (!valid || !password) return fail(401, BAD, valid ? 'empty password' : 'name not valid');
   const key = `${username}|${ip}`;
-  const attempts = recent(key);
-  if (attempts.length >= MAX_FAILURES) return fail(429, lockedUser(minutesLeft(attempts)), 'locked', minutesLeft(attempts));
-  const perIp = recent(ip);
-  if (perIp.length >= MAX_IP_FAILURES) {
-    const m = minutesLeft(perIp);
-    return fail(429, lockedIp(m), 'address limit', m);
-  }
+  const overLimit = () => {
+    const attempts = recent(key);
+    if (attempts.length >= MAX_FAILURES) return fail(429, lockedUser(minutesLeft(attempts)), 'locked', minutesLeft(attempts));
+    const perIp = recent(ip);
+    return perIp.length >= MAX_IP_FAILURES ? fail(429, lockedIp(minutesLeft(perIp)), 'address limit', minutesLeft(perIp)) : null;
+  };
+  const refused = overLimit();
+  if (refused) return refused;
   for (const end = Date.now() + BUSY_WAIT_MS; (busy.get(ip) || 0) >= MAX_IP_BUSY && Date.now() < end;) await sleep(150); // queue
   if ((busy.get(ip) || 0) >= MAX_IP_BUSY) return fail(503, 'Many people are signing in right now. Try again in a moment.', 'address busy');
-  attempts.push(Date.now()); // counted while it runs, so parallel guesses cannot get around the limit
-  perIp.push(Date.now());
+  const late = overLimit(); // asked again: others may have failed while this one waited in the queue
+  if (late) return late;
+  recent(key).push(Date.now()); // counted while it runs, so parallel guesses cannot get around the limit
+  recent(ip).push(Date.now());
   busy.set(ip, (busy.get(ip) || 0) + 1);
   let ok = false;
   let why = '';
@@ -856,6 +860,11 @@ async function login(req, res, asJson) {
   if (!ok) return fail(401, BAD, why);
   if (autoLocked(username)) { // locked by the allowed-check sweep, allowed again now
     try { fs.unlinkSync(`${ETC}/users/${username}.locked`); log(`${username} is allowed again: auto lock removed`); } catch { /* gone */ }
+  }
+  if (isLocked(username)) { // paas user lock: a directory password still works, so say it here (only to who knows it)
+    recent(key).pop();
+    recent(ip).pop();
+    return fail(403, 'This account is locked. Ask the administrator of this VM to unlock it.', 'locked by root');
   }
   await gitLogin(username, password); // refreshed at every sign-in (a password changed in AD is picked up here)
   const first = !fs.existsSync(envPath(username));
@@ -1042,7 +1051,7 @@ function upgrade(req, socket, head) {
     up.on('close', close);
     socket.on('close', close);
     up.pipe(socket).pipe(up);
-  });
+  }).catch((e) => { log(`error upgrade ${req.url.split('?')[0]}: ${e.message}`); socket.destroy(); });
 }
 
 // ---- live shared chats (docs/LIVE-SHARE.md) ------------------------------------------------------------------------
@@ -1091,13 +1100,14 @@ function instanceSecret(owner) {
   try { return (/^JWT_SECRET=(\S+)$/m.exec(fs.readFileSync(envPath(owner), 'utf8')) || [])[1] || null; } catch { return null; }
 }
 
-// every 15 s: sockets whose share expired, was removed, or no longer names that person are closed
+// every 15 s: sockets whose share expired, was removed, or no longer names that person are closed, and those of a
+// locked owner or viewer (paas user lock, or removed from the directory)
 setInterval(() => {
   for (const [id, set] of liveConns) {
     const s = readShare(id);
-    for (const c of set) if (!s || (c.viewer !== s.owner && s.people[c.viewer] !== c.role)) c.close();
+    for (const c of [...set]) if (!s || isLocked(s.owner) || isLocked(c.viewer) || (c.viewer !== s.owner && s.people[c.viewer] !== c.role)) c.close();
   }
-}, 15000).unref();
+}, Math.max(1, Number(process.env.GATE_LIVE_CHECK_S || 15) || 15) * 1000).unref();
 
 /** People who share a group with this person: their groups minus the sign-in groups (everyone is in those) and any
  * group of more than 200 members (Domain Users and the like). Cached 60 s per person. */
@@ -1204,7 +1214,7 @@ function liveUpgrade(req, socket, head, id) {
   if (origin && origin !== `https://${req.headers.host}`) return deny(403, 'Forbidden');
   const s = readShare(id);
   const role = s && (s.owner === user ? 'send' : s.people[user]);
-  if (!role) return deny(403, 'Forbidden');
+  if (!role || isLocked(s.owner)) return deny(403, 'Forbidden'); // a locked owner's workspace is not started for a viewer
   const secret = instanceSecret(s.owner);
   if (!secret) return deny(502, 'Bad Gateway');
   touch(s.owner);
@@ -1220,13 +1230,16 @@ function liveUpgrade(req, socket, head, id) {
     for (const [k, v] of Object.entries(h)) raw += `${k}: ${String(v).replace(/[\r\n]/g, '')}\r\n`;
     up.write(`${raw}\r\n`);
     if (head.length) up.write(head);
-    sockets.set(s.owner, (sockets.get(s.owner) || 0) + 1); // a watched chat keeps the owner's instance running
+    const mine = { lastUsed: Date.now(), chat: false, socket }; // a watched chat keeps the owner's instance running
+    if (!openSockets.has(s.owner)) openSockets.set(s.owner, new Set());
+    openSockets.get(s.owner).add(mine);
     const conn = { viewer: user, role, since: Date.now(), close: null };
     let open = true;
     conn.close = () => {
       if (open) {
         open = false;
-        sockets.set(s.owner, Math.max(0, (sockets.get(s.owner) || 1) - 1));
+        openSockets.get(s.owner)?.delete(mine);
+        if (!openSockets.get(s.owner)?.size) openSockets.delete(s.owner);
         touch(s.owner);
         const set = liveConns.get(s.id);
         if (set) { set.delete(conn); if (!set.size) liveConns.delete(s.id); }
@@ -1241,7 +1254,7 @@ function liveUpgrade(req, socket, head, id) {
     up.on('close', conn.close);
     socket.on('close', conn.close);
     up.pipe(socket).pipe(up);
-  });
+  }).catch((e) => { log(`error live ${id.slice(0, 6)}: ${e.message}`); socket.destroy(); });
 }
 
 // ---- webhooks: POST /paas-gate/hook/<user>/<job id> starts that person's Schedule job (docs/TRIGGERS.md) -----------
@@ -1370,6 +1383,9 @@ async function handle(req, res) {
   if (await serveStatic(req, res, user)) return;
   return proxy(req, res, user);
 }
+
+// Everyone's session goes through this one process: a bug in one request is logged, it does not sign everybody out.
+process.on('unhandledRejection', (e) => log(`error (unhandled): ${(e && e.stack) || e}`));
 
 const server = https.createServer({
   cert: fs.readFileSync(`${ETC}/tls/paas-ui.crt`),

@@ -22,6 +22,7 @@ run addons/paas-kit test_headroom_route.py "$PY"            # engine routes and 
 if command -v node >/dev/null; then
   run ui/tabs/paas-schedule "server.js --self-test" node
   run server "gate.js --self-test" node                     # idle stop and allowed-groups logic
+  run tests "test_gate_e2e.js" node                         # the real gate with a fake workspace: live share, sign-in limits, locks
   run ui/tabs/paas-brain "test_team_card.cjs" node          # the Team card in headless Chromium (SKIP without playwright)
   run ui/tabs/paas-brain "test_external_brain.cjs" node     # an external brain in the Brain tab (SKIP without playwright)
   run ui/tabs/paas-brain "test_sync_bar.cjs" node           # the brain sync line and its fixes (SKIP without playwright)

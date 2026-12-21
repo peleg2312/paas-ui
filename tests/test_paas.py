@@ -4,6 +4,8 @@ Runs the real server/paas in a temporary /etc/paas and /opt/paas (no root) with 
 systemctl, paas-model, paas-kit, paas-settings and paas-user that log how they were called. python3 tests/test_paas.py
 """
 import json
+import pwd
+import shutil
 import os
 import stat
 import subprocess
@@ -342,6 +344,65 @@ class Paas(unittest.TestCase):
         self.assertIn(b.lstrip("/") + "/README.md", names)
         self.assertNotIn(b.lstrip("/") + "/link", names)    # paas restore refuses links
         self.assertFalse(os.path.exists(dest + ".part"))
+
+    def test_backup_homes_people(self):
+        # a person's home: omp's chats too; their links are left out (one used to make the whole backup unrestorable),
+        # and a home folder that points at someone else's place is not followed
+        self.write("site: {people_at_once: 3}\n")
+        me = pwd.getpwuid(os.getuid()).pw_name
+        home, elsewhere, big = (os.path.join(self.t, x) for x in ("home", "elsewhere", "bigdisk"))
+        for p in (".claude/projects/p/a.jsonl", ".omp/agent/sessions/s/b.jsonl", ".claude/paas-schedule/jobs.json"):
+            os.makedirs(os.path.dirname(os.path.join(home, p)), exist_ok=True)
+            open(os.path.join(home, p), "w").write("x")
+        os.symlink("/etc/passwd", os.path.join(home, ".claude", "paas-schedule", "link"))
+        os.makedirs(big)
+        open(os.path.join(big, "r.md"), "w").write("report")
+        os.symlink(big, os.path.join(home, "reports"))              # their own folder on another disk: kept
+        os.makedirs(elsewhere)
+        open(os.path.join(elsewhere, "other.txt"), "w").write("not theirs")
+        os.symlink(elsewhere, os.path.join(home, "chats"))
+        if os.geteuid() == 0:
+            os.chown(elsewhere, 12345, 12345)
+        contrib = os.path.join(self.opt, "marketplace", "contrib", me)
+        os.makedirs(contrib)
+        os.symlink("/etc/passwd", os.path.join(contrib, "x.md"))
+        with open(os.path.join(self.bin, "paas-user"), "w") as f:
+            f.write("#!/bin/sh\necho '%s'\n" % json.dumps([{"name": me, "home": home}]))
+        dest = os.path.join(self.t, "p.tgz")
+        self.paas("backup", "--homes", dest)
+        with tarfile.open(dest) as t:
+            names = [m.name for m in t.getmembers()]
+            self.assertEqual([m.name for m in t.getmembers() if m.issym() or m.islnk()], [])
+        h = home.lstrip("/")
+        self.assertIn(h + "/.omp/agent/sessions/s/b.jsonl", names)
+        self.assertIn(h + "/.claude/projects/p/a.jsonl", names)
+        self.assertIn(h + "/.claude/paas-schedule/jobs.json", names)
+        self.assertIn(big.lstrip("/") + "/r.md", names)
+        if os.geteuid() == 0:
+            self.assertNotIn(elsewhere.lstrip("/") + "/other.txt", names)
+        # put back; a link that is in the way (the person made one since) is never written through
+        shutil.rmtree(os.path.join(home, ".omp"))
+        shutil.rmtree(os.path.join(home, ".claude", "projects"))
+        os.symlink(elsewhere, os.path.join(home, ".claude", "projects"))
+        if os.geteuid() == 0:
+            os.chown(os.path.join(home, ".claude", "projects"), 12345, 12345, follow_symlinks=False)
+        self.paas("restore", dest)
+        self.assertEqual(open(os.path.join(home, ".omp/agent/sessions/s/b.jsonl")).read(), "x")
+        if os.geteuid() == 0:
+            self.assertEqual(os.listdir(elsewhere), ["other.txt"])
+
+    def test_restore_skips_links_of_an_older_backup(self):
+        self.write("site: {people_at_once: 3}\n")
+        dest = os.path.join(self.t, "old.tgz")
+        f = os.path.join(self.t, "kept", "f")
+        os.makedirs(os.path.dirname(f))
+        open(f, "w").write("x")
+        os.symlink("/etc/passwd", os.path.join(self.t, "kept", "l"))
+        with tarfile.open(dest, "w:gz") as t:
+            t.add(os.path.dirname(f), arcname=os.path.dirname(f).lstrip("/"))
+        shutil.rmtree(os.path.dirname(f))
+        self.paas("restore", dest)
+        self.assertEqual(os.listdir(os.path.dirname(f)), ["f"])
 
     def paas_backup(self, dest, *a):
         self.paas("backup", *a, dest)

@@ -12,6 +12,7 @@ Chats themselves (~/.claude/projects) are never touched: managed settings keep t
 import json
 import os
 import pwd
+import stat
 import sys
 import time
 
@@ -35,23 +36,62 @@ def settings():
     return c
 
 
-def homes():
-    """Each person's home: the accounts paas user knows (an <name>.env with SERVER_PORT in /etc/paas)."""
-    if os.environ.get("PAAS_CLEANUP_HOMES"):                 # tests
-        return os.environ["PAAS_CLEANUP_HOMES"].split(":")
+def people():
+    """(account, home) of everyone with a UI: paas-user keeps <name>.env in /etc/paas/users."""
     out = []
     try:
-        names = sorted(f[:-4] for f in os.listdir(ETC) if f.endswith(".env"))
+        names = sorted(f[:-4] for f in os.listdir(os.path.join(ETC, "users")) if f.endswith(".env"))
     except OSError:
         names = []
     for n in names:
         try:
-            if "SERVER_PORT=" not in open(os.path.join(ETC, n + ".env")).read():
-                continue
-            out.append(pwd.getpwnam(n).pw_dir)
-        except (OSError, KeyError):
+            pw = pwd.getpwnam(n)
+        except KeyError:
             continue
+        t = os.environ.get("PAAS_CLEANUP_HOMES")             # tests: <dir>/<name> instead of the real home
+        out.append((pw, os.path.join(t, n) if t else pw.pw_dir))
     return out
+
+
+def as_person(pw, fn):
+    """run fn() -> number with that person's own rights: a link in their home must not make root delete elsewhere."""
+    if os.geteuid() != 0 or pw.pw_uid == 0:
+        return fn()
+    r, w = os.pipe()
+    sys.stdout.flush()
+    pid = os.fork()
+    if not pid:
+        try:
+            os.close(r)
+            os.initgroups(pw.pw_name, pw.pw_gid)
+            os.setgid(pw.pw_gid)
+            os.setuid(pw.pw_uid)
+            os.write(w, str(fn()).encode())
+            sys.stdout.flush()
+        finally:
+            os._exit(0)
+    os.close(w)
+    with os.fdopen(r) as f:
+        n = f.read()
+    os.waitpid(pid, 0)
+    return int(n or 0)
+
+
+def clean_reports(home, days, now, dry):
+    d, n = os.path.join(home, "reports", "scheduled"), 0    # the Schedule tab writes ~/reports/scheduled/<job>-<time>.md
+    try:
+        files = os.listdir(d)
+    except OSError:
+        return 0
+    for f in files:
+        p = os.path.join(d, f)
+        try:
+            st = os.lstat(p)
+        except OSError:
+            continue
+        if f.endswith((".md", ".event.json")) and stat.S_ISREG(st.st_mode) and old(st, days, now):
+            n += gone(p, f"scheduled report older than {days} days", dry)
+    return n
 
 
 def old(st, days, now):
@@ -59,6 +99,8 @@ def old(st, days, now):
 
 
 def gone(p, why, dry):
+    if dry and not os.access(os.path.dirname(p), os.W_OK):
+        return 0
     print(f"{'would delete' if dry else 'deleted'} {p} ({why})")
     if not dry:
         try:
@@ -72,21 +114,8 @@ def gone(p, why, dry):
 def main(a):
     dry = "--dry-run" in a
     c, now, n = settings(), time.time(), 0
-    for h in homes():                                   # the Schedule tab writes ~/reports/scheduled/<job>-<time>.md
-        d = os.path.join(h, "reports", "scheduled")
-        try:
-            files = os.listdir(d)
-        except OSError:
-            continue
-        for f in files:
-            p = os.path.join(d, f)
-            try:
-                st = os.lstat(p)
-            except OSError:
-                continue
-            if f.endswith((".md", ".event.json")) and os.path.isfile(p) and not os.path.islink(p) \
-                    and old(st, c["REPORT_DAYS"], now):
-                n += gone(p, f"scheduled report older than {c['REPORT_DAYS']} days", dry)
+    for pw, h in people():
+        n += as_person(pw, lambda h=h: clean_reports(h, c["REPORT_DAYS"], now, dry))
     try:
         shares = os.listdir(SHARED)
     except OSError:

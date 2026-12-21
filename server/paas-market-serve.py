@@ -28,6 +28,37 @@ _cache = ["", b""]                                  # [etag, tar.gz]
 _lock = threading.Lock()
 
 
+def mark(p):
+    """one file's part of the etag; people's shared folders may hold a dangling link, or change while we look"""
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return b""
+    return f"{p}{st.st_size}{st.st_mtime_ns}".encode()
+
+
+def add_tree(t, path, arc):
+    """a person's shared folder into the snapshot: regular files, no links; one that cannot be read is left out"""
+    for root, dirs, files in os.walk(path):
+        dirs.sort()
+        rel = os.path.relpath(root, path)
+        at = arc if rel == "." else f"{arc}/{rel}"
+        for n in [None, *sorted(files)]:                       # None: the folder itself
+            try:
+                ti = t.gettarinfo(os.path.join(root, n) if n else root, f"{at}/{n}" if n else at)
+                if n is None:
+                    t.addfile(ti)
+                    continue
+                if not ti.isreg() or n.startswith("._"):
+                    continue
+                with open(os.path.join(root, n), "rb") as f:
+                    data = f.read()
+            except OSError:
+                continue
+            ti.size = len(data)
+            t.addfile(ti, io.BytesIO(data))
+
+
 def etag():
     """a hash of the names, sizes and times of what the snapshot holds: cheap next to building it"""
     h = hashlib.sha256()
@@ -36,17 +67,14 @@ def etag():
         top = os.path.join(m, top)
         for root, dirs, files in os.walk(top):
             for n in sorted(files):
-                st = os.stat(os.path.join(root, n))
-                h.update(f"{root}/{n}{st.st_size}{st.st_mtime_ns}".encode())
+                h.update(mark(os.path.join(root, n)))
         if os.path.isfile(top):
-            st = os.stat(top)
-            h.update(f"{top}{st.st_size}{st.st_mtime_ns}".encode())
+            h.update(mark(top))
     for top in ("plugins", "plugin-sources"):
         for root, dirs, files in os.walk(os.path.join(ROOT, top)):
             dirs[:] = [d for d in dirs if d != ".git"]
             for n in sorted(files):
-                st = os.stat(os.path.join(root, n))
-                h.update(f"{root}/{n}{st.st_size}{st.st_mtime_ns}".encode())
+                h.update(mark(os.path.join(root, n)))
     return f'"{h.hexdigest()[:32]}"'
 
 
@@ -79,7 +107,7 @@ def build():
             for sub in ("skills", "agents"):
                 p = os.path.join(contrib, user, sub)
                 if os.path.isdir(p):
-                    t.add(p, f"marketplace/contrib/{user}/{sub}", filter=skip)
+                    add_tree(t, p, f"marketplace/contrib/{user}/{sub}")
         if os.path.isdir(os.path.join(ROOT, "plugins")):
             t.add(os.path.join(ROOT, "plugins"), "plugins", filter=skip)
         if os.path.isdir(os.path.join(ROOT, "plugin-sources")):     # other marketplaces root added (paas-market source add)

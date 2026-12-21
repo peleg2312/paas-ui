@@ -250,6 +250,10 @@ chg = open(os.path.join(rel["backup"], "settings-changes.txt")).read()
 ok("changed  apiKeyHelper" in chg and "removed  permissions.deny" in chg and "PreToolUse" not in chg,
    "move: the settings report names what changed and not what was kept")
 ok("removed  statusLine" in chg and "home/alice" in chg, "move: each person's settings changes are reported")
+person = f"{root2}/home/alice/.claude/settings.json"      # a link the person put there since: never written through
+write(f"{root2}/victim", "root's\n")
+os.remove(person)
+os.symlink(f"{root2}/victim", person)
 r = run("rollback")
 ok(r.returncode == 0, "move: rollback runs" + ("" if r.returncode == 0 else ": " + r.stderr[-400:]))
 ok(not os.path.lexists(f"{root2}/opt/paas/source") and not os.path.exists(f"{root2}/etc/paas/install.conf"),
@@ -258,6 +262,7 @@ ok(os.path.isdir(f"{root2}/opt/paas/ui") and not os.path.islink(f"{root2}/opt/pa
    and open(f"{root2}/opt/paas/ui/index.html").read() == "old ui\n", "move: rollback puts the old web UI folder back")
 ok("deny" in open(f"{root2}/etc/claude-code/managed-settings.json").read(), "move: rollback puts the managed settings back")
 ok("statusLine" in open(f"{root2}/home/alice/.claude/settings.json").read(), "move: rollback puts a person's settings back")
+ok(open(f"{root2}/victim").read() == "root's\n" and not os.path.islink(person), "move: rollback does not write through a person's link")
 
 # ---- a small package (--delta-from): v2 -> v3, only what changed; the rest from the VM's v2 copy
 write(f"{g}/install.sh", "#!/bin/sh\necho install v3\n", 0o755)

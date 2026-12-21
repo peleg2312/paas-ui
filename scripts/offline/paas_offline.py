@@ -799,7 +799,9 @@ def restore_people(d):
         return
     for rel, (uid, gid, mode) in rec.items():
         src, dst = os.path.join(d, "people", rel), os.path.join(R("/"), rel)
-        if os.path.isfile(src) and os.path.isdir(os.path.dirname(dst)):
+        if os.path.isfile(src) and os.path.isdir(os.path.dirname(dst)) and not os.path.islink(os.path.dirname(dst)):
+            if os.path.islink(dst):
+                os.remove(dst)      # made since the backup: root must not write (and chown) where a person's link points
             shutil.copy2(src, dst)
             os.chmod(dst, mode)
             try:

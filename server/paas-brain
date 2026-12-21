@@ -146,7 +146,19 @@ def my_groups(_cache=[]):
 def for_me(r):
     """A brain without groups is for everyone; one with groups only for their members (compared case-insensitively)."""
     g = r.get("groups") or []
-    return not g or bool({x.lower() for x in g} & my_groups())
+    return not g or bool({x.lower() for x in g} & my_groups()) or any(in_spaced_group(x) for x in g if " " in x)
+
+
+def in_spaced_group(g, _ids=[]):
+    """`id -nG` separates names with spaces, so a group whose name has one ("Platform Team") is compared by its id."""
+    try:
+        if not _ids:
+            u = pwd.getpwuid(os.geteuid()).pw_name
+            _ids.append(set(subprocess.run(["id", "-G", "--", u], capture_output=True, text=True).stdout.split()))
+        f = subprocess.run(["getent", "group", g], capture_output=True, text=True).stdout.split(":")
+    except (OSError, KeyError):
+        return False
+    return len(f) > 2 and f[2].strip() in _ids[0]
 
 
 def names():

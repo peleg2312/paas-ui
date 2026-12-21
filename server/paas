@@ -39,6 +39,7 @@ import os
 import pwd
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import tarfile
@@ -1457,26 +1458,83 @@ def cmd_doctor(a):
 
 
 def people():
+    """[(name, home)] of everyone with a UI"""
     out = []
     pu = tool("paas-user")
     if pu:
         r = subprocess.run([pu, "list", "--json"], capture_output=True, text=True)
         try:
             j = json.loads(r.stdout)
-            out = [x.get("name") if isinstance(x, dict) else x for x in (j if isinstance(j, list) else j.get("users", []))]
+            out = [(x.get("name"), x.get("home")) for x in j if isinstance(x, dict)]
         except ValueError:
             pass
-    return [u for u in out if u]
+    return [(u, h) for u, h in out if u]
 
 
 PERSONAL = (".claude/paas-schedule", ".claude/paas-model.json", ".claude/paas-brains.json",
             ".claude/paas-connections.json")
 
 
+HOMES = (".claude/projects", ".omp/agent/sessions", "chats", "reports")    # both engines' chats, and what they wrote
+
+
+def person_path(home, rel, uid):
+    """the real path of ~/rel, or None: a folder that is a link (~/reports -> ~/storage-reports, or a bigger disk) is
+    followed only to a place that is this person's own, so nobody can point root's backup at / or a colleague's home"""
+    p = os.path.realpath(os.path.join(home, rel))
+    if p.startswith(os.path.realpath(home) + os.sep):
+        return p
+    try:
+        return p if os.stat(p).st_uid == uid else None
+    except OSError:
+        return None
+
+
+class _Padded:
+    """a file read as exactly `size` bytes: one cut short while we read it is filled up, so the archive stays whole"""
+    def __init__(self, f, size):
+        self.f, self.left = f, size
+
+    def read(self, n):
+        n = min(n, self.left)
+        self.left -= n
+        try:
+            return self.f.read(n).ljust(n, b"\0")
+        except OSError:
+            return b"\0" * n
+
+
+def _tar_add(t, path):
+    """path and all below it; returns how many links, devices and unreadable things were left out. People keep working
+    while the nightly backup runs, so a file that vanishes or changes never stops it"""
+    f, names = None, []
+    try:                                                    # reading only: a full disk while writing still stops it
+        t.inodes = {}                                       # a second hard link is saved as a file, not as a link
+        m = t.gettarinfo(path, arcname=path.lstrip("/"))
+        if m is None:                                       # a socket
+            return 0
+        if m.isreg():
+            f = os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb")
+            m.size = os.fstat(f.fileno()).st_size
+        elif m.isdir():
+            names = sorted(os.listdir(path))
+        else:
+            return 1
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return 1
+    if f:
+        with f:
+            t.addfile(m, _Padded(f, m.size))
+        return 0
+    t.addfile(m)
+    return sum(_tar_add(t, os.path.join(path, x)) for x in names)
+
+
 def cmd_backup(a):
-    # --homes: also each person's chats (~/.claude/projects, ~/chats), ~/reports and the brains' clones on this VM.
-    # Links, hard links and devices in those are left out (restore refuses them); a home folder that is a link
-    # (~/reports -> ~/storage-reports) is saved under its real path. Written to FILE.part, then renamed
+    # --homes: also each person's chats (HOMES) and the brains' clones on this VM. Links and devices are left out
+    # (restore does not write them). Written to FILE.part, then renamed
     need_root()
     homes = "--homes" in a
     a = [x for x in a if x != "--homes"]
@@ -1484,30 +1542,37 @@ def cmd_backup(a):
     paths = [ETC, os.path.dirname(KIT_CONF), "/etc/claude-code", os.path.join(P, "shared-chats"),
              os.path.join(P, "marketplace", "feedback"), os.path.join(P, "marketplace", "contrib")]
     extra = [os.path.join(P, "brains"), os.path.join(P, "teams")] if homes else []
-    for u in people():
+    for u, home in people():
         try:
-            home = pwd.getpwnam(u).pw_dir
+            pw = pwd.getpwnam(u)
         except KeyError:
             continue
-        paths += [os.path.join(home, x) for x in PERSONAL]
-        if homes:
-            extra += [os.path.realpath(os.path.join(home, x)) for x in (".claude/projects", "chats", "reports")]
-
-    def plain(m):
-        return None if m.issym() or m.islnk() or m.isdev() else m
+        home = home or pw.pw_dir
+        paths += [person_path(home, x, pw.pw_uid) for x in PERSONAL + (HOMES if homes else ())]
     fd = os.open(dest + ".part", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    n = 0
+    n = left = 0
     with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as t:
-        for p in paths:
-            if os.path.exists(p):
-                t.add(p, arcname=p.lstrip("/"))
-                n += 1
-        for p in dict.fromkeys(extra):
-            if os.path.isdir(p):
-                t.add(p, arcname=p.lstrip("/"), filter=plain)
-                n += 1
+        for p in dict.fromkeys(x for x in paths + extra if x and os.path.exists(x)):
+            left += _tar_add(t, p)
+            n += 1
     os.replace(dest + ".part", dest)
-    print(f"backup: {dest} ({n} item(s); {'with' if homes else 'without'} people's chats and reports)")
+    print(f"backup: {dest} ({n} item(s); {'with' if homes else 'without'} people's chats and reports"
+          + (f"; {left} link(s) or unreadable file(s) left out" if left else "") + ")")
+
+
+def _linked(path, seen):
+    """does path, or a folder above it, go through a link someone other than root made? Root must not write there"""
+    while path not in ("", "/"):
+        if path not in seen:
+            try:
+                st = os.lstat(path)
+                seen[path] = stat.S_ISLNK(st.st_mode) and st.st_uid != 0
+            except OSError:
+                seen[path] = False
+        if seen[path]:
+            return True
+        path = os.path.dirname(path)
+    return False
 
 
 def cmd_restore(a):
@@ -1516,9 +1581,17 @@ def cmd_restore(a):
         die("usage: paas restore FILE")
     with tarfile.open(a[0]) as t:
         for m in t.getmembers():
-            if m.name.startswith("/") or ".." in m.name.split("/") or m.issym() or m.islnk() or m.isdev():
+            if m.name.startswith("/") or ".." in m.name.split("/"):
                 die(f"refusing {m.name} in {a[0]}")
-        t.extractall("/", numeric_owner=True)
+        ok, seen = [], {}
+        for m in t.getmembers():
+            if m.issym() or m.islnk() or m.isdev():         # backups made before 2026-12-21 may hold some
+                print(f"left out: {m.name} (a link or device)")
+            elif _linked("/" + m.name, seen):
+                print(f"left out: {m.name} (a link is in its place)")
+            else:
+                ok.append(m)
+        t.extractall("/", members=ok, numeric_owner=True)
     print(f"restored from {a[0]}; applying")
     apply(load(), full=True)
 
@@ -1594,6 +1667,8 @@ def cmd_upgrade(a):
     if not src:
         die("cannot find the paas-ui files; set PAAS_SOURCE")
     c = load()
+    no_rollback = "--no-rollback" in a
+    a = [x for x in a if x != "--no-rollback"]
     stamp = time.strftime("%Y%m%d-%H%M%S")
     snap = os.path.join(ROLLBACK, stamp)
     os.makedirs(snap, exist_ok=True)
@@ -1640,7 +1715,7 @@ def cmd_upgrade(a):
         _rollback(snap)
         die("the upgrade was undone: paas apply --full of the new code failed (its output is above)")
     bad = healthy_after(c)
-    if bad and "--no-rollback" not in a:
+    if bad and not no_rollback:
         log("upgrade check failed (" + "; ".join(bad) + "): rolling back")
         _rollback(snap)
         die("the upgrade was undone; the problem: " + "; ".join(bad))
@@ -1659,7 +1734,7 @@ def _rollback(snap):
                 rel = os.path.relpath(os.path.join(d, f), files)
                 os.makedirs(os.path.dirname(os.path.join(src, rel)) or src, exist_ok=True)
                 subprocess.run(["cp", "-p", os.path.join(d, f), os.path.join(src, rel)], check=True)
-        for rel in open(os.path.join(snap, "ADDED.txt")).read().split():
+        for rel in open(os.path.join(snap, "ADDED.txt")).read().splitlines():
             try:
                 os.remove(os.path.join(src, rel))
             except OSError:

@@ -36,6 +36,7 @@ ENV = {"PATH": BIN + ":/usr/bin:/bin:/usr/sbin:/sbin", "PAAS_BRAINS": os.path.jo
        "PAAS_BRAINS_ETC": os.path.join(T, "etc"), "PAAS_MANAGED_SETTINGS": os.path.join(T, "cc", "managed-settings.json")}
 os.makedirs(os.path.join(T, "cc"))
 
+PLATFORM_LINE = "Platform Team:x:%s:"
 USERS = {"tbg-alice": ["Storage-Team"], "tbg-bob": ["tbg-support"], "tbg-carol": ["Storage-Team"], "tbg-dave": []}
 
 
@@ -127,6 +128,14 @@ try:
     run("tbg-carol", "sync")
     assert on("tbg-carol") == set(), on("tbg-carol")
     assert "stor" in mine("tbg-carol")
+
+    # a group whose name has spaces (AD: "Platform Team"): `id -nG` cannot be split into it, so ids are compared
+    ps = PLATFORM_LINE % sh("id", "-g", "tbg-dave").stdout.strip()
+    with open(os.path.join(BIN, "getent"), "w") as f:
+        f.write(f"#!/bin/sh\n[ \"$2\" = 'platform team' ] && echo '{ps}' && exit 0\nexec /usr/bin/getent \"$@\"\n")
+    os.chmod(os.path.join(BIN, "getent"), 0o755)
+    run("root", "add", "plat", src, "--groups", "Platform Team")
+    assert mine("tbg-dave")["plat"]["for_me"] and "plat" not in mine("tbg-carol"), mine("tbg-dave")
 
     calls = open(os.path.join(LOG, "claude.calls")).read()
     assert "tbg-alice plugin install" in calls and "tbg-bob plugin marketplace add" in calls, calls
