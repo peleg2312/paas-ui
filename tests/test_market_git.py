@@ -116,6 +116,30 @@ try:
     m = json.load(open(os.path.join(t, ".claude-plugin", "marketplace.json")))
     assert {"vm-check", "ticket-api"} <= {p["name"] for p in m["plugins"]}
 
+    # root writes the clone everyone reads: a link in a person's folder must not carry a file only root (or A) can read
+    # into it, and one broken item must not take the Marketplace or the sync down for the others
+    private = os.path.join(base, "root-only")
+    open(private, "w").write("---\nname: x\ndescription: ROOT-ONLY-TEXT\n---\nROOT-ONLY-TEXT\n")
+    os.chmod(private, 0o600)
+    ca = os.path.join(mk, "contrib", B)
+    for d in ("agents", "mcp", "skills/leak"):
+        os.makedirs(os.path.join(ca, d))
+    os.symlink(private, os.path.join(ca, "agents", "leak-agent.md"))
+    open(os.path.join(ca, "skills", "leak", "SKILL.md"), "w").write("---\nname: leak\ndescription: ok\n---\nfine\n")
+    os.symlink(private, os.path.join(ca, "skills", "leak", "more.md"))
+    open(os.path.join(ca, "mcp", "bad.json"), "w").write("[]")
+    subprocess.run(["chown", "-R", "-h", f"{B}:", ca], check=True)
+    run(A, "list")
+    run("root", "git", "sync")
+    t2 = remote_tree()
+    assert "ROOT-ONLY-TEXT" not in git("log", "-p", "--all", cwd=t2), "a root-only file went into the git marketplace"
+    assert os.path.isfile(os.path.join(t2, "plugins", "leak", "skills", "leak", "SKILL.md"))
+    shutil.rmtree(ca)
+    os.makedirs(ca)
+    shutil.chown(ca, B)
+    run("root", "git", "sync")
+    git("pull", "-q", cwd=t)
+
     # someone adds a plugin to the repository from outside (a laptop): B sees it, as a plugin, and an agent wrapped the same way
     os.makedirs(os.path.join(t, "plugins", "lint-kit", ".claude-plugin"))
     json.dump({"name": "lint-kit", "description": "Lint commands"}, open(os.path.join(t, "plugins", "lint-kit", ".claude-plugin", "plugin.json"), "w"))
