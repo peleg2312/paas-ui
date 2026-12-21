@@ -187,6 +187,9 @@ class PaasAd(unittest.TestCase):
         self.assertIn("ldap_id_mapping = false", conf)
         self.assertIn("ldap_tls_cacert = /etc/pki/tls/certs/ca-bundle.crt", conf)
         self.assertNotIn("paas ad: begin", open(self.hosts).read())
+        self.write_yaml({**c, "ad": {**c["ad"], "ca": "/nonexistent.pem"}})     # not copied with verify off: never pointed at
+        self.ad("apply")
+        self.assertIn("ldap_tls_cacert = /etc/pki/tls/certs/ca-bundle.crt", open(os.path.join(self.sssd, "sssd.conf")).read())
 
     def test_joined_vm(self):
         with open(os.path.join(self.sssd, "sssd.conf"), "w") as f:

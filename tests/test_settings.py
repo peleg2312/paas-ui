@@ -144,6 +144,21 @@ class Settings(unittest.TestCase):
         self.assertNotIn("HTTPS_CA_FILE", s["env"])
         self.assertEqual(s["env"]["NEW_SHARED"], "1")
 
+    def test_team_rules_with_imports_are_not_drift(self):
+        # rules/main.md importing its neighbours (@~/.claude/brain/x.md): paas-brain writes one @line per file
+        d = os.path.join(self.brains, "teamx")
+        os.remove(os.path.join(d, "CLAUDE.md"))
+        os.makedirs(os.path.join(d, "rules"))
+        with open(os.path.join(d, "rules", "main.md"), "w") as f:
+            f.write("@~/.claude/brain/persona.md\n")
+        with open(os.path.join(d, "rules", "persona.md"), "w") as f:
+            f.write("be brief\n")
+        r = subprocess.run([sys.executable, BRAIN, "sync"], env=self.env, capture_output=True, text=True, cwd=self.home)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(self.claude, "CLAUDE.md")) as f:
+            self.assertIn("persona.md", f.read())
+        self.assertEqual([i["what"] for i in self.check() if "rules" in i["what"]], [])
+
     def test_brain_layer(self):
         # a required brain that is not on, and an update waiting for the one that is
         # copy the brain's own files only: the generated marketplace.json would name it paas-teamx

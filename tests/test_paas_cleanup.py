@@ -3,6 +3,7 @@
 (other reports, folders, links, fresh files); the days come from cleanup.env (0 keeps); --dry-run deletes nothing."""
 import json
 import os
+import pwd
 import subprocess
 import sys
 import tempfile
@@ -11,8 +12,11 @@ import time
 CLEAN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "server", "paas-cleanup")
 d = tempfile.mkdtemp()
 home, etc, shared, tmp = (os.path.join(d, x) for x in ("home", "etc", "shared", "tmp"))
+me = pwd.getpwnam("nobody") if os.geteuid() == 0 else pwd.getpwuid(os.geteuid())   # root cleans as the person
+home = os.path.join(d, "homes", me.pw_name)
 sched = os.path.join(home, "reports", "scheduled")
-for x in (sched, etc, shared, os.path.join(tmp, "paas-dir")):
+os.chmod(d, 0o755)
+for x in (sched, etc, os.path.join(etc, "users"), shared, os.path.join(tmp, "paas-dir")):
     os.makedirs(x)
 now = time.time()
 
@@ -34,7 +38,20 @@ live = mk(os.path.join(shared, "c" * 32 + ".json"), 1, json.dumps({"expires": in
 old_tmp = mk(os.path.join(tmp, "paas-kit-install.log"), 8)
 other_tmp = mk(os.path.join(tmp, "other.log"), 80)
 os.symlink(old_tmp, os.path.join(tmp, "paas-link"))
-env = dict(os.environ, PAAS_ETC=etc, PAAS_SHARED_CHATS=shared, PAAS_TMP=tmp, PAAS_CLEANUP_HOMES=home)
+with open(os.path.join(etc, "users", me.pw_name + ".env"), "w") as f:   # where paas-user keeps each person's file
+    f.write("SERVER_PORT=41001\n")
+if os.geteuid() == 0:
+    # another person's folder behind a link in this person's home: root must not delete there for them
+    other = os.path.join(d, "other")
+    os.makedirs(other)
+    theirs = mk(os.path.join(other, "theirs.md"), 100)
+    subprocess.run(["chown", "-R", f"{me.pw_uid}:{me.pw_gid}", home], check=True)
+    home2 = os.path.join(d, "homes", "daemon")
+    os.makedirs(os.path.join(home2, "reports"))
+    os.symlink(other, os.path.join(home2, "reports", "scheduled"))
+    with open(os.path.join(etc, "users", "daemon.env"), "w") as f:
+        f.write("SERVER_PORT=41002\n")
+env = dict(os.environ, PAAS_ETC=etc, PAAS_SHARED_CHATS=shared, PAAS_TMP=tmp, PAAS_CLEANUP_HOMES=os.path.join(d, "homes"))
 
 
 def run(*a):
@@ -57,4 +74,6 @@ for p in (old_report, old_event, old_share):
 for p in (new_report, own_report, live, other_tmp, os.path.join(tmp, "paas-dir")):
     assert os.path.exists(p), p
 assert os.path.islink(os.path.join(tmp, "paas-link"))                    # links are never followed or removed
+if os.geteuid() == 0:
+    assert os.path.exists(theirs)
 print("ok")

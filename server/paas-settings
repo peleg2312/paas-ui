@@ -386,15 +386,6 @@ def head_of(d):
         return ""
 
 
-def my_groups():
-    try:
-        u = pwd.getpwuid(os.geteuid()).pw_name
-        out = subprocess.run(["id", "-nG", "--", u], capture_output=True, text=True).stdout
-    except (OSError, KeyError):
-        out = ""
-    return {g.lower() for g in out.split()}
-
-
 def check_brains(user):
     b = brain_mod()
     if not b:
@@ -407,16 +398,7 @@ def check_brains(user):
         present = set(b.names())
     except Exception:
         present = set()
-    groups = None
-
-    def for_me(r):
-        nonlocal groups
-        g = r.get("groups") or []
-        if not g:
-            return True
-        if groups is None:
-            groups = my_groups()
-        return bool({x.lower() for x in g} & groups)
+    for_me = b.for_me                                      # the same answer paas-brain sync acts on
     guard = lambda n: reg.get(n, {}).get("required") and not reg.get(n, {}).get("groups")
     for n in sorted(on):
         if n not in present:
@@ -459,17 +441,17 @@ def check_brains(user):
             elif isinstance(installed, dict) and i not in installed:
                 out.append(item("brain", f"brain {n}: plugin {i} is not installed", "an install that failed", brain=n))
         try:
-            benv = b.load_env(n)
+            benv = b.load_env(n) or {}                     # None: unreadable (paas-brain says so and keeps what is there)
         except Exception:
             benv = {}
         for k, v in benv.items():
             if env.get(k) != v:
                 out.append(item("brain", f"brain {n}: env {k} differs from root's value"))
         try:
-            rf = b.rules_file(n)
+            rf = b.rule_imports(n)
         except Exception:
-            rf = None
-        if rf and f"# >>> brain {n}\n@{rf}\n# <<< brain {n}" not in rules:
+            rf = []
+        if rf and f"# >>> brain {n}\n" + "".join(f"@{p}\n" for p in rf) + f"# <<< brain {n}" not in rules:
             out.append(item("brain", f"brain {n}: its rules are not imported in CLAUDE.md"))
         for t in x.get("tabs") or []:
             if not os.path.isfile(os.path.join(UI_PLUGINS, t, "manifest.json")):

@@ -284,7 +284,7 @@ def render_ldaps(a, groups, password):
         "ldap_default_authtok_type = password",
         f"ldap_default_authtok = {password}",
         f"ldap_tls_reqcert = {'demand' if verify else 'allow'}",
-        f"ldap_tls_cacert = {ca_file(a)}",
+        f"ldap_tls_cacert = {ca_file(a) if verify else SYSTEM_CA}",   # verify off: ad.ca is not copied (it may not exist)
     ]
     if starttls:
         lines.append("ldap_id_use_start_tls = true")
